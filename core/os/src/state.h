@@ -7,13 +7,15 @@
  * hardware (the input's gain) is finished by the main loop from what the reducer recorded, which then posts back
  * (JIM_ACTION_HOST_*). A LOCATE is recorded here for the audio path to move the clock; an input's TAKE for the main
  * loop to load (storage: never on the audio path); a SET_SAFE_AREA for the main loop to apply (the screen's); a radio
- * service's tune or seek for the main loop to hand to the platform (E212, E243).
+ * service's tune or seek for the main loop to hand to the platform (E212, E243), and the same for the time-set
+ * service's time (E278).
  */
 #ifndef JIM_OS_STATE_H
 #define JIM_OS_STATE_H
 
 #include <stdint.h>
 
+#include "jim/date.h" /* a time the clock may be set to */
 #include "jim/hal.h" /* the band of the radio */
 #include "jim/module.h"
 
@@ -69,7 +71,11 @@ typedef struct jim_action {
 #define JIM_ACTION_HOST_INPUT_GAIN (JIM_ACTION_COUNT + 5)
 #define JIM_ACTION_HOST_INPUT_MONITOR (JIM_ACTION_COUNT + 6)
 #define JIM_ACTION_HOST_INPUT_TAKE (JIM_ACTION_COUNT + 7)
-#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 8)
+/* The time-set service's (E278), and the core's own for `jimos clock set`: the real-time clock set to a date and a time
+ * of day, jim/date.h's jim_date_pack (a real date, 2011-01-01 to 2099-09-18; anything else refused). It changes no
+ * state: the main loop hands it to the platform, and the time service's state follows what the clock then reads. */
+#define JIM_ACTION_HOST_TIME_SET (JIM_ACTION_COUNT + 8)
+#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 9)
 
 #define JIM_STATE_TEMPO_MIN 4000u
 #define JIM_STATE_TEMPO_MAX 30000u
@@ -103,6 +109,8 @@ typedef struct jim_state_work {
     int32_t safe_value;
     uint8_t radio;          /* E212: a radio tune or seek came (its type): `radio_value` for the main loop (the last) */
     int32_t radio_value;
+    uint8_t clock;          /* E278: a TIME_SET came: `clock_value` for the main loop to hand to the platform (the last) */
+    int32_t clock_value;
 } jim_state_work;
 
 void jim_state_init(jim_state_work *w);

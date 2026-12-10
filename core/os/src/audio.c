@@ -128,6 +128,9 @@ static volatile uint32_t safe_count;
 static volatile int32_t radio_value;
 static volatile uint8_t radio_type;
 static volatile uint32_t radio_count;
+/* E278: a time for the real-time clock, for the main loop (jim_audio_time_set), the same way. */
+static volatile int32_t clock_value;
+static volatile uint32_t clock_count;
 #define ACTIONS 16u
 /* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
 static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
@@ -353,6 +356,25 @@ JIM_COLD int jim_audio_safe_area(int32_t *value)
     return 1;
 }
 
+JIM_COLD int jim_audio_time_set(int32_t *value)
+{
+    static uint32_t seen;
+    uint32_t count;
+    int32_t got;
+    do {
+        count = clock_count;
+        __asm__ volatile("" ::: "memory");
+        got = clock_value;
+        __asm__ volatile("" ::: "memory");
+    } while (count != clock_count);
+    if (count == seen) {
+        return 0;
+    }
+    seen = count;
+    *value = got;
+    return 1;
+}
+
 JIM_COLD int jim_audio_radio_request(uint8_t *type, int32_t *value)
 {
     static uint32_t seen;
@@ -429,6 +451,12 @@ static void reduce_and_publish(void)
         work.radio = 0;
         __asm__ volatile("" ::: "memory");
         radio_count = radio_count + 1u;
+    }
+    if (work.clock) { /* E278: the clock's new time: the main loop's to hand to the platform */
+        work.clock = 0;
+        clock_value = work.clock_value;
+        __asm__ volatile("" ::: "memory");
+        clock_count = clock_count + 1u;
     }
     clock_counter.beats_per_bar = work.state.clock.beats_per_bar;
     clock_counter.running = work.state.clock.running;

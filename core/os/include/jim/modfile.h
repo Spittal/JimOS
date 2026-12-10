@@ -90,11 +90,12 @@ enum {
 #define JIM_MODFILE_CAP_MOTION 0x40000u /* "motion": the accelerometer, read only (E272) */
 #define JIM_MODFILE_CAP_SAMPLES 0x80000u /* "samples": the sample library, read only (E272) */
 #define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/, within the core's limits (E270) */
+#define JIM_MODFILE_CAP_TIME_SET 0x200000u /* "time-set": setting the real-time clock (E278) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
  * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the
  * tools name them at install and the system service names them to a utility (`changes`), so the owner can see them. */
-#define JIM_MODFILE_CAPS_CHANGING (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE)
+#define JIM_MODFILE_CAPS_CHANGING (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_TIME_SET)
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;

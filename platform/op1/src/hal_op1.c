@@ -697,7 +697,12 @@ int jim_hal_usb_power(void)
 
 int jim_hal_clock(jim_hal_datetime *out)
 {
-    return jim_rtc_read(out); /* the processor's real-time clock, read only (rtc.h, E82, E84) */
+    return jim_rtc_read(out); /* the processor's real-time clock (rtc.h, E82, E84) */
+}
+
+int jim_hal_clock_set(const jim_hal_datetime *to)
+{
+    return jim_rtc_set(to); /* E278: when the owner asks (SAFETY.md S11); it lands over later passes */
 }
 
 int jim_hal_volume(void)

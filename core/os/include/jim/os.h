@@ -284,6 +284,11 @@ void jim_os_module_start_now(void);
  * section 1): no grant, no question on the unit, no file of grants (E276). */
 /* A capability by its manifest name ("storage"), or null: no such bit (JIM_MODFILE_CAP_*). */
 const char *jim_os_capability_name(uint32_t bit);
+/* E278: the real-time clock set to a date and a time of day, for the platform's own asker (`jimos clock set`, a
+ * developer command the owner runs: SAFETY.md S5, S11). Checked as the time-set service's request is (a real date,
+ * 2011-01-01 to 2099-09-18) and carried out the same way: it lands within about two seconds. 0: asked; -1: refused
+ * (not such a date, or no clock here). Main loop. */
+int jim_os_clock_set(uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute, uint32_t second);
 /* Whether the loaded module `m` runs with privileges (1), isolated (0), or isn't a loaded module (-1). */
 int jim_os_module_privileged(const jim_module *m);
 /* ADR 0020: the capabilities the loaded module `m` has: those its file's manifest declares (jim/modfile.h's

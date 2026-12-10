@@ -39,6 +39,9 @@
  *                               goes by the battery's charging)
  *   clock YYYY-MM-DD HH:MM:SS   the real-time clock set so, running from now (E245; until then it counts from
  *                               2010-01-01 00:00:00, never set); "clock none": no clock here
+ *   clock set YYYY-MM-DD HH:MM:SS   the clock set through the core, as `jimos clock set` asks the unit (E278: checked,
+ *                               carried out by the main loop); "clock show": the clock, printed
+ *                               ("clock 2026-12-09 17:30:00 set")
  *   volume N                    the volume knob at N, 0-1000, from now (E247); "volume none": no knob here
  *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
  *   jack [in] [out]             the jacks holding a cable from now (E198): "jack" alone none; "jack none": can't tell
@@ -96,6 +99,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "jim/date.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
@@ -221,36 +225,36 @@ static struct {
     uint32_t at_ms;
 } sim_clock;
 
-static uint32_t days_from_civil(int y, unsigned m, unsigned d) /* days since 2010-01-01 */
-{
-    y -= m <= 2;
-    const int era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = (unsigned)(y - era * 400);
-    const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return (uint32_t)(era * 146097 + (int)doe - 719468 - 14610);
-}
-
 int jim_hal_clock(jim_hal_datetime *out)
 {
     if (sim_clock.none) {
         return -1;
     }
     const uint32_t s = sim_clock.seconds + (now_ms - sim_clock.at_ms) / 1000u;
-    const int z = (int)(sim_clock.days + s / 86400u) + 14610 + 719468;
-    const int era = z / 146097;
-    const unsigned doe = (unsigned)(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    out->day = (uint8_t)(doy - (153 * mp + 2) / 5 + 1);
-    out->month = (uint8_t)(mp < 10 ? mp + 3 : mp - 9);
-    out->year = (uint16_t)((int)yoe + era * 400 + (out->month <= 2));
+    jim_date_from_days(sim_clock.days + s / 86400u, &out->year, &out->month, &out->day);
     out->hour = (uint8_t)(s % 86400u / 3600u);
     out->minute = (uint8_t)(s % 3600u / 60u);
     out->second = (uint8_t)(s % 60u);
-    out->set = (uint8_t)sim_clock.set;
+    out->set = (uint8_t)(sim_clock.set && out->year >= JIM_DATE_YEAR_MIN); /* E278: as the unit tells: by the year */
     return 0;
+}
+
+/* E278: the pretend clock set, at once (the unit's takes up to two seconds: its clock's own tick). `set` as the unit
+ * has it: true by the date's year. */
+int jim_hal_clock_set(const jim_hal_datetime *to)
+{
+    if (!to) {
+        return JIM_CLOCK_SET_ACCEPTED; /* nothing lands later here */
+    }
+    const int32_t days = to->year >= JIM_DATE_YEAR_MIN ? jim_date_days(to->year, to->month, to->day) : -1;
+    if (sim_clock.none || days < 0 || to->hour > 23 || to->minute > 59 || to->second > 59) {
+        return JIM_CLOCK_SET_FAILED;
+    }
+    sim_clock.set = 1;
+    sim_clock.days = (uint32_t)days;
+    sim_clock.seconds = (uint32_t)to->hour * 3600u + (uint32_t)to->minute * 60u + to->second;
+    sim_clock.at_ms = now_ms;
+    return JIM_CLOCK_SET_ACCEPTED;
 }
 
 static int volume_knob = -1; /* E247: no volume knob here until a "volume" command */
@@ -1308,16 +1312,34 @@ static void run_line(char *line)
         int y, mo, d, h = 0, mi = 0, s = 0;
         if (!strcmp(a, "none")) {
             sim_clock.none = 1;
+        } else if (!strcmp(a, "show")) { /* E278: the clock as `jimos clock --target sim` reads it */
+            jim_hal_datetime now;
+            if (jim_hal_clock(&now)) {
+                printf("clock none\n");
+            } else {
+                printf("clock %04u-%02u-%02u %02u:%02u:%02u %s\n", now.year, now.month, now.day, now.hour, now.minute,
+                       now.second, now.set ? "set" : "not-set");
+            }
+            fflush(stdout);
+        } else if (!strcmp(a, "set")) { /* E278: `jimos clock set`, through the core as the unit's USB command goes */
+            const char *date = t, *time = strtok(NULL, " \t\r\n");
+            if (!date || !time || sscanf(date, "%d-%d-%d", &y, &mo, &d) != 3 || sscanf(time, "%d:%d:%d", &h, &mi, &s) != 3) {
+                bad_command("clock set YYYY-MM-DD HH:MM:SS, not '%s'", date ? date : "");
+            } else if (y < 0 || mo < 0 || d < 0 || h < 0 || mi < 0 || s < 0 ||
+                       jim_os_clock_set((uint32_t)y, (uint32_t)mo, (uint32_t)d, (uint32_t)h, (uint32_t)mi, (uint32_t)s)) {
+                jim_hal_log(JIM_LOG_WARN, "sim", "clock set: refused (a real date, 2011-01-01 to 2099-09-18, and a clock)");
+            }
         } else if (sscanf(a, "%d-%d-%d", &y, &mo, &d) == 3 && (!t || sscanf(t, "%d:%d:%d", &h, &mi, &s) == 3) &&
                    y >= 2010 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h < 24 && mi >= 0 &&
-                   mi < 60 && s >= 0 && s < 60) {
+                   mi < 60 && s >= 0 && s < 60 && jim_date_days((uint32_t)y, (uint32_t)mo, (uint32_t)d) >= 0) {
             sim_clock.none = 0;
             sim_clock.set = 1;
-            sim_clock.days = days_from_civil(y, (unsigned)mo, (unsigned)d);
+            sim_clock.days = (uint32_t)jim_date_days((uint32_t)y, (uint32_t)mo, (uint32_t)d);
             sim_clock.seconds = (uint32_t)(h * 3600 + mi * 60 + s);
             sim_clock.at_ms = now_ms;
         } else {
-            bad_command("clock YYYY-MM-DD HH:MM:SS (2010-2099), or clock none, not '%s'", a);
+            bad_command("clock YYYY-MM-DD HH:MM:SS (2010-2099), clock set YYYY-MM-DD HH:MM:SS, clock show, or clock none, "
+                        "not '%s'", a);
         }
     } else if (!strcmp(command, "usb") && a) {
         if (!strcmp(a, "none")) {

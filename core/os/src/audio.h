@@ -71,6 +71,9 @@ int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from);
 /* E212: the last radio tune or seek (JIM_ACTION_HOST_RADIO_*) the reducer let through since the last call (its type
  * and value): 1, or 0 if none. Main loop. */
 int jim_audio_radio_request(uint8_t *type, int32_t *value);
+/* E278: a TIME_SET the reducer let through since the last call: 1 and its value (jim/date.h's packed time; the last
+ * one), or 0. Main loop. */
+int jim_audio_time_set(int32_t *value);
 /* ABI 7 amendment: every module installed, each once (config.installed); how many. Main loop. */
 unsigned jim_audio_installed(const jim_module *const **list);
 /* What a utility is given at init besides its services: the idle scratch, the sample library. Main loop. */

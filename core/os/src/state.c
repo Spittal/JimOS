@@ -27,6 +27,8 @@ void jim_state_init(jim_state_work *w)
     w->safe_value = 0;
     w->radio = 0;
     w->radio_value = 0;
+    w->clock = 0;
+    w->clock_value = 0;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -129,6 +131,13 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         }
         w->radio = JIM_ACTION_HOST_RADIO_SEEK;
         w->radio_value = v;
+        break;
+    case JIM_ACTION_HOST_TIME_SET: /* E278: for the main loop to hand to the platform's clock: no state changes */
+        if (!jim_date_packed_ok((uint32_t)v)) {
+            return;
+        }
+        w->clock = 1;
+        w->clock_value = v;
         break;
     default:
         return; /* not an action: nothing changed, nobody to name */

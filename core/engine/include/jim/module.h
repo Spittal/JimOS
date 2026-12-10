@@ -337,8 +337,8 @@ typedef struct jim_power_service {
 } jim_power_service;
 
 /* The time (capability "time"; null on a platform without a clock): the date and the time of day from the
- * platform's real-time clock, and the seconds since JimOS started. Read only (setting the clock will be a capability
- * of its own: ADR 0020's `time-set`). The core reads the clock a few times a second. In the main loop (draw,
+ * platform's real-time clock, and the seconds since JimOS started. Read only (setting the clock is a capability
+ * of its own: `time-set`, below). The core reads the clock a few times a second. In the main loop (draw,
  * idle, show) the fields agree; in process() read `day_seconds` or `uptime_s`, one word each. The signal follows the
  * minute: a page showing seconds says `animating`. */
 typedef struct jim_time_status {
@@ -353,6 +353,24 @@ typedef struct jim_time_status {
 typedef struct jim_time_service {
     const jim_time_status *state;
 } jim_time_service;
+
+/* Setting the clock (capability "time-set"; null without it, and on a platform without a clock; E278). It changes
+ * the unit's time for everything, so the tools name it to the owner at install. One request: the date and the time of
+ * day it is now, as the unit keeps them (local time: the unit has no zone). The core checks it (a real date,
+ * 2011-01-01 to 2099-09-18: what the real-time clock's day count holds; hour 0-23, minute and second 0-59) and asks
+ * the platform in the main loop; a real-time clock takes a new time on its own tick, so the time service's state reads
+ * it up to two seconds later (the seconds that pass meanwhile are added), and its signal follows. 0: asked; -1:
+ * refused (not such a date, or the core's queue is full). Ask only when the unit's owner said so: a key on your page,
+ * never by itself. */
+typedef struct jim_time_set_service {
+    int (*set)(const struct jim_time_set_service *s, uint32_t year, uint32_t month, uint32_t day, uint32_t hour,
+               uint32_t minute, uint32_t second);
+} jim_time_set_service;
+static inline int jim_time_set(const jim_time_set_service *s, uint32_t year, uint32_t month, uint32_t day,
+                               uint32_t hour, uint32_t minute, uint32_t second)
+{
+    return s ? s->set(s, year, month, day, hour, minute, second) : -1;
+}
 
 /* The input channel (capability "input"): which of the platform's inputs it hears, its gain, whether it is heard
  * with the other channels (monitoring: the mic key; what is heard is what the tape records), its level, and whether a
@@ -673,6 +691,7 @@ typedef struct jim_module_config {
     const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set"), or null */
     const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
     const jim_storage_service *storage;     /* its own folder of files ("storage"), or null */
+    const jim_time_set_service *time_set;   /* setting the clock ("time-set"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

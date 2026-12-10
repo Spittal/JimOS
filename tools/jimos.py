@@ -42,6 +42,20 @@ usage:
                                            S5's developer commands): down NAME, up NAME, tap NAME [MS],
                                            turn ENC N, wait MS (names as op1emu's: c4, f3#, synth, enc1)
 
+  jimos clock [--target device|emu|sim] [--port N]
+                                           the unit's date and time (E278, vendor request 16; reads only), the
+                                           computer's, and how far apart they are (read as the unit's second
+                                           changes, so to a few hundredths of a second)
+  jimos clock set ["YYYY-MM-DD HH:MM:SS"] [--target device|emu|sim] [--port N]
+                                           set the unit's clock (SAFETY.md S5's developer commands, S11): to the
+                                           time given, or without one to this computer's local time now; then
+                                           read it back as `jimos clock` does. The unit keeps the time as it is
+                                           given: it has no time zone and no daylight saving, so it is local
+                                           time as of the set. A real date, 2011-01-01 to 2099-09-18. Only this
+                                           command (and the unit's own clock page) sets the clock: nothing does
+                                           it as a side effect. --target sim: the simulator's pretend clock,
+                                           for tests
+
   jimos crash [--target device|emu] [--elf IMAGE.elf] [--port N]
                                            the last crash a running jimos-os image found (E69, vendor request
                                            8; reads only): its cause, registers and stack, addresses resolved
@@ -702,6 +716,131 @@ def do(args: list[str]) -> int:
     return 0
 
 
+CLOCK_REQUEST, CLOCK_VALUE = 16, 0x7E57  # E278: platform/op1/src/os_main.c's comment
+CLOCK_FIRST, CLOCK_LAST = "2011-01-01 00:00:00", "2099-09-18 23:59:59"  # jim/date.h: what the clock's day count holds
+CLOCK_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def clock_time(text: str):
+    """A time for the unit's clock from "YYYY-MM-DD HH:MM:SS" (or with a T between), or exit: a real date and time
+    in the range the unit's clock holds. The unit checks it again."""
+    import datetime
+    try:
+        when = datetime.datetime.strptime(text.replace("T", " "), CLOCK_FORMAT)
+    except ValueError:
+        sys.exit(f'jimos: clock set: {text!r} is not a date and time ("YYYY-MM-DD HH:MM:SS", a real date)')
+    if not CLOCK_FIRST <= when.strftime(CLOCK_FORMAT) <= CLOCK_LAST:
+        sys.exit(f"jimos: clock set: {text} is outside what the unit's clock holds ({CLOCK_FIRST} to {CLOCK_LAST})")
+    return when
+
+
+def clock_report(unit, computer, is_set: bool, what: str = "unit") -> None:
+    """The unit's time, the computer's at that moment, and the difference."""
+    apart = (unit - computer).total_seconds()
+    how = "the same" if abs(apart) < 0.05 else f"{abs(apart):.2f} s {'ahead of' if apart > 0 else 'behind'} the computer"
+    if abs(apart) >= 120:
+        days, rest = divmod(int(abs(apart)), 86400)
+        how = (f"{days} days " if days else "") + f"{rest // 3600} h {rest % 3600 // 60} min " + \
+              ("ahead of" if apart > 0 else "behind") + " the computer"
+    print(f"{what:<9} {unit.strftime(CLOCK_FORMAT)}" + ("" if is_set else "  (never set, as far as it can tell)"))
+    print(f"computer  {computer.strftime(CLOCK_FORMAT)}.{computer.microsecond // 10000:02d}  (local time)")
+    print(f"the {what} is {how}")
+
+
+def clock_sim(when) -> int:
+    """--target sim: the simulator's pretend clock, set through the core as the unit's USB command goes."""
+    import datetime
+    build()
+    script = (f"clock set {when.strftime(CLOCK_FORMAT)}\nwait 300ms\n" if when else "") + "clock show\n"
+    done = subprocess.run([str(SIM)], input=script, text=True, capture_output=True, cwd=os.getcwd())
+    shown = re.search(r"^clock (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (set|not-set)$", done.stdout, re.M)
+    if done.returncode != 0 or not shown:
+        sys.stderr.write(done.stderr)
+        sys.exit("jimos: clock: the simulator has no clock to show" if done.returncode == 0 else "jimos: clock: jimos-sim failed")
+    unit = datetime.datetime.strptime(shown[1], CLOCK_FORMAT)
+    if when and "the clock set to " + when.strftime(CLOCK_FORMAT) not in done.stderr:
+        print("jimos: clock set: the simulator's core refused it", file=sys.stderr)
+        return 1
+    if when:
+        print(f"set to    {when.strftime(CLOCK_FORMAT)}  (the simulator's virtual clock ran 0.3 s since)")
+    clock_report(unit, datetime.datetime.now(), shown[2] == "set", "simulator")
+    return 0
+
+
+def clock(args: list[str]) -> int:
+    """jimos clock, jimos clock set [TIME]: the unit's real-time clock (E278)."""
+    import datetime
+    rest = positional(args)
+    setting = rest[:1] == ["set"]
+    given = " ".join(rest[1:]) if setting else ""
+    if (rest and not setting) or len(rest) > 3:
+        sys.exit('jimos: clock [--target device|emu|sim], or clock set ["YYYY-MM-DD HH:MM:SS"] [--target ...]')
+    when = clock_time(given) if given else None
+    if option(args, "--target", "device") == "sim":
+        return clock_sim(when if when or not setting else datetime.datetime.now().replace(microsecond=0))
+    read, send = connect("clock", args, "|sim")
+
+    def reading() -> tuple:
+        try:
+            reply = read(CLOCK_REQUEST, 0)
+        except OSError as error:
+            sys.exit(f"jimos: clock: the unit didn't answer ({error}): is the image jimos-os, E278 or later?")
+        if len(reply) < 8:
+            sys.exit(f"jimos: clock: short reply {bytes(reply).hex()} (is the image jimos-os, E278 or later?)")
+        year, flags = reply[0] | reply[1] << 8, reply[7]
+        try:
+            unit = datetime.datetime(year, reply[2], reply[3], reply[4], reply[5], reply[6])
+        except ValueError:
+            sys.exit(f"jimos: clock: the unit's clock reads no real date ({bytes(reply[:7]).hex()})")
+        return unit, flags
+
+    def at_its_tick() -> tuple:
+        """The unit's time read just as its second changes, and the computer's then: the two compared to the few
+        hundredths of a second a request takes, not to the whole second the unit's clock shows."""
+        first, flags = reading()
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            before = datetime.datetime.now()
+            unit, flags = reading()
+            after = datetime.datetime.now()
+            if unit != first:
+                return unit, before + (after - before) / 2, flags
+            time.sleep(0.01)
+        return first, datetime.datetime.now(), flags  # a clock that doesn't tick: as read
+
+    if setting:
+        if not when:  # the computer's time now: sent as its next second begins
+            now = datetime.datetime.now()
+            time.sleep(1.0 - now.microsecond / 1e6)
+            when = datetime.datetime.now().replace(microsecond=0)
+        data = bytes([when.year & 0xFF, when.year >> 8, when.month, when.day, when.hour, when.minute, when.second])
+        try:
+            status = send(CLOCK_REQUEST, CLOCK_VALUE, 0, data)
+        except OSError as error:
+            sys.exit(f"jimos: clock set: the unit refused {when.strftime(CLOCK_FORMAT)} ({error}): an image before "
+                     f"E278, or another set still waiting")
+        if status:
+            sys.exit(f"jimos: clock set: refused (status {status})")
+        sent = time.monotonic()
+        print(f"set to    {when.strftime(CLOCK_FORMAT)}" + ("" if given else "  (this computer's local time)"))
+        while True:  # its clock takes a new time on its own tick: two seconds at most (rtc.c)
+            time.sleep(0.1)
+            _, flags = reading()
+            if not flags & 2:
+                break
+            if time.monotonic() - sent > 6:
+                sys.exit("jimos: clock set: the unit's clock hasn't taken it after 6 s (see `jimos log`: rtc)")
+        if flags & 4:
+            sys.exit("jimos: clock set: the unit's clock didn't take it (see `jimos log`: rtc)")
+        print(f"landed    {time.monotonic() - sent:.1f} s after it was sent")
+    unit, computer, flags = at_its_tick()
+    clock_report(unit, computer, bool(flags & 1))
+    if setting and not given and abs((unit - computer).total_seconds()) > 2:
+        print("jimos: clock set: the unit is more than 2 s from the computer after the set", file=sys.stderr)
+        return 1
+    return 0
+
+
 RECORD_SIZE = (2948, 1064)  # jimos-sim's `record` frames (platform/sim/main.c)
 FRAMELESS_SIZE = (1280, 640)  # `record PATH screen`: the screen alone at 4x (--frameless)
 
@@ -743,7 +882,7 @@ def main(argv: list[str]) -> int:
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
-                   "pull": pull, "push": push, "rm": rm}
+                   "pull": pull, "push": push, "rm": rm, "clock": clock}
     if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", "sdk", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2

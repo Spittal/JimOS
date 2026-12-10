@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "org.jimos.clock",
+  "version": "1.0.0",
+  "kind": "utility",
+  "abi": 1,
+  "name": "clock",
+  "description": "The clock: a utility page showing the unit's date and time, and setting them by hand with the four encoders.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "privileged": true,
+  "privileged_reason": "A utility with its own page: its kind can't run isolated.",
+  "capabilities": [
+    "time",
+    "time-set"
+  ]
+}

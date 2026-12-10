@@ -8,7 +8,7 @@ press help
 up shift
 turn enc4 4
 press enc4                       # the utilities
-expect ui list.rows == 2
+expect ui list.rows == 3            # the safe-area finder, the stack, the clock (E278)
 expect ui list.selected == safe area
 expect screen golden/utilities.png
 turn enc4 1
@@ -33,15 +33,15 @@ wait 2s
 expect ui stack.towers == 4
 expect screen golden/stack-synths.png
 
-turn enc1 34                     # every one (36 installed), then 2 detents of spin past the end
+turn enc1 35                     # every one (37 installed), then 2 detents of spin past the end
 wait 3s
-expect ui stack.towers == 36
-expect ui stack.newest == stack
+expect ui stack.towers == 37
+expect ui stack.newest == clock
 expect ui stack.spin == 2
 expect screen golden/stack-all.png
 turn enc1 -1                     # back: the last tower comes off at once, however far it spun
-expect ui stack.towers == 35
-expect ui stack.newest == safe area
+expect ui stack.towers == 36
+expect ui stack.newest == stack
 expect ui stack.spin == 2
 
 down help                        # help: blue's click back, its turn, its notes

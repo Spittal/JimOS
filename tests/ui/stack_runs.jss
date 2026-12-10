@@ -24,7 +24,7 @@ expect ui stack.step == 0
 
 turn enc4 1                      # orange: the second page, its first row
 expect ui stack.page == runs
-expect ui list.rows == 37
+expect ui list.rows == 38
 expect ui list.selected == gears
 expect ui list.value == isolated
 turn enc4 27                     # orange scrolls it: to keep, which declares storage
@@ -32,9 +32,9 @@ expect ui list.selected == keep
 expect ui list.value == storage
 expect screen golden/stack-runs.png
 turn enc4 60                     # the end
-expect ui list.selected == stack
+expect ui list.selected == clock
 expect ui list.value == privileged
-turn enc4 -36
+turn enc4 -37
 expect ui list.selected == gears
 turn enc4 -1                     # back past the first row: the field
 expect no ui stack.page

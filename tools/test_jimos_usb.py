@@ -117,6 +117,44 @@ class FakeStore:
 store = FakeStore()
 
 
+# The clock over USB (E278, os_main.c's request 16): a fake that answers as the image does. Its second changes at
+# every third read; a set lands two reads after it was sent.
+class FakeClock:
+    def __init__(self) -> None:
+        import datetime
+        self.now = datetime.datetime(2029, 6, 13, 9, 21, 22)
+        self.reads, self.landing, self.to, self.set, self.fails = 0, 0, None, True, False
+
+    def read(self) -> bytes:
+        import datetime
+        self.reads += 1
+        if self.reads % 3 == 0:
+            self.now += datetime.timedelta(seconds=1)
+        if self.landing:
+            self.landing -= 1
+            if not self.landing and not self.fails:
+                self.now, self.set = self.to, True
+        t = self.now
+        flags = (1 if self.set else 0) | (2 if self.landing else 0) | (4 if self.fails and not self.landing else 0)
+        return bytes([t.year & 0xFF, t.year >> 8, t.month, t.day, t.hour, t.minute, t.second, flags])
+
+    def out(self, value: int, data: bytes) -> bool:
+        import datetime
+        if value != 0x7E57 or len(data) != 7 or self.landing:
+            return False
+        try:
+            to = datetime.datetime(data[0] | data[1] << 8, *data[2:])
+        except ValueError:
+            return False
+        if not 2011 <= to.year <= 2099:
+            return False
+        self.to, self.landing = to, 3
+        return True
+
+
+fake_clock = FakeClock()
+
+
 def check(ok: bool, what: str) -> None:
     global failures
     if not ok:
@@ -138,6 +176,8 @@ def image_in(request: int, value: int, index: int) -> bytes:
         return store.read(at)
     if request == 8:                             # the crash record: 256 bytes, none valid here
         return bytes(256)[at:at + 64]
+    if request == 16:                            # the clock (E278)
+        return fake_clock.read()
     raise AssertionError(f"request {request}")
 
 
@@ -155,6 +195,8 @@ class Usb:
         events.append(("usb.out", request, value, index, bytes(data)))
         if 10 <= request <= 12 and not store.out(request, value | index << 16, bytes(data)):
             raise OSError("stalled")
+        if request == 16 and not fake_clock.out(value, bytes(data)):
+            raise OSError("stalled")
 
 
 class Emu:
@@ -171,6 +213,8 @@ class Emu:
     def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
         events.append(("emu.out", request, value, index, bytes(data)))
         if 10 <= request <= 12 and not store.out(request, value | index << 16, bytes(data)):
+            return -32
+        if request == 16 and not fake_clock.out(value, bytes(data)):
             return -32
         return Emu.status
 
@@ -384,6 +428,57 @@ with tempfile.TemporaryDirectory() as d:
     Path(tar).write_bytes(b"not a tar")
     status, out, ev = call(["restore", tar])
     check("restore" in str(status) and not ev, f"restore, a damaged backup: refused before the unit: {status!r}")
+
+# clock (E278): request 16. Reading sends nothing to the unit; `set` sends one request, value 0x7E57, the seven bytes
+# of the time, and only when asked; then waits for it to land and reads it back.
+import datetime  # noqa: E402
+
+status, out, ev = call(["clock"])
+check(status == 0 and "unit      2029-06-13 09:21:2" in out and "computer  " in out and "the unit is " in out,
+      f"clock shows the unit's time, the computer's and the difference: {out!r}")
+check(ev[0] == ("usb.open", "jimos clock") and all(e[:2] == ("usb.in", 16) for e in ev[1:]) and len(ev) > 2,
+      f"clock only reads: {ev}")
+status, out, ev = call(["clock", "--target", "emu"])
+check(status == 0 and all(e[0] in ("emu.attach", "emu.in") for e in ev), f"clock, op1emu: only reads: {ev}")
+fake_clock = FakeClock()
+fake_clock.set = False
+status, out, ev = call(["clock"])
+check(status == 0 and "never set" in out, f"clock says a clock that was never set: {out!r}")
+fake_clock = FakeClock()
+status, out, ev = call(["clock", "set", "2026-12-09 17:30:05"])
+outs = [e for e in ev if e[0] == "usb.out"]
+check(status == 0 and outs == [("usb.out", 16, 0x7E57, 0, bytes([0xEA, 0x07, 12, 9, 17, 30, 5]))],
+      f"clock set sends the time once: {status!r} {outs}")
+check("set to    2026-12-09 17:30:05" in out and "landed" in out and "unit      2026-12-09 17:30:0" in out,
+      f"clock set reads it back: {out!r}")
+check(ev.index(outs[0]) == 1 and ev[0] == ("usb.open", "jimos clock"), f"clock set: nothing before the set: {ev[:3]}")
+fake_clock = FakeClock()
+status, out, ev = call(["clock", "set", "2026-12-09", "17:30:05", "--target", "emu"])
+outs = [e for e in ev if e[0] == "emu.out"]
+check(status == 0 and outs == [("emu.out", 16, 0x7E57, 0, bytes([0xEA, 0x07, 12, 9, 17, 30, 5]))],
+      f"clock set, op1emu, the date and the time as two words: {status!r} {outs}")
+fake_clock = FakeClock()
+before = datetime.datetime.now()
+status, out, ev = call(["clock", "set"])
+outs = [e for e in ev if e[0] == "usb.out"]
+sent = datetime.datetime(outs[0][4][0] | outs[0][4][1] << 8, *outs[0][4][2:]) if len(outs) == 1 else before
+check(len(outs) == 1 and abs((sent - before).total_seconds()) <= 2 and "this computer's local time" in out,
+      f"clock set with no time: the computer's local time now: {outs} {out!r}")
+for bad in (["2026-02-30 10:00:00"], ["2010-12-31 23:59:59"], ["2099-09-19 00:00:00"], ["tomorrow"],
+            ["2026-12-09 24:00:00"], ["2026-12-09"]):
+    status, out, ev = call(["clock", "set"] + bad)
+    check("clock set" in str(status) and not ev, f"clock set {bad}: refused before the unit: {status!r} {ev}")
+status, out, ev = call(["clock", "sets"])
+check("jimos: clock" in str(status) and not ev, f"clock, a word it doesn't know: {status!r}")
+fake_clock = FakeClock()
+fake_clock.landing = 99  # an earlier set still waiting: the unit stalls the request
+status, out, ev = call(["clock", "set", "2026-12-09 17:30:05"])
+check("the unit refused" in str(status), f"clock set, refused by the unit: {status!r}")
+fake_clock = FakeClock()
+fake_clock.fails = True
+status, out, ev = call(["clock", "set", "2026-12-09 17:30:05"])
+check("didn't take it" in str(status), f"clock set, a set that didn't land: {status!r}")
+Fakes.refuse_claim = False
 
 # The real op1_usb.Device: the claim is checked before libusb is even loaded.
 usb = load("op1_usb")

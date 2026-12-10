@@ -11423,3 +11423,116 @@ minutes, and it settles it):
 5. The computer's cable back in: `usb: computer` within a second; `./jimos log --target device --once` then shows
    each change with its time (the ring holds about eight minutes).
 The row is on the screen throughout: steps 2 to 4 need no computer.
+
+## E278: Setting the clock: the write, the `time-set` service, `jimos clock`, the clock page (2026-12-09, clock lane)
+
+The owner: "Yeah, I'm totally fine with the exception to just do the normal way of setting the clock", and "have a
+general setting called set clock and the user can run it on their own and we'll build a little UI in to change it as
+well." E84 found the unit's clock running and wrong (2029 when it was 2026), and E245's `time` service could only say
+so. Now it can be set: by a command the owner runs, and on a page on the unit. Nothing sets it by itself.
+
+**What the manual says** (HRM rev 1.2, chapter 14; the registers in Table A-5, pA-6).
+- **The time is one register.** `RTC_STAT` (0xFFC00300; Figure 14-4, p14-20): days in bits 31-17, hours 16-12,
+  minutes 11-6, seconds 5-0. 32-bit access only (p14-13). Days count from a day the software chooses: 2010-01-01
+  here (E84), so the 15 bits end at 2099-09-18.
+- **A write lands on the clock's own tick** ("Register Writes", p14-8 to 14-9): the value goes to the 1 Hz domain at
+  the next tick. Bit 14 of `RTC_ISTAT` (0xFFC00308; Figure 14-6, p14-21) is write-pending while it waits; bit 15,
+  write-complete, is write-1-to-clear. Don't write a register again, or trust a read of it, while its write is
+  pending. A reset before the tick drops the write.
+- **"Write Latency"** (p14-9): post the write just after a tick and it lands at the next; the hardware then counts
+  from the value written, so the value must be the time one second on.
+- **Reads have no latency** (p14-10): `RTC_STAT` reads the running value at once.
+- **The prescaler** (`RTC_PREN`, 0xFFC00314; p14-5 to 14-6): bit 0 on makes the 1 Hz tick from the 32.768 kHz
+  crystal; off, the clock doesn't count and no write ever lands. The first write after power-up must be this one,
+  and it is synchronized like any other.
+- **The anomaly list** has no entry for the RTC.
+- **What other firmware does:** the unit's first firmware reads `RTC_STAT` and writes `RTC_PREN` = 1 (E84); no write
+  of `RTC_STAT` was ever seen. So S4's evidence rule had nothing to cite: the owner's exception, SAFETY.md S11, in its
+  own commit, stands on the manual alone.
+
+**The write** (`platform/op1/src/rtc.c`, the only file that may: `tools/check_safety.py`'s rule S11).
+- `jim_rtc_set()` only takes the request; `jim_rtc_poll()` carries it out over later main-loop passes. Nothing waits
+  in place, no interrupt, no RTC flag: the tick is seen as `RTC_STAT` changing, the landing as write-pending falling.
+- The steps: if `RTC_PREN` reads 0 (and nothing is pending), write 1 and wait for it to read 1 (0.5 s at most); wait
+  for `RTC_STAT` to change (1.5 s at most), which is "just after a tick"; write `RTC_STAT` = the time asked plus the
+  whole seconds since it was asked, rounded; wait for write-pending to fall (2.5 s at most); read back, and accept a
+  value 1 to 3 s past the one written. Any deadline missed or a read-back elsewhere: "set failed: ..." in the log,
+  the clock as it was.
+- Written: `RTC_STAT`, and `RTC_PREN` = 1 only as that first step. Read: those and `RTC_ISTAT`. Never touched:
+  `RTC_ALARM`, `RTC_SWCNT`, `RTC_ICTL` (no alarm, no stopwatch, no wake-up); `RTC_ISTAT` is never written (the
+  write-complete flag is left alone: nothing reads it).
+- Right to about half a second: the request lands on a whole tick, and the seconds waited are rounded.
+- `set` (the `time` state) stays E245's test, the year 2011 to 2099 with the prescaler on: a clock set through
+  JimOS is always in that range, and no file has to remember it.
+
+**The service** (ADR 0020; docs/modules.md, "The services").
+
+| Service | Capability | State | Requests |
+|---|---|---|---|
+| `config->time_set` | `time-set` (0x200000 in the requests word) | none (`time`'s) | `jim_time_set(set, year, month, day, hour, minute, second)`: 0 asked, -1 refused |
+
+- Null without the capability, and on a platform with no clock. Declared is given (E276); it is among the
+  capabilities that change the unit for everyone (`JIM_MODFILE_CAPS_CHANGING`), which the tools name at install.
+- The path is screen-set's: the table posts the host action `JIM_ACTION_HOST_TIME_SET` with the date packed as
+  `RTC_STAT`'s own word (`jim/date.h`: six fields don't fit an action otherwise); the reducer refuses a word that
+  isn't a real date from 2011-01-01 to 2099-09-18; the audio path hands it to the main loop; `services.c` asks the
+  platform (`jim_hal_clock_set`: accepted, pending, failed) and, while one set is still landing, holds the next and
+  adds the seconds it waited. When it lands the clock is read at once, so the `time` state and `JIM_SIGNAL_TIME`
+  follow within the pass. An isolated module's request goes through its call's queue, as every service's.
+- `jim_os_clock_set()` is the same request for the platform's own asker (the USB command below).
+
+**The command** (`tools/jimos.py`; SAFETY.md S5's fifth developer command).
+- `jimos clock [--target device|emu|sim]`: the unit's date and time, read at its tick edge, beside the computer's,
+  and the difference. Reads only (USB request 16, device to host, 8 bytes).
+- `jimos clock set ["YYYY-MM-DD HH:MM:SS"]`: sets it (request 16, host to device, value 0x7E57, 7 bytes; the unit
+  stalls a date the core would refuse). Without a time: this computer's local time, sent at its next whole second.
+  It waits for the landing, reads back, and exits 1 if the unit is more than 2 s from what was asked.
+- The unit keeps local time as given: it has no zone and no daylight saving. Nothing else sets the clock: not `run`,
+  not `log`, not a start.
+
+**The page** (`modules/clock`, org.jimos.clock 1.0.0, a utility in the default set: settings, utilities, clock).
+- The weekday, the date and the time, large, each part in its encoder's colour. The OP-1 guide's own mapping for its
+  clock (v2.2, 11.2): blue the month (carrying into the year; shift + blue the year, 2011 to 2098), green the day,
+  white the hour, orange the minute.
+- A turn makes a new time that stands still, its seconds at 00, underlined, with "not set yet: the clock reads
+  HH:MM:SS" under it and the orange click's mark "sets it". An orange click sets it; the page says "setting the
+  clock" until the clock reads it, then "set". A blue click (back) or a mode key without the orange click changes
+  nothing.
+- Help is the named controls: "blue turn: month | shift: year", "green turn: day", "white turn: hour", "orange
+  turn: minute", "orange click: set clock".
+- Simulator: `clock show`, `clock set YYYY-MM-DD HH:MM:SS`; session `tests/ui/clock.jss` (four goldens); the module's
+  own test `modules/clock/tests/test_clock_page.c`; `tests/test_services.c` and `tests/test_state.c` (the date
+  arithmetic over all 32,768 days) for the service.
+
+**On the unit** (RAM runs of `jimos-os.ldr`, the gate passed; the image's seed wrote `modules/org.jimos.clock.jmod`
+to the storage as it does every default module; nothing installed).
+- **Before:** `rtc: day 7111 07:50:29, prescaler on (as a date: 2029-06-21)`; `jimos clock`: "the unit is 924 days
+  14 h 10 min ahead of the computer".
+- **`jimos clock set`:** asked at 61.751 s (`time: the clock set to 2026-12-09 17:41:18`), landed at 63.655 s
+  (`rtc: set`, `rtc: day 6186 17:41:20`): 1.9 s. Read back: "the unit is 0.08 s ahead of the computer".
+- **Drift:** 0.09 s ahead 4 min 22 s later: none measurable in that time.
+- **A restart** (the image run from RAM again, through the watchdog and TE-BOOT): the first line of the new start,
+  `rtc: day 6186 17:46:03, prescaler on`; 0.09 s ahead. The time is kept.
+- **The page:** opened by keys over USB; turned to 2026-12-10 18:49 (the screen: the new time underlined, "not set
+  yet: the clock reads 17:46:35"); left with a blue click: the clock unchanged (0.09 s ahead). Turned again and
+  the orange click: `time: the clock set to 2026-12-10 18:49:00` at 42.130 s, `rtc: set` at 43.704 s reading
+  18:49:02; the page "setting the clock", then "set"; `jimos clock` read 2026-12-10 18:49:03.
+- **Audio:** late 0 in every 10 s line across the three sets; the main stack's least free bytes unchanged by a set
+  (1520 before and after). Nothing in the log but the lines above.
+- **A date that isn't one** (`jimos clock set "2027-02-30 10:00:00"`): refused by the tool, nothing sent.
+- **Left set to the right time:** `jimos clock set` again, "the unit is 0.10 s ahead of the computer".
+- **Seen on the way, not this work's:** the unit's storage holds a mixer file built for module ABI 7
+  (`modules/org.jimos.mixer.jmod refused: built for another JimOS`); the seed keeps a file it didn't write.
+
+**Not checked** (the agent can't do these; for the owner).
+1. **Power off and on.** Switch the unit off for a minute, on again, then `./jimos clock --target device` (with any
+   JimOS image from this commit on running): the unit should be within a second of the computer. The RTC has its own
+   supply pin and crystal, and E84 found it counting across power-offs, so this is expected to hold.
+2. **A day later:** `./jimos clock --target device` again. The difference is the crystal's drift (tens of ppm would
+   be a few seconds a day). `./jimos clock set --target device` puts it right.
+3. **The page by hand:** shift + help, utilities, clock; turn each encoder; orange click; the time counts on from
+   the one set.
+4. **The prescaler step was never run:** this unit's `RTC_PREN` reads 1 at every start, so the write of 1 (the
+   path for a clock that lost its supply: the battery fully drained) is by the manual only. If the clock ever reads
+   2010 with "prescaler off" in the log, `jimos clock set` takes that path: expect `rtc: set` about a second later
+   than usual, or "set failed: the prescaler didn't come on" (tell the agent).

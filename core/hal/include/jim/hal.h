@@ -67,8 +67,8 @@ int jim_hal_battery_low(void);
 #define JIM_HAL_USB_COMPUTER 2
 int jim_hal_usb_power(void);
 /* The date and the time of day from the platform's real-time clock (E82, E245). `set`: 1 if the clock was set at some
- * time, 0 if it only counts from its reset (the date then means nothing). 0, or -1: no clock here. Read only: nothing
- * sets the clock yet. Main loop; must not block. */
+ * time, 0 if it only counts from its reset (the date then means nothing). 0, or -1: no clock here. Main loop; must
+ * not block. */
 typedef struct jim_hal_datetime {
     uint16_t year;      /* 2026 */
     uint8_t month, day; /* 1-12, 1-31 */
@@ -76,6 +76,18 @@ typedef struct jim_hal_datetime {
     uint8_t set;
 } jim_hal_datetime;
 int jim_hal_clock(jim_hal_datetime *out);
+/* E278: the clock set to `to` (the date and the time of day now; its `set` is ignored), when the owner asks: the
+ * `time-set` service's request or `jimos clock set`, never as a side effect (SAFETY.md S11). It is a request: a
+ * real-time clock takes a new time on its own tick, so the platform carries it out over later main-loop passes (on the
+ * OP-1 within two seconds, the time kept right meanwhile) and jim_hal_clock reads the old time until it has landed.
+ *   to != null   JIM_CLOCK_SET_ACCEPTED: taken, landing; JIM_CLOCK_SET_PENDING: an earlier one is still landing, this
+ *                one wasn't taken (ask again); JIM_CLOCK_SET_FAILED: no clock here, or not a time it can hold
+ *                (jim/date.h's jim_date_pack: a real date, 2011-01-01 to 2099-09-18).
+ *   to == null   the last one asked: PENDING while it lands, ACCEPTED once the clock has it (or none was asked), FAILED
+ *                if it didn't land.
+ * Main loop only; never blocks. */
+enum { JIM_CLOCK_SET_FAILED = -1, JIM_CLOCK_SET_ACCEPTED = 0, JIM_CLOCK_SET_PENDING = 1 };
+int jim_hal_clock_set(const jim_hal_datetime *to);
 /* The volume knob's position, 0 (fully down) to 1000 (fully up), or -1 if the platform reads none (E247). What the
  * knob does to the sound is the platform's. Main loop; must not block. */
 int jim_hal_volume(void);

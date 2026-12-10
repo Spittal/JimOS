@@ -23,6 +23,7 @@
 #include "volume.h"
 #include "gauge.h"
 #include "radio.h"
+#include "jim/date.h"
 #include "jim/os.h"
 #include "jim/modfile.h"
 #include "jim/platform/op1_audio.h"
@@ -135,8 +136,71 @@ static int module_out(uint16_t value, const uint8_t *data, unsigned length)
     return 0;
 }
 
+/* ---- E278: the clock (SAFETY.md S5's developer commands, S11): `jimos clock`. Request 16, device to host: 8 bytes,
+ * the year (little endian), month, day, hour, minute, second as the real-time clock reads now, then flags: bit 0 the
+ * clock looks set, bit 1 a set is landing (the time read is still the old one), bit 2 the last set failed. Request 16,
+ * host to device, value 0x7E57, 7 bytes: the year (little endian), month, day, hour, minute, second to set the clock
+ * to; refused (stalled) unless they are a time a clock may be set to (jim/date.h: a real date, 2011-01-01 to
+ * 2099-09-18) and no earlier one still waits. The main loop asks the core (jim_os_clock_set, which checks it again),
+ * and the clock takes it within two seconds (rtc.c). Nothing else sets the clock. ---- */
+#define CLOCK_REQUEST 16u
+#define CLOCK_VALUE 0x7E57u
+static volatile uint32_t clock_asked; /* jim/date.h's packed time waiting for the main loop; 0: none */
+
+static int clock_reply(uint8_t *out, unsigned max)
+{
+    jim_hal_datetime now;
+    if (max < 8u || jim_rtc_read(&now)) {
+        return -1;
+    }
+    const int how = jim_rtc_set(0);
+    out[0] = (uint8_t)now.year;
+    out[1] = (uint8_t)(now.year >> 8);
+    out[2] = now.month;
+    out[3] = now.day;
+    out[4] = now.hour;
+    out[5] = now.minute;
+    out[6] = now.second;
+    out[7] = (uint8_t)((now.set ? 1u : 0u) | (how == JIM_CLOCK_SET_PENDING || clock_asked ? 2u : 0u) |
+                       (how == JIM_CLOCK_SET_FAILED ? 4u : 0u));
+    return 8;
+}
+
+static int clock_out(uint16_t value, const uint8_t *data, unsigned length)
+{
+    if (value != CLOCK_VALUE || length != 7u || clock_asked) {
+        return -1;
+    }
+    const uint32_t word = jim_date_pack((uint32_t)data[0] | (uint32_t)data[1] << 8, data[2], data[3], data[4], data[5],
+                                        data[6]);
+    if (!word) {
+        return -1;
+    }
+    clock_asked = word;
+    return 0;
+}
+
+/* The main loop's part: the time handed to the core, as a module's time-set request is. */
+__attribute__((noinline)) static void clock_service(void)
+{
+    const uint32_t word = clock_asked;
+    if (!word) {
+        return;
+    }
+    uint16_t year;
+    uint8_t month, day;
+    jim_date_from_days(word >> 17, &year, &month, &day);
+    if (jim_os_clock_set(year, month, day, (word >> 12) & 31u, (word >> 6) & 63u, word & 63u)) {
+        jim_hal_log(JIM_LOG_WARN, "usb", "clock set: the core refused it");
+    }
+    clock_asked = 0;
+}
+
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
+    if (request == CLOCK_REQUEST) {
+        return clock_reply(out, max); /* jimos clock (E278) */
+    }
     if (request == JIM_CRASH_REQUEST) {
         return jim_crash_reply(value, out, max); /* jimos crash (E69) */
     }
@@ -172,6 +236,9 @@ static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uin
     }
     if (request == MODULE_REQUEST) {
         return module_out(value, data, length); /* jimos module push (ADR 0018) */
+    }
+    if (request == CLOCK_REQUEST) {
+        return clock_out(value, data, length); /* jimos clock set (E278; SAFETY.md S5, S11) */
     }
     if (request != INPUT_REQUEST) {
         return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
@@ -1563,7 +1630,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
         jim_op1_radio_poll(now_ms); /* E213: the FM receiver's service: nothing while it is off */
         jim_accel_poll(now_ms); /* the accelerometer (E79) */
-        jim_rtc_poll(now_ms);   /* the real-time clock, read (E82) */
+        jim_rtc_poll(now_ms);   /* the real-time clock: logged (E82), a set carried on (E278) */
         c1 = jim_op1_cycles();
         worst_sensors = c1 - c0 > worst_sensors ? c1 - c0 : worst_sensors;
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
@@ -1577,6 +1644,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         jim_os_pass_mark("sensors");
         c0 = jim_op1_cycles();
         module_service(); /* ADR 0018: a module file pushed over USB, loaded before the pass */
+        clock_service();  /* E278: a time for the clock sent over USB (`jimos clock set`) */
         jim_os_tick(now_ms);
 #if defined(JIM_DIAG_LOAD)
         diag_load_step();

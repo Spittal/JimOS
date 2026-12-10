@@ -57,7 +57,7 @@ file dropped in `modules/`). Nothing on the unit is asked and nothing is kept ab
 
 | What a manifest declares | What the module gets |
 |---|---|
-| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`; later `midi`, `tracks`, `album`, `time-set`, `output-set`) | that service's table in its config; every other is null |
+| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`; later `midi`, `tracks`, `album`, `output-set`) | that service's table in its config; every other is null |
 | `"privileged": true` | everything, in supervisor mode, outside isolation (ADR 0019) |
 
 - The core carries out every capability's requests, so none reaches hardware: S10's fence holds for any module that
@@ -127,7 +127,7 @@ platform.
 
 **Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247),
 `transport` (E257), `screen` and `screen-set` (E258), `system` (E259), `storage` (E270), `motion` and `samples` behind
-their capabilities (E272). The owner's grant of a capability (E273) and of privileges (ADR 0019) were built and then
+their capabilities (E272), `time-set` (E278). The owner's grant of a capability (E273) and of privileges (ADR 0019) were built and then
 removed (E276). How each is built is in docs/modules.md, "The
 services", and `core/os/src/services.c`. With the transport, `config.state`, `config.post`, `jim_state` and the
 numbered actions left the module ABI: a module's config holds its memory, `max_frames` and services.
@@ -137,6 +137,11 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   number (0 the core). It is per module, not per copy: two copies of one module share it.
 - **A request that changes the unit for everyone is its own capability and its own table** (`screen-set`:
   `config->screen_set`), null unless declared, so one capability is always one pointer.
+- **`time-set`** (E278): its own table, `config->time_set`, with one request (a date and a time of day, local as
+  the unit keeps them); null where the platform has no clock to set. The core checks the date (2011-01-01 to
+  2099-09-18) and hands it to the platform in the main loop; the clock takes it on its own tick, one to two seconds
+  later, and the `time` state and signal follow. The platform's own asker (`jimos clock set`) goes the same way.
+  It is among the capabilities that change the unit for everyone, which the tools name at install.
 - **No grants** (E276). The storage's `system/privileged` (E273's lines `<crc> <id> privileged` and `grant <crc> <id>
   storage screen-set`) is no longer read or written. A file left on a unit from before is left alone.
 - **`storage`** (E270, E276): `data/<id>/`, flat; names by the store's rule, 24 characters. Asked from `idle()` and

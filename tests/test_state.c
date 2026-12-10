@@ -225,6 +225,54 @@ static void test_take(void)
     CHECK_EQ_I(w.take, 0);
 }
 
+/* E278: a time for the real-time clock is recorded for the main loop, only if it is a time a clock may be set to
+ * (jim/date.h's packed word): a real date from 2011 on, an hour under 24, minutes and seconds under 60. It changes no
+ * state and names nobody. Also jim/date.h's arithmetic against known days. */
+static void test_time_set(void)
+{
+    CHECK_EQ_I(jim_date_days(2010, 1, 1), 0);
+    CHECK_EQ_I(jim_date_days(2026, 12, 2), 6179); /* E84 */
+    CHECK_EQ_I(jim_date_days(2029, 6, 13), 7103); /* E82: what the unit read */
+    CHECK_EQ_I(jim_date_days(2099, 9, 18), 32767);
+    CHECK_EQ_I(jim_date_days(2099, 9, 19), -1);
+    CHECK_EQ_I(jim_date_days(2009, 12, 31), -1);
+    CHECK_EQ_I(jim_date_days(2024, 2, 29), jim_date_days(2024, 3, 1) - 1);
+    CHECK_EQ_I(jim_date_days(2025, 2, 29), -1);
+    CHECK_EQ_I(jim_date_days(2026, 11, 31), -1);
+    for (uint32_t days = 0; days <= 32767u; days++) { /* every day the count holds, there and back, in order */
+        uint16_t y;
+        uint8_t m, d;
+        jim_date_from_days(days, &y, &m, &d);
+        CHECK_EQ_I(jim_date_days(y, m, d), (int32_t)days);
+        CHECK(d >= 1 && d <= jim_date_month_days(y, m));
+        CHECK_EQ_I(jim_date_packed_ok(days << 17), y >= 2011);
+        CHECK_EQ_I(jim_date_pack(y, m, d, 23, 59, 59) != 0, y >= 2011);
+    }
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_SET_TEMPO, 9000, 7);
+    jim_state_reduce(&w, &a);
+    const uint32_t when = jim_date_pack(2026, 12, 9, 17, 30, 5);
+    CHECK_EQ_I(when, 6186u << 17 | 17u << 12 | 30u << 6 | 5u);
+    a = act(JIM_ACTION_HOST_TIME_SET, (int32_t)when, 3);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.clock, 1);
+    CHECK_EQ_I((uint32_t)w.clock_value, when);
+    CHECK_EQ_I(w.state.changed_by, 7); /* not the transport's to name */
+    CHECK_EQ_I(w.state.tempo_x100, 9000);
+    w.clock = 0;
+    const uint32_t bad[] = { 0, 364u << 17, 6186u << 17 | 24u << 12, 6186u << 17 | 60u << 6, 6186u << 17 | 60u,
+                             0xFFFFFFFFu };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        a = act(JIM_ACTION_HOST_TIME_SET, (int32_t)bad[i], 3);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.clock, 0);
+    }
+    a = act(JIM_ACTION_HOST_TIME_SET, (int32_t)(32767u << 17 | 23u << 12 | 59u << 6 | 59u), 0); /* the last second */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.clock, 1);
+}
+
 /* Who changed the transport last is kept; something that isn't an action changes nothing, its sender included, and
  * neither does another service's action (it was every accepted action: after the safe area was set, a module that
  * had set the tempo read "the core" and took its own tempo for someone else's). */
@@ -328,6 +376,7 @@ int main(void)
     RUN(test_route);
     RUN(test_radio);
     RUN(test_take);
+    RUN(test_time_set);
     RUN(test_changed_by);
     RUN(test_read);
     return test_summary();

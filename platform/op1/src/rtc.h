@@ -1,5 +1,5 @@
 /*
- * The processor's real-time clock (M3.20, E82): reads only, for now. RTC_STAT counts days, hours, minutes and
+ * The processor's real-time clock (M3.20, E82), read, and set when the owner asks (E278, SAFETY.md S11). RTC_STAT counts days, hours, minutes and
  * seconds (bits 31-17, 16-12, 11-6, 5-0; the layout op1emu models, src/cpu/rtc.cpp); RTC_PREN bit 0 runs its 1 Hz
  * prescaler. Whether it keeps time across a power-off, and from what epoch the stock firmware counts days, is what
  * this finds out.
@@ -18,7 +18,10 @@
  * setting. So: its prescaler runs (RTC_PREN bit 0) and its date is from 2011 to 2099. A set clock may still be wrong
  * (E82: this project's unit read a date years off). */
 int jim_rtc_read(jim_hal_datetime *out);
-/* Logs the clock at start, then once a minute. */
+/* E278: jim_hal_clock_set's (jim/hal.h): the clock set to `to`, over later passes of jim_rtc_poll; null: how the last
+ * set went. The only writes to the clock (rtc.c; SAFETY.md S11). */
+int jim_rtc_set(const jim_hal_datetime *to);
+/* Every main-loop pass: a set in flight carried on; the clock logged at start, after a set, then once a minute. */
 void jim_rtc_poll(uint32_t now_ms);
 
 #endif

@@ -81,12 +81,12 @@ DATA_GAP = 32
 # comes as each service is built (its order of building, section 2).
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
-                "motion": 0x40000, "samples": 0x80000, "storage": 0x100000}
+                "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000}
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.
-CHANGING = ("screen-set", "storage")
-PLANNED = ("midi", "tracks", "album", "time-set", "output-set")
+CHANGING = ("screen-set", "storage", "time-set")
+PLANNED = ("midi", "tracks", "album", "output-set")
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }

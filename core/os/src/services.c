@@ -1,6 +1,6 @@
 /* The services (services.h; ADR 0020, section 2): the radio, the power, the time, the input, the output, the
- * transport, the screen and the system, each a state the core keeps current, requests the core checks and carries
- * out, and a signal that follows its state.
+ * transport, the screen and the system (and the requests of two of them that are capabilities of their own:
+ * screen-set, time-set), each a state the core keeps current, requests the core checks and carries out, and a signal that follows its state.
  *
  * Who may ask: a privileged module is called directly and holds the core's own table, whose requests post at once; an
  * isolated module holds the isolated table, whose requests only write its call's queue (isolate.c), and the core posts
@@ -27,6 +27,7 @@
 #include "audio.h"
 #include "signal.h"
 #include "state.h"
+#include "jim/date.h"
 #include "jim/hal.h"
 #include "jim/isolate.h"
 #include "jim/modfile.h"
@@ -82,6 +83,10 @@ static struct {
     uint32_t power_next; /* ms: when to ask the platform about the battery again */
     uint8_t low, usb, computer; /* what it said */
     uint32_t time_next;  /* ms: when to read the clock again */
+    uint8_t clock_asked;   /* E278: a time for the clock waits to be handed to the platform (`clock_value`) */
+    uint8_t clock_landing; /* the platform took one and hasn't said how it went */
+    uint32_t clock_value;  /* jim/date.h's packed time, as of `clock_ms` */
+    uint32_t clock_ms;
     uint32_t up_last_ms; /* the time since start, counted from the passes' own clock (which wraps: 49 days) */
     uint32_t up_ms;      /* milliseconds of it not yet a second */
     uint32_t output_next; /* ms: when to read the volume knob and the load again */
@@ -268,6 +273,34 @@ static int iso_screen_set_safe_area(const jim_screen_set_service *set, uint32_t 
                ? jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(left, top, right, bottom)) : -1;
 }
 
+/* The clock's one request (E278; the capability "time-set"): the date and the time of day now. Refused here unless it
+ * is a real date the clock can hold (jim/date.h); the reducer checks the packed word again. */
+JIM_COLD static int time_set(const jim_time_set_service *s, uint32_t year, uint32_t month, uint32_t day, uint32_t hour,
+                             uint32_t minute, uint32_t second)
+{
+    const uint32_t word = jim_date_pack(year, month, day, hour, minute, second);
+    (void)s;
+    return word ? jim_audio_request(JIM_ACTION_HOST_TIME_SET, (int32_t)word) : -1;
+}
+
+JIM_COLD static int iso_time_set(const jim_time_set_service *s, uint32_t year, uint32_t month, uint32_t day,
+                                 uint32_t hour, uint32_t minute, uint32_t second)
+{
+    const uint32_t word = jim_date_pack(year, month, day, hour, minute, second);
+    (void)s;
+    return word ? jim_isolate_request(JIM_ACTION_HOST_TIME_SET, (int32_t)word) : -1;
+}
+
+/* The same for the platform's own asker (`jimos clock set`: jim/os.h). Main loop. */
+JIM_COLD int jim_os_clock_set(uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute,
+                              uint32_t second)
+{
+    jim_hal_datetime now;
+    return jim_hal_clock(&now) == 0 ? time_set(0, year, month, day, hour, minute, second) : -1;
+}
+
+static const jim_time_set_service time_set_table = { time_set };
+static const jim_time_set_service iso_time_set_table = { iso_time_set };
 static const jim_screen_service screen_table = { &jim_service_screen };
 static const jim_screen_set_service screen_set_table = { screen_set_safe_area };
 static const jim_screen_set_service iso_screen_set_table = { iso_screen_set_safe_area };
@@ -546,6 +579,8 @@ static uint32_t capability_of(uint8_t type)
         return JIM_MODFILE_CAP_TRANSPORT;
     case JIM_ACTION_SET_SAFE_AREA:
         return JIM_MODFILE_CAP_SCREEN_SET;
+    case JIM_ACTION_HOST_TIME_SET:
+        return JIM_MODFILE_CAP_TIME_SET;
     default:
         return 0;
     }
@@ -580,6 +615,8 @@ int jim_services_request(const jim_module *who, const jim_action *a)
         if (!safe_area_ok(v & 0xFFu, (v >> 8) & 0xFFu, (v >> 16) & 0xFFu, v >> 24)) {
             return -1;
         }
+    } else if (needs == JIM_MODFILE_CAP_TIME_SET && !jim_date_packed_ok((uint32_t)a->value)) {
+        return -1; /* E278: a queue written by hand: not a time the clock may be set to */
     }
     return jim_audio_request_from(a->type, a->value, from);
 }
@@ -591,6 +628,12 @@ JIM_COLD static int has_radio(void)
     uint16_t freq;
     uint8_t rssi, snr, busy;
     return jim_hal_radio_status(&freq, &rssi, &snr, &busy) == 0;
+}
+
+JIM_COLD static int has_clock(void)
+{
+    jim_hal_datetime now;
+    return jim_hal_clock(&now) == 0;
 }
 
 /* `m`'s own set of tables: the one it has, or the next free one after the last taken, filled in. Null: none is free. */
@@ -653,6 +696,8 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->radio = (caps & JIM_MODFILE_CAP_RADIO) && has_radio() ? &radio_table : 0;
     config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
     config->time = caps & JIM_MODFILE_CAP_TIME ? &time_table : 0; /* every platform counts the time since start */
+    /* E278: its only request is a date and a time, which the core checks; only where there is a clock to set */
+    config->time_set = (caps & JIM_MODFILE_CAP_TIME_SET) && has_clock() ? &time_set_table : 0;
     config->input = caps & JIM_MODFILE_CAP_INPUT ? &input_table : 0; /* every platform has the input channel */
     config->output = caps & JIM_MODFILE_CAP_OUTPUT ? &output_table : 0; /* and the master */
     if (config->output) {
@@ -684,6 +729,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->radio = config->radio ? &iso_radio_table : 0;
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
+    config->time_set = config->time_set ? &iso_time_set_table : 0;
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue; no list of what
                                              * is installed (other modules' descriptors: not its to read) */
         if ((config->transport == &given[i].transport || config->system == &given[i].system) && given[i].m) {
@@ -708,6 +754,7 @@ JIM_COLD void jim_services_init(uint32_t now_ms)
     sv.power_next = now_ms;
     sv.low = sv.usb = 0;
     sv.time_next = now_ms;
+    sv.clock_asked = sv.clock_landing = 0;
     sv.up_last_ms = now_ms;
     sv.up_ms = 0;
     sv.output_next = now_ms;
@@ -791,8 +838,57 @@ JIM_COLD static uint8_t weekday_of(uint32_t y, uint32_t m, uint32_t d)
     return (uint8_t)((y + y / 4u - y / 100u + y / 400u + t[m - 1u] + d + 6u) % 7u);
 }
 
+/* E278: a time for the clock that the reducer let through (the time-set service's request, or the platform's own
+ * asker), handed to the platform. Its clock takes it over later passes (jim/hal.h): while an earlier one is still
+ * landing this one waits, and the whole seconds it waited are added before it is handed over. When the platform says
+ * how it went, the clock is read at once: the time service's state and its signal follow. */
+JIM_COLD static void clock_step(uint32_t now_ms)
+{
+    int32_t value;
+    if (jim_audio_time_set(&value)) { /* the last one asked wins */
+        sv.clock_value = (uint32_t)value;
+        sv.clock_ms = now_ms;
+        sv.clock_asked = 1;
+    }
+    if (sv.clock_landing && jim_hal_clock_set(0) != JIM_CLOCK_SET_PENDING) {
+        sv.clock_landing = 0;
+        sv.time_next = now_ms;
+        if (jim_hal_clock_set(0) != JIM_CLOCK_SET_ACCEPTED) {
+            jim_hal_log(JIM_LOG_WARN, "time", "the clock wasn't set: the platform's clock didn't take it");
+        }
+    }
+    if (!sv.clock_asked || sv.clock_landing) {
+        return;
+    }
+    const uint32_t v = sv.clock_value, waited = (now_ms - sv.clock_ms + 500u) / 1000u;
+    const uint32_t seconds = ((v >> 12) & 31u) * 3600u + ((v >> 6) & 63u) * 60u + (v & 63u) + waited;
+    jim_hal_datetime to = { .hour = (uint8_t)(seconds / 3600u % 24u), .minute = (uint8_t)(seconds / 60u % 60u),
+                            .second = (uint8_t)(seconds % 60u) };
+    jim_date_from_days((v >> 17) + seconds / 86400u, &to.year, &to.month, &to.day);
+    const int r = jim_hal_clock_set(&to);
+    if (r == JIM_CLOCK_SET_PENDING) {
+        return; /* asked again next pass */
+    }
+    sv.clock_asked = 0;
+    if (r != JIM_CLOCK_SET_ACCEPTED) {
+        jim_hal_log(JIM_LOG_WARN, "time", "the clock wasn't set: the platform refused the time");
+        return;
+    }
+    sv.clock_landing = 1;
+    char line[64], n[12];
+    const uint32_t parts[6] = { to.year, to.month, to.day, to.hour, to.minute, to.second };
+    jim_str_copy(line, sizeof line, "the clock set to ");
+    for (unsigned i = 0; i < 6u; i++) {
+        jim_decimal(n, (int32_t)parts[i]);
+        jim_str_append(line, sizeof line, parts[i] < 10u ? "0" : "");
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, i < 2u ? "-" : i == 2u ? " " : i < 5u ? ":" : "");
+    }
+    jim_hal_log(JIM_LOG_INFO, "time", line);
+}
+
 /* E245: the time service's state: the seconds since start counted from the passes' clock, the date and the time of day
- * from the platform's real-time clock (read only). The signal follows the minute. */
+ * from the platform's real-time clock. The signal follows the minute. */
 JIM_COLD static void time_step(uint32_t now_ms)
 {
     sv.up_ms += now_ms - sv.up_last_ms;
@@ -801,6 +897,7 @@ JIM_COLD static void time_step(uint32_t now_ms)
         jim_service_time.uptime_s += sv.up_ms / 1000u;
         sv.up_ms %= 1000u;
     }
+    clock_step(now_ms);
     if ((int32_t)(now_ms - sv.time_next) < 0) {
         return;
     }

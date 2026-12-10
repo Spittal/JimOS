@@ -231,6 +231,12 @@ int jim_hal_usb_power(void)
     return -1;
 }
 
+int jim_hal_clock_set(const jim_hal_datetime *to)
+{
+    (void)to;
+    return JIM_CLOCK_SET_FAILED;
+}
+
 int jim_hal_clock(jim_hal_datetime *out)
 {
     (void)out;

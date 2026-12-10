@@ -26,7 +26,7 @@ own shape:
   - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
     `list` show the owner what you declared, so declare only what you use.
   - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`,
-    `motion`, `samples`, `storage`.
+    `motion`, `samples`, `storage`, `time-set`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -42,7 +42,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set` | the services, each null without its capability ("The services", below) |
 | `tracks`, `album` | the mixer's and the recorder's (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), privileged-only until they are services (ADR 0020) |
 
 ## Your first module
@@ -141,7 +141,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
     bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system`, `motion`,
-    `samples`, `screen-set`, `storage`. Each is given as declared. A name ADR 0020 plans but JimOS doesn't build yet
+    `samples`, `screen-set`, `storage`, `time-set`. Each is given as declared. A name ADR 0020 plans but JimOS doesn't build yet
     is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
@@ -236,7 +236,8 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->log` | `log` | none | `jim_log(log, level, text)` |
 | `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
-| `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, its own capability) |
+| `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock is its own capability: `time-set`) |
+| `config->time_set` | `time-set` | none | `jim_time_set(set, year, month, day, hour, minute, second)` |
 | `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, its own capability) |
 | `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
 | `config->transport` | `transport` | `clock` (`tick`, `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`, `changed_by`, `groove`; the table's `who` | `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove` |
@@ -254,7 +255,8 @@ and is taken after the call, if your file declares the capability (16 requests a
 Every capability your manifest declares is yours however the file arrives: `install`, `push`, or a `.jmod` copied
 into `modules/` in disk mode. There is no grant, no `--grant`, no question on the unit.
 
-- Two capabilities change the unit for everyone or keep something on it: `screen-set` and `storage`. The tools name
+- Three capabilities change the unit for everyone or keep something on it: `screen-set`, `storage` and `time-set`.
+  The tools name
   them when they show a module (`jimos module install`, `info`, `list`), and the stack's second page shows them on
   the unit, so the owner can see who has them.
 - A table can still be null: the platform doesn't have the thing (no radio, no storage in that image). Check the
@@ -318,12 +320,30 @@ const jim_time_status *t = s->time->state;              /* t->hour, t->minute; t
 
 - `state->year` (2026), `month` (1-12), `day`, `weekday` (0 Monday to 6 Sunday), `hour`, `minute`, `second`.
 - `state->set` is 0 when the clock only counts from its reset: the date then means nothing. A set clock can still be
-  wrong; JimOS doesn't set it yet (that will be its own capability).
+  wrong: it is whatever it was last set to (`time-set`, below; `jimos clock set`).
 - `state->year` is 0 on a platform with no clock. `state->uptime_s` counts on every platform.
 - In the main loop (`draw`, `idle`, `show`) the fields agree with each other. In `process()` read `day_seconds`
   (seconds since midnight) or `uptime_s`: one word each.
 - The change signal follows the minute. A page showing seconds says `animating`.
 - `modules/status` is the example: a utility page with one row for each of these services' states.
+
+**`time-set`**: setting the unit's clock (E278; SAFETY.md S11).
+
+```c
+s->set = config->time_set;                              /* in init; null unless declared, or with no clock */
+jim_time_set(s->set, 2026, 12, 9, 17, 41, 0);           /* the date and the time it is now; 0 asked, -1 refused */
+```
+
+- One request: the date and the time of day it is now, as the unit keeps them. That is local time: the unit has
+  no zone and no daylight saving.
+- The core checks it: a real date from 2011-01-01 to 2099-09-18 (what the clock's day count holds), hour 0-23,
+  minute and second 0-59. Anything else is refused (-1) and nothing changes.
+- The clock takes a new time on its own one-second tick, so it lands one to two seconds after you ask; the seconds
+  that pass meanwhile are added. Then `time`'s state reads it and its signal follows. Show the state, and what you
+  asked for only as "being set" until the state agrees. It is right to about half a second.
+- Ask only when the unit's owner said so, on your page (a key, a click): never at start, never by itself.
+- `modules/clock` is the example: the utility page that shows the date and time and sets them with the four
+  encoders. From a computer: `jimos clock` reads the unit's clock, `jimos clock set` sets it to the computer's.
 
 **`input`**: the input channel. Which of the platform's inputs it hears, its gain, whether it is heard with
 the other channels, its level, and whether a cable is in the input jack.

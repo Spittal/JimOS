@@ -205,6 +205,10 @@
       "core/os/src/services.c:screen_set_safe_area",
       "core/os/src/services.c:iso_screen_set_safe_area"
     ],
+    "core/engine/include/jim/module.h set": [
+      "core/os/src/services.c:time_set",
+      "core/os/src/services.c:iso_time_set"
+    ],
     "core/engine/include/jim/module.h list": [
       "core/os/src/services.c:storage_list",
       "core/os/src/services.c:iso_storage_list"
@@ -356,6 +360,10 @@
     "safe_area": [
       "core/os/src/services.c:screen_set_safe_area",
       "core/os/src/services.c:iso_screen_set_safe_area"
+    ],
+    "set": [
+      "core/os/src/services.c:time_set",
+      "core/os/src/services.c:iso_time_set"
     ],
     "list": [
       "core/os/src/services.c:storage_list",

@@ -6,6 +6,7 @@
  * core's own (signal.c). */
 #include "../core/os/src/services.c"
 
+#include "jim/date.h"
 #include "support/test.h"
 
 /* ---- the rest of the core, stubbed ---- */
@@ -43,7 +44,8 @@ int jim_os_module_privileged(const jim_module *m)
 }
 const char *jim_os_capability_name(uint32_t bit)
 {
-    return bit == JIM_MODFILE_CAP_STORAGE ? "storage" : bit == JIM_MODFILE_CAP_SCREEN_SET ? "screen-set" : 0;
+    return bit == JIM_MODFILE_CAP_STORAGE ? "storage" : bit == JIM_MODFILE_CAP_SCREEN_SET ? "screen-set"
+           : bit == JIM_MODFILE_CAP_TIME_SET ? "time-set" : 0;
 }
 
 static uint32_t module_version;
@@ -100,6 +102,18 @@ int jim_audio_radio_request(uint8_t *type, int32_t *value)
     *type = radio_type;
     *value = radio_value;
     radio_type = 0;
+    return 1;
+}
+
+static int clock_waiting; /* E278: the reducer's answer for the main loop (jim_audio_time_set): one waiting */
+static int32_t clock_waiting_value;
+int jim_audio_time_set(int32_t *value)
+{
+    if (!clock_waiting) {
+        return 0;
+    }
+    *value = clock_waiting_value;
+    clock_waiting = 0;
     return 1;
 }
 
@@ -200,6 +214,46 @@ int jim_hal_clock(jim_hal_datetime *out)
     }
     *out = hal_now;
     return 0;
+}
+
+static unsigned hal_warnings; /* E278: the clock's steps log */
+static char hal_said[96];
+void jim_hal_log(jim_log_level level, const char *module, const char *text)
+{
+    (void)module;
+    hal_warnings += level == JIM_LOG_WARN;
+    jim_str_copy(hal_said, sizeof hal_said, text);
+}
+
+/* E278: a clock that takes a set as the unit's does: accepted, landing until the test says so (hal_set_lands), then in
+ * the clock; one at a time. */
+static jim_hal_datetime hal_set_to;
+static unsigned hal_sets;
+static int hal_set_landing, hal_set_fails;
+int jim_hal_clock_set(const jim_hal_datetime *to)
+{
+    if (!to) {
+        return hal_set_landing ? JIM_CLOCK_SET_PENDING : hal_set_fails ? JIM_CLOCK_SET_FAILED : JIM_CLOCK_SET_ACCEPTED;
+    }
+    if (hal_set_landing) {
+        return JIM_CLOCK_SET_PENDING;
+    }
+    if (!hal_has_clock) {
+        return JIM_CLOCK_SET_FAILED;
+    }
+    hal_sets++;
+    hal_set_to = *to;
+    hal_set_landing = 1;
+    return JIM_CLOCK_SET_ACCEPTED;
+}
+
+static void hal_set_lands(void)
+{
+    hal_set_landing = 0;
+    if (!hal_set_fails) {
+        hal_now = hal_set_to;
+        hal_now.set = 1;
+    }
 }
 
 /* ---- E270, E272: what storage, the sample library and the motion ask of the rest of the core ---- */
@@ -384,6 +438,9 @@ static void fresh(void)
     hal_low = 0;
     hal_usb = -1;
     hal_has_clock = 0;
+    clock_waiting = 0;
+    hal_sets = 0;
+    hal_set_landing = hal_set_fails = 0;
     hal_knob = -1;
     cpu_metered = 0;
     cpu_total = 0;
@@ -698,6 +755,147 @@ static void radio_state_follows_the_receiver(void)
 }
 
 /* ---- the input (E246) ---- */
+
+/* ---- time-set (E278): the clock's one request ---- */
+
+static void time_set_only_declared_and_with_a_clock(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    hal_has_clock = 1;
+    hal_now = (jim_hal_datetime){ 2029, 6, 13, 9, 21, 22, 1 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_TIME_SET; /* reading the time isn't setting it */
+    jim_services_config(&hum, &c);
+    CHECK(c.time != 0 && c.time_set == 0);
+    CHECK_EQ_I(jim_time_set(c.time_set, 2026, 12, 9, 17, 30, 0), -1);
+    caps = JIM_MODFILE_CAP_TIME_SET;
+    jim_services_config(&hum, &c);
+    CHECK(c.time == 0 && c.time_set != 0);
+    hal_has_clock = 0; /* a platform without a clock: nothing to set */
+    jim_services_config(&hum, &c);
+    CHECK(c.time_set == 0);
+}
+
+static void time_set_checked_and_posted(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    hal_has_clock = 1;
+    hal_now = (jim_hal_datetime){ 2029, 6, 13, 9, 21, 22, 1 };
+    caps = JIM_MODFILE_CAP_TIME_SET;
+    jim_services_config(&hum, &c);
+    CHECK_EQ_I(jim_time_set(c.time_set, 2026, 12, 9, 17, 30, 5), 0);
+    CHECK_EQ_I(posts, 1);
+    CHECK_EQ_I(posted[0].type, JIM_ACTION_HOST_TIME_SET);
+    CHECK_EQ_I((uint32_t)posted[0].value, jim_date_pack(2026, 12, 9, 17, 30, 5));
+    CHECK_EQ_I((uint32_t)posted[0].value >> 17, 6186); /* days from 2010-01-01 (E84: 2026-12-02 is day 6179) */
+    /* real dates only, in the range the clock's day count holds */
+    static const struct {
+        uint16_t y;
+        uint8_t mo, d, h, mi, s;
+        int ok;
+    } tries[] = { { 2011, 1, 1, 0, 0, 0, 1 },     { 2010, 12, 31, 23, 59, 59, 0 }, { 2099, 9, 18, 23, 59, 59, 1 },
+                  { 2099, 9, 19, 0, 0, 0, 0 },    { 2100, 1, 1, 0, 0, 0, 0 },      { 2024, 2, 29, 12, 0, 0, 1 },
+                  { 2026, 2, 29, 12, 0, 0, 0 },   { 2026, 4, 31, 12, 0, 0, 0 },    { 2026, 13, 1, 12, 0, 0, 0 },
+                  { 2026, 0, 1, 12, 0, 0, 0 },    { 2026, 6, 0, 12, 0, 0, 0 },     { 2026, 6, 15, 24, 0, 0, 0 },
+                  { 2026, 6, 15, 23, 60, 0, 0 },  { 2026, 6, 15, 23, 59, 60, 0 },  { 2026, 12, 31, 23, 59, 59, 1 } };
+    for (unsigned i = 0; i < sizeof tries / sizeof tries[0]; i++) {
+        posts = 0;
+        CHECK_EQ_I(jim_time_set(c.time_set, tries[i].y, tries[i].mo, tries[i].d, tries[i].h, tries[i].mi, tries[i].s),
+                   tries[i].ok ? 0 : -1);
+        CHECK_EQ_I(posts, tries[i].ok ? 1 : 0);
+    }
+    CHECK_EQ_I(jim_time_set(c.time_set, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu), -1);
+    /* the platform's own asker (`jimos clock set`): the same check */
+    posts = 0;
+    CHECK_EQ_I(jim_os_clock_set(2026, 12, 9, 17, 30, 5), 0);
+    CHECK_EQ_I(jim_os_clock_set(2026, 2, 30, 17, 30, 5), -1);
+    CHECK_EQ_I(posts, 1);
+    hal_has_clock = 0;
+    CHECK_EQ_I(jim_os_clock_set(2026, 12, 9, 17, 30, 5), -1); /* no clock here */
+    hal_has_clock = 1;
+    /* isolated: through its call's queue, posted after the call only with the capability, and only a time that packs */
+    posts = 0;
+    jim_services_isolated(&hum, &c);
+    CHECK_EQ_I(jim_time_set(c.time_set, 2027, 1, 2, 3, 4, 5), 0);
+    CHECK_EQ_I(jim_time_set(c.time_set, 2027, 2, 29, 3, 4, 5), -1);
+    CHECK_EQ_I(posts, 0);
+    CHECK_EQ_I(queue_used, 1);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 1);
+    CHECK_EQ_I((uint32_t)posted[0].value, jim_date_pack(2027, 1, 2, 3, 4, 5));
+    posts = 0;
+    (void)jim_isolate_request(JIM_ACTION_HOST_TIME_SET, 0);                        /* forged: no date */
+    (void)jim_isolate_request(JIM_ACTION_HOST_TIME_SET, (int32_t)(100u << 17));    /* a day in 2010 */
+    (void)jim_isolate_request(JIM_ACTION_HOST_TIME_SET, (int32_t)(6186u << 17 | 24u << 12)); /* hour 24 */
+    (void)jim_isolate_request(JIM_ACTION_HOST_TIME_SET, (int32_t)(6186u << 17 | 61u)); /* second 61 */
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_TIME_SET; /* a forged one: not declared */
+    (void)jim_isolate_request(JIM_ACTION_HOST_TIME_SET, (int32_t)jim_date_pack(2027, 1, 2, 3, 4, 5));
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+}
+
+/* What the reducer let through is handed to the platform's clock in the main loop; the state follows when it lands. */
+static void time_set_handed_to_the_clock(void)
+{
+    fresh();
+    const jim_time_status *t = &jim_service_time;
+    hal_has_clock = 1;
+    hal_now = (jim_hal_datetime){ 2029, 6, 13, 9, 21, 22, 1 };
+    jim_services_init(1000);
+    CHECK_EQ_I(t->year, 2029);
+    clock_waiting_value = (int32_t)jim_date_pack(2026, 12, 9, 17, 30, 5);
+    clock_waiting = 1;
+    jim_services_tick(1010);
+    CHECK_EQ_I(hal_sets, 1);
+    CHECK_EQ_I(hal_set_to.year, 2026);
+    CHECK_EQ_I(hal_set_to.month, 12);
+    CHECK_EQ_I(hal_set_to.day, 9);
+    CHECK_EQ_I(hal_set_to.hour, 17);
+    CHECK_EQ_I(hal_set_to.minute, 30);
+    CHECK_EQ_I(hal_set_to.second, 5);
+    CHECK(jim_str_equal(hal_said, "the clock set to 2026-12-09 17:30:05"));
+    CHECK_EQ_I(t->year, 2029); /* landing: the old time still */
+    /* another while the first lands: it waits, and the seconds it waited are added (it meant "now" when asked) */
+    clock_waiting_value = (int32_t)jim_date_pack(2026, 12, 31, 23, 59, 58);
+    clock_waiting = 1;
+    jim_services_tick(1020);
+    jim_services_tick(2000);
+    CHECK_EQ_I(hal_sets, 1);
+    uint32_t rev = jim_signals_revision();
+    hal_set_lands();
+    jim_services_tick(3600); /* landed: read at once, the signal follows; the one waiting handed over, 2.58 s on */
+    CHECK_EQ_I(t->year, 2026);
+    CHECK_EQ_I(t->hour, 17);
+    CHECK_EQ_I(t->set, 1);
+    CHECK(jim_signals_revision() != rev);
+    CHECK_EQ_I(hal_sets, 2);
+    CHECK_EQ_I(hal_set_to.year, 2027); /* 23:59:58 + 3 s: over the minute, the hour, the day and the year */
+    CHECK_EQ_I(hal_set_to.month, 1);
+    CHECK_EQ_I(hal_set_to.day, 1);
+    CHECK_EQ_I(hal_set_to.hour, 0);
+    CHECK_EQ_I(hal_set_to.minute, 0);
+    CHECK_EQ_I(hal_set_to.second, 1);
+    hal_set_lands();
+    jim_services_tick(3610);
+    CHECK_EQ_I(t->year, 2027);
+    /* a set the clock didn't take: the old time stays, nothing more is asked */
+    hal_set_fails = 1;
+    hal_warnings = 0;
+    clock_waiting_value = (int32_t)jim_date_pack(2030, 5, 6, 7, 8, 9);
+    clock_waiting = 1;
+    jim_services_tick(4000);
+    CHECK_EQ_I(hal_sets, 3);
+    CHECK_EQ_I(hal_warnings, 0);
+    hal_set_lands();
+    jim_services_tick(4010);
+    CHECK_EQ_I(hal_warnings, 1); /* said in the log */
+    jim_services_tick(5000);
+    CHECK_EQ_I(t->year, 2027);
+    CHECK_EQ_I(hal_sets, 3);
+}
 
 static void input_only_with_the_capability(void)
 {
@@ -1584,6 +1782,9 @@ int main(void)
     RUN(power_follows_the_signals_and_the_platform);
     RUN(time_only_with_the_capability);
     RUN(time_follows_the_clock);
+    RUN(time_set_only_declared_and_with_a_clock);
+    RUN(time_set_checked_and_posted);
+    RUN(time_set_handed_to_the_clock);
     RUN(input_only_with_the_capability);
     RUN(input_requests_checked_and_posted);
     RUN(input_isolated_requests_need_the_capability);
