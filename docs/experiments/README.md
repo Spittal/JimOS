@@ -11767,3 +11767,120 @@ protection violation, the module stopped; `isolatetest` has no case for it yet);
 to the storage with the 4 MB ring (it needs the storage); the tape's 24 MB filled to its end; a main-loop call of
 the tape preempted by the audio path while it is lent (the code path is there, `finish()`); the clock set from its
 page isolated (the request is the simulator's and `test_services.c`'s; the owner's clock was left alone).
+## E279: Types, not flags: a module has one type, its type's settings and its capabilities (2026-12-09, play-style lane)
+
+**The owner (2026-12-09):** flags are "a relic of a time before we came up with the capabilities model". A module has
+one type (its `kind`), capabilities, and a few plain settings in `module.json`; no `flags`, no roles (ADR 0020,
+section 3). What the core must know before it calls a module travels in the `.jmod` header (from `module.json`,
+`tools/mkjmod.py`), never as a C flag.
+
+**Built.**
+- Three new types (`jim/module.h`): `drum` (11: the drum channel's instrument, until now a synth with
+  `JIM_FLAG_DRUM_ENV`), `synth-play-style` (12) and `drum-play-style` (13: E283). The drum channel takes a `drum`,
+  the synth channel a `synth` (`want_kind`); `drumsynth` and `drumsampler` are drums.
+- One table of the types in `tools/mkjmod.py` (`TYPES`): what each is, its place and keys, the settings only it may
+  set (with defaults), the capabilities it typically declares, what the core calls. `check_modules.py` and `mkjmod`
+  refuse a key no module has and a setting of another type, naming the keys the type does have;
+  `jimos module info` prints the type's settings with the defaults filled in; docs/modules.md's "The manifest by
+  type" is written from the table (`check_modules.py --write-docs`) and `scripts/check.sh` fails when they differ.
+- A linked-in module (a host test's: no file, so no header) is declared to the core with what its `module.json`
+  says: `jim_os_module_declare(m, JIM_MANIFEST_<FOLDER>)`, the word from the build's `jim/manifest.h`
+  (`mkjmod.py manifests`). `jim_os_module_settings` and `jim_os_module_declared` read it as they read a file's.
+- The flags of this lane are gone: `JIM_FLAG_DRUM_ENV` (the type `drum`), `JIM_FLAG_EQ` (E280), `JIM_FLAG_INPUT`,
+  `JIM_FLAG_INPUT_JACK`, `JIM_FLAG_WHOLE_SCREEN` (E281), `JIM_FLAG_TAIL` (E282), `JIM_FLAG_VOICE` (E283). The
+  `flags` field and `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` are the tracks lane's to remove.
+
+**Measured before anything changed** (`bench_os_audio`, simulator cycles: compiled code in L1, no cache or SDRAM
+model; a 128-frame block): one channel heard 4744; two 6431; two and the platform's input 7804; the same with a
+near-free effect on the silent input channel, skipped: 7874; the same effect with the tail flag, run on silence:
+10020. Every engine's and effect's figure was kept for E284's comparison.
+
+## E280: The master bus's place and the effect's settings; shift + a T key is the list for its place (2026-12-09, play-style lane)
+
+**The owner (2026-12-09):** an effect's manifest may say `"master-bus": true` (default false) and `"effect-list":
+false` (default true). Master-bus effects are offered for the master bus's place, effect-list ones in the effects
+lists; the EQ is a master-bus effect. The mixer key's T2 shows the master bus's module, shift + T2 the list to choose
+from; shift + a T key is "the list of modules for this place" wherever a place exists.
+
+**Built.**
+- The settings are bits 2 and 3 of the file's requests word (`JIM_MODFILE_MASTER_BUS`, `JIM_MODFILE_NO_EFFECT_LIST`).
+- The master bus's place is the master's place 0 (unused until now). It takes only an effect that says
+  `master-bus` (`put` refuses any other, with the reason), runs before the master's effects, is filled at start with
+  the first installed master-bus effect and is kept with the setup (live.c). `modules/eq/module.json` says
+  `"master-bus": true`.
+- Mixer mode: T1 the mixer, shift + T1 the mixers; T2 the master bus's effect ("no master bus effect installed" with
+  none), shift + T2 the master-bus effects; T3 and T4 as before (shift: the lists). The effects lists offer every
+  effect but one that says `"effect-list": false`.
+- The key map, after this and E283:
+
+  | Mode | T1 | shift + T1 | T2 | shift + T2 | T3 | shift + T3 | T4 | shift + T4 |
+  |---|---|---|---|---|---|---|---|---|
+  | synth, drum | the instrument | the sound browser (instruments and sounds) | the play style | the play styles | the effect shown | the effects list | the modulator shown | the modulators list |
+  | mixer | the mixer | the mixers | the master bus's effect | the master-bus effects | the master's effect shown | its effects list | its modulator shown | its modulators list |
+  | tape | the tape module's own | | | | | | | |
+
+- **The guide (v2.2).** 14.2, "changing a single module" (p. 44): T1 to T4 show the engine, the envelope, the effect
+  and the LFO, and shift + T1 changes just the engine: the same idea, which JimOS now has on every T key. Mixer
+  (chapter 9): T1 mixer, T2 EQ, T3 master effect (shift + T3 its browser), T4 master out (drive, release): JimOS's T4
+  is the master's modulators instead (the owner's earlier choice), and its T3 is a chain, not one effect. What the
+  guide does differently and JimOS keeps as the owner chose earlier: shift + tape clears the tape there (here: the
+  multitracks list; the tape's erase is shift + stop), shift + mixer is the signal path view there (here: nothing),
+  shift + synth or drum recalls the last saved sound there (here: nothing).
+
+**What it costs.** The EQ is now in the master bus's place from the start: flat, 1193 simulator cycles a 32-frame
+chunk (0.4 % of the audio time), 624 bytes of fast memory and 12 KB of big memory, whether or not the owner ever
+opens it. Bit-transparent while flat (every session's sound and every golden as before). For the owner to decide:
+whether the place should start empty instead. The core's own cost of having the place: 23 cycles a block.
+
+**The queue.** The places filled at start are one more, and in the simulator (where the audio is rendered between
+the main loop's passes, so nothing drains the queue meanwhile) a session's first command was refused, "busy, try
+again". The command queue is 128 there and still 64 on the unit (L1), where `room_for` waits for the audio path.
+
+**Tests.** `test_graph` (`test_master_bus`: what is refused, the order); `tests/ui/m5_pages.jss` (T2, shift + T2,
+shift + T1, the EQ still in an effects list). Goldens: `m5-mods-none.png` (the hint's key icon pulses, and the
+session reaches it later: 12 pixels).
+
+## E281: The input by capability; no automatic line in; a utility with a draw() has the whole screen (2026-12-09, play-style lane)
+
+- **`JIM_FLAG_INPUT` is the capability `input`.** An instrument (a synth, a drum) whose manifest declares `input`
+  hears the platform's input in `process()` (a sampler); `audio.c` keeps a byte a unit (`hears`), set where the
+  source is. The samplers declared it already. An input module declares `input` too, for the service: only an
+  instrument is given the sound this way.
+- **`JIM_FLAG_INPUT_JACK` is gone, and the automatic switch with it** (the owner: "yeah drop the auto switch for line
+  in"). A cable into the input jack changes nothing by itself; the input is the one chosen in the inputs list. The
+  input service's `cable` still says a cable is in. `tests/ui/jacks.jss` and `status.jss` say so now.
+- **`JIM_FLAG_WHOLE_SCREEN` is gone.** A utility with its own `draw()` has the whole screen, the bottom bar's rows
+  too; one without is drawn by the core as the kit's blocks (its parameters, `show`, `visual`) under the core's bar.
+  `stack` and `status` draw their bar themselves (`jim_ui_bar`, now exported; `stack` declares `power` for the
+  battery): their screens are as before but for `stack-all.png` (its own state is 8 bytes bigger: "memory 872 B")
+  and `status-system.png` (the fast memory in use: the EQ at the master bus). A new utility with a `draw()` must
+  draw its own bar if it wants one (the clock lane's).
+
+## E282: A channel's effects always run (2026-12-09, play-style lane)
+
+**The owner (2026-12-09):** no tail flag; a channel's effects always run. Measure the idle cost before and after.
+
+`channel()` ran a silent channel's inserts only when one had `JIM_FLAG_TAIL`. Now it runs them whenever the channel
+has any (over zeroed buffers while its source isn't heard), and returns at once when it has none.
+
+**Measured** (`bench_os_audio`, simulator cycles: compiled code in L1, no cache or SDRAM model; a 128-frame block,
+1,161,000 cycles of audio time):
+
+| Case | before | after |
+|---|---|---|
+| one channel heard | 4744 | 4767 |
+| two channels heard | 6431 | 6476 |
+| two, and the platform's input (measured, not heard) | 7804 | 7849 |
+| the same, a near-free effect on the silent input channel | 7874 (skipped) | 10011 (run) |
+| the same, the effect with the tail flag | 10020 (run) | (no such flag) |
+
+- **Idle: +2137 cycles a block (0.18 % of the audio time) for each silent channel that has effects**, the core's own
+  work (clearing the buffers, the loop), plus what each effect costs on silence: the same as on sound for most
+  (a drive 7269 cycles a 32-frame chunk, a reverb 14016, the EQ with two bands 14233: E284's table). A channel
+  without effects costs nothing more. An effect that wants to be cheap on silence must notice the silence itself.
+- **Peak: unchanged** but for 45 cycles a block (0.004 %: the master bus's place and the input's byte): a channel
+  that sounds ran its effects before too.
+- The delay, the reverb, halo, moon and FWFFT lost only the flag: their tails ring as before. A drive or an EQ on
+  the input channel now runs while the input isn't monitored, which it didn't.
+
+**Tests.** `test_graph` (`test_input_and_tails`: an insert on the unmonitored input channel runs; none: nothing).

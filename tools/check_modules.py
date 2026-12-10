@@ -6,7 +6,11 @@ descriptor also holds (id, kind, name, abi) must equal the compiled descriptor's
 (tools/module_info: the host build linked with every module, never a parse of the C). The descriptor is what the unit
 runs; the JSON can't drift from it.
 
+A manifest's keys are checked against its type (tools/mkjmod.py's TYPES: the one table of what each type may set), and
+docs/modules.md's "The manifest by type" must be what that table writes (--write-docs writes it).
+
 usage: check_modules.py INFO_PROGRAM [DIR...]    check every module folder (or the DIRs named)
+       check_modules.py --write-docs             docs/modules.md's "The manifest by type" from the tools' table
        check_modules.py --self-test              the checks against broken manifests
 """
 from __future__ import annotations
@@ -21,11 +25,12 @@ ROOT = Path(__file__).resolve().parent.parent
 MODULES = ROOT / "modules"
 
 SCHEMA = 1
-KINDS = ("synth", "effect", "input", "note", "modulator", "tape", "mixer", "recorder", "clock", "utility")
+DOCS = ROOT / "docs" / "modules.md"
+DOCS_BEGIN = "<!-- the manifest by type: written by tools/check_modules.py --write-docs from tools/mkjmod.py -->"
+DOCS_END = "<!-- the manifest by type: end -->"
 NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)
 DESCRIPTION_MAX = 160  # ADR 0016
 REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "license", "authors")
-OPTIONAL = ("cpu", "bulk_min", "privileged", "privileged_reason", "capabilities")
 WARNINGS: list[str] = []  # what the last check advises against without failing (a privilege not needed)
 ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
@@ -65,9 +70,8 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
     for key in REQUIRED:
         if key not in manifest:
             bad(f"'{key}' is missing")
-    for key in manifest:
-        if key not in REQUIRED + OPTIONAL:
-            bad(f"unknown field '{key}' (fields: {', '.join(REQUIRED + OPTIONAL)})")
+    kinds = tuple(mkjmod().TYPES)
+    problems.extend(f"{where}: {p}" for p in mkjmod().type_problems(manifest))  # its type's keys, and no other
     m = manifest
     if "schema" in m and m["schema"] != SCHEMA:
         bad(f"schema is {m['schema']!r}, must be {SCHEMA}")
@@ -75,8 +79,8 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
         bad(f"id {m['id']!r} is not reverse-DNS in lower case (org.example.name)")
     if "version" in m and not (isinstance(m["version"], str) and SEMVER.match(m["version"])):
         bad(f"version {m['version']!r} is not semver (1.2.0)")
-    if "kind" in m and m["kind"] not in KINDS:
-        bad(f"kind {m['kind']!r} is not one of {', '.join(KINDS)}")
+    if "kind" in m and m["kind"] not in kinds:
+        bad(f"kind {m['kind']!r} is not one of {', '.join(kinds)}")
     if "abi" in m and (not isinstance(m["abi"], int) or isinstance(m["abi"], bool)):
         bad(f"abi {m['abi']!r} is not a number")
     if "name" in m and not (isinstance(m["name"], str) and 0 < len(m["name"]) <= NAME_MAX):
@@ -171,6 +175,32 @@ def check(info_program: str | Path, folders: list[Path] | None = None) -> list[s
     return problems
 
 
+def docs_problems() -> list[str]:
+    """docs/modules.md's "The manifest by type" against the tools' table (no docs: the SDK, nothing to check)."""
+    if not DOCS.exists():
+        return []
+    text = DOCS.read_text()
+    if DOCS_BEGIN not in text or DOCS_END not in text:
+        return ["docs/modules.md: the markers of \"The manifest by type\" are missing"]
+    have = text.split(DOCS_BEGIN, 1)[1].split(DOCS_END, 1)[0].strip()
+    if have != mkjmod().types_markdown().strip():
+        return ["docs/modules.md: \"The manifest by type\" isn't what tools/mkjmod.py's table says: run "
+                "python3 -I tools/check_modules.py --write-docs"]
+    return []
+
+
+def write_docs() -> int:
+    text = DOCS.read_text()
+    if DOCS_BEGIN not in text or DOCS_END not in text:
+        print("docs/modules.md: the markers are missing")
+        return 1
+    head, rest = text.split(DOCS_BEGIN, 1)
+    tail = rest.split(DOCS_END, 1)[1]
+    DOCS.write_text(head + DOCS_BEGIN + "\n" + mkjmod().types_markdown() + DOCS_END + tail)
+    print("docs/modules.md: \"The manifest by type\" written")
+    return 0
+
+
 def self_test() -> int:
     descriptor = {"symbol": "jim_engine_x", "id": "org.jimos.x", "kind": "synth", "name": "x", "abi": 1,
                   "core_abi": 1, "bulk_size": 100}
@@ -183,7 +213,10 @@ def self_test() -> int:
         ({"name": "y"}, "compiled descriptor"),
         ({"abi": 2}, "compiled descriptor"),
         ({"version": "1.0"}, "semver"),
-        ({"kind": "drum"}, "not one of"),
+        ({"kind": "drum"}, "compiled descriptor"),
+        ({"kind": "piano"}, "not one of"),
+        ({"master-bus": True}, "a setting of the type effect"),
+        ({"effect-list": False}, "a setting of the type effect"),
         ({"name": "much too long a name"}, "JIM_NAME_MAX"),
         ({"description": "x" * 161}, "at most 160"),
         ({"schema": 2}, "schema"),
@@ -230,6 +263,13 @@ def self_test() -> int:
     if not any("'license' is missing" in p for p in check_manifest(missing, descriptor, "case")):
         failures += 1
         print("self-test: a missing field passed")
+    effect = {**descriptor, "kind": "effect"}
+    for change, expect in (({"master-bus": True}, None), ({"master-bus": True, "effect-list": False}, None),
+                           ({"effect-list": False}, "offered nowhere"), ({"master-bus": "yes"}, "true or false")):
+        problems = check_manifest({**good, "kind": "effect", **change}, effect, "case")
+        if (not problems) != (expect is None) or (expect and not any(expect in p for p in problems)):
+            failures += 1
+            print(f"self-test: an effect with {change}: expected {expect or 'no problem'}, got {problems}")
     if not check_manifest(good, {**descriptor, "abi": 2, "core_abi": 1}, "case"):
         failures += 1
         print("self-test: a descriptor built for another ABI passed")
@@ -241,6 +281,8 @@ def main(argv: list[str]) -> int:
         failures = self_test()
         print(f"module manifests: self-test {'failed' if failures else 'passed'}")
         return 1 if failures else 0
+    if argv[1:2] == ["--write-docs"]:
+        return write_docs()
     if len(argv) < 2:
         print(__doc__)
         return 2
@@ -248,7 +290,7 @@ def main(argv: list[str]) -> int:
     if argv[2:]:
         folders = [Path(a).resolve() for a in argv[2:]]
     WARNINGS.clear()
-    problems = check(argv[1], folders)
+    problems = check(argv[1], folders) + (docs_problems() if folders is None else [])
     for p in problems + WARNINGS:
         print(p)
     count = len(folders) if folders is not None else len(module_dirs())

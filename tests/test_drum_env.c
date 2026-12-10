@@ -258,8 +258,7 @@ static void test_initial_settings_change_nothing(void)
 {
     const jim_module *engines[] = { &jim_engine_drumsynth, &jim_engine_drumsampler };
     for (unsigned i = 0; i < 2; i++) {
-        CHECK(engines[i]->flags & JIM_FLAG_DRUM_ENV);
-        CHECK(!(engines[i]->flags & JIM_FLAG_VOICE));
+        CHECK_EQ_I(engines[i]->kind, JIM_MODULE_DRUM);
         fresh(engines[i]);
         const uint32_t without = play(64, 4410);
         fresh(engines[i]);

@@ -55,9 +55,9 @@ wait 200ms
 expect ui status.input_level == -24 dB                         # falling with it
 wait 3s
 expect ui status.input_level == silent
-jack in                                                        # a cable: the line in becomes the input
+jack in                                                        # a cable: the input stays the mic (E281), "cable" says it
 wait 200ms
-expect ui status.input == line in  0 dB  not heard  cable
+expect ui status.input == mic  0 dB  not heard  cable
 jack
 wait 200ms
 expect ui status.input == mic  0 dB  not heard

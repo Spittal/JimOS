@@ -111,6 +111,7 @@ jim_stroke
 
 [jim/ui.h] the UI kit: a page's blocks, lists, empty states, big values, scopes, meters, icons, colours
 jim_ui_arrow
+jim_ui_bar                    # E281: a utility with its own draw() has the whole screen and draws its bar
 jim_ui_big
 jim_ui_blocks
 jim_ui_confirm

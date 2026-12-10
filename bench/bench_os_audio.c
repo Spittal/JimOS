@@ -181,9 +181,23 @@ static const jim_module dc = {
     .process = dc_process,
 };
 
-/* An effect that costs almost nothing (it passes its input through, in place), with and without the tail flag: on the
- * input channel while the input isn't monitored, the core skips the first and runs the second on silence (the E279
- * measurement: what a channel's effects cost once they always run). */
+/* The same for the drum channel, which takes a drum (E279). */
+static const jim_module dc_drum = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_DRUM,
+    .id = "org.jimos.bench.dcdrum",
+    .name = "dc",
+    .state_size = 4,
+    .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = dc_init,
+    .handle_event = dc_event,
+    .process = dc_process,
+};
+
+/* An effect that costs almost nothing (it passes its input through, in place): on the input channel while the input
+ * isn't monitored, the core runs it on silence (E282: a channel's effects always run; before, only one with the tail
+ * flag did. E279 measured both: 7874 cycles a block skipped, 10020 run). */
 static void through_process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
                             uint32_t frames)
 {
@@ -205,20 +219,6 @@ static const jim_module through = {
     .init = dc_init,
     .handle_event = dc_event,
     .process = through_process,
-};
-
-static const jim_module through_tail = {
-    .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_EFFECT,
-    .id = "org.jimos.bench.tail",
-    .name = "tail",
-    .state_size = 4,
-    .state_align = 4,
-    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
-    .init = dc_init,
-    .handle_event = dc_event,
-    .process = through_process,
-    .flags = JIM_FLAG_TAIL,
 };
 
 /* `input`: the platform hands over a block of input first, as the unit does (E246: the core measures its level). */
@@ -262,15 +262,11 @@ int main(void)
     jim_os_memory(fast, sizeof fast, 0, 0); /* for the input channel's effect below */
     jim_os_set_module(JIM_SLOT_SYNTH, &dc, &synth_state, sizeof synth_state, 0, 0);
     report("one channel heard", mean_block(0));
-    jim_os_set_module(JIM_SLOT_DRUM, &dc, &drum_state, sizeof drum_state, 0, 0);
+    jim_os_set_module(JIM_SLOT_DRUM, &dc_drum, &drum_state, sizeof drum_state, 0, 0);
     report("two channels heard", mean_block(0));
     report("two channels heard, the platform's input (its level measured, not heard)", mean_block(1));
     jim_os_insert(JIM_UNIT_INPUT, 1, &through);
     report("the same, an effect on the silent input channel", mean_block(1));
-    jim_os_remove(JIM_UNIT_INPUT, 1);
-    mean_block(1);
-    jim_os_insert(JIM_UNIT_INPUT, 1, &through_tail);
-    report("the same, an effect with a tail on the silent input channel", mean_block(1));
     return 0;
 }
 

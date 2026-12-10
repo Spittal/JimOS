@@ -109,6 +109,7 @@ typedef struct stack_state {
     uint8_t started, moving;
     uint8_t runs; /* E271: 0 the field; n: the second page, its row n - 1 selected */
     const jim_system_service *system;
+    const jim_power_service *power; /* for the bottom bar's battery: a utility with a draw() draws its own (E281) */
 } stack_state;
 
 /* ---- what is installed, in the field's order --------------------------------------------------------------- */
@@ -116,7 +117,8 @@ typedef struct stack_state {
 JIM_COLD static int kind_of(const jim_system_installed *m)
 {
     switch (m->kind) {
-    case JIM_MODULE_SYNTH: return m->flags & JIM_FLAG_DRUM_ENV ? SK_DRUM : SK_SYNTH; /* a drum source: drums */
+    case JIM_MODULE_SYNTH: return SK_SYNTH;
+    case JIM_MODULE_DRUM: return SK_DRUM;
     case JIM_MODULE_TAPE: return SK_TAPE;
     case JIM_MODULE_MIXER: return SK_MIXER;
     case JIM_MODULE_RECORDER: return SK_REC;
@@ -144,6 +146,7 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
     stack_state *s = state;
     uint32_t n = 0;
     const jim_system_service *sys = config ? config->system : 0; /* ADR 0020: what is installed is the system's */
+    s->power = config ? config->power : 0;
     for (uint32_t i = 0; sys && i < sys->installed_count && n < MODS; i++) {
         const jim_system_installed *m = &sys->installed[i]; /* the core's copy (E288): nothing of another module's */
         /* in the field's order, each kind's in the order given: insert after the last of its kind or earlier */
@@ -743,6 +746,14 @@ JIM_COLD static void draw_runs(const stack_state *s, const jim_canvas *c)
     jim_ui_note("stack.page", "runs", 0, 0, 0, 0);
 }
 
+/* The bottom bar, as the core draws it over a page of the kit's blocks: a utility with its own draw() has the whole
+ * screen (E281), so the bar is its own to draw. */
+JIM_COLD static void draw_bar(const stack_state *s, const jim_canvas *c)
+{
+    const jim_power_status *p = s->power ? s->power->state : 0;
+    jim_ui_bar(c, "utilities", "stack", p ? p->percent : -1, p ? p->charging : 0, 1, 0);
+}
+
 JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 {
     const stack_state *s = state;
@@ -750,6 +761,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
     if (s->runs) {
         jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
         draw_runs(s, c);
+        draw_bar(s, c);
         return;
     }
     const jim_rect safe = jim_ui_safe();
@@ -782,6 +794,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
     if (!s->step) {
         jim_ui_note("stack.principle", principles[0].lines[0], 66, 10, 0, 0);
     }
+    draw_bar(s, c);
 }
 
 const jim_module jim_engine_stack = {

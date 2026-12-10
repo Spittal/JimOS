@@ -120,7 +120,6 @@ const jim_module jim_engine_input_mic = {
     .state_size = sizeof(input_mic),
     .state_align = _Alignof(input_mic),
     .endless = 1u << JIM_INPUT_MIC_GAIN,
-    .flags = 0,
     .params = { { "-", 0 }, { "-", 0 }, { "gain", 0 }, { "-", 0 } },
     .help = { "the built-in mic", "heard while monitoring" },
     .init = init,

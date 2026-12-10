@@ -525,7 +525,6 @@ const jim_module jim_engine_eq = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .listed = { 0, 0, JIM_EQ_PARAM_MIX + 1u }, /* the effects list: its dry/wet, on white (ABI 5) */
     .kind = JIM_MODULE_EFFECT,
-    .flags = JIM_FLAG_EQ, /* ABI 7: the mixer key's T2 finds it by this */
     .id = "org.jimos.eq",
     .name = "eq",
     .state_size = sizeof(eq_state),

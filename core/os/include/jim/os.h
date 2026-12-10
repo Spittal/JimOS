@@ -96,7 +96,8 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 /*
  * The slot graph (ADR 0008, docs/plans/signal-flow.md). Units: three channels (synth, drum, input), the tape, the
  * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's
- * places 1..n are its effects. Each block: every active channel (source, then its inserts), summed; the tape; the
+ * place 0 is the master bus's place (an effect whose manifest says "master-bus": mixer mode's T2, E280), its places
+ * 1..n its effects. Each block: every active channel (source, then its inserts), summed; the tape; the
  * master's effects.
  */
 typedef enum jim_unit {
@@ -108,9 +109,12 @@ typedef enum jim_unit {
 /* ADR 0009: the synth's and the drum's note effect (a sequencer, an arpeggiator), before the source: its notes() each
  * chunk, at their frames; it plays the source while on (jim_os_note_on). */
 #define JIM_NOTE_PLACE (1u + JIM_CHAIN_MAX)
+/* ADR 0020, section 3 (E283): the synth's and the drum's play-style page (a JIM_MODULE_SYNTH_PLAY_STYLE, a
+ * JIM_MODULE_DRUM_PLAY_STYLE): T2. No audio: only its events and its drawing. */
+#define JIM_STYLE_PLACE (2u + JIM_CHAIN_MAX)
 /* ADR 0009: a channel's or the master's modulators (an LFO), each routed to one parameter. */
 #define JIM_MODS_MAX 8u /* as effects (the owner, 2026-12-03) */
-#define JIM_MOD_PLACE (2u + JIM_CHAIN_MAX)
+#define JIM_MOD_PLACE (3u + JIM_CHAIN_MAX)
 #define JIM_PLACES (JIM_MOD_PLACE + JIM_MODS_MAX)
 /* Memory for modules (docs/memory.md): `fast` (L1 on the unit) for the states process() reads, `slow` (SDRAM) for big
  * memory and the rest. The core keeps a share of each kind for a few roles (the multitrack, the channels' sources, the
@@ -297,6 +301,19 @@ int jim_os_module_privileged(const jim_module *m);
  * JIM_MODFILE_CAP_*; declared is given, section 1 as amended, E276); every one for a module that isn't a file (one the
  * platform linked in itself: a host test's). */
 uint32_t jim_os_module_capabilities(const jim_module *m);
+/* ADR 0020, section 3 (E280): what the loaded module `m`'s manifest sets for its type (jim/modfile.h's
+ * JIM_MODFILE_MASTER_BUS, JIM_MODFILE_NO_EFFECT_LIST); the defaults (0) for a module that isn't a file, unless the
+ * platform declared it. */
+uint32_t jim_os_module_settings(const jim_module *m);
+/* The capabilities the loaded module `m`'s manifest declares, for what the core itself decides by them (E281: a
+ * source that declares "input" hears the platform's input). As jim_os_module_capabilities, but none for a module that
+ * isn't a file and wasn't declared: the core does nothing unasked. */
+uint32_t jim_os_module_declared(const jim_module *m);
+/* A module the platform links in itself (a host test's, which has no file): what its module.json says, as a file's
+ * header would (`requests`: JIM_MODFILE_CAP_* and the settings above; the build writes each module's as
+ * JIM_MANIFEST_<FOLDER> in the tests' jim/manifest.h). From then on it has those capabilities and no other. Up to 8; 0, or
+ * -1 (full). Before the module is put anywhere. */
+int jim_os_module_declare(const jim_module *m, uint32_t requests);
 /* The version of the loaded module `m`'s file (major << 16 | minor << 8 | patch); 0 for one that isn't a file. */
 uint32_t jim_os_module_version(const jim_module *m);
 

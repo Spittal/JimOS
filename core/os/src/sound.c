@@ -507,7 +507,7 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     }
     /* E163: drum mode's T2, kept with the sound */
     sound->has_drum_env = (uint8_t)(channel == JIM_UNIT_DRUM && !sound->has_voice &&
-                                    (source->flags & JIM_FLAG_DRUM_ENV) != 0);
+                                    source->kind == JIM_MODULE_DRUM);
     if (sound->has_drum_env) {
         jim_os_drum_env(sound->drum_env);
     }

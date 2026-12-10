@@ -160,16 +160,32 @@ press t3
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
-press t2             # the master's first EQ: none yet, so nothing
+press t2             # E280: the master bus's place, filled at start with the first effect made for it (the EQ)
+expect ui bar.crumbs == master bus / eq
+press t1
+expect ui bar.crumbs == master / mixer
+down shift
+press t2             # shift + T2: the effects the master bus can hold
+up shift
+expect ui bar.crumbs == master / master bus
+expect ui list.selected == eq
+expect ui list.value == in use
+press enc4           # an orange click: used, its page
+expect ui bar.crumbs == master bus / eq
+down shift
+press t1             # shift + T1: the mixers
+up shift
+expect ui bar.crumbs == master / mixers
+expect ui list.selected == mixer
+expect ui list.value == in use
+press enc4
 expect ui bar.crumbs == master / mixer
 down shift
 press t3
 up shift
-press enc4           # add new effect
+press enc4           # add new effect: the EQ goes in an effects list too ("effect-list", true unless it says no)
 turn enc4 1          # eq
 press enc4
-press t1
-press t2             # T2: straight to it
 expect ui bar.crumbs == master / 1/1 eq
 
 # T4: the modulators, exactly as the effects (the owner, 2026-12-03): with none, an empty state prompting shift + 4;

@@ -9,6 +9,10 @@
 #include "../core/os/src/services.h"
 #include "../core/os/src/state.h"
 #include "jim/isolate.h"
+#include "jim/modfile.h"
+#include "jim/manifest.h" /* the build's: what each module's module.json declares (JIM_MANIFEST_<FOLDER>) */
+#include "jim/engines/drive.h"
+#include "jim/engines/eq.h"
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -208,6 +212,7 @@ static void plus(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, u
 
 MODULE(source_100, JIM_MODULE_SYNTH, "test.dc", "dc", dc, 100);
 MODULE(source_7, JIM_MODULE_SYNTH, "test.dc7", "dc7", dc, 7);
+MODULE(drum_7, JIM_MODULE_DRUM, "test.drum7", "drum7", dc, 7); /* the drum channel takes a drum (E279) */
 MODULE(fx_times2, JIM_MODULE_EFFECT, "test.x2", "x2", times2, 0);
 MODULE(fx_plus, JIM_MODULE_EFFECT, "test.plus", "plus", plus, 1000);
 MODULE(not_an_effect, JIM_MODULE_SYNTH, "test.syn", "syn", dc, 0);
@@ -271,7 +276,10 @@ static void test_master_after_channels(void)
     fresh();
     static uint64_t s[4];
     jim_os_set_engine(&source_100, s, sizeof s);
-    jim_os_set_module(JIM_SLOT_DRUM, &source_7, drum_state, sizeof drum_state, 0, 0);
+    jim_os_set_module(JIM_SLOT_DRUM, &source_7, drum_state, sizeof drum_state, 0, 0); /* a synth: refused */
+    CHECK(jim_os_slot_module(JIM_UNIT_DRUM, 0) != &source_7);
+    jim_os_set_module(JIM_SLOT_DRUM, &drum_7, drum_state, sizeof drum_state, 0, 0);
+    CHECK(jim_os_slot_module(JIM_UNIT_DRUM, 0) == &drum_7);
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0);   /* synth: 0 + 1000 */
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_times2), 0); /* then the sum doubled */
     CHECK_EQ_I(block(), (P + 0) * 2); /* the drum's source also sits at 0 */
@@ -482,7 +490,45 @@ static void test_note_place(void)
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, 0, 0), -1); /* a channel keeps its source */
 }
 
-/* A source hearing the input (JIM_FLAG_INPUT): its input, or -1 with none. */
+/* E280: the master bus's place (the master's place 0) takes an effect whose module.json says "master-bus": true, and no
+ * other; it runs before the master's effects. What a linked-in module's manifest says comes from the build
+ * (jim/manifest.h), declared to the core as a file's header would say it. */
+static const jim_module fx_bus = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "test.bus", .name = "bus",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 1000 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = plus,
+};
+
+static void test_master_bus(void)
+{
+    fresh();
+    CHECK(JIM_MANIFEST_EQ & JIM_MODFILE_MASTER_BUS);
+    CHECK(!(JIM_MANIFEST_DRIVE & JIM_MODFILE_MASTER_BUS));
+    CHECK(!(JIM_MANIFEST_EQ & JIM_MODFILE_NO_EFFECT_LIST));
+    CHECK_EQ_I(jim_os_module_declare(&jim_engine_eq, JIM_MANIFEST_EQ), 0);
+    CHECK_EQ_I(jim_os_module_declare(&jim_engine_drive, JIM_MANIFEST_DRIVE), 0);
+    CHECK_EQ_I(jim_os_module_settings(&jim_engine_eq), JIM_MODFILE_MASTER_BUS);
+    CHECK_EQ_I(jim_os_module_settings(&jim_engine_drive), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_drive), -1); /* not made for the master bus */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1);          /* nor one nothing was declared of */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &source_7), -1);         /* nor a synth */
+    /* one that is (a little one: the EQ's state is more than this test's memory): it runs, before the master's
+     * effects, and is not one of them (T3's chain) */
+    CHECK_EQ_I(jim_os_module_declare(&fx_bus, JIM_MODFILE_MASTER_BUS), 0);
+    CHECK_EQ_I(block(), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_bus), 0);
+    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &fx_bus);
+    CHECK_EQ_I(jim_os_chain_length(JIM_UNIT_MASTER), 0);
+    CHECK_EQ_I(block(), P);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_times2), 0);
+    CHECK_EQ_I(block(), P * 2); /* the bus's + P first, then the effect's x 2 */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, 0), 0); /* emptied */
+    CHECK_EQ_I(block(), 0);
+    jim_os_remove(JIM_UNIT_MASTER, 1);
+}
+
+/* A source hearing the input (its manifest declares the capability "input", E281): its input, or -1 with none. */
 static void echo(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
     (void)state;
@@ -495,7 +541,7 @@ static const jim_module source_hearing = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hear", .name = "hear",
     .state_size = sizeof(one_state), .state_align = 4,
     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
-    .init = one_init, .handle_event = one_event, .process = echo, .flags = JIM_FLAG_INPUT,
+    .init = one_init, .handle_event = one_event, .process = echo,
 };
 static const jim_module source_deaf = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.deaf", .name = "deaf",
@@ -507,7 +553,7 @@ static const jim_module fx_tail = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "test.tail", .name = "tail",
     .state_size = sizeof(one_state), .state_align = 4,
     .params = { { "a", 1000 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
-    .init = one_init, .handle_event = one_event, .process = plus, .flags = JIM_FLAG_TAIL,
+    .init = one_init, .handle_event = one_event, .process = plus,
 };
 
 static void test_input_and_tails(void)
@@ -517,6 +563,7 @@ static void test_input_and_tails(void)
     for (int i = 0; i < 256; i++) {
         in[i] = 500;
     }
+    CHECK_EQ_I(jim_os_module_declare(&source_hearing, JIM_MODFILE_CAP_INPUT), 0); /* as its module.json would */
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_hearing, 0, 0, 0, 0, 0), 0);
     jim_os_audio_in(in, in, 256);
     CHECK_EQ_I(block(), 500); /* the input, not monitored: the sampler hears it, nobody else */
@@ -524,11 +571,13 @@ static void test_input_and_tails(void)
     CHECK_EQ_I(block(), -1); /* no input: null */
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_deaf, 0, 0, 0, 0, 0), 0);
     jim_os_audio_in(in, in, 256);
-    CHECK_EQ_I(block(), -1); /* without the flag: null */
-    /* a tail: the input channel, not monitored, still runs its inserts on silence while one has JIM_FLAG_TAIL */
+    CHECK_EQ_I(block(), -1); /* without the capability: null */
+    /* E282: a channel's effects always run: the input channel, not monitored, runs its inserts on silence (a tail
+     * rings on; no module says whether it has one) */
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(block(), 0); /* no inserts: nothing runs */
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_INPUT, 1, &fx_plus), 0);
-    CHECK_EQ_I(block(), 0);
+    CHECK_EQ_I(block(), P);
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_INPUT, 2, &fx_tail), 0);
     CHECK_EQ_I(block(), P + P);
     jim_os_remove(JIM_UNIT_INPUT, 2);
@@ -832,7 +881,7 @@ static void gain_init(void *state, const jim_module_config *config)
 }
 static const jim_module hearing_gain = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hears", .name = "hears",
-    .flags = JIM_FLAG_INPUT, .state_size = sizeof(one_state), .state_align = 4,
+    .state_size = sizeof(one_state), .state_align = 4,
     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
     .init = gain_init, .handle_event = one_event, .process = dc,
 };
@@ -841,9 +890,10 @@ static void test_input_gain(void)
 {
     fresh();
     seen_input = 0;
+    CHECK_EQ_I(jim_os_module_declare(&hearing_gain, JIM_MODFILE_CAPS), 0); /* every capability, "input" among them */
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &hearing_gain, 0, 0, 0, 0, 0), 0);
     block();
-    CHECK(seen_input != 0); /* a module the test linked in: every capability */
+    CHECK(seen_input != 0);
     if (!seen_input) {
         return;
     }
@@ -1308,6 +1358,7 @@ int main(void)
     RUN(test_guard);
     RUN(test_set_source);
     RUN(test_note_place);
+    RUN(test_master_bus);
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);

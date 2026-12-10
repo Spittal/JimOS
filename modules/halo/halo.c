@@ -770,7 +770,6 @@ const jim_module jim_engine_halo = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.halo",
     .name = "halo",
-    .flags = JIM_FLAG_TAIL,
     .state_size = sizeof(halo_state),
     .state_align = _Alignof(halo_state),
     .bulk_size = BULK_WORDS * sizeof(int32_t), /* 136 KB: the lines, the pre-delay, the octave's ring, the scratch */

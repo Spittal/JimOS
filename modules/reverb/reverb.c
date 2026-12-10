@@ -446,7 +446,6 @@ const jim_module jim_engine_reverb = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.reverb",
     .name = "reverb",
-    .flags = JIM_FLAG_TAIL,
     .state_size = sizeof(reverb_state),
     .state_align = _Alignof(reverb_state),
     .bulk_size = BULK_WORDS * sizeof(int32_t), /* 59 KB: the lines, and the scratch's room */

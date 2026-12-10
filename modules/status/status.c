@@ -366,12 +366,15 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
         transport_rows(s, canvas, x, y);
         screen_row(s, canvas, x, y + 2 * ROW_H);
         system_rows(s, canvas, x, y + 3 * ROW_H);
-        return;
+    } else {
+        time_rows(s, canvas, x, y);
+        power_row(s, canvas, x, y + 2 * ROW_H);
+        input_rows(s, canvas, x, y + 3 * ROW_H);
+        output_rows(s, canvas, x, y + 5 * ROW_H);
     }
-    time_rows(s, canvas, x, y);
-    power_row(s, canvas, x, y + 2 * ROW_H);
-    input_rows(s, canvas, x, y + 3 * ROW_H);
-    output_rows(s, canvas, x, y + 5 * ROW_H);
+    /* the bottom bar: a utility with its own draw() has the whole screen (E281), so the bar is its own to draw */
+    const jim_power_status *p = s->power ? s->power->state : 0;
+    jim_ui_bar(canvas, "utilities", "status", p ? p->percent : -1, p ? p->charging : 0, 1, 0);
 }
 
 /* The seconds and the levels move by themselves (the time's signal follows the minute, a level has none): drawn every

@@ -393,7 +393,6 @@ const jim_module jim_engine_delay = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.delay",
     .name = "delay",
-    .flags = JIM_FLAG_TAIL,
     .state_size = sizeof(delay_state),
     .state_align = _Alignof(delay_state),
     .bulk_size = (TIME_MAX_FRAMES + MARGIN + SCRATCH_WORDS) * sizeof(int32_t), /* 345 KB: 2 s, and the scratch's room */

@@ -21,7 +21,15 @@
 #include "jim/hal.h"
 
 #define CHUNK 64u /* frames a pass: the working buffers are this long (ADR 0008: 1 KB of L1) */
-#define QUEUE 64u /* a power of two */
+/* The main loop's commands to the audio path; a power of two. 64 on the unit, where the audio path drains it while the
+ * main loop waits for room (room_for). Where the audio is rendered between the main loop's passes instead (the
+ * simulator) nothing drains it meanwhile, and the places filled at start plus a session's first commands need more
+ * (E280: the master bus's place made it one more). */
+#if defined(__bfin__)
+#define QUEUE 64u
+#else
+#define QUEUE 128u
+#endif
 #define PLACES JIM_PLACES
 #define CATALOGUE 32u
 #define INSTALLED 64u /* config.installed: every module given, each once */
@@ -146,6 +154,15 @@ static uint32_t audio_scratch_bytes;
 #define TRACKS_MAX JIM_TRACKS_MAX
 static q31 *tracks[TRACKS_MAX];
 static uint8_t track_count;
+/* E281: whether a unit's source hears the platform's input in process(): an instrument whose manifest declares the
+ * capability "input" (a sampler). The main loop's to write, when it sets the source; the audio path reads it (a byte: a source set a
+ * block later than this is harmless, a synth ignores an input and a sampler takes none). */
+static uint8_t hears[JIM_UNITS];
+JIM_COLD static int hears_input(const jim_module *e)
+{
+    return e && (e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) &&
+           (jim_os_module_declared(e) & JIM_MODFILE_CAP_INPUT) != 0;
+}
 static uint8_t flush[JIM_UNITS]; /* a note effect turned off: its last notes go to the source at the next chunk */
 /* ADR 0009, modulation (the audio path's): each modulator's target (unit, place, parameter), the target's base value
  * (what the player set: the last PARAM it was sent) and what was last sent. Once a chunk each modulator's offset is
@@ -543,9 +560,10 @@ JIM_COLD static const char *refusal(const jim_module *e)
     if (!e->id || !e->id[0] || !named(e->name)) {
         return "refused: no id, or no name (12 characters at most)";
     }
-    if (e->kind == JIM_MODULE_UTILITY) { /* ABI 7 amendment: no audio; its page is all it has */
-        if (!e->init || !e->handle_event || !e->draw) {
-            return "refused: a utility needs init, handle_event and draw";
+    if (e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
+        e->kind == JIM_MODULE_DRUM_PLAY_STYLE) { /* no audio: its page is all it has (a play style's: E283) */
+        if (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name)) {
+            return "refused: a page needs init and handle_event, and draw or named parameters";
         }
         for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
             if (e->params[p].name && !named(e->params[p].name)) {
@@ -578,7 +596,7 @@ JIM_COLD static const char *refusal(const jim_module *e)
     if (e->kind == JIM_MODULE_MODULATOR && (e->params[0].name == 0 || e->params[1].name == 0)) {
         return "refused: a modulator names its first two parameters (2 and 3 are the host's target)";
     }
-    if (e->kind == JIM_MODULE_SYNTH && (e->keys & (0xFFu << JIM_MKEY_S1))) {
+    if ((e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) && (e->keys & (0xFFu << JIM_MKEY_S1))) {
         return "refused: the number keys are the shell's sound keys"; /* ADR 0009 */
     }
     return 0;
@@ -594,12 +612,14 @@ JIM_COLD static unsigned slot_unit(jim_slot slot)
     return units[slot];
 }
 
-/* The kind a place takes: a unit's place 0 its slot's, the note place a note effect, a modulator's a modulator, the
- * rest effects; 0: none (the master's place 0, the note place outside synth and drum). */
+/* The kind a place takes: a unit's place 0 its slot's (the master's: an effect for the master bus, E280), the note
+ * place a note effect, the play-style place the channel's play style (E283), a modulator's a modulator, the rest
+ * effects; 0: none (the note and play-style places outside synth and drum). */
 JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 {
-    static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_SYNTH, JIM_MODULE_INPUT, JIM_MODULE_TAPE, 0,
-                                                JIM_MODULE_MIXER, JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
+    static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_DRUM,     JIM_MODULE_INPUT,
+                                                JIM_MODULE_TAPE,  JIM_MODULE_EFFECT,   JIM_MODULE_MIXER,
+                                                JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
     if (unit >= JIM_UNITS || place >= PLACES) {
         return 0;
     }
@@ -608,6 +628,10 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
     }
     if (place == JIM_NOTE_PLACE) {
         return unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM ? JIM_MODULE_NOTE : 0u;
+    }
+    if (place == JIM_STYLE_PLACE) {
+        return unit == JIM_UNIT_SYNTH ? JIM_MODULE_SYNTH_PLAY_STYLE
+               : unit == JIM_UNIT_DRUM ? JIM_MODULE_DRUM_PLAY_STYLE : 0u;
     }
     if (place >= JIM_MOD_PLACE) {
         return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_MODULATOR : 0u;
@@ -686,7 +710,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     if (!why && (size < e->state_size || ((uintptr_t)s & (e->state_align - 1u)) != 0)) {
         why = "refused: state size or alignment";
     }
-    if (!why && e->kind != want) { /* the drum slot: a synth */
+    if (!why && e->kind != want) {
         why = "refused: not a module of this slot's kind";
     }
     if (why) {
@@ -707,6 +731,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     jim_module_call_init(e, s, &config);
     view[unit][0].module = e;
+    hears[unit] = (uint8_t)hears_input(e);
     view[unit][0].state = s;
     view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
     starting_values(unit, 0, e);
@@ -1560,6 +1585,9 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         why = "refused: no such place";
     } else if (!why && e && e->kind != want) {
         why = "refused: not a module of this place's kind";
+    } else if (!why && e && unit == JIM_UNIT_MASTER && place == 0 &&
+               !(jim_os_module_settings(e) & JIM_MODFILE_MASTER_BUS)) {
+        why = "refused: not an effect for the master bus (its manifest's master-bus)";
     } else if (!e && place == 0 && !emptying &&
                (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
         why = "refused: the channel keeps its source";
@@ -1747,6 +1775,9 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     }
     pending[slot].mark = head;
     view[unit][place].module = e;
+    if (place == 0) {
+        hears[unit] = (uint8_t)hears_input(e);
+    }
     view[unit][place].state = state;
     view[unit][place].bulk = bulk;
     view[unit][place].bypassed = 0;
@@ -1876,7 +1907,7 @@ JIM_COLD void jim_os_set_values(jim_unit unit, unsigned place, const int16_t val
 
 JIM_COLD int jim_os_instrument_add(jim_unit channel, const jim_module *e)
 {
-    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || refusal(e) || e->kind != JIM_MODULE_SYNTH ||
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || refusal(e) || e->kind != want_kind(channel, 0) ||
         instrument_count[channel] >= INSTRUMENTS) {
         return -1;
     }
@@ -2045,13 +2076,12 @@ JIM_COLD const jim_module *jim_audio_find(const char *id)
     return 0;
 }
 
-/* A new module in the lists it belongs to by kind: a synth an instrument (the drum channel's too if it takes the drum
- * envelope), the rest the catalogue (effects, note effects, modulators, inputs, utilities...). 0, or -1 (full). */
+/* A new module in the lists it belongs to by kind: a synth the synth channel's instrument, a drum the drum channel's,
+ * the rest the catalogue (effects, note effects, modulators, inputs, utilities...). 0, or -1 (full). */
 JIM_COLD int jim_audio_add(const jim_module *e)
 {
-    if (e->kind == JIM_MODULE_SYNTH) {
-        const int r = jim_os_instrument_add((e->flags & JIM_FLAG_DRUM_ENV) ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, e);
-        return r;
+    if (e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) {
+        return jim_os_instrument_add(e->kind == JIM_MODULE_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, e);
     }
     return jim_os_catalogue_add(e);
 }
@@ -2384,11 +2414,12 @@ static void run(unsigned unit, unsigned place, const q31 *il, const q31 *ir, q31
 }
 
 /* A channel's source into `l`/`r` (n frames, `done` into the block), the note effect's notes delivered at their frames
- * (ADR 0009: the source's process split there). A source with JIM_FLAG_INPUT hears `il`/`ir` (or null). */
+ * (ADR 0009: the source's process split there). A source that declares the capability "input" hears `il`/`ir` (or
+ * null): `hears` (E281). */
 static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, uint32_t n)
 {
     const place_t *src = &graph[unit][0];
-    if (!(src->module->flags & JIM_FLAG_INPUT)) {
+    if (!hears[unit]) {
         il = ir = 0;
     }
     uint32_t at = 0;
@@ -2416,19 +2447,10 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
     }
 }
 
-/* Whether a silent channel still runs its inserts: one of them has a tail (JIM_FLAG_TAIL, ADR 0009). */
-static int tails(unsigned unit)
-{
-    for (unsigned p = 1; p <= lengths[unit]; p++) {
-        if (!graph[unit][p].bypassed && (graph[unit][p].module->flags & JIM_FLAG_TAIL)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* A channel into `l`/`r` (n frames): its source, then its inserts; 0 if silent. The input channel's sound is `il`/`ir`
- * (its source's output, or the platform's input), heard while monitored. */
+/* A channel into `l`/`r` (n frames): its source, then its inserts; 0 if silent and without effects. The input
+ * channel's sound is `il`/`ir` (its source's output, or the platform's input), heard while monitored. A channel's
+ * effects always run, over silence while its source isn't heard (E282, the owner, 2026-12-09: no module says whether
+ * it has a tail; a delay's or a reverb's rings on). */
 static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, uint32_t n)
 {
     int heard = 1;
@@ -2444,10 +2466,10 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
         heard = 0;
     }
     if (!heard) {
-        if (!tails(unit)) {
+        if (!lengths[unit]) {
             return 0;
         }
-        for (uint32_t i = 0; i < n; i++) { /* a tail rings on over silence */
+        for (uint32_t i = 0; i < n; i++) { /* its effects run on silence */
             l[i] = r[i] = 0;
         }
     }
@@ -2527,6 +2549,9 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             }
         }
         multitrack(l, r, n);
+        if (graph[JIM_UNIT_MASTER][0].module && !graph[JIM_UNIT_MASTER][0].bypassed) {
+            run(JIM_UNIT_MASTER, 0, l, r, l, r, n); /* E280: the master bus's place (an EQ), before its effects */
+        }
         for (unsigned p = 1; p <= lengths[JIM_UNIT_MASTER]; p++) {
             if (!graph[JIM_UNIT_MASTER][p].bypassed) {
                 run(JIM_UNIT_MASTER, p, l, r, l, r, n);

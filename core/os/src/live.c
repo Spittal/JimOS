@@ -40,11 +40,13 @@ static struct {
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
 
-/* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings). */
+/* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings),
+ * the master bus's effect (E280) and each channel's play-style page (E283). */
 static const struct {
     uint8_t unit, place;
 } places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
-               { JIM_UNIT_MIXER, 0 },          { JIM_UNIT_TAPE, 0 } };
+               { JIM_UNIT_MIXER, 0 },          { JIM_UNIT_TAPE, 0 },           { JIM_UNIT_MASTER, 0 },
+               { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE } };
 #define PLACE_COUNT (sizeof places / sizeof places[0])
 
 JIM_COLD static uint32_t mix(uint32_t h, const void *p, uint32_t n)
@@ -110,7 +112,7 @@ JIM_COLD static uint32_t mix_chain(uint32_t h, jim_unit unit, unsigned from)
 /* What the file would hold, cheaply (no sound files made, no samples summed): when it changes, there is something to
  * save. */
 /* The signature's parts, for the log: which one moved (a setup saved again and again with nothing touched). */
-enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 5, PART_ORIGINS, PARTS };
+enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 8, PART_ORIGINS, PARTS };
 static uint32_t parts[PARTS] JIM_OS_SLOW;
 _Static_assert(PART_MASTER - PART_PLACES == PLACE_COUNT, "a part for each place kept");
 
@@ -323,8 +325,9 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
         return now;
     }
     const jim_module *list[16];
-    const uint32_t kinds[2] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK };
-    for (unsigned k = 0; k < 2u; k++) {
+    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_EFFECT, JIM_MODULE_SYNTH_PLAY_STYLE,
+                                JIM_MODULE_DRUM_PLAY_STYLE };
+    for (unsigned k = 0; k < 5u; k++) {
         const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);
         for (unsigned i = 0; i < n; i++) {
             if (list[i]->id && jim_str_equal(list[i]->id, id)) {

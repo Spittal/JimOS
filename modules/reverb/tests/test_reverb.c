@@ -98,7 +98,6 @@ static void test_descriptor(void)
     const jim_module *m = &jim_engine_reverb;
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
     CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->flags & JIM_FLAG_TAIL);
     CHECK(m->state_size <= sizeof reverb_memory);
     for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
         if (i < JIM_ENCODERS) {

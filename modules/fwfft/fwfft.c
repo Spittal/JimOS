@@ -904,7 +904,6 @@ const jim_module jim_engine_fwfft = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.fwfft",
     .name = "FWFFT",
-    .flags = JIM_FLAG_TAIL, /* a frozen, held or smeared spectrum sounds on after the input stops */
     .state_size = sizeof(fwfft_state),
     .state_align = _Alignof(fwfft_state),
     .bulk_size = BULK_WORDS * sizeof(int32_t), /* 12.6 KB */

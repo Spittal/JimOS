@@ -672,7 +672,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 const jim_module jim_engine_drumsynth = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_SYNTH,
+    .kind = JIM_MODULE_DRUM,
     .id = "org.jimos.drumsynth",
     .name = "drumsynth",
     .state_size = sizeof(drum_state),
@@ -683,7 +683,6 @@ const jim_module jim_engine_drumsynth = {
         { "colour", 0 }, { "shape", 0 }, { "choke", 0 }, { "drive", 0 },
     },
     .help = { "a key plays it, knobs edit it", "choke: a hit cuts its group" }, /* notes only (ui-kit.md) */
-    .flags = JIM_FLAG_DRUM_ENV,
     .init = init,
     .handle_event = handle_event,
     .process = process,

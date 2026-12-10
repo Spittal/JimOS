@@ -106,7 +106,7 @@ static void checks_and_refusals(void)
     seal(n);
     CHECK(jim_modfile_check(file, n, &f) != 0);
     CHECK(jim_modfile_folder(JIM_MODULE_SYNTH)[0] == 's' && jim_modfile_folder(JIM_MODULE_EFFECT)[0] == 'e' &&
-          jim_modfile_folder(0) == 0 && jim_modfile_folder(11) == 0);
+          jim_modfile_folder(0) == 0 && jim_modfile_folder(14) == 0);
 }
 
 /* ---- E250: the code's check (jim_modfile_scan), on files made here: the opcodes are the manual's (PRM rev 2.2,

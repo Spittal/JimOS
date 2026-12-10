@@ -150,6 +150,175 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - Never in it: what the build knows better (state size, `bulk_size`, flags, `state_version`, the stack, the imports).
   `jimos module info` shows them, computed.
 
+## The manifest by type
+
+A module has one **type** (its `kind`; ADR 0020, section 3: the owner, 2026-12-09). The type says where the core puts
+the module and what it calls; a few types have settings of their own, plain keys in `module.json`. There are no flags
+and no roles: what the core must know before it calls a module is its type, its type's settings and its capabilities,
+all from `module.json` (they travel in the `.jmod` file's header).
+
+A key that no module has is refused, and so is a setting of another type ("master-bus" on a synth), by
+`jimos module check`, `jimos module build` and `scripts/check.sh`; the message lists the keys the type does have.
+`jimos module info` prints a module's settings with the defaults filled in. This reference is written from the tools'
+own table (`tools/mkjmod.py`, `TYPES`): `python3 -I tools/check_modules.py --write-docs` after changing it, and
+`scripts/check.sh` fails when the two differ.
+
+<!-- the manifest by type: written by tools/check_modules.py --write-docs from tools/mkjmod.py -->
+Every `module.json` has these keys:
+
+| Key | | What |
+|---|---|---|
+| `schema` | required | 1 |
+| `id` | required | reverse-DNS, lower case, stable for ever: `org.example.hum` |
+| `version` | required | semver: `1.2.0` |
+| `kind` | required | the module's type, one of the types below (one a module, never a list) |
+| `abi` | required | the module ABI it is built for (1 until JimOS 1.0.0) |
+| `name` | required | shown on screen, 1 to 12 characters |
+| `description` | required | one line, at most 160 characters |
+| `license` | required | an SPDX identifier: `MIT` |
+| `authors` | required | a list of names, at least one |
+| `capabilities` | optional | the services it uses (ADR 0020): a list of names; each is given, every other is null |
+| `privileged` | optional | `true`: it runs outside isolation (ADR 0019); leave it out unless it must |
+| `privileged_reason` | optional | why it must, shown at install |
+| `bulk_min` | optional | the least big memory it can run with, bytes (default: the descriptor's `bulk_size`) |
+| `cpu` | optional | its measured cost: an `average` and a `worst` block (ADR 0016, section 4) |
+
+A key that isn't here or in the module's type below is refused, by `jimos module check` and by the
+build (`mkjmod`), with the keys the type has. `jimos module info` prints a type's settings with the
+defaults filled in.
+
+**`synth`**
+
+| | |
+|---|---|
+| What it is | An instrument for the synth channel: it plays the notes it is sent. |
+| Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their sounds). The first installed fills the place until another is chosen. |
+| Settings of its own | none |
+| Capabilities it typically declares | `play-style`, `input`, `samples`, `transport`, `motion` |
+| What the core calls | `init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; `save`, `load`, `presets`. |
+
+**`drum`**
+
+| | |
+|---|---|
+| What it is | A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59. |
+| Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `play-style`, `input`, `samples`, `transport` |
+| What the core calls | As a synth. |
+
+**`effect`**
+
+| | |
+|---|---|
+| What it is | It transforms the sound given to it, in place. |
+| Its place and keys | A channel's or the master's effects (T3; shift + T3: the list, where one is added, moved, removed), and, with `master-bus`, the master bus's place (mixer mode's T2; shift + T2: the master-bus effects to choose from). The first installed master-bus effect fills that place. |
+| Setting `"master-bus"` | `true` or `false`, default `false`: offered for the master bus's place (mixer mode's T2): an EQ, a limiter |
+| Setting `"effect-list"` | `true` or `false`, default `true`: offered in the effects lists (a channel's and the master's T3) |
+| Capabilities it typically declares | `transport`, `log` |
+| What the core calls | `init`, `handle_event`, `process` (always, on silence too: a channel's effects run whether or not its source sounds); `draw` or the kit's blocks. |
+
+**`input`**
+
+| | |
+|---|---|
+| What it is | It gives the input channel its sound: one of the platform's inputs, passed through, or its own. |
+| Its place and keys | The input channel's source: the mic key (its page, monitoring on); shift + mic: the inputs to choose from. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `input`, `radio`, `samples` |
+| What the core calls | `init` (it asks for its route), `handle_event`, `process`; `draw` or the kit's blocks. |
+
+**`note`**
+
+| | |
+|---|---|
+| What it is | A note effect: it takes the notes played and gives notes (a sequencer, an arpeggiator). No audio. |
+| Its place and keys | A channel's sequencer place: the sequencer key in synth and drum mode; shift + it: the sequencers to choose from. Empty until one is chosen (the key takes the first). |
+| Settings of its own | none |
+| Capabilities it typically declares | `transport` |
+| What the core calls | `init`, `handle_event` (the notes played), `notes` (once a chunk); `draw` or the kit's blocks; `save`, `load`. |
+
+**`modulator`**
+
+| | |
+|---|---|
+| What it is | It gives an offset the core adds to one parameter of another module (an LFO). |
+| Its place and keys | A channel's or the master's modulators (T4; shift + T4: the list). Its parameters 2 and 3 are the core's: the target and its parameter. |
+| Settings of its own | none |
+| Capabilities it typically declares | `transport`, `motion` |
+| What the core calls | `init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks. |
+
+**`tape`**
+
+| | |
+|---|---|
+| What it is | The multitrack: it records what is heard and plays its tracks into the mix. |
+| Its place and keys | The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `transport` |
+| What the core calls | `init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`. |
+
+**`mixer`**
+
+| | |
+|---|---|
+| What it is | It mixes the multitrack's tracks and the live sound into the master. |
+| Its place and keys | Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | none |
+| What the core calls | `init`, `handle_event`, `process`; `draw`; `save`, `load`. |
+
+**`recorder`**
+
+| | |
+|---|---|
+| What it is | It records the master after its effects (the album) and plays it back. |
+| Its place and keys | The COM key. Shift + COM: the recorders to choose from. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `transport` |
+| What the core calls | `init`, `handle_event`, `process`, `background`; `draw`. |
+
+**`clock`**
+
+| | |
+|---|---|
+| What it is | The tempo's page and the click: it asks the transport for the tempo. |
+| Its place and keys | The tempo key. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `transport` |
+| What the core calls | `init`, `handle_event`, `process` (the click); `draw` or the kit's blocks. |
+
+**`utility`**
+
+| | |
+|---|---|
+| What it is | A page about the unit itself, with no audio. |
+| Its place and keys | Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the core draws its parameters as the kit's blocks, and the bottom bar. |
+| Settings of its own | none |
+| Capabilities it typically declares | `system`, `screen`, `power`, `time`, `storage`, `log` |
+| What the core calls | `init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, `idle`, `animating`, all in the main loop; never `process`. |
+
+**`synth-play-style`**
+
+| | |
+|---|---|
+| What it is | The page of the synth channel's play style: it shows the envelope, the play mode, glide, unison and bend range the core keeps, and asks for changes through the play-style service. No audio. |
+| Its place and keys | Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; with none the notes play with the settings as they are. |
+| Settings of its own | none |
+| Capabilities it typically declares | `play-style` |
+| What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks; never `process`. |
+
+**`drum-play-style`**
+
+| | |
+|---|---|
+| What it is | The page of the drum channel's play style: the dynamic envelope over each hit. |
+| Its place and keys | Drum mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place. |
+| Settings of its own | none |
+| Capabilities it typically declares | `play-style` |
+| What the core calls | As a synth play style. |
+<!-- the manifest by type: end -->
+
 ## The libraries
 
 One line for each published header. The SDK's `lib/exports.list` names every function in each.

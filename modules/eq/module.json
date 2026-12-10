@@ -9,5 +9,6 @@
   "license": "MIT",
   "authors": [
     "JimOS contributors"
-  ]
+  ],
+  "master-bus": true
 }

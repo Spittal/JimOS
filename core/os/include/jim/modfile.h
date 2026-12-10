@@ -22,6 +22,8 @@
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
  *   requests (ADR 0019): what the manifest declares; bit 0 (JIM_MODFILE_PRIVILEGED): privileges ("privileged":
  *   true): the module runs as built-in code does; without it, isolated.
+ *   Bits 2 and 3 (ADR 0020, section 3; E280): an effect's settings in its manifest, "master-bus": true
+ *   (JIM_MODFILE_MASTER_BUS) and "effect-list": false (JIM_MODFILE_NO_EFFECT_LIST).
  *   Bits 8-31 (ADR 0020): the capabilities its manifest declares ("capabilities": [...]), a bit each
  *   (JIM_MODFILE_CAP_*): the services the core gives it. Declared is given; none is given undeclared (E276).
  *
@@ -76,6 +78,12 @@ enum {
  * out so (the data 32-aligned, a gap before it, every reference on its symbol's side of data_at), so an offset of
  * data_at or more is the data's. jim_modfile_link_apart does it. */
 #define JIM_MODFILE_DATA_APART 0x2u
+/* ADR 0020, section 3 (E280): what a manifest sets for its type, which the core must know before it calls the module
+ * (tools/mkjmod.py's TYPES). An effect's: offered for the master bus's place (mixer mode's T2); not offered in the
+ * effects lists (the default is offered: the bit says no). */
+#define JIM_MODFILE_MASTER_BUS 0x4u
+#define JIM_MODFILE_NO_EFFECT_LIST 0x8u
+#define JIM_MODFILE_SETTINGS (JIM_MODFILE_MASTER_BUS | JIM_MODFILE_NO_EFFECT_LIST)
 /* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
 #define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service */
 #define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver */
@@ -92,7 +100,7 @@ enum {
 #define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/, within the core's limits (E270) */
 #define JIM_MODFILE_CAP_TIME_SET 0x200000u /* "time-set": setting the real-time clock (E278) */
 #define JIM_MODFILE_CAP_TRACKS 0x400000u /* "tracks": the multitrack's tracks, a chunk at a time (E285) */
-/* 0x800000u: "play-style" (the types lane) */
+#define JIM_MODFILE_CAP_PLAY_STYLE 0x800000u /* "play-style": its channel's play style, read and asked (E283) */
 #define JIM_MODFILE_CAP_ALBUM 0x1000000u /* "album": a recorder's ring over a long recording (E285) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the

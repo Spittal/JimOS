@@ -99,7 +99,7 @@ static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drumsynth;
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
+    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM);
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->state_size <= sizeof state);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {

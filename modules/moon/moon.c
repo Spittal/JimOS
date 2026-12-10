@@ -663,7 +663,6 @@ const jim_module jim_engine_moon = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.moon",
     .name = "moon",
-    .flags = JIM_FLAG_TAIL,
     .state_size = sizeof(moon_state),
     .state_align = _Alignof(moon_state),
     .bulk_size = (TIME_MAX_FRAMES + MARGIN + SCRATCH_WORDS) * sizeof(int32_t), /* 179 KB: 1 s, and the scratch's room */

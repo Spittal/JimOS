@@ -15,7 +15,7 @@ set(JIM_TESTS
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
     test_os_tiles:jim_os
-    test_graph:jim_os
+    test_graph:jim_os,jim_engine_eq,jim_engine_drive
     test_voice_page:jim_os
     test_storage_page:jim_os
     test_sound_format:jim_os,jim_engine_gears,jim_engine_sine,jim_engine_drumsynth
@@ -114,6 +114,19 @@ foreach(spec IN LISTS module_tests)
     list(GET parts 4 dir)
     string(REPLACE "," ";" deps "${deps}")
     jim_make_test(${name} ${source} "${deps}" ${shards} "module:${dir}")
+endforeach()
+
+# What each module's module.json declares, for a test that links a module in (it has no file whose header says it):
+# jim/manifest.h, JIM_MANIFEST_<FOLDER> (tools/mkjmod.py manifests), given to the core with jim_os_module_declare.
+file(GLOB jim_module_manifests ${PROJECT_SOURCE_DIR}/modules/*/module.json)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/manifest/jim/manifest.h
+    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py manifests ${PROJECT_SOURCE_DIR}/modules
+            ${CMAKE_CURRENT_BINARY_DIR}/manifest/jim/manifest.h
+    DEPENDS ${jim_module_manifests} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
+add_custom_target(jim_manifest_h DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/manifest/jim/manifest.h)
+foreach(test IN ITEMS test_graph)
+    add_dependencies(${test} jim_manifest_h)
+    target_include_directories(${test} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/manifest)
 endforeach()
 
 target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E192

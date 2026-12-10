@@ -136,7 +136,6 @@ const jim_module jim_engine_safearea = {
     .state_align = 4,
     .params = { { "left", 0 }, { "top", 0 }, { "right", 0 }, { "bottom", 0 } },
     .help = { "lines on the last pixels you can see", "applied as they move, until restart" },
-    .flags = JIM_FLAG_WHOLE_SCREEN,
     .init = init,
     .handle_event = handle_event,
     .draw = draw,

@@ -79,7 +79,7 @@ typedef struct jim_sound {
     uint8_t count;   /* modules: the source first */
     uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
     int16_t voice[JIM_PARAM_COUNT];   /* its settings, q15 (jim/dsp/voice.h's order) */
-    uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a JIM_FLAG_DRUM_ENV source) */
+    uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a drum) */
     int16_t drum_env[4];              /* its settings, q15 (jim/dsp/drum_env.h's order) */
     jim_sound_module modules[JIM_SOUND_MODULES];
     uint8_t mod_count;                     /* modulators (2026-12-04), in their list's order */

@@ -211,8 +211,9 @@ def cmd_info(args: list[str]) -> int:
     configure("host", HOST)
     tests = [t["name"] for t in tests_of(HOST, folder)]
     problems = tool("check_modules").check(INFO, [folder])
-    info = {"dir": f"modules/{folder.name}", "manifest": m, "computed": computed(d), "tests": tests,
-            "problems": problems}
+    settings = tool("mkjmod").type_settings(m)  # its type's own keys, the defaults filled in (docs/modules.md)
+    info = {"dir": f"modules/{folder.name}", "manifest": m, "settings": settings, "computed": computed(d),
+            "tests": tests, "problems": problems}
     if "--json" in args:
         print(json.dumps(info, indent=2))
         return 0
@@ -221,6 +222,9 @@ def cmd_info(args: list[str]) -> int:
     print(f"  folder   modules/{folder.name}")
     print(f"  kind     {m.get('kind', '?')}, ABI {m.get('abi', '?')}, {m.get('license', '?')}, by "
           f"{', '.join(m.get('authors', []))}")
+    print("  settings " + (", ".join(f"{k}: {json.dumps(v)}" + ("" if k in m else " (default)")
+                                     for k, v in settings.items())
+                           or f"none (the type {m.get('kind', '?')} has no settings of its own)"))
     c = info["computed"]
     if c:
         print(f"  state    {c['state_size']} bytes, aligned {c['state_align']}; version {c['state_version']}")

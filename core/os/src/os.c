@@ -185,12 +185,15 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's voice bank; the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). The slot lists (the
  * owner, 2026-12-04: one list for each kind of module a key holds): shift + tape the multitracks, shift + mic the
- * inputs, shift + COM the recorders. A mode key leaves. */
-enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_TAPE_LIST,
-       OVER_INPUT_LIST, OVER_RECORDER_LIST };
+ * inputs, shift + COM the recorders. A mode key leaves. In mixer mode (E280): T2 the master bus's effect (the
+ * master's place 0: an EQ), shift + T1 the mixers, shift + T2 the master bus's effects: shift + a T key is the list
+ * of modules for that key's place, everywhere. */
+enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_BUS, OVER_TAPE_LIST,
+       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_BUS_LIST };
 static const char *const over_names[] = { "", "voice", "sequencer", "sequencers", "tempo", "input", "album",
-                                          "multitracks", "inputs", "recorders" };
-#define IS_SLOT_LIST(o) ((o) == OVER_TAPE_LIST || (o) == OVER_INPUT_LIST || (o) == OVER_RECORDER_LIST)
+                                          "master bus", "multitracks", "inputs", "recorders", "mixers",
+                                          "master bus" };
+#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_BUS_LIST)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -207,8 +210,9 @@ static jim_unit mode_channel(int mode)
 /* The unit a mode shows: its channel; a page over it its own unit (ADR 0009); the mixer key's T1 the mixer. */
 static jim_unit mode_unit(int mode)
 {
-    static const uint8_t over_units[] = { 0, 0, 0, 0, JIM_UNIT_CLOCK, JIM_UNIT_INPUT, JIM_UNIT_RECORDER };
-    if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_ALBUM) {
+    static const uint8_t over_units[] = { 0, 0, 0, 0, JIM_UNIT_CLOCK, JIM_UNIT_INPUT, JIM_UNIT_RECORDER,
+                                          JIM_UNIT_MASTER };
+    if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_BUS) {
         return (jim_unit)over_units[os.over];
     }
     if (mode == MODE_MASTER && os.view == VIEW_PAGE && os.page[mode] == PAGE_SOURCE &&
@@ -299,6 +303,9 @@ static const jim_module *mode_module(int mode)
     }
     if (on_stack(mode) >= 0 && !stack_count(on_stack(mode), mode_unit(mode))) {
         return 0;
+    }
+    if (mode_unit(mode) == JIM_UNIT_MASTER && mode_place(mode) == 0u && !(mode == os.mode && os.over == OVER_BUS)) {
+        return 0; /* the mixer key's T1 with no mixer: not the master bus's effect, which is T2's (E280) */
     }
     return jim_os_slot_module(mode_unit(mode), mode_place(mode));
 }
@@ -434,8 +441,8 @@ static int t2_bank(jim_unit u)
     const jim_module *src = jim_os_slot_module(u, 0);
     return !src ? T2_NONE
            : src->flags & JIM_FLAG_VOICE ? T2_VOICE
-           : u == JIM_UNIT_DRUM && (src->flags & JIM_FLAG_DRUM_ENV) ? T2_DRUM_ENV
-                                                                     : T2_NONE;
+           : u == JIM_UNIT_DRUM && src->kind == JIM_MODULE_DRUM ? T2_DRUM_ENV
+                                                                 : T2_NONE;
 }
 
 /* The shell's own T keys in a mode with effects (ADR 0008, E100): 1 the sound, 3 the effects, shift + 3 the list. */
@@ -447,10 +454,11 @@ static int shell_t_hints(jim_ui_hint *h, int n, int max)
         if (n < max && bank != T2_NONE) {
             h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, bank == T2_VOICE ? "voice" : "envelope", 0);
         }
-    } else if (jim_os_slot_module(JIM_UNIT_MIXER, 0) && n < max) {
-        h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "mixer", 0);
+    } else if (n < max) { /* E280: each key its place's module, shift + it the list of those it can hold */
+        const jim_module *bus = jim_os_slot_module(JIM_UNIT_MASTER, 0);
+        h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "mixer", "list");
         if (n < max) {
-            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, "eq", 0);
+            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, bus ? bus->name : "master bus", "list");
         }
     }
     if (n < max) {
@@ -620,9 +628,25 @@ static void mod_target_turn(const jim_input *event)
 }
 
 /* What a stack's list offers to add (the catalogue's effects, or its modulators), up to 16. */
+/* The effects for a kind of place, by what their manifests say (E280): the master bus's ("master-bus": true), or an
+ * effects list's ("effect-list", true unless it says false). Up to 16; how many. */
+static unsigned effects_for(int bus, const jim_module **list)
+{
+    static const jim_module *all[32] MAIN_LOOP_DATA;
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_EFFECT, all, 32u);
+    unsigned kept = 0;
+    for (unsigned i = 0; i < n && kept < 16u; i++) {
+        const uint32_t set = jim_os_module_settings(all[i]);
+        if (bus ? (set & JIM_MODFILE_MASTER_BUS) != 0 : !(set & JIM_MODFILE_NO_EFFECT_LIST)) {
+            list[kept++] = all[i];
+        }
+    }
+    return kept;
+}
+
 static unsigned stack_catalogue(int s, const jim_module **list)
 {
-    return jim_audio_catalogue_of(s == STACK_EFFECTS ? JIM_MODULE_EFFECT : JIM_MODULE_MODULATOR, list, 16u);
+    return s == STACK_EFFECTS ? effects_for(0, list) : jim_audio_catalogue_of(JIM_MODULE_MODULATOR, list, 16u);
 }
 
 /* Adds `m` at the end of a unit's stack (a modulator in its first free place, last in the list). 0 or -1. */
@@ -808,29 +832,33 @@ static const struct {
     const char *title, *empty, *click;
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
-} slot_lists[3] = {
+} slot_lists[5] = {
     { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
       "the tape" },
     { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
     { "recorders", "no recorders installed", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0,
       "its page" },
+    { "mixers", "no mixers installed", "use it", JIM_MODULE_MIXER, JIM_UNIT_MIXER, JIM_UI_KEY_T1, 0, "the mixer" },
+    { "master bus", "no master bus effects installed", "use it", JIM_MODULE_EFFECT, JIM_UNIT_MASTER, JIM_UI_KEY_T2, 0,
+      "its page" },
 };
+enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_BUS };
 
 static int slot_list_of(int over)
 {
-    return over == OVER_TAPE_LIST ? 0 : over == OVER_INPUT_LIST ? 1 : 2;
+    return over - OVER_TAPE_LIST;
 }
 
-/* The catalogue's modules a slot list offers; how many. */
+/* The catalogue's modules a slot list offers; how many. The master bus's: the effects whose manifests say so. */
 static unsigned slot_modules(int l, const jim_module **list)
 {
-    return jim_audio_catalogue_of(slot_lists[l].kind, list, 16u);
+    return l == LIST_BUS ? effects_for(1, list) : jim_audio_catalogue_of(slot_lists[l].kind, list, 16u);
 }
 
 /* The row in use: the input's source (the inputs), or the slot's module. */
 static unsigned slot_in_use(int l)
 {
-    if (l == 1) {
+    if (l == LIST_INPUTS) {
         return input_now().source;
     }
     const jim_module *list[16];
@@ -850,14 +878,22 @@ static const char *source_name(void)
     return m ? m->name : "";
 }
 
-/* The instrument on screen when it samples the input (JIM_FLAG_INPUT: a sampler, the drum sampler), or null. The
+/* E281: whether a module hears the platform's input in its process(): an instrument whose manifest declares the
+ * capability "input" (a sampler). */
+static int hears_input(const jim_module *m)
+{
+    return m && (m->kind == JIM_MODULE_SYNTH || m->kind == JIM_MODULE_DRUM) &&
+           (jim_os_module_declared(m) & JIM_MODFILE_CAP_INPUT) != 0;
+}
+
+/* The instrument on screen when it samples the input (it declares "input": a sampler, the drum sampler), or null. The
  * owner (2026-12-05): its input page is the input's own. With a platform's input (the mic, the line in...: a route),
  * its sampling page ("hold a key to sample"); with an input making its own sound (the library: JIM_ROUTE_NONE), that
  * module's page over it, whose sample it then takes. */
 static const jim_module *sampling_instrument(void)
 {
     const jim_module *m = os.mode == MODE_SYNTH || os.mode == MODE_DRUM ? jim_os_slot_module(mode_channel(os.mode), 0) : 0;
-    return m && (m->flags & JIM_FLAG_INPUT) ? m : 0;
+    return hears_input(m) ? m : 0;
 }
 
 /* The input for everything (the inputs list's row, E212): the catalogue's `source`-th input module in the input slot,
@@ -888,19 +924,6 @@ static int use_source(int source)
     return now == source ? 0 : -1;
 }
 
-/* The inputs list's row of the input module with a role (a flag: JIM_FLAG_INPUT_JACK), or -1. */
-static int input_with(uint32_t flag)
-{
-    const jim_module *inputs[16];
-    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
-    for (unsigned i = 0; i < n; i++) {
-        if (inputs[i]->flags & flag) {
-            return (int)i;
-        }
-    }
-    return -1;
-}
-
 /* E212 (ADR 0017): the input's route, as the state has it, switches the platform's input. None (the library makes its
  * own sound) selects the mic, so the radio powers down. A platform without the input asked for (no USB audio) gets
  * the first input module back; the radio, selected, is tuned again where it was. */
@@ -923,22 +946,8 @@ static void input_route_effect(int32_t now, int32_t was)
 
 /* ---- The jacks' effects (E198, ADR 0017): what a cable in or out does, whatever page is showing. ---- */
 
-/* The input jack: a cable in makes the line in the input (the module with JIM_FLAG_INPUT_JACK, E212), if the mic was;
- * out again, back to the first input (the mic), if the line in still was. A computer's sound, the radio or the library
- * stays. (The jacks are fed once the setup is restored, so a cable in at start wins over the mic the setup kept.) */
-static void input_jack_effect(int32_t now, int32_t was)
-{
-    const int in = (now & JIM_JACK_IN) != 0, was_in = (was & JIM_JACK_IN) != 0;
-    const int32_t route = jim_signal_get(JIM_SIGNAL_INPUT_ROUTE);
-    const int line = input_with(JIM_FLAG_INPUT_JACK);
-    if (in && !was_in && route == (int32_t)JIM_ROUTE_MIC && line >= 0) {
-        jim_hal_log(JIM_LOG_INFO, "os", "a cable in the input jack: the line in");
-        use_source(line);
-    } else if (!in && was_in && route == (int32_t)JIM_ROUTE_LINE) {
-        jim_hal_log(JIM_LOG_INFO, "os", "the input jack empty: the mic");
-        use_source(0);
-    }
-}
+/* The input jack does nothing by itself (E281, the owner, 2026-12-09: "drop the auto switch for line in"): the input
+ * is the one chosen in the inputs list. The input service still says whether a cable is in (`cable`). */
 
 /* The output jack: the speaker off while a cable is in it. */
 static void output_jack_effect(int32_t now, int32_t was)
@@ -979,7 +988,7 @@ static void slot_list_choose(void)
     if (os.list_row >= fixed + n) {
         return;
     }
-    if (l == 1) {
+    if (l == LIST_INPUTS) {
         /* E212 (the owner, 2026-12-08: as the sequencer list): the row's input used, heard, its page. Over a sampler,
          * from the library's page: once the state shows the new input, the library's page again or, for a platform's
          * input, the sampler's own sampling page (follow_input) */
@@ -1003,7 +1012,11 @@ static void slot_list_choose(void)
         os.notice_until = os.now_ms + 4000u;
         return;
     }
-    os.over = l == 2 ? OVER_ALBUM : OVER_NONE;
+    os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_BUS ? OVER_BUS : OVER_NONE;
+    if (l == LIST_MIXERS) {
+        os.view = VIEW_PAGE;
+        os.page[MODE_MASTER] = PAGE_SOURCE;
+    }
 }
 
 /* A slot list: the rows, the one in use marked "in use". */
@@ -1555,8 +1568,8 @@ static void draw_scene(const jim_canvas *c)
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
-               : input_now().monitor || (module && (module->flags & JIM_FLAG_INPUT)) ? source_name() /* heard, or sampled */
-                                                                              : 0);
+               : input_now().monitor || hears_input(module) ? source_name() /* heard, or sampled */
+                                                            : 0);
     if (listing) {
         draw_stack_list(c, stack, unit);
         return;
@@ -1567,6 +1580,7 @@ static void draw_scene(const jim_canvas *c)
         draw_none_installed(c, os.over == OVER_TEMPO   ? "no clock installed"
                                : os.over == OVER_INPUT ? "no inputs installed"
                                : os.over == OVER_ALBUM ? "no recorder installed"
+                               : os.over == OVER_BUS   ? "no master bus effect installed"
                                                        : none[os.mode]);
         return;
     }
@@ -1767,7 +1781,6 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.splash_drawn = 0;
     jim_signals_init(); /* ADR 0017: what the OS shows and acts on, and what a change does */
     jim_signal_effect(JIM_SIGNAL_INPUT_ROUTE, input_route_effect); /* E212 */
-    jim_signal_effect(JIM_SIGNAL_JACKS, input_jack_effect);
     jim_signal_effect(JIM_SIGNAL_JACKS, output_jack_effect);
     jim_signal_effect(JIM_SIGNAL_SPEAKER, speaker_effect);
     jim_signal_set(JIM_SIGNAL_BATTERY, jim_hal_battery_percent());
@@ -2000,17 +2013,45 @@ static int utilities_input(const jim_input *event)
     return 1;
 }
 
-/* The open utility's page: its own drawing, the bottom bar over it (unless it draws the whole screen), help over all.
- * Help lists what it names: its encoders' turns and clicks, its notes, and blue's click back. */
+/* A utility without a draw(): the kit's blocks, a block an encoder from the parameters it names, each value its own
+ * words (`show`), and its picture (`visual`) if it has one. */
+static void __attribute__((noinline)) draw_utility_blocks(const jim_canvas *c, const jim_module *m)
+{
+    jim_ui_block blocks[2 * JIM_ENCODERS];
+    int shifted = 0;
+    for (int p = 0; p < (int)(2 * JIM_ENCODERS); p++) {
+        blocks[p] = (jim_ui_block){ m->params[p].name, 0, JIM_UI_GAUGE_NONE, 0, 0, 0, 0 };
+        const int shown = m->params[p].name && m->show
+                              ? jim_module_call_show(m, utility_state, (uint32_t)p, block_text[p], 16u) : -2;
+        if (shown != -2) {
+            blocks[p].value = block_text[p];
+            blocks[p].gauge = shown >= 0 ? JIM_UI_GAUGE_BAR : JIM_UI_GAUGE_NONE;
+            blocks[p].at = (int16_t)(shown >= 0 ? shown : 0);
+            blocks[p].of = 1000;
+        }
+        shifted |= p >= (int)JIM_PARAM_SHIFT && blocks[p].label != 0;
+    }
+    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, os.shift, m->visual != 0);
+    if (m->visual) {
+        jim_module_call_visual(m, utility_state, c, r.x0, r.y0, r.x1, r.y1);
+    }
+}
+
+/* The open utility's page (E281): one with its own draw() has the whole screen, the bottom bar's rows too (it draws a
+ * bar itself if it wants one); one without is the kit's blocks under the core's bar. Help over either, with the bar:
+ * it lists what the utility names: its encoders' turns and clicks, its notes, and blue's click back. */
 static void draw_utility(const jim_canvas *c)
 {
     const jim_module *m = os.utility;
     if (os.help) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    } else {
+    } else if (m->draw) {
         jim_module_call_draw(m, utility_state, c);
+    } else {
+        draw_utility_blocks(c, m);
     }
-    if (!(m->flags & JIM_FLAG_WHOLE_SCREEN) || os.help) {
+    if (!m->draw || os.help) {
         jim_ui_bar(c, "utilities", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
     }
     if (os.help) {
@@ -2458,6 +2499,11 @@ static int pages_key(jim_key key, int down)
     }
     switch (key) {
     case JIM_KEY_T1:
+        if (down && os.shift && os.mode == MODE_MASTER) { /* E280: shift + T1 in mixer mode, the mixers */
+            open_slot_list(OVER_MIXER_LIST);
+            return 1;
+        }
+        /* fallthrough */
     case JIM_KEY_T3:
     case JIM_KEY_T4:
         if (down && os.over) {
@@ -2465,16 +2511,13 @@ static int pages_key(jim_key key, int down)
         }
         return 0;
     case JIM_KEY_T2: {
-        if (os.mode == MODE_MASTER) { /* ADR 0009: the mixer key's T2, the master's first EQ (its effects page) */
-            for (unsigned p = 1; down && p <= jim_os_chain_length(JIM_UNIT_MASTER); p++) {
-                const jim_module *m = jim_os_slot_module(JIM_UNIT_MASTER, p);
-                if (m && (m->flags & JIM_FLAG_EQ)) { /* ADR 0012: by what it declares, not its id */
-                    os.shown[STACK_EFFECTS][JIM_UNIT_MASTER] = (uint8_t)(p - 1u);
-                    os.over = OVER_NONE;
-                    os.view = VIEW_PAGE;
-                    os.page[MODE_MASTER] = PAGE_EFFECTS;
-                    break;
-                }
+        if (os.mode == MODE_MASTER) { /* E280: the mixer key's T2, the master bus's effect (an EQ); shift: which */
+            if (down && os.shift) {
+                open_slot_list(OVER_BUS_LIST);
+            } else if (down) {
+                jim_browser_close();
+                os.view = VIEW_PAGE;
+                os.over = OVER_BUS; /* none there: "no master bus effect installed" */
             }
             return 1;
         }

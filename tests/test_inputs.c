@@ -108,8 +108,6 @@ static void test_routes(void)
         inputs[k]->handle_event(state, &shown);
         CHECK_EQ_I(host_posted(JIM_ACTION_HOST_INPUT_ROUTE, 0), 2);
     }
-    CHECK(jim_engine_input_line.flags & JIM_FLAG_INPUT_JACK); /* the line in's role: the jack's */
-    CHECK(!(jim_engine_input_mic.flags & JIM_FLAG_INPUT_JACK));
 }
 
 /* Gain: 1 dB a detent from the state's, kept within -24..+40 dB; shown as the state has it. */

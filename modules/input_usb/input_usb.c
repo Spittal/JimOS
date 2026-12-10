@@ -121,7 +121,6 @@ const jim_module jim_engine_input_usb = {
     .state_size = sizeof(input_usb),
     .state_align = _Alignof(input_usb),
     .endless = 1u << JIM_INPUT_USB_GAIN,
-    .flags = 0,
     .params = { { "-", 0 }, { "-", 0 }, { "gain", 0 }, { "-", 0 } },
     .help = { "a computer's sound over usb", "heard while monitoring" },
     .init = init,

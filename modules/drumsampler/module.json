@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "org.jimos.drumsampler",
   "version": "1.0.0",
-  "kind": "synth",
+  "kind": "drum",
   "abi": 1,
   "name": "drumsampler",
   "description": "The drum sampler: one recording of up to 24 s cut in 24 parts, one a drum key, each with its own pitch, direction, mode and level.",

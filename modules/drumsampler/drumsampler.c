@@ -1189,7 +1189,7 @@ JIM_COLD jim_drumsampler_part jim_drumsampler_part_of(const void *state, unsigne
 
 const jim_module jim_engine_drumsampler = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_SYNTH,
+    .kind = JIM_MODULE_DRUM,
     .id = "org.jimos.drumsampler",
     .name = "drumsampler",
     .state_size = sizeof(drumsampler),
@@ -1204,7 +1204,6 @@ const jim_module jim_engine_drumsampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "cut at hits" },
     .help = { "a key plays its part, knobs edit it", "a new sample is cut in 24" },
     .key_help = kit_keys,
-    .flags = JIM_FLAG_INPUT | JIM_FLAG_DRUM_ENV,
     .state_version = 2, /* E162: the cut's sensitivity; 1 still loads */
     .init = init,
     .handle_event = handle_event,

@@ -3,7 +3,6 @@
   "calls": {
     "core/os/src/signal.c effect": [
       "core/os/src/os.c:input_route_effect",
-      "core/os/src/os.c:input_jack_effect",
       "core/os/src/os.c:output_jack_effect",
       "core/os/src/os.c:speaker_effect"
     ],
@@ -240,7 +239,6 @@
     "core/gfx/src/path.c:edge": 8,
     "core/gfx/src/path.c:run_make": 7,
     "core/os/src/signal.c:jim_signal_set": 2,
-    "core/os/src/os.c:input_jack_effect": 2,
     "core/os/src/os.c:output_jack_effect": 2,
     "core/os/src/os.c:speaker_effect": 2
   },

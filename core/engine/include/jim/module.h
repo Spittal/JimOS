@@ -13,11 +13,14 @@
  *   - The input may be null (the slot has none: a synth's usually). Input and output may be the same buffers (in
  *     place): read each frame before writing it.
  *
- * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input gives the input
- * channel its sound (the platform's input it asked for with the input service, passed through, or its own); a
- * recorder reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks (the
- * tracks service); a clock keeps the tempo (ADR 0009); a utility is a page about the unit itself, in settings, with no
- * audio (below).
+ * Types (a module's kind; ADR 0020, section 3: one type a module, never a list): a synth and a drum are instruments,
+ * the synth channel's and the drum channel's (they ignore their input unless they declare the capability "input": a
+ * sampler); an effect transforms its input; an input gives the input channel its sound (the platform's input it asked
+ * for with the input service, passed through, or its own); a recorder reads it; a note effect makes notes; a modulator
+ * makes an offset; a mixer mixes the multitrack's tracks; a clock keeps the tempo (ADR 0009); a utility is a page about
+ * the unit itself, in settings, with no audio; a play style is the page that shows and changes a channel's play style
+ * (below). What else the core must know before it calls a module is in its module.json (docs/modules.md, "The
+ * manifest by type"), never in the descriptor: there are no flags.
  *
  * Versioning (ADR 0007, "Until 1.0.0"): a module must be built for the JimOS it runs on. One whose
  * JIM_MODULE_ABI_VERSION differs from the core's is refused at load time with the reason, never guessed at; a module
@@ -77,35 +80,30 @@ typedef enum jim_module_kind {
     JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
      * listed in settings under "utilities". No audio: process() is never
-     * called and may be null; draw() is required. While its page is open it gets every encoder: each turn as
+     * called and may be null. While its page is open it gets every encoder: each turn as
      * JIM_EVENT_TURN (`param` the encoder, 4-7 with shift; the host keeps no values), each click but blue's as
      * JIM_EVENT_TAP when that tap is named; a blue click goes back to the utilities list (the host's). JIM_EVENT_SHOWN
-     * 1 when it opens, 0 when it closes. Every callback runs in the main loop; its state is given fresh (zeroed, init)
-     * each time it opens. Its time is the frame's (jim_ui_time). Its parameters' names are optional (help shows the
+     * 1 when it opens, 0 when it closes. One with its own draw() has the whole screen, the bottom bar's rows too
+     * (E281: it draws a bar itself if it wants one, jim_ui_bar); one without is drawn by the core from its parameters
+     * and `show`, as any module's page, over the core's bar. Every callback runs in the main loop; its state is given
+     * fresh (zeroed, init) each time it opens. Its time is the frame's (jim_ui_time). Its parameters' names are optional (help shows the
      * ones it names). */
     JIM_MODULE_UTILITY = 10,
+    /* A drum instrument: the drum channel's source (the keyboard's 24 keys are its notes 36 to 59). As a synth in
+     * every other way. */
+    JIM_MODULE_DRUM = 11,
+    /* The page of a channel's play style (the play-style service, below), on T2 in synth mode and in drum mode: it
+     * shows the settings and asks for changes. No audio: process() is never called and may be null. It sits at the
+     * channel's play-style place, so its events come as any module's on screen (turns, taps, the keys it asks for,
+     * JIM_EVENT_SHOWN). The play style itself is the core's: with no such module installed the notes play with the
+     * settings as they are. */
+    JIM_MODULE_SYNTH_PLAY_STYLE = 12,
+    JIM_MODULE_DRUM_PLAY_STYLE = 13,
 } jim_module_kind;
 
-/* What a module can do beyond its kind (`flags`; ADR 0009, ADR 0012: capabilities by flag, not by kind). */
-#define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice (jim/dsp/voice.h): the host keeps its voice bank (T2) */
-#define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
-#define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
-/* 0x8 was JIM_FLAG_MOTION until E272: the unit's motion is a service now (the capability "motion"). */
-/* 0x10, 0x20 and 0x40 were JIM_FLAG_LIVE_LOAD, JIM_FLAG_TRACKS and JIM_FLAG_ALBUM until E285: a live load is what the
- * multitrack and the mixer kinds are; the tracks and the album's ring are services (the capabilities "tracks" and
- * "album"). */
-#define JIM_FLAG_EQ 0x80u     /* an EQ: on the master, the mixer key's T2 shows the first with it (its page) */
-/* A drum source taking the dynamic envelope (jim/dsp/drum_env.h; the OP-1 guide's drum mode T2;
- * docs/plans/drum-envelope.md): the host keeps the drum channel's envelope bank, shows its page on T2 and sends its four
- * settings as JIM_EVENT_VOICE, params 0-3. Never with JIM_FLAG_VOICE (the host takes that first). It also makes the
- * module the drum channel's instrument rather than the synth's (and so a candidate for the drum's place at start). */
-#define JIM_FLAG_DRUM_ENV 0x100u
-/* A utility that draws the whole screen itself, the bottom bar's rows too (the safe-area finder, which measures what
- * the bezel hides). Without it the host draws the bottom bar over the utility's page. */
-#define JIM_FLAG_WHOLE_SCREEN 0x200u
-/* The input module hearing the line input jack: a cable into the jack makes it the input (if the mic was), found by
- * this role, not by its id. */
-#define JIM_FLAG_INPUT_JACK 0x400u
+/* `flags`: none of the play-style lane's are left (E279-E284: the type, the manifest's settings and the
+ * capabilities say it all), and none of the multitrack's (E285: the tracks and album services). */
+#define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice: until E283 (the play-style service) */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
@@ -142,9 +140,7 @@ typedef enum jim_event_type {
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
                         * shift was held */
-    JIM_EVENT_VOICE = 7, /* the voice bank's setting `param` (0-7), `value` Q15 (JIM_FLAG_VOICE): all 8 after init,
-                          * each again when turned. To a JIM_FLAG_DRUM_ENV source, the dynamic envelope's setting
-                          * `param` (0-3, jim/dsp/drum_env.h), the same way */
+    JIM_EVENT_VOICE = 7, /* the voice bank's setting `param` (0-7), `value` Q15: until E283 (the play-style service) */
     JIM_EVENT_BEND = 8,  /* pitch bend, `value` signed Q15: -1..+1 of the bend range */
     JIM_EVENT_STOP = 9,  /* all notes off, now (a note effect off, swapped or removed) */
     JIM_EVENT_SHOWN = 10, /* the module's page came on screen (`value` 1) or went (0); a module that doesn't care

@@ -63,8 +63,12 @@ DESCRIPTOR_BYTES = 276  # sizeof(jim_module) on a 32-bit target (modfile.c asser
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
-         9: "clock", 10: "utility"}
+         9: "clock", 10: "utility", 11: "drum", 12: "synth-play-style", 13: "drum-play-style"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
+# ADR 0020, section 3 (E280): an effect's settings in the requests word, bits 2 and 3 (JIM_MODFILE_MASTER_BUS,
+# JIM_MODFILE_NO_EFFECT_LIST): "master-bus": true, and "effect-list": false (the default is true, so the bit says no).
+MASTER_BUS = 0x4
+NO_EFFECT_LIST = 0x8
 PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
 # What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): no kind and no flag (E285: the tape, the
 # mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
@@ -83,12 +87,192 @@ DATA_GAP = 32
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
                 "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000,
-                "tracks": 0x400000, "album": 0x1000000}  # 0x800000: "play-style" (the types lane)
+                "tracks": 0x400000, "play-style": 0x800000, "album": 0x1000000}
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.
 CHANGING = ("screen-set", "storage", "time-set")
 PLANNED = ("midi", "output-set")
+# ---- what a module.json may hold, by type (ADR 0016; ADR 0020, section 3; the owner, 2026-12-09) ----
+#
+# The one table of it: tools/check_modules.py and mkjmod refuse a key the module's type doesn't have, `jimos module
+# info` prints a type's settings with the defaults filled in, and docs/modules.md's "The manifest by type" is written
+# from it (tools/check_modules.py --write-docs; scripts/check.sh checks the two agree).
+COMMON_REQUIRED = {
+    "schema": "1",
+    "id": "reverse-DNS, lower case, stable for ever: `org.example.hum`",
+    "version": "semver: `1.2.0`",
+    "kind": "the module's type, one of the types below (one a module, never a list)",
+    "abi": "the module ABI it is built for (1 until JimOS 1.0.0)",
+    "name": "shown on screen, 1 to 12 characters",
+    "description": "one line, at most 160 characters",
+    "license": "an SPDX identifier: `MIT`",
+    "authors": "a list of names, at least one",
+}
+COMMON_OPTIONAL = {
+    "capabilities": "the services it uses (ADR 0020): a list of names; each is given, every other is null",
+    "privileged": "`true`: it runs outside isolation (ADR 0019); leave it out unless it must",
+    "privileged_reason": "why it must, shown at install",
+    "bulk_min": "the least big memory it can run with, bytes (default: the descriptor's `bulk_size`)",
+    "cpu": "its measured cost: an `average` and a `worst` block (ADR 0016, section 4)",
+}
+# Per type: what it is; where the core puts it (its place and keys); `keys`: the settings only this type may set, each
+# (default, what it means); the capabilities such a module typically declares; what the core calls on it.
+TYPES = {
+    "synth": dict(
+        what="An instrument for the synth channel: it plays the notes it is sent.",
+        place="The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their "
+              "sounds). The first installed fills the place until another is chosen.",
+        keys={},
+        capabilities=("play-style", "input", "samples", "transport", "motion"),
+        calls="`init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; "
+              "`save`, `load`, `presets`."),
+    "drum": dict(
+        what="A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59.",
+        place="The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills "
+              "the place.",
+        keys={},
+        capabilities=("play-style", "input", "samples", "transport"),
+        calls="As a synth."),
+    "effect": dict(
+        what="It transforms the sound given to it, in place.",
+        place="A channel's or the master's effects (T3; shift + T3: the list, where one is added, moved, removed), "
+              "and, with `master-bus`, the master bus's place (mixer mode's T2; shift + T2: the master-bus effects "
+              "to choose from). The first installed master-bus effect fills that place.",
+        keys={"master-bus": (False, "offered for the master bus's place (mixer mode's T2): an EQ, a limiter"),
+              "effect-list": (True, "offered in the effects lists (a channel's and the master's T3)")},
+        capabilities=("transport", "log"),
+        calls="`init`, `handle_event`, `process` (always, on silence too: a channel's effects run whether or not "
+              "its source sounds); `draw` or the kit's blocks."),
+    "input": dict(
+        what="It gives the input channel its sound: one of the platform's inputs, passed through, or its own.",
+        place="The input channel's source: the mic key (its page, monitoring on); shift + mic: the inputs to choose "
+              "from. The first installed fills the place.",
+        keys={},
+        capabilities=("input", "radio", "samples"),
+        calls="`init` (it asks for its route), `handle_event`, `process`; `draw` or the kit's blocks."),
+    "note": dict(
+        what="A note effect: it takes the notes played and gives notes (a sequencer, an arpeggiator). No audio.",
+        place="A channel's sequencer place: the sequencer key in synth and drum mode; shift + it: the sequencers to "
+              "choose from. Empty until one is chosen (the key takes the first).",
+        keys={},
+        capabilities=("transport",),
+        calls="`init`, `handle_event` (the notes played), `notes` (once a chunk); `draw` or the kit's blocks; "
+              "`save`, `load`."),
+    "modulator": dict(
+        what="It gives an offset the core adds to one parameter of another module (an LFO).",
+        place="A channel's or the master's modulators (T4; shift + T4: the list). Its parameters 2 and 3 are the "
+              "core's: the target and its parameter.",
+        keys={},
+        capabilities=("transport", "motion"),
+        calls="`init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks."),
+    "tape": dict(
+        what="The multitrack: it records what is heard and plays its tracks into the mix.",
+        place="The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place.",
+        keys={},
+        capabilities=("transport",),
+        calls="`init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`."),
+    "mixer": dict(
+        what="It mixes the multitrack's tracks and the live sound into the master.",
+        place="Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place.",
+        keys={},
+        capabilities=(),
+        calls="`init`, `handle_event`, `process`; `draw`; `save`, `load`."),
+    "recorder": dict(
+        what="It records the master after its effects (the album) and plays it back.",
+        place="The COM key. Shift + COM: the recorders to choose from. The first installed fills the place.",
+        keys={},
+        capabilities=("transport",),
+        calls="`init`, `handle_event`, `process`, `background`; `draw`."),
+    "clock": dict(
+        what="The tempo's page and the click: it asks the transport for the tempo.",
+        place="The tempo key. The first installed fills the place.",
+        keys={},
+        capabilities=("transport",),
+        calls="`init`, `handle_event`, `process` (the click); `draw` or the kit's blocks."),
+    "utility": dict(
+        what="A page about the unit itself, with no audio.",
+        place="Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the "
+              "core draws its parameters as the kit's blocks, and the bottom bar.",
+        keys={},
+        capabilities=("system", "screen", "power", "time", "time-set", "storage", "log"),
+        calls="`init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, "
+              "`idle`, `animating`, all in the main loop; never `process`."),
+    "synth-play-style": dict(
+        what="The page of the synth channel's play style: it shows the envelope, the play mode, glide, unison and "
+             "bend range the core keeps, and asks for changes through the play-style service. No audio.",
+        place="Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; "
+              "with none the notes play with the settings as they are.",
+        keys={},
+        capabilities=("play-style",),
+        calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks; never "
+              "`process`."),
+    "drum-play-style": dict(
+        what="The page of the drum channel's play style: the dynamic envelope over each hit.",
+        place="Drum mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place.",
+        keys={},
+        capabilities=("play-style",),
+        calls="As a synth play style."),
+}
+
+
+def type_keys(kind: str) -> dict:
+    """The settings a module of this type may set in its module.json: name -> (default, meaning)."""
+    return TYPES.get(kind, {}).get("keys", {})
+
+
+def type_settings(manifest: dict | None) -> dict:
+    """Its type's settings with the defaults filled in."""
+    manifest = manifest or {}
+    return {k: manifest.get(k, d[0]) for k, d in type_keys(manifest.get("kind", "")).items()}
+
+
+def type_problems(manifest: dict) -> list[str]:
+    """What's wrong with the keys of a manifest: one no module has, one its type doesn't have, a setting that isn't
+    true or false."""
+    kind = manifest.get("kind")
+    mine = type_keys(kind) if isinstance(kind, str) else {}
+    known = list(COMMON_REQUIRED) + list(COMMON_OPTIONAL)
+    has = ", ".join(mine) if mine else "no settings of its own"
+    problems = []
+    for key in manifest:
+        if key in known:
+            continue
+        owners = [t for t, d in TYPES.items() if key in d["keys"]]
+        if key in mine:
+            if not isinstance(manifest[key], bool):
+                problems.append(f"'{key}' is {manifest[key]!r}: true or false (default {str(mine[key][0]).lower()})")
+        elif owners:
+            problems.append(f"'{key}' is a setting of the type {', '.join(owners)}, not of {kind!r} (a {kind} may "
+                            f"set: {has})")
+        else:
+            problems.append(f"unknown field '{key}' (every module: {', '.join(known)}; a {kind}: {has})")
+    if "effect-list" in mine and manifest.get("master-bus") is not True and manifest.get("effect-list") is False:
+        problems.append('an effect with "effect-list": false and no "master-bus": true is offered nowhere')
+    return problems
+
+
+def types_markdown() -> str:
+    """docs/modules.md's "The manifest by type", from the tables above."""
+    out = ["Every `module.json` has these keys:", "", "| Key | | What |", "|---|---|---|"]
+    out += [f"| `{k}` | required | {v} |" for k, v in COMMON_REQUIRED.items()]
+    out += [f"| `{k}` | optional | {v} |" for k, v in COMMON_OPTIONAL.items()]
+    out += ["", "A key that isn't here or in the module's type below is refused, by `jimos module check` and by the",
+            "build (`mkjmod`), with the keys the type has. `jimos module info` prints a type's settings with the",
+            "defaults filled in."]
+    for name, t in TYPES.items():
+        out += ["", f"**`{name}`**", "", "| | |", "|---|---|", f"| What it is | {t['what']} |",
+                f"| Its place and keys | {t['place']} |"]
+        if t["keys"]:
+            for k, (default, meaning) in t["keys"].items():
+                out.append(f"| Setting `\"{k}\"` | `true` or `false`, default `{str(default).lower()}`: {meaning} |")
+        else:
+            out.append("| Settings of its own | none |")
+        caps = ", ".join(f"`{c}`" for c in t["capabilities"]) or "none"
+        out += [f"| Capabilities it typically declares | {caps} |", f"| What the core calls | {t['calls']} |"]
+    return "\n".join(out) + "\n"
+
+
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }
@@ -632,13 +816,28 @@ def capability_problems(manifest: dict) -> list[str]:
 def requests_word(manifest: dict | None) -> int:
     """The header's requests (offset 120): privileged or not (ADR 0019), the capabilities declared (ADR 0020)."""
     manifest = manifest or {}
-    problems = capability_problems(manifest)
+    problems = capability_problems(manifest) + (type_problems(manifest) if "kind" in manifest else [])
     if problems:
         raise Refused("; ".join(problems))
     word = PRIVILEGED if manifest.get("privileged") is True else 0
+    settings = type_settings(manifest)  # E280: an effect's, from its module.json
+    if settings.get("master-bus") is True:
+        word |= MASTER_BUS
+    if settings.get("effect-list") is False:
+        word |= NO_EFFECT_LIST
     for c in manifest.get("capabilities", []):
         word |= CAPABILITIES[c]
     return word
+
+
+def settings_of(kind: str, word: int) -> dict:
+    """A file's type settings, from its requests word (the defaults where the type has the key)."""
+    out = {}
+    if "master-bus" in type_keys(kind):
+        out["master-bus"] = bool(word & MASTER_BUS)
+    if "effect-list" in type_keys(kind):
+        out["effect-list"] = not word & NO_EFFECT_LIST
+    return out
 
 
 def capabilities_of(word: int) -> list[str]:
@@ -826,7 +1025,8 @@ def read_info(path: Path) -> dict:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
                     crc_ok=ok, folder="modules/", privileged=bool(requests & 1),
-                    capabilities=capabilities_of(requests), changing=changing_of(capabilities_of(requests)))
+                    capabilities=capabilities_of(requests), changing=changing_of(capabilities_of(requests)),
+                    settings=settings_of(KINDS.get(kind, ""), requests))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -838,7 +1038,7 @@ def read_info(path: Path) -> dict:
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
                 crc=f"{crc:08x}", crc_ok=ok, folder="modules/",
                 privileged=bool(requests & 1), capabilities=capabilities_of(requests),
-                changing=changing_of(capabilities_of(requests)))
+                changing=changing_of(capabilities_of(requests)), settings=settings_of(KINDS.get(kind, ""), requests))
 
 
 def option(args: list[str], name: str, default: str | None = None) -> str | None:
@@ -890,12 +1090,25 @@ def main(argv: list[str]) -> int:
                                       f"static const unsigned char {plain[2]}[] = {{\n{rows}\n}};\n"
                                       f"static const unsigned {plain[2]}_bytes = {len(blob)}u;\n")
             return 0
+        if verb == "manifests" and len(plain) == 2:  # MODULES_DIR OUT.h: each module.json's requests word, for C
+            lines = ["/* What each module's module.json declares, as its file's header carries it (jim/modfile.h's",
+                     " * requests word: the capabilities, the type's settings, privileged), for a test that links a",
+                     " * module in and declares it to the core (jim_os_module_declare). By tools/mkjmod.py manifests. */",
+                     "#ifndef JIM_MANIFEST_H", "#define JIM_MANIFEST_H"]
+            for path in sorted(Path(plain[0]).glob("*/module.json")):
+                name = re.sub(r"[^A-Z0-9]", "_", path.parent.name.upper())
+                lines.append(f"#define JIM_MANIFEST_{name} 0x{requests_word(json.loads(path.read_text())):08X}u")
+            Path(plain[1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(plain[1]).write_text("\n".join(lines + ["#endif", ""]))
+            return 0
         if verb == "info" and len(plain) == 1:
             info = read_info(Path(plain[0]))
             if "--json" in rest:
                 print(json.dumps(info, indent=2))
             else:
                 for k, v in info.items():
+                    if k == "settings":
+                        v = ", ".join(f"{a}: {str(b).lower()}" for a, b in v.items()) or "none for its type"
                     print(f"{k:14} {', '.join(v) if isinstance(v, list) else v}")
             return 0 if info["crc_ok"] else 1
     except Refused as e:
