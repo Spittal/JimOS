@@ -252,9 +252,11 @@ def check() -> int:
 
 
 def main(args: list[str]) -> int:
-    if not args or args[0] in ("-h", "--help", "help"):
+    if not args or any(a in ("-h", "--help", "help") for a in args):
         print(__doc__)
         return 0 if args else 2
+    if any(a.startswith("-") for a in args[1:]):  # `export --help` once made an SDK in a folder called --help
+        return fail(f"no option {next(a for a in args[1:] if a.startswith('-'))}: export [DIR] | path | check")
     if args[0] == "export" and len(args) <= 2:
         return export(Path(args[1]).resolve() if len(args) == 2 else DEFAULT)
     if args[0] == "check" and len(args) == 1:

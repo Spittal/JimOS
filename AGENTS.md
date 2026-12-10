@@ -47,7 +47,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
-./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR; install|remove|push --target device (ADR 0018)
+./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR; install|remove|push --target device|sim (ADR 0018)
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos record out.mp4 --do "press drum; down c4; wait 1s; up c4"   # a video: the screen in a drawing of the unit, keys lit, the sound
@@ -63,7 +63,8 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos ls samples              # the unit's files (ADR 0011): ls PATH, pull PATH OUT, push FILE PATH, rm PATH (S5)
 ./jimos backup out.tar          # every file but /OP1_vdk.ldr into a tar (--all: it too); restore IN.tar puts them back
 ./jimos clock --target device   # the unit's date and time beside the computer's (reads only); clock set ["YYYY-MM-DD HH:MM:SS"]: set it (E278; S5, S11); --target sim too
-./jimos module new hum [--kind effect|master-secondary] [DIR]   # a working module in its own folder (docs/modules.md); build, test, push DIR
+./jimos module new hum [--kind KIND] [DIR]   # a working module of any type but tape, mixer, recorder, in its own folder (docs/modules.md, "Your first module"); build, test, push DIR
+./jimos module push DIR --target sim   # into the folder jimos sim, ui, screenshot and record watch (remove ID --target sim); jimos test never sees it
 ./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
@@ -134,7 +135,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    `module.json` (ADR 0016: id, version, kind, abi, name, description, license, authors) whose id, kind, name and abi
    equal the descriptor's (`scripts/check.sh` checks them). A module has a type (its kind), capabilities and, for
    some types, plain manifest settings; there are no flags (ADR 0020, section 3; docs/modules.md, "The manifest by
-   type").
+   type"). The quickest start for any type: `./jimos module new <name> --kind KIND modules/<name>` writes all of this,
+   working and tested (synth, drum, effect, input, note, modulator, clock, utility, synth-play-style,
+   drum-play-style, master-secondary); then change its id from `com.example.<name>`.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
    No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/`. To ship
    it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On

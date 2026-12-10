@@ -121,6 +121,8 @@ def of_the_tree(work: Path) -> None:
           info.get("tests") == ["test_trim"] and info.get("computed", {}).get("state_size", 0) > 0,
           f"jimos module info org.jimos.trim --json: not trim's manifest, computed fields and test: {info}")
     jimos("module", "info", "no_such_module", status=2, has="no module folder or id")
+    # a test program that isn't built yet is built: once it was left out, and ctest said "Not Run" (E323)
+    (ROOT / "build" / "host" / "tests" / "test_trim").unlink(missing_ok=True)
     jimos("module", "test", "modules/trim", has="100% tests passed")
     jimos("module", "check", "modules/trim", has="modules/trim: passed")
 
@@ -265,6 +267,9 @@ def held() -> int:
         # first, alone: both build what they hold with cmake, and the default SDK must be whole before it is used
         check(Path(jimos("sdk", "path").strip().splitlines()[-1]) == ROOT / "build" / "sdk", "jimos sdk path")
         jimos("sdk", "export", work / "sdk", has="bin/jimos-module builds a module anywhere")
+        jimos("sdk", "export", "--help", cwd=work, has="What DIR holds")  # it once exported into a folder "--help"
+        jimos("sdk", "export", "--fast", cwd=work, status=2, has="no option --fast")
+        check(sorted(p.name for p in work.iterdir()) == ["sdk"], "jimos sdk export with an option made a folder")
         groups = {"tree": lambda: of_the_tree(work), "scaffold": lambda: scaffolded(work),
                   "sdk": lambda: exported(work, work / "sdk")}
         with ThreadPoolExecutor() as pool:

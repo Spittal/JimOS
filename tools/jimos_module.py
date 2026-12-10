@@ -135,7 +135,10 @@ def tests_of(build: Path, folder: Path) -> list[dict]:
         fail(f"ctest --show-only failed in {build}:\n{listing.stderr}")
     found = []
     for t in json.loads(listing.stdout).get("tests", []):
-        command = t.get("command") or [""]
+        # a test whose program isn't built yet (a new module's, a fresh checkout's) has no command in ctest's listing:
+        # its name is its target then (tests/CMakeLists.txt, jim_make_test). Without this it was never built, and
+        # ctest said "Not Run" (E323)
+        command = t.get("command") or [t["name"]]
         elves = [c for c in command if c.endswith(".elf")]  # Blackfin: the simulator, then the program
         found.append({"name": t["name"], "program": elves[0] if elves else command[0]})
     return found

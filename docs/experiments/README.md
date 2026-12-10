@@ -12644,3 +12644,47 @@ here.
 empty folder `DIR/bin/jimos-module new hum`, `build hum`, and from the tree `./jimos module push
 hum/build/com.example.hum-0.1.0.jmod --target device`; `./jimos log --target device --once` should show `loaded
 com.example.hum (usb), isolated` and `com.example.hum: hello from hum`.
+
+## E323: The module guide as a new author meets it, and a check of its names (2026-12-09, author-experience lane)
+
+**The question.** docs/modules.md read from its first line by someone who has never written a module: what is
+stale, and how long until something of theirs plays?
+
+**Method.** Every command of the first section typed as written, with `~` a temporary folder
+(scaffold, test, push to the simulator, `ui`, `screenshot`, `record`, install into a store, build, info; in a
+checkout and with an exported SDK); a scaffold moved into the tree's `modules/` and checked there. The unit's
+commands were not run (no claim).
+
+**Found broken by following it, and fixed.**
+- **`jimos sdk export --help`**, which the guide gives for what the SDK holds, exported an SDK into a folder called
+  `--help`. It prints the usage; an unknown option is refused.
+- **`jimos module test DIR` and `check DIR` didn't build a test program that wasn't built yet** (a module just
+  added to the tree; any module in a fresh build folder): ctest's listing gives no command for a test whose
+  program is missing, the tool took the empty name as its target, and ctest said "Not Run". The test's name is
+  its target then. `tools/test_module_commands.py` deletes trim's test program before it runs the command.
+
+**The guide.**
+- **"Your first module" is first**, six numbered steps: the SDK, scaffold (a table of the eleven types: what each
+  scaffold is and where its owner finds it), test, the simulator (push, `ui`, `screenshot`, `record`, remove; how a
+  type that isn't an instrument is chosen; why `jimos test` doesn't see a pushed module; `install --target sim`),
+  the unit, make it yours.
+- **"Privileged: what it means, and why you almost certainly don't want it"**: two paragraphs on the first page,
+  the owner's comparison with a container's `--privileged`; the long section stays as the reference.
+- **"What a descriptor must have"**, after the reference by type: what the core refuses, type by type (the empty
+  `process()` of a note module and a modulator, the `"-"` name of an unused encoder), which no page said.
+- Stale: the two lists of capabilities (neither had `tracks` or `album`, one lacked `play-style`), "(Open; ...)" on
+  radio and power (a tier that no longer exists), a flag and two commands named only to say they are gone, "the
+  three roles", trim's length, what `scripts/check.sh` builds, the claim that `jimos test` sees a pushed module.
+- AGENTS.md: `module new --kind KIND`, `push --target sim`, and the scaffold as the quickest start in "Adding an
+  engine".
+
+**Built: `tools/check_module_docs.py`** (scripts/check.sh, 0.15 s). The guide's C examples are fragments, so they
+can't be compiled alone; every name in them can be looked up. For docs/modules.md and AGENTS.md: each `jim_`/`JIM_`
+identifier is in the tree's headers or sources, each `config->` field is one of `jim_module_config`, each
+capability in a manifest example is one of mkjmod's, each `--kind` has a scaffold, each `jimos module`/
+`jimos-module`/`jimos sdk` verb exists, each path of the tree exists; the first page's table is the scaffold's
+types; every capability has its words under "The services"; no line of the guide over 120 characters outside a
+table. On the guide as it was it found `JIM_FLAG_TRACKS`, `jimos module grant`, and eight long lines.
+
+**Left** (the services section belongs to the lanes writing it): its table has no row for `tracks` or `album`,
+though both have their paragraphs below it.

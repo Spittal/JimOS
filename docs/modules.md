@@ -1,8 +1,124 @@
 # Writing a module
 
-A JimOS module is a synth, an effect, a sequencer, a tape or any other piece the OS plays. It's a folder of C, built into
-one `.jmod` file. The unit loads that file from its storage's `modules/` folder ([ADR 0018](adr/0018-module-files.md)).
-This guide is for anyone writing one, inside the JimOS tree or in a folder of their own.
+A JimOS module is a synth, an effect, a sequencer, a tape or any other piece the OS plays. It's a folder of C, built
+into one `.jmod` file. The unit loads that file from its storage's `modules/` folder
+([ADR 0018](adr/0018-module-files.md)). This guide is for anyone writing one, inside the JimOS tree or in a folder of
+their own: the first section gets one running, the rest is reference.
+
+## Your first module
+
+Ten minutes: a module that works, tested, heard in the simulator, then running on a unit. Each command here is run
+by JimOS's own checks as it is written (`tools/test_module_commands.py`); one that fails for you is JimOS's bug.
+
+**1. The SDK.** A folder with everything for building a module: the published headers, the export table, the
+toolchain's location, the host libraries for tests, and one command, `jimos-module`. Someone with a JimOS checkout
+makes one:
+
+```sh
+./jimos sdk export ~/jimos-sdk        # or `./jimos sdk path`: build/sdk, made or refreshed as needed
+```
+
+`jimos sdk export --help` lists what it holds. From then on you need no JimOS source tree to write, test and build.
+In a checkout you need no export either: `./jimos module new|test|build|info|push` do the same for a folder outside
+`modules/`, with the checkout's own SDK.
+
+**2. Scaffold it.**
+
+```sh
+~/jimos-sdk/bin/jimos-module new hum                 # a synth in ./hum  (new NAME [--kind KIND] [DIR])
+```
+
+`new` writes a module that works from the first build:
+- `module.json`, the manifest ("module.json", below);
+- `hum.c`: the descriptor and its callbacks. A synth is a polyBLEP saw through a state-variable lowpass, shaped by an
+  ADSR, with four parameters (cutoff, resonance, release, level), a picture through `visual`, the cutoff as a note
+  name through `show`, and "hello from hum" in the log;
+- `include/jim/engines/hum.h`;
+- a test of its own in `hum/tests/`: for the synth, a note sounds, block-size invariance, and silence after the
+  release;
+- a `CMakeLists.txt` for when the folder moves into a JimOS tree's `modules/`.
+
+`--kind` chooses the type ("The manifest by type", below, says what each is). Every scaffold is a whole module of its
+type that uses services only, and says a line in the log:
+
+| `--kind` | What you get | Where the owner finds it |
+|---|---|---|
+| `synth` | the saw, filter and envelope above (the default) | synth mode: shift + T1, the sound browser |
+| `drum` | the same on the drum channel | drum mode: shift + T1 |
+| `effect` | a tone control, a dry/wet mix and a level; it passes its input at its initial values | shift + T3: the effects list of a channel or the master |
+| `input` | the line input (asked for through the input service) through the effect's code | shift + mic: the inputs |
+| `master-secondary` | the effect's code on the master, after its effects | mixer mode: shift + T2 |
+| `note` | a note effect: every note played, and a second note above it | synth or drum mode: shift + the sequencer key |
+| `modulator` | a triangle wave that moves another module's parameter | shift + T4: the modulators list |
+| `clock` | the tempo's page (the transport service) and a click on each beat | the tempo key, while it is the only clock installed |
+| `utility` | a page with no audio, counting an encoder's turns | settings (shift + help), utilities |
+| `synth-play-style` | a page showing four of the synth channel's play-style settings and asking for changes | synth mode: shift + T2 |
+| `drum-play-style` | the same for the drum's dynamic envelope | drum mode: shift + T2 |
+
+A tape, a mixer and a recorder have no scaffold (`new` says so): each is a whole part of the instrument. Start from
+JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
+
+**3. Test it.**
+
+```sh
+~/jimos-sdk/bin/jimos-module test hum                # its tests, on this computer: "test_hum.c: passed"
+```
+
+**4. Hear it in the simulator.** This step needs a checkout (the simulator is JimOS itself, built for your computer):
+
+```sh
+./jimos module push ~/hum --target sim               # built as a host library, into build/host/sim-modules/
+./jimos ui --do "instrument synth hum; down c4; wait 300ms"       # the log, then what is on screen, as JSON
+./jimos screenshot hum.png --do "instrument synth hum; press synth"   # its page, as a PNG: look at it
+./jimos record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # a video with its sound
+./jimos module remove com.example.hum --target sim   # out of that folder again
+```
+
+- The log says `loaded com.example.hum (sim), isolated`, then your line: `com.example.hum: hello from hum`.
+- `./jimos sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it runs: push
+  again and the new build replaces the old at once. From the SDK alone, `jimos-module push hum` puts it there too.
+- `instrument synth NAME` (or `drum`) is the simulator's shortcut for an instrument. Any other type is chosen as its
+  owner chooses it, with the keys in the table: an effect with
+  `--do "press synth; down shift; press t3; up shift; press enc4; turn enc4 40; press enc4"`.
+- `./jimos test` (the sessions in `tests/ui/`) doesn't see what you pushed, on purpose: a session loads what it
+  needs itself, with `module load PATH`.
+- To try it as an installed module, read at the simulator's start as the unit reads its own:
+  `./jimos module install ~/hum --target sim --store DIR`, then `./jimos sim --store DIR`.
+
+**5. Build it for the unit, and run it there.**
+
+```sh
+~/jimos-sdk/bin/jimos-module build hum               # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
+~/jimos-sdk/bin/jimos-module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
+./jimos module push ~/hum --target device            # into RAM, to try it: gone at power-off
+./jimos log --target device --for 10                 # "info  com.example.hum: hello from hum"
+./jimos module install ~/hum --target device         # into the storage's modules/ folder: loads now and at every start
+./jimos module remove com.example.hum --target device
+```
+
+`build` checks the manifest against your descriptor, compiles for the Blackfin, links against the export table alone
+and measures the stack; it refuses with the reason ("The rules", below). `push` and `install` take the `.jmod` it
+made, or the folder (built first).
+
+**6. Make it yours.**
+1. Change `id` to a reverse domain you own (`com.yourname.hum`), in `module.json` and the descriptor; it is the
+   module's name forever.
+2. Rename the parameters; their names are the help.
+3. Write your sound. Need something from the OS (the tempo, the time, a file)? Declare its capability in
+   `module.json` and it is in your `config` ("The services", below).
+
+### Privileged: what it means, and why you almost certainly don't want it
+
+Your module runs **isolated**: in the processor's user mode, writing only its own memory, with a time budget. If it
+crashes it is stopped and named on screen, and the rest plays on. Every type runs this way, JimOS's own tape, mixer
+and recorder included, and every service and library works the same isolated.
+
+`"privileged": true` in `module.json` takes all of that away. The module runs as JimOS's own code does: a wild
+pointer can write anywhere, a fault restarts the unit, and nothing stands between your code and the hardware. Think
+of a container run with `--privileged`: it is there, and it is highly advised against (the owner, 2026-12-09: "only
+request privilege access if you absolutely need to"). The tools say "privileged: runs outside isolation" first of
+all about such a module, and its owner may reasonably not install it. None of JimOS's modules declares it. If you
+think you need it, a service is missing from JimOS: say which. The details are in "Isolated or privileged", below.
 
 ## What a module uses: libraries, services and the contract
 
@@ -25,8 +141,9 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
     `list` show the owner what you declared, so declare only what you use.
-  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`,
-    `motion`, `samples`, `storage`, `time-set`, `play-style`.
+  - The capabilities: `log`, `radio`, `power`, `time`, `time-set`, `input`, `output`, `transport`, `screen`,
+    `screen-set`, `system`, `motion`, `samples`, `storage`, `play-style`, and for a tape, a mixer and a recorder
+    `tracks` and `album` ("The services", below, has each).
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -43,73 +160,6 @@ state (docs/architecture.md, principles 6 and 8).
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
 | `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `play_style` | the services, each null without its capability ("The services", below) |
-
-## Your first module
-
-You need the **SDK**, a folder with everything for building a module:
-- the published headers;
-- the export table;
-- the toolchain's location;
-- the host libraries for tests;
-- one command, `jimos-module`.
-
-Someone with a JimOS checkout makes one:
-
-```sh
-./jimos sdk export ~/jimos-sdk        # or `./jimos sdk path`: build/sdk, made or refreshed as needed
-```
-
-`jimos sdk export --help` lists what it holds. From then on, you need no JimOS source tree:
-
-```sh
-~/jimos-sdk/bin/jimos-module new hum                 # a synth in ./hum (--kind effect, --kind master-secondary; NAME [DIR])
-~/jimos-sdk/bin/jimos-module test hum                # its tests, on this computer
-~/jimos-sdk/bin/jimos-module build hum               # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
-~/jimos-sdk/bin/jimos-module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
-```
-
-In a checkout, `./jimos module new hum [--kind effect|master-secondary] [DIR]` does the same, and `./jimos module build|test|info DIR`
-hand a folder outside `modules/` to the SDK.
-
-`new` writes a module that works from the first build:
-- `module.json`;
-- `hum.c`: a polyBLEP saw through a state-variable lowpass, shaped by an ADSR, with four parameters (cutoff, resonance,
-  release, level), a picture through `visual`, the cutoff as a note name through `show`, and "hello from hum" in the
-  log;
-- `include/jim/engines/hum.h`;
-- `tests/test_hum.c`: a note sounds, block-size invariance, and silence after the release;
-- a `CMakeLists.txt` for when the folder moves into a JimOS tree's `modules/`.
-
-An effect starts as a tone control, a dry/wet mix and a level, passing its input unchanged at its initial values.
-
-**Hear it in the simulator:**
-
-```sh
-./jimos sim                                          # in a checkout; it watches build/host/sim-modules/
-~/jimos-sdk/bin/jimos-module push hum                # the .sim.jmod into that folder: it loads at once
-```
-
-Equivalently, from a checkout: `./jimos module push ~/hum --target sim [--modules WATCH]`. A synth is then on the
-synth key's list, and an effect on the effects list. `./jimos screenshot`, `./jimos ui` and a session in `tests/ui/`
-(`./jimos test`) see it as they see JimOS's own.
-
-**On the unit:**
-
-```sh
-./jimos module push ~/hum --target device      # into RAM, to try it: gone at power-off
-./jimos module install ~/hum --target device   # into the storage's modules/ folder: loads now and at every start
-./jimos module remove com.example.hum --target device
-./jimos log --target device --for 10           # "info  com.example.hum: hello from hum"
-```
-
-Both take the `.jmod` the SDK built in `~/hum/build/`. A module runs **isolated** unless its manifest says
-`"privileged": true`, which you should avoid ("Isolated or privileged", below).
-
-**Make it yours:**
-1. Change `id` to a reverse domain you own (`com.yourname.hum`), in `module.json` and the descriptor; it is the
-   module's name forever.
-2. Rename the parameters; their names are the help.
-3. Write your sound.
 
 ## module.json
 
@@ -139,9 +189,8 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system`, `motion`,
-    `samples`, `screen-set`, `storage`, `time-set`. Each is given as declared. A name ADR 0020 plans but JimOS doesn't build yet
-    is refused, saying so.
+    bits 8-31. The names are the list above ("What a module uses"). Each is given as declared. A name that isn't one
+    is refused by the build; one ADR 0020 plans but JimOS doesn't build yet is refused saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`: the module runs outside isolation. **Don't, unless it can't run isolated** ("Isolated or
@@ -153,16 +202,15 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 ## The manifest by type
 
 A module has one **type** (its `kind`; ADR 0020, section 3: the owner, 2026-12-09). The type says where the core puts
-the module and what it calls. There are no flags and no roles: what the core must know before it calls a module is
-its type and its capabilities, all from `module.json` (they travel in the `.jmod` file's header). A type may have
-settings of its own, plain keys in `module.json`; none has one today (an effect's `"master-bus"` and `"effect-list"`
-of E280 are gone, E300: an effect is an effect, and every effects list offers it).
+the module and what it calls. There is nothing else to set, in the descriptor or anywhere: what the core must know
+before it calls a module is its type and its capabilities, all from `module.json` (they travel in the `.jmod`
+file's header). A type may have settings of its own, plain keys in `module.json`; none has one today.
 
-A key that no module has is refused (`"master-bus"` and `"effect-list"` among them now), and so is a setting of
+A key that no module has is refused, and so is a setting of
 another type, by `jimos module check`, `jimos module build` and `scripts/check.sh`; the message lists the keys the
-type does have. `jimos module info` prints a module's settings with the defaults filled in. This reference is written from the tools'
-own table (`tools/mkjmod.py`, `TYPES`): `python3 -I tools/check_modules.py --write-docs` after changing it, and
-`scripts/check.sh` fails when the two differ.
+type does have. `jimos module info` prints a module's settings with the defaults filled in. This reference is
+written from the tools' own table (`tools/mkjmod.py`, `TYPES`): `python3 -I tools/check_modules.py --write-docs`
+after changing it, and `scripts/check.sh` fails when the two differ.
 
 <!-- the manifest by type: written by tools/check_modules.py --write-docs from tools/mkjmod.py -->
 Every `module.json` has these keys:
@@ -329,6 +377,23 @@ defaults filled in.
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
 <!-- the manifest by type: end -->
 
+### What a descriptor must have
+
+The core refuses a module whose descriptor lacks what its type needs, with the reason in the log (`refused: ...`).
+Every scaffold has all of it; this is for when you take something out.
+
+- **Every type:** the ABI's version, an `id`, a `name` of 1 to 12 characters, `init` and `handle_event`. Every name
+  you give (a parameter's, a tap's) is 1 to 12 characters.
+- **A utility, a play style, a master secondary:** a page, so `draw` or a named first parameter (a utility: either,
+  or neither). `process` is never called for a utility or a play style, and is optional for a master secondary.
+- **Every other type** (synth, drum, effect, input, note, modulator, clock, tape, mixer, recorder):
+  - `process`, even where it has nothing to do. A note module's work is in `notes` and a modulator's in `modulate`;
+    their `process` is an empty function (the scaffolds' are, with a comment).
+  - a name for each of the four encoders' parameters. An encoder you don't use is named `"-"` (the scaffolds do it):
+    the page shows it as unused. A modulator names its first two only: its white and orange are the core's (the
+    target, and the target's parameter).
+- **A synth and a drum** can't ask for the number keys (they are the sound keys).
+
 ### The master secondary
 
 The type `master-secondary` is open on purpose (the owner, 2026-12-09: "open for whatever module developers want to
@@ -357,7 +422,7 @@ it from shift + T2's list, where "none" empties the place again.
   `transport`, `time`, `storage`, `log`...). It has no settings of its own in `module.json`. It runs isolated.
 - **Limits today:** one at a time; the overload guard bypasses effects, never this place, so a `process()` here must
   fit the budget on its own (measure it: `bench/`); white's click doesn't switch it off (choose "none").
-- **The example** is `modules/trim` (a level, the page from one parameter, 60 lines), not in the default set:
+- **The example** is `modules/trim` (a level, the page from one parameter, 66 lines), not in the default set:
   `./jimos module new NAME --kind master-secondary` writes a working one, `./jimos module install DIR --target device`
   puts it on a unit.
 
@@ -492,11 +557,12 @@ jim_log(s->log, JIM_LOG_INFO, "hello from hum");        /* JIM_LOG_DEBUG, _INFO,
 - Isolated, a line goes out through the call's exchange with the core: two lines a call, the rest dropped. Privileged,
   it is a direct call.
 
-**`radio`** (Open; null on a platform without a receiver): the FM receiver.
+**`radio`** (null on a platform without a receiver): the FM receiver.
 
 ```c
 s->radio = config->radio;                               /* in init */
-jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz; jim_radio_seek(s->radio, +1): the next station up */
+jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz */
+jim_radio_seek(s->radio, +1);                           /* the next station up */
 ```
 
 - Frequencies are in 10 kHz. `state->freq` is what the receiver is tuned to (0 until it has said), within
@@ -506,7 +572,7 @@ jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz; jim_radio_s
   second then.
 - The FM input module (`modules/input_radio`) is built on it.
 
-**`power`** (Open; null on a platform with no battery): the battery, read only.
+**`power`** (null on a platform with no battery): the battery, read only.
 
 ```c
 s->power = config->power;                               /* in init */
@@ -699,7 +765,7 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
 - **A mixer** reads them with its input (the live sound) and writes the mix; with `lent` 0 it passes its input.
 - Any other module with the capability may read them in `process()`. Only the multitrack writes them.
 - The buffers are lent for the call: they hold this block and nothing after it. In the main loop read `count` only.
-- There is no `process_tracks` and no `JIM_FLAG_TRACKS`: both kinds use their plain `process()`.
+- A tape and a mixer use their plain `process()`, as every type does.
 
 **`album`**: a recorder's memory as a ring over a recording longer than it (E285). Read only.
 
@@ -1111,7 +1177,8 @@ These are checked by the build, by `mkjmod`, or on the unit:
   - a global is one copy for every place of your module (keep per-place memory in your state), and `const` where
     it can be;
   - `bulk` is in SDRAM, so read it in bursts (`jim/dsp/ring.h`).
-- **Freestanding C17.** Only `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h` and `stdalign.h`, plus the published headers.
+- **Freestanding C17.** Only `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h` and `stdalign.h`, plus the published
+  headers.
 - **Only exports.** `mkjmod` links your objects against the export table alone. A name outside it fails the build with
   its name. No hardware: a read or write of a memory-mapped register fails the build.
 - **`JIM_COLD`** on everything off the audio path: `init`, drawing, `show`, help, menus. Audio first: `process()` must
@@ -1151,9 +1218,9 @@ it").
   window, which the core checks before it joins the frame (E234). The worst a bad module can draw is anything inside
   its own area, for a frame.
 - Its services' requests and log lines are taken after the call.
-- On the unit, an isolated call costs about 590-800 cycles to get in and out (E253); a drawing call about 4 000 more, plus
-  the list's check (a heavy page about 20 % over privileged: E236). chef, isolated or privileged, costs the same per
-  mille (E224).
+- On the unit, an isolated call costs about 590-800 cycles to get in and out (E253); a drawing call about 4 000
+  more, plus the list's check (a heavy page about 20 % over privileged: E236). chef, isolated or privileged, costs
+  the same per mille (E224).
 
 **Before it loads, a file is checked** (E250), privileged or isolated: by `mkjmod` when you build it and by the loader
 on the unit, with the same words. `jimos module push` prints the unit's reason whole. A file is refused for:
@@ -1169,7 +1236,7 @@ Compiled C that keeps to the exports never meets these. The check is a first lin
 **Privileged**, a module runs exactly as JimOS's own code: supervisor mode, direct calls, memory by role.
 
 - `"privileged": true` in your manifest is all it takes (E276): the file loads privileged however it arrives. Nobody
-  is asked. There is no `--privileged`, no `jimos module grant`, no question on the unit.
+  is asked: no option of a tool, no question on the unit.
 - **What you give up, and what the owner does:**
   - a fault in your module restarts the unit (a crash report) where an isolated module is stopped, named on
     screen, and the rest plays on;
@@ -1181,7 +1248,7 @@ Compiled C that keeps to the exports never meets these. The check is a first lin
   utilities (E288) too, and every export works isolated. `jimos module check` and the build warn (they don't fail)
   whenever a module declares it. If a service doesn't give you what you need isolated, that is a missing piece of
   JimOS: say so, and say why in `"privileged_reason"` meanwhile (optional).
-- **What isolation costs the three roles on the unit** (E290, per mille of the processor): the tape 123 against
+- **What isolation costs the three biggest on the unit** (E290, per mille of the processor): the tape 123 against
   108-114 playing, the mixer 22-24 against 11-12, the recorder 8 against 2; a tape has 24 MB against 27 and a
   recorder's ring 4 MB against 6.
 - None of JimOS's own modules declares it. The last was the sample library's page (E289): it now waits for the
@@ -1215,8 +1282,11 @@ modules/<dir>/
 
 `build` writes `build/modules/<id>-<version>.manifest.json` and `.descriptor.json`, then the `.jmod` with
 `tools/mkjmod.py`. `scripts/check.sh` checks every folder's `module.json` against its compiled descriptor
-(`tools/check_modules.py`). It also builds a scaffolded synth and effect with the SDK, outside the tree
-(`jimos sdk check`). The ctest `test_module_scaffold` plays both in the simulator.
+(`tools/check_modules.py`). It also scaffolds every type `jimos module new` writes and builds each for the unit
+with a freshly exported SDK alone, outside the tree (`jimos sdk check`); the ctests `test_module_scaffold_KIND`
+play each in the simulator; `tools/test_module_commands.py` runs every command of this guide's first section but
+the unit's; and `tools/check_module_docs.py` checks that every name this guide gives (a function, a `config`
+field, a capability, a type, a verb, a path) exists.
 
 The default set (`JIM_DEFAULT_MODULES` in the root CMakeLists.txt) ships in the firmware package as a payload:
 - It is seeded into the folder on the first start of each new set.
