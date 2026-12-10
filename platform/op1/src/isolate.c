@@ -71,6 +71,10 @@ static uint8_t big_used[BIGS];
  * in the core's write-back page, locked in entry 1): a user-mode miss inside one of its pages puts that page in. */
 jim_op1_domain *jim_op1_domain_now;
 #define current jim_op1_domain_now
+/* E286: [lo, hi), the 4 MB pages lent to the domain whose call is being made (0, 0: none): the rotation's entries for
+ * them carry CPLB_USER_WR, and only they. crash_entry.S reads it (L1 bank A) when it maps one of the rotation's
+ * pages. */
+uint32_t jim_op1_lent[2];
 static uint32_t current_ctx;          /* the context page entry 13 holds (0: none) */
 static uint32_t current_draw;         /* entry 13 holds the draw window's whole MB with it: DRAW_USER or DRAW_CORE */
 #define DRAW_USER 1u /* the drawing call's: the module may write it */
@@ -141,6 +145,34 @@ static void install(jim_op1_domain *d, uint32_t ctx, uint32_t draw)
         if (d && d->data[k]) {
             DCPLB_ADDR(14u + k) = d->addr[k];
             DCPLB_DATA(14u + k) = d->data[k];
+        }
+    }
+    __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
+}
+
+/* E286: the rotation's entries (2-11, 4 MB pages: cache.c) user-writable for [lo, hi) and no other page. Only the
+ * permission bit of a valid entry changes, its address never (no two entries can come to overlap: PRM rev 2.2 p6-54);
+ * written with interrupts off and synchronised as install() does (E156). The supervisor's own accesses don't depend
+ * on the bit (CPLB_SUPV_WR stays), and the stack and this code are in L1 (entry 0, the instruction CPLBs). A call
+ * of a domain that is lent nothing, after another of the same kind, returns at once: two compares. In L1 (the audio
+ * path's calls), so compiled for size: unrolled it was 598 bytes of L1's code. */
+__attribute__((noinline, optimize("Os"))) static void lend_set(uint32_t lo, uint32_t hi)
+{
+    if (jim_op1_lent[0] == lo && jim_op1_lent[1] == hi) {
+        return;
+    }
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    jim_op1_lent[0] = lo;
+    jim_op1_lent[1] = hi;
+    for (uint32_t n = 2; n < 12u; n++) {
+        const uint32_t data = DCPLB_DATA(n);
+        if (!(data & CPLB_VALID)) {
+            continue;
+        }
+        const uint32_t want = DCPLB_ADDR(n) - lo < hi - lo ? data | CPLB_USER_WR : data & ~CPLB_USER_WR;
+        if (want != data) {
+            DCPLB_DATA(n) = want;
         }
     }
     __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
@@ -356,11 +388,42 @@ COLD void jim_op1_isolate_give(jim_op1_domain *d, uint32_t page)
     }
 }
 
+/* E286. What may be lent: whole 4 MB pages of the bulk (below the arena's second page) or of .slow's last 8 MB (above
+ * everything the image, the RAM-run loader and disk mode use: op1.ld), never a page with anything of the core's in it
+ * (the write-back page, .persist, the code) and never the arena. */
+COLD uint32_t jim_op1_isolate_lend(jim_op1_domain *d, uint32_t base, uint32_t bytes, uint32_t *got)
+{
+    *got = 0;
+    const uint32_t was_lo = d->lent_lo, was_hi = d->lent_hi;
+    uint32_t lo = 0, hi = 0;
+    if (arena && base && bytes && base < 0x04000000u && bytes <= 0x04000000u - base) {
+        lo = (base + 4u * MB - 1u) & ~(4u * MB - 1u);
+        hi = (base + bytes) & ~(4u * MB - 1u);
+        const uint32_t low_end = arena2 && arena2 < 0x02000000u ? arena2 : 0x02000000u;
+        const uint32_t high_end = arena > 0x03400000u ? arena : 0x03400000u;
+        if (hi <= lo || !((lo >= 4u * MB && hi <= low_end) || (lo >= 0x03400000u && hi <= high_end))) {
+            lo = hi = 0;
+        }
+    }
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    d->lent_lo = lo;
+    d->lent_hi = hi;
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    if (jim_op1_lent[0] == was_lo && jim_op1_lent[1] == was_hi && was_hi) {
+        lend_set(0, 0); /* what it had is no longer anyone's to write: its next call puts the new piece in */
+    }
+    *got = hi - lo;
+    return lo;
+}
+
 COLD void jim_op1_isolate_close(jim_op1_domain *d)
 {
     if (!arena) {
         return;
     }
+    uint32_t none = 0;
+    (void)jim_op1_isolate_lend(d, 0, 0, &none);
     if (current == d) {
         install(0, current_ctx, 0);
     }
@@ -457,6 +520,9 @@ COLD int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes)
             return 1;
         }
     }
+    if (d && d->lent_hi && inside(p, bytes, d->lent_lo, d->lent_hi)) {
+        return 1;
+    }
     return inside(p, bytes, ctx, ctx + SMALL);
 }
 
@@ -470,6 +536,7 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
         if (current != main_level.d || current_ctx != main_level.ctx || current_draw != main_level.draw) {
             install(main_level.d, main_level.ctx, main_level.draw);
         }
+        lend_set(main_level.d->lent_lo, main_level.d->lent_hi); /* E286: and what it is lent */
     } else if (l->draw) {
         install(l->d, l->ctx, DRAW_CORE); /* the module's writes over; the core's check reads it through one entry */
     }
@@ -519,5 +586,8 @@ uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *ar
     if (current != d || current_ctx != ctx || current_draw != draw) {
         install(d, ctx, draw);
     }
+    /* E286: what this domain is lent, writable for this call; what the last call's domain was lent, no longer. It
+     * stays so after the call (as the windows do): nothing runs in user mode until the next call, which sets its own. */
+    lend_set(d->lent_lo, d->lent_hi);
     return finish(l, jim_op1_ucall(&l->f), out);
 }

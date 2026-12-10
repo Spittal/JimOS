@@ -21,6 +21,8 @@ static int16_t pool[POOL];
 static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static q31 data[JIM_TAPE_TRACKS][BLOCK];
 static q31 *tracks[JIM_TAPE_TRACKS];
+static jim_tracks_status lent; /* the tracks service's state (E285) */
+static const jim_tracks_service lent_service = { &lent };
 
 static void send(uint8_t type, uint8_t param, int down, int shift)
 {
@@ -61,7 +63,13 @@ static void prepare(void)
     for (uint32_t i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
         state_memory[i] = 0;
     }
-    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool };
+    lent.count = JIM_TAPE_TRACKS;
+    lent.lent = 0;
+    for (uint32_t t = 0; t < JIM_TAPE_TRACKS; t++) {
+        lent.track[t] = tracks[t];
+    }
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
+                                       .tracks = &lent_service };
     jim_engine_tape.init(state_memory, &config);
     for (unsigned t = 0; t < JIM_TAPE_TRACKS; t++) {
         press((uint8_t)(JIM_MKEY_T1 + t % 4u), t >= 4u);
@@ -117,11 +125,8 @@ static void bench(const char *label, int what)
     uint32_t worst = 0;
     for (uint32_t b = 0; b < BLOCKS; b++) {
         const uint32_t start = jim_cycles();
-        if (what == BY_TRACKS) {
-            jim_engine_tape.process_tracks(state_memory, in_l, in_r, tracks, JIM_TAPE_TRACKS, out_l, out_r, BLOCK);
-        } else {
-            jim_engine_tape.process(state_memory, in_l, in_r, out_l, out_r, BLOCK);
-        }
+        lent.lent = what == BY_TRACKS ? JIM_TAPE_TRACKS : 0u; /* E285: the tracks lent, as with a mixer */
+        jim_engine_tape.process(state_memory, in_l, in_r, out_l, out_r, BLOCK);
         const uint32_t spent = jim_cycles() - start;
         total += spent;
         worst = spent > worst ? spent : worst;
@@ -141,7 +146,7 @@ int main(void)
     }
     bench("stopped", STOPPED);
     bench("playing", PLAYING);
-    bench("playing, process_tracks", BY_TRACKS);
+    bench("playing, its tracks lent", BY_TRACKS);
     bench("recording", RECORDING);
     bench("counting in, clicking", COUNTING); /* 200 blocks: 0.29 s, the first beat's click and the wait */
     bench("running down after stop", RUNNING_DOWN);

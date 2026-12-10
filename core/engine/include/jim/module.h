@@ -15,8 +15,9 @@
  *
  * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input gives the input
  * channel its sound (the platform's input it asked for with the input service, passed through, or its own); a
- * recorder reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a
- * clock keeps the tempo (ADR 0009); a utility is a page about the unit itself, in settings, with no audio (below).
+ * recorder reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks (the
+ * tracks service); a clock keeps the tempo (ADR 0009); a utility is a page about the unit itself, in settings, with no
+ * audio (below).
  *
  * Versioning (ADR 0007, "Until 1.0.0"): a module must be built for the JimOS it runs on. One whose
  * JIM_MODULE_ABI_VERSION differs from the core's is refused at load time with the reason, never guessed at; a module
@@ -63,10 +64,15 @@ typedef enum jim_module_kind {
     JIM_MODULE_SYNTH = 1,
     JIM_MODULE_EFFECT = 2,
     JIM_MODULE_INPUT = 3,
-    JIM_MODULE_TAPE = 4, /* the multitrack slot: records what is heard (its input), plays into the mix (tape.md) */
+    /* The multitrack slot: records what is heard (its input), plays into the mix (tape.md). It writes the tracks (the
+     * tracks service, capability "tracks"). It and the mixer hold the song's setup, kept across restarts: they are too
+     * big, or too much the song's, to be put again, so their load() may be given their live state, by the host from
+     * the audio path between process() calls. Their load must then be short: plain fields, no allocation (E285). */
+    JIM_MODULE_TAPE = 4,
     JIM_MODULE_NOTE = 5,      /* takes notes, gives notes (`notes`); no audio (a sequencer, an arpeggiator) */
     JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`; an LFO) */
-    JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks and the live sound (`process_tracks`) */
+    JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks (the tracks service) and the live sound; its load()
+                               * as the multitrack's (above) */
     JIM_MODULE_RECORDER = 8,  /* records the master after its effects (one recording) */
     JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
@@ -85,11 +91,9 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
 #define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
 /* 0x8 was JIM_FLAG_MOTION until E272: the unit's motion is a service now (the capability "motion"). */
-#define JIM_FLAG_LIVE_LOAD 0x10u /* its load() may be given its live state, by the host from the audio path between
-                                  * process() calls (the setup kept across restarts, for a module too big to put again:
-                                  * the tape): load must then be short, no allocation */
-#define JIM_FLAG_TRACKS 0x20u /* reads the multitrack's tracks (config.tracks; process_tracks): a mixer */
-#define JIM_FLAG_ALBUM 0x40u  /* records long, over a ring the host streams (config.album): a recorder */
+/* 0x10, 0x20 and 0x40 were JIM_FLAG_LIVE_LOAD, JIM_FLAG_TRACKS and JIM_FLAG_ALBUM until E285: a live load is what the
+ * multitrack and the mixer kinds are; the tracks and the album's ring are services (the capabilities "tracks" and
+ * "album"). */
 #define JIM_FLAG_EQ 0x80u     /* an EQ: on the master, the mixer key's T2 shows the first with it (its page) */
 /* A drum source taking the dynamic envelope (jim/dsp/drum_env.h; the OP-1 guide's drum mode T2;
  * docs/plans/drum-envelope.md): the host keeps the drum channel's envelope bank, shows its page on T2 and sends its four
@@ -246,16 +250,46 @@ typedef struct jim_motion {
     uint16_t readings;
 } jim_motion;
 
-/* A recorder's memory as a ring over a recording longer than it (full-length album sides), the host moving the audio
- * between it and storage. Frame f lives at bulk frame f % (bulk_bytes / 4).
- *   saved        frames the host has taken to storage so far while recording: the recorder never records more than
+/* The multitrack's tracks (capability "tracks"): what the tape writes and the mixer reads, a chunk at a time. Read
+ * only: there are no requests. The buffers are the core's, lent for the call (as a canvas is lent to draw()): they
+ * hold this chunk and nothing after it.
+ *   count   the mono tracks the multitrack has (its descriptor's `tracks`; 0: no multitrack is placed)
+ *   lent    how many of `track` are lent for this chunk: `count` while a mixer mixes them, else 0
+ *   track   inside process() only: each `frames` long (the call's own `frames`)
+ * The multitrack, in its process(): with `lent`, it writes each track t < lent into track[t] (a 16-bit sample in a Q31
+ * word's top half, at its own gain) and writes its outputs with the live sound it lets through; with `lent` 0 nobody
+ * mixes them, and it sums them into its outputs itself. The mixer, in its process(): with `lent`, it reads the tracks
+ * and its input (the live sound) and writes the mix; with 0 it passes its input. Any other module with the capability
+ * may read the tracks in its process(): what the multitrack wrote for this chunk if it runs after it (the master's
+ * effects, the recorder), the chunk before's otherwise. A track is written by the multitrack alone: an isolated
+ * module that isn't it can't.
+ * In the main loop (draw) read `count` only. Keep `config->tracks->state` in your state at init. */
+#define JIM_TRACKS_MAX 16u
+typedef struct jim_tracks_status {
+    uint8_t count;
+    uint8_t lent;
+    uint8_t reserved[2];
+    q31 *track[JIM_TRACKS_MAX];
+} jim_tracks_status;
+typedef struct jim_tracks_service {
+    const jim_tracks_status *state;
+} jim_tracks_service;
+
+/* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album
+ * sides), the core moving the audio between it and storage. The ring is the recorder's big memory (config.bulk): frame
+ * f lives at bulk frame f % (bulk_bytes / 4). Read only.
+ *   saved        frames the core has taken to storage so far while recording: the recorder never records more than
  *                a ring past it (it stops instead: nothing unsaved is overwritten)
- *   first, end   the frames the ring holds now for playback, the host's to move (frames outside: silence, the
+ *   first, end   the frames the ring holds now for playback, the core's to move (frames outside: silence, the
  *                playhead held until they come)
- * Volatile: the host writes it in the main loop, process() reads it. Null: no ring (the recording is what fits). */
-typedef struct jim_album_window {
+ * The core writes it in the main loop, process() reads it: each field whole. What the core needs to know of the
+ * recorder is the contract's: bulk_recording, bulk_used, bulk_wanted. Null: no ring (the recording is what fits). */
+typedef struct jim_album_status {
     volatile uint32_t saved, first, end;
-} jim_album_window;
+} jim_album_status;
+typedef struct jim_album_service {
+    const jim_album_status *state;
+} jim_album_service;
 
 /* ---- services (ADR 0020, section 2): what a module uses from the OS, each a small table in its config, given only to
  * a module that declares its capability in module.json (null otherwise, and null on a platform without it). ---- */
@@ -676,10 +710,10 @@ typedef struct jim_module_config {
     uint32_t idle_scratch_bytes;
     void *audio_scratch;         /* fast memory valid only inside process(): shared, not kept; null if none */
     uint32_t audio_scratch_bytes;
-    uint8_t tracks;              /* JIM_FLAG_TRACKS: the multitrack's mono tracks */
+    const jim_tracks_service *tracks; /* the multitrack's tracks ("tracks"), or null */
     const jim_samples *samples;  /* the sample library ("samples"), or null */
     const jim_motion *motion;    /* the unit's motion ("motion"), or null */
-    jim_album_window *album;     /* JIM_FLAG_ALBUM: its ring over a long recording, or null */
+    const jim_album_service *album; /* a recorder's ring over a long recording ("album"), or null */
     const jim_log_service *log; /* the log service ("log"), or null */
     const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
     const jim_power_service *power; /* the battery and USB power ("power"), or null */
@@ -751,7 +785,8 @@ typedef struct jim_module {
      * none. */
     const jim_key_help *key_help;
     uint32_t flags;                     /* JIM_FLAG_* */
-    uint8_t tracks;                     /* a multitrack's mono tracks (process_tracks) */
+    uint8_t tracks;                     /* a multitrack's mono tracks (the tracks service's `count`), up to
+                                         * JIM_TRACKS_MAX; 0 for every other kind */
     uint8_t preset_count;
     uint16_t state_version;             /* what save() writes; load() is told the version it reads */
     const jim_module_preset *presets;   /* factory presets */
@@ -784,9 +819,9 @@ typedef struct jim_module {
 
     /* All optional from here (ADR 0009). */
     /* Presets: what the host's values don't hold (a kit, slice points), 0 for nothing; main loop, reads state as draw
-     * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init (or, with
-     * JIM_FLAG_LIVE_LOAD, its live state from the audio path). `in` is 8-byte aligned, so load may read it as its own
-     * struct. */
+     * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init (or, for a
+     * multitrack and a mixer, its live state from the audio path: JIM_MODULE_TAPE above). `in` is 8-byte aligned, so
+     * load may read it as its own struct. */
     uint32_t (*save)(const void *state, void *out, uint32_t max);
     int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);
     /* How many bytes at bulk's start hold its sample (16-bit mono, 44.1 kHz, little-endian). The host keeps samples in
@@ -798,11 +833,6 @@ typedef struct jim_module {
     /* JIM_MODULE_MODULATOR: advance `frames`, return the offset (-Q15_MAX..Q15_MAX, depth applied). Its params 2 and
      * 3 belong to the host: the target (slot, parameter), drawn and kept by it. */
     q15 (*modulate)(void *state, uint32_t frames);
-    /* A multitrack writes `tracks` (count mono tracks; its process() sums them, for a host without a mixer), and if
-     * `out_*` isn't null the live sound it lets through (in place over `in_*`: its preview level); a mixer
-     * reads the tracks and the live sum `in_*` and writes `out_*`. */
-    void (*process_tracks)(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks, uint32_t count,
-                           q31 *out_left, q31 *out_right, uint32_t frames);
     /* The controls of the page shown now (a sampler's sampling page); null: the descriptor's. Main loop. */
     const jim_controls *(*controls)(const void *state);
     /* Every main-loop pass, screen shown or not (a recorder writing to storage); short. */
@@ -811,7 +841,7 @@ typedef struct jim_module {
      * 0 when not recording): the album saved as it records. The host streams them to storage as they come. A
      * JIM_MODULE_RECORDER's. Main loop. */
     uint32_t (*bulk_recording)(const void *state);
-    /* A recorder with a ring (config.album): the frame it will play next (its playhead, playing or not), for the host
+    /* A recorder with a ring (the album service): the frame it will play next (its playhead, playing or not), for the host
      * to bring that part of the recording into the ring ahead of it. Main loop. */
     uint32_t (*bulk_wanted)(const void *state);
     /* Its settings (up to JIM_SETTINGS_MAX, ending at a null name), or null; and the choice each has now (main loop,

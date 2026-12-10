@@ -370,8 +370,8 @@ static uint32_t burst_passes; /* E103: the burst's main-loop passes since the la
  * the longest a sampler holds, written whole, with room to spare). */
 #define STORE_INDEX_BYTES (1536u << 10)
 #define STORE_QUEUE_BYTES (3u << 20)
-static uint8_t store_index[STORE_INDEX_BYTES] __attribute__((section(".slow"), aligned(32)));
-static uint8_t store_queue[STORE_QUEUE_BYTES] __attribute__((section(".slow"), aligned(32)));
+static uint8_t store_index[STORE_INDEX_BYTES] __attribute__((section(".slow.0store"), aligned(32)));
+static uint8_t store_queue[STORE_QUEUE_BYTES] __attribute__((section(".slow.0store"), aligned(32)));
 
 static int store_read(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
 {
@@ -1058,9 +1058,16 @@ static int __attribute__((noinline)) start(void)
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
         /* ADR 0019 (E221): less SDRAM's last 4 MB (0x03C00000), the isolation arena (isolate_ops.c; op1.ld checks) */
-        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - 0x00400000u]
-            __attribute__((section(".slow"), aligned(32)));
+        /* E286: its last 6 MB a region of its own, exactly the album's share (core/os/src/memory.c's roles: the share
+         * goes to the region it fits most tightly), so that SDRAM's 4 MB page at 0x03800000 is whole inside the
+         * share: the page an isolated recorder is lent (isolate.c). A different share size still works: the share
+         * lands elsewhere and an isolated recorder gets memory of its own instead. */
+#define ALBUM_SHARE_BYTES 0x00600000u
+        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - 0x00400000u - ALBUM_SHARE_BYTES]
+            __attribute__((section(".slow.1pool"), aligned(32)));
+        static uint8_t album_share[ALBUM_SHARE_BYTES] __attribute__((section(".slow.2album"), aligned(32)));
         jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
+        jim_os_memory_big_more(album_share, sizeof album_share);
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
 #if defined(JIM_DIAG_NO_STORE)
         jim_hal_log(JIM_LOG_WARN, "store", "not mounted: jimos-os-nostore");

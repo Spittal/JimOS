@@ -59,6 +59,10 @@ typedef struct {
         jim_arena a;
     } page[JIM_ISOLATE_PAGES];
     void *statics; /* E254: its file's data and bss, in one of its pages from its load to its close */
+    /* E285: the core's memory lent to it (its role's big share: the multitrack's tracks' memory, the album's ring): the
+     * part it may write while its calls run, `lent_base` what the core allocated for it (jim_isolate_lend) */
+    uint8_t *lent, *lent_base;
+    uint32_t lent_bytes;
     volatile uint8_t dead;
     uint8_t reported, closing, open;
     jim_isolate_end end;
@@ -142,7 +146,7 @@ static exchange_t begin(const rec_t *r, int audio)
     if (!ops) { /* the copies made as on the unit, so they're tested */
         x.audio = audio;
         x.base = host_exchange[audio ? 0 : 1];
-        x.bytes = 4096u - 1536u;
+        x.bytes = audio ? 4096u - 1024u : 4096u - 1536u; /* as the unit's two context pages (op1_isolate.h) */
     }
 #else
     (void)audio;
@@ -389,6 +393,50 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
                 out_r[done + i] = in_r ? in_r[done + i] : 0;
             }
         }
+        done += n;
+    }
+    end(&x, state);
+}
+
+/* E285: the multitrack's process() while a mixer mixes its tracks, in place over the live sound. Its tracks are lent
+ * in the call's exchange, after the two sides of the sound: the tracks service's state it reads
+ * (jim_service_tracks_lent) points there for the call. After it the core copies them to its own buffers, which the
+ * mixer reads; any sample is a valid sample, so there is nothing in them to check but where they lie and how long
+ * they are, which are the core's. A dead multitrack's tracks are silent, the live sound passed. As many frames a call
+ * as the exchange holds of all of it (a chunk of eight tracks whole). */
+void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, uint32_t frames, q31 *const *tracks,
+                             uint32_t count)
+{
+    rec_t *r_ = find(m);
+    exchange_t x = begin(r_, 1);
+    count = count < JIM_TRACKS_MAX ? count : JIM_TRACKS_MAX;
+    const uint32_t room = (x.bytes - AFTER_QUEUE) / ((2u + count) * sizeof(q31));
+    q31 *xl = (q31 *)(x.base + AFTER_QUEUE);
+    jim_tracks_status *lent = &jim_service_tracks_lent;
+    for (uint32_t done = 0; done < frames && room;) {
+        const uint32_t n = frames - done < room ? frames - done : room;
+        q31 *xr = xl + n;
+        copy_words(xl, l + done, n);
+        copy_words(xr, r + done, n);
+        for (uint32_t t = 0; t < count; t++) {
+            lent->track[t] = xr + (t + 1u) * n;
+        }
+        lent->count = lent->lent = (uint8_t)count;
+        const uintptr_t a[6] = { P(state), P(xl), P(xr), P(xl), P(xr), n };
+        if (r_ && run(r_, FN(m->process), a, 6, 1, 0) == 0) {
+            copy_words(l + done, xl, n);
+            copy_words(r + done, xr, n);
+            for (uint32_t t = 0; t < count; t++) {
+                copy_words(tracks[t] + done, xr + (t + 1u) * n, n);
+            }
+        } else { /* dead: no tape, the live sound as it came */
+            for (uint32_t t = 0; t < count; t++) {
+                for (uint32_t i = 0; i < n; i++) {
+                    tracks[t][done + i] = 0;
+                }
+            }
+        }
+        lent->lent = 0;
         done += n;
     }
     end(&x, state);
@@ -689,7 +737,7 @@ static int mine(const rec_t *r, const void *p, uint32_t bytes)
             return 1;
         }
     }
-    return in_range(p, bytes, r->block, r->block_bytes);
+    return in_range(p, bytes, r->block, r->block_bytes) || in_range(p, bytes, r->lent, r->lent_bytes);
 }
 
 JIM_COLD int jim_isolate_owns(const jim_module *m, const void *p, uint32_t bytes)
@@ -828,7 +876,7 @@ JIM_COLD static const char *descriptor_check(const rec_t *r)
     }
     const void *fns[] = { FN(m->init),       FN(m->handle_event),   FN(m->process),     FN(m->draw),
                           FN(m->animating),  FN(m->idle),           FN(m->save),        FN(m->load),
-                          FN(m->bulk_used),  FN(m->notes),          FN(m->modulate),    FN(m->process_tracks),
+                          FN(m->bulk_used),  FN(m->notes),          FN(m->modulate),
                           FN(m->controls),   FN(m->background),     FN(m->bulk_recording), FN(m->bulk_wanted),
                           FN(m->setting),    FN(m->visual),         FN(m->show) };
     for (uint32_t i = 0; i < sizeof fns / sizeof fns[0]; i++) {
@@ -867,17 +915,15 @@ JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const vo
 
 JIM_COLD const char *jim_isolate_unsupported(const jim_module *m)
 {
-    if (m->kind == JIM_MODULE_TAPE || m->kind == JIM_MODULE_MIXER || m->kind == JIM_MODULE_RECORDER) {
-        return "the multitrack, the mixer and the recorder write the core's tracks";
-    }
+    /* E285: a multitrack, a mixer and a recorder run isolated (the tracks and the album are services; their big
+     * memory is lent). What is left: a utility. Its state is given fresh each time its page opens, by the shell, from
+     * the shell's own memory; it lists other modules' descriptors (the system service's `installed`, which an isolated
+     * module isn't given); and its turns and taps come as events the shell makes outside the audio graph. Isolated it
+     * would take: its state from its own pages (as a placed module's), a list of what is installed copied into its
+     * memory (ids, names, versions, how each runs: no pointers into other files), and its events through the
+     * isolated call. */
     if (m->kind == JIM_MODULE_UTILITY) {
         return "a utility's state is the core's";
-    }
-    if (m->flags & (JIM_FLAG_TRACKS | JIM_FLAG_ALBUM | JIM_FLAG_LIVE_LOAD)) {
-        return "its flags (tracks, album, live load) are the core's";
-    }
-    if (m->process_tracks) {
-        return "it writes tracks";
     }
     return 0;
 }
@@ -936,6 +982,9 @@ JIM_COLD static void release(rec_t *r)
         if (r->page[i].base) {
             return;
         }
+    }
+    if (r->lent) {
+        return; /* E285: what it was lent is still its place's: taken back when that is freed (jim_isolate_unlend) */
     }
     if (r->closing && r->open) {
         if (ops && r->domain) {
@@ -1060,6 +1109,47 @@ JIM_COLD int jim_isolate_free(void *p)
         }
     }
     return 0;
+}
+
+/* E285: lending. A role's big share (the multitrack's, the album's) is the core's memory, given to whatever module
+ * holds the role. An isolated one may write it while its calls run, and only then: the platform's `lend` (the unit:
+ * whole 4 MB pages inside it, writable in user mode for that module's calls alone). One piece a module. */
+JIM_COLD void *jim_isolate_lend(const jim_module *m, void *base, uint32_t bytes, uint32_t *got)
+{
+    rec_t *r = find(m);
+    *got = 0;
+    if (!r || !ops || r->closing || r->lent || !base || !bytes || !ops->lend) {
+        return 0;
+    }
+    uint32_t n = 0;
+    uint8_t *p = ops->lend(r->domain, base, bytes, &n);
+    if (!p || !n) {
+        return 0;
+    }
+    r->lent = p;
+    r->lent_bytes = n;
+    r->lent_base = base;
+    *got = n;
+    return p;
+}
+
+JIM_COLD void *jim_isolate_unlend(void *p)
+{
+    for (unsigned i = 0; p && i < JIM_ISOLATED_MAX; i++) {
+        rec_t *r = &recs[i];
+        if (r->open && r->lent == (uint8_t *)p) {
+            void *base = r->lent_base;
+            if (ops && ops->lend) {
+                uint32_t n = 0;
+                (void)ops->lend(r->domain, 0, 0, &n);
+            }
+            r->lent = r->lent_base = 0;
+            r->lent_bytes = 0;
+            release(r);
+            return base;
+        }
+    }
+    return p;
 }
 
 JIM_COLD void *jim_isolate_statics(const jim_module *m, uint32_t bytes)

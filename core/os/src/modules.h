@@ -133,11 +133,17 @@ JIM_ENTRY const jim_controls *jim_module_call_controls(const jim_module *m, cons
 {
     return JIM_MODULE_ISOLATED(m) ? jim_isolated_controls(m, state) : m->controls(state);
 }
-/* Never isolated (jim_isolate_unsupported refuses a module with it): the multitrack's and the mixer's. */
-JIM_ENTRY void jim_module_call_tracks(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r,
-                                      q31 *const *tracks, uint32_t count, q31 *out_l, q31 *out_r, uint32_t frames)
+/* The multitrack's process() while a mixer mixes its tracks (E285: the tracks service's state has them lent), in place
+ * over the live sound `l`, `r`. Called directly it writes the core's `tracks`; isolated it writes them in its call's
+ * exchange, which the core copies to `tracks` after. */
+JIM_ENTRY void jim_module_call_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, uint32_t frames,
+                                          q31 *const *tracks, uint32_t count)
 {
-    m->process_tracks(state, in_l, in_r, tracks, count, out_l, out_r, frames);
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_multitrack(m, state, l, r, frames, tracks, count);
+        return;
+    }
+    m->process(state, l, r, l, r, frames);
 }
 
 /* os.c's: a word in the bottom bar for a few seconds (`first` then `second`). */

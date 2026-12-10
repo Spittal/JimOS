@@ -54,6 +54,9 @@ jim_time_status jim_service_time MAIN_LOOP_DATA;
 jim_input_status jim_service_input;
 jim_output_status jim_service_output; /* its peak is the audio path's */
 jim_transport_status jim_service_transport; /* E257: the audio path's, published before each chunk (audio.c) */
+/* E285: read a few times a chunk, by two modules: in the core's write-back page (L1 bank A has no room) */
+jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
+jim_album_status jim_service_album MAIN_LOOP_DATA;
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
 jim_system_status jim_service_system MAIN_LOOP_DATA;
 
@@ -315,6 +318,9 @@ static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio
 static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
 static const jim_output_service output_table = { &jim_service_output };
+static const jim_tracks_service tracks_table = { &jim_service_tracks };
+static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent };
+static const jim_album_service album_table = { &jim_service_album };
 
 static given_t *given_of(const jim_module *m);
 
@@ -713,6 +719,10 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
      * module, and by flag) */
     config->samples = caps & JIM_MODFILE_CAP_SAMPLES ? &jim_samples_library : 0;
     config->motion = caps & JIM_MODFILE_CAP_MOTION ? jim_audio_motion() : 0;
+    /* E285: the multitrack's tracks, to whoever declares them (the multitrack writes them, the others read); the
+     * album's ring to a recorder (its big memory is the ring: audio.c) */
+    config->tracks = caps & JIM_MODFILE_CAP_TRACKS ? &tracks_table : 0;
+    config->album = (caps & JIM_MODFILE_CAP_ALBUM) && m->kind == JIM_MODULE_RECORDER ? &album_table : 0;
     if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
         motion_given[motion_count++] = m;
     }
@@ -726,6 +736,9 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
                                               iso_storage_write, iso_storage_remove };
     }
     config->samples = own && config->samples ? &own->samples : 0; /* E272: the library, asked the same way */
+    if (config->tracks && m->kind == JIM_MODULE_TAPE) { /* E285: the one that writes them: lent in its call's exchange */
+        config->tracks = &iso_multitrack_table;
+    }
     config->radio = config->radio ? &iso_radio_table : 0;
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;

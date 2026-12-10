@@ -35,8 +35,14 @@ static int bench(const char *label, int set, int moving)
     for (uint32_t i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
         state_memory[i] = 0;
     }
+    static jim_tracks_status lent; /* the tracks service's state (E285), as the core has it while it mixes */
+    static const jim_tracks_service service = { &lent };
+    lent.count = lent.lent = TRACKS;
+    for (uint32_t t = 0; t < TRACKS; t++) {
+        lent.track[t] = tracks[t];
+    }
     jim_module_config config = { .max_frames = BLOCK };
-    config.tracks = TRACKS;
+    config.tracks = &service;
     jim_engine_mixer.init(state_memory, &config);
     if (set) {
         for (uint8_t p = 0; p < 4u; p++) {
@@ -51,7 +57,7 @@ static int bench(const char *label, int set, int moving)
             turn(0, (b & 1u) ? 1 : -1);
         }
         uint32_t start = jim_cycles();
-        jim_engine_mixer.process_tracks(state_memory, live_l, live_r, tracks, TRACKS, left, right, BLOCK);
+        jim_engine_mixer.process(state_memory, live_l, live_r, left, right, BLOCK);
         uint32_t spent = jim_cycles() - start;
         total += b >= 100u ? spent : 0u;
         worst = spent > worst ? spent : worst;

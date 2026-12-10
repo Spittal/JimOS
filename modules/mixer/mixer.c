@@ -5,7 +5,7 @@
  * One track at a time (the owner, 2026-12-04): the number keys 1-8 choose it, left and right step through them (T1-T4
  * stay the mixer key's pages: the mixer, the master's EQ, effects and modulators). Blue is the chosen track's level, 0-99,
  * green its pan; white and orange are kept for the effects sends to come. The multitrack declares how many tracks it
- * has (config.tracks). Every control is endless (the mixer keeps its own values), and save/load keep them.
+ * has (the tracks service's `count`). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
  * The arithmetic. A track arrives as Q31 holding a 16-bit sample shifted up by 16 (the tape: its sample times its own
  * gain, Q12, shifted up by 4). The tracks are summed into an accumulator for each side in units of 2^-12 of a 16-bit
@@ -34,7 +34,8 @@
 
 typedef struct {
     int32_t acc[2][CHUNK];        /* the chunk's sums, left and right, in 2^-12 of a 16-bit sample */
-    uint32_t count;               /* the multitrack's tracks (config.tracks) */
+    const jim_tracks_status *tracks; /* the tracks service's state (E285): how many the multitrack has, and in
+                                      * process() this chunk's buffers; null: no tracks */
     uint32_t selected;            /* the track blue and green reach */
     uint32_t level_shown;         /* frames left of the chosen track's level shown by its meter, after it was turned */
     uint8_t level[TRACKS_MAX];    /* 0-99 */
@@ -56,7 +57,7 @@ static void aim(mixer_state *s, unsigned t)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     mixer_state *s = state;
-    s->count = config ? config->tracks : 0u;
+    s->tracks = config && config->tracks ? config->tracks->state : 0;
     s->selected = 0;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         s->level[t] = LEVEL_TOP;
@@ -68,10 +69,17 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
 }
 
+/* The multitrack's tracks, as many as the mixer keeps. */
+static uint32_t track_count(const mixer_state *s)
+{
+    const uint32_t count = s->tracks ? s->tracks->count : 0u;
+    return count < TRACKS_MAX ? count : TRACKS_MAX;
+}
+
 /* A track chosen, if the multitrack has it. */
 static void choose(mixer_state *s, int t)
 {
-    const int n = (int)(s->count < TRACKS_MAX ? s->count : TRACKS_MAX);
+    const int n = (int)track_count(s);
     if (t >= 0 && t < n) {
         s->selected = (uint32_t)t;
     }
@@ -95,7 +103,7 @@ static void handle_event(void *state, const jim_event *e)
         return; /* white and orange: the sends, to come */
     }
     const unsigned t = s->selected;
-    if (t >= TRACKS_MAX || t >= s->count) {
+    if (t >= track_count(s)) {
         return;
     }
     const int32_t detents = e->value;
@@ -199,10 +207,21 @@ static HOT void mix_chunk(mixer_state *s, const q31 *in_left, const q31 *in_righ
     }
 }
 
-static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
-                               uint32_t count, q31 *out_left, q31 *out_right, uint32_t frames)
+/* The tracks lent for this chunk (the tracks service, E285) and the live sound, mixed; with none lent (no multitrack,
+ * or nothing to mix), the live sound passes. */
+static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                        uint32_t frames)
 {
     mixer_state *s = state;
+    const uint32_t count = s->tracks ? s->tracks->lent : 0u;
+    if (!count) {
+        for (uint32_t i = 0; i < frames; i++) {
+            out_left[i] = in_left ? in_left[i] : 0;
+            out_right[i] = in_right ? in_right[i] : 0;
+        }
+        return;
+    }
+    q31 *const *tracks = s->tracks->track;
     for (uint32_t at = 0; at < frames; at += CHUNK) {
         const uint32_t n = frames - at < CHUNK ? frames - at : CHUNK;
         mix_chunk(s, in_left, in_right, tracks, count, at, out_left, out_right, n);
@@ -217,17 +236,6 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
         s->peak[t] = p;
     }
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
-}
-
-/* Without tracks (no multitrack): the live sound passes. */
-static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    uint32_t frames)
-{
-    (void)state;
-    for (uint32_t i = 0; i < frames; i++) {
-        out_left[i] = in_left ? in_left[i] : 0;
-        out_right[i] = in_right ? in_right[i] : 0;
-    }
 }
 
 /* ---- off the audio path ---- */
@@ -296,7 +304,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->gain[t][0] = s->target[t][0]; /* outside the audio graph: no ramp needed */
         s->gain[t][1] = s->target[t][1];
     }
-    s->selected = b[2u * TRACKS_MAX] < s->count && b[2u * TRACKS_MAX] < TRACKS_MAX ? b[2u * TRACKS_MAX] : 0u;
+    s->selected = b[2u * TRACKS_MAX] < track_count(s) ? b[2u * TRACKS_MAX] : 0u;
     return 0;
 }
 
@@ -322,8 +330,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
     const int top = a.y0 + 6, bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     char line[24], n[12];
-    const unsigned shown = s->count < TRACKS_MAX ? s->count : TRACKS_MAX;
-    jim_decimal(n, (int32_t)s->count);
+    const unsigned shown = track_count(s);
+    jim_decimal(n, (int32_t)(s->tracks ? s->tracks->count : 0u));
     jim_ui_note("mixer.tracks", n, x0, top, 1, 1);
     if (!shown) {
         jim_text(c, x0, top + 20, 2, "no tracks", JIM_UI_DIM);
@@ -416,11 +424,9 @@ const jim_module jim_engine_mixer = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
-    .process_tracks = process_tracks,
     .draw = draw,
     .animating = animating,
     .controls = controls,
     .save = save,
-    .load = load, /* plain fields: given the live state too (the setup kept across restarts) */
-    .flags = JIM_FLAG_LIVE_LOAD | JIM_FLAG_TRACKS, /* ABI 7: the tracks by flag */
+    .load = load, /* plain fields: a mixer's is given the live state too (the setup kept across restarts) */
 };

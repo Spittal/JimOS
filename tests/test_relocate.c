@@ -47,7 +47,10 @@
 static _Alignas(32) uint8_t moving[STATE_MAX], moved[STATE_MAX], still[STATE_MAX];
 static _Alignas(32) uint8_t bulk_moving[BULK], bulk_still[BULK];
 static _Alignas(32) uint8_t audio_scratch[1024], idle_scratch[16384];
-static jim_album_window album_moving, album_still;
+static jim_album_status album_moving, album_still;
+static const jim_album_service album_moving_service = { &album_moving }, album_still_service = { &album_still };
+static jim_tracks_status lent; /* the tracks service's state (E285) */
+static const jim_tracks_service lent_service = { &lent };
 static q31 in[BLOCK], left[BLOCK], right[BLOCK];
 static q31 track_mem[TRACKS][BLOCK];
 static q31 *const tracks[TRACKS] = { track_mem[0], track_mem[1], track_mem[2], track_mem[3],
@@ -69,11 +72,20 @@ static void clear(void *p, uint32_t n)
     }
 }
 
-static void start(const jim_module *e, void *state, void *bulk, jim_album_window *album)
+static int has_tracks(const jim_module *e)
+{
+    return e->kind == JIM_MODULE_TAPE || e->kind == JIM_MODULE_MIXER;
+}
+
+static void start(const jim_module *e, void *state, void *bulk, jim_album_status *album)
 {
     clear(state, STATE_MAX);
     clear(bulk, BULK);
     clear(album, sizeof *album);
+    lent.count = lent.lent = TRACKS;
+    for (uint32_t t = 0; t < TRACKS; t++) {
+        lent.track[t] = tracks[t];
+    }
     const jim_module_config config = {
         .max_frames = BLOCK,
         .bulk = e->bulk_size ? bulk : 0,
@@ -82,8 +94,9 @@ static void start(const jim_module *e, void *state, void *bulk, jim_album_window
         .idle_scratch_bytes = sizeof idle_scratch,
         .audio_scratch = audio_scratch,
         .audio_scratch_bytes = sizeof audio_scratch,
-        .tracks = (e->flags & JIM_FLAG_TRACKS) ? TRACKS : 0u,
-        .album = (e->flags & JIM_FLAG_ALBUM) ? album : 0,
+        .tracks = has_tracks(e) ? &lent_service : 0,
+        .album = e->kind != JIM_MODULE_RECORDER ? 0 : album == &album_moving ? &album_moving_service
+                                                                              : &album_still_service,
         .transport = &host_transport,
     };
     e->init(state, &config);
@@ -110,13 +123,13 @@ static uint32_t run(const jim_module *e, void *state, uint32_t block, uint32_t h
     if (e->modulate) {
         h = (h ^ (uint32_t)(uint16_t)e->modulate(state, BLOCK)) * 0x01000193u;
     }
-    if (e->process_tracks) {
+    if (has_tracks(e) && e->process) { /* its tracks lent: a multitrack writes them, a mixer reads them */
         for (uint32_t t = 0; t < TRACKS; t++) {
             for (uint32_t i = 0; i < BLOCK; i++) {
                 track_mem[t][i] = in[i] >> (t + 1u);
             }
         }
-        e->process_tracks(state, in, in, tracks, TRACKS, left, right, BLOCK);
+        e->process(state, in, in, left, right, BLOCK);
         for (uint32_t t = 0; t < TRACKS; t++) {
             h = mix(h, track_mem[t], BLOCK);
         }

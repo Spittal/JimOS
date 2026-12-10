@@ -14,6 +14,8 @@
 
 static uint64_t state[JIM_TAPE_STATE_BYTES / 8u];
 static int16_t pool[POOL];
+static jim_tracks_status lent; /* the tracks service's state (E285): `lent` 0 but where a test lends the tracks */
+static const jim_tracks_service lent_service = { &lent };
 static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
@@ -35,8 +37,10 @@ static void start(void)
         host_state.clock.tick = use_clock->tick;
         host_state.clock.tick_fraction = use_clock->tick_fraction;
     }
+    lent.count = JIM_TAPE_TRACKS;
+    lent.lent = 0; /* no mixer: the tape sums its tracks */
     const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
-                                       .transport = use_clock ? &host_transport : 0 };
+                                       .transport = use_clock ? &host_transport : 0, .tracks = &lent_service };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -808,7 +812,7 @@ static void test_settings_saved(void)
     CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
     CHECK(note_is("tape.zoom", "8 s"));
     CHECK(note_is("tape.loop_rec", "stops"));
-    CHECK((jim_engine_tape.flags & JIM_FLAG_LIVE_LOAD) != 0);
+    CHECK_EQ_I(jim_engine_tape.kind, JIM_MODULE_TAPE); /* a multitrack: its load may be given the live state */
 }
 
 /* With the host's clock the count-in's beats are the clock's; the transport runs while counting (the tape says START),
@@ -910,8 +914,9 @@ static void test_stop_runs_down(void)
     CHECK(note_is("tape.time", rest));
 }
 
-/* ABI 6 (m5-mix.md): process_tracks gives each track on its own; their sum is exactly what process adds. Plays from
- * the start for `frames` with silence in, through process (tracks null) or process_tracks, into `into` (16-bit). */
+/* The tracks service (m5-mix.md, E285): with tracks lent, process gives each track on its own; their sum is exactly
+ * what process adds with none lent. Plays from the start for `frames` with silence in, either way, into `into`
+ * (16-bit). */
 static q31 track_buffers[JIM_TAPE_TRACKS + 2u][BLOCK];
 static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t count)
 {
@@ -920,7 +925,7 @@ static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t co
     run(BLOCK * 16u, 0); /* the motion settles at stopped, the same for both */
     to_start();
     press(JIM_MKEY_PLAY, 0);
-    q31 *tracks[JIM_TAPE_TRACKS + 2u];
+    q31 **tracks = lent.track;
     for (unsigned t = 0; t < JIM_TAPE_TRACKS + 2u; t++) {
         tracks[t] = track_buffers[t];
     }
@@ -935,7 +940,9 @@ static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t co
                 into[done + i] = (int16_t)(out_l[i] >> 16);
             }
         } else {
-            jim_engine_tape.process_tracks(state, in_l, in_r, tracks, count, 0, 0, n);
+            lent.lent = (uint8_t)count;
+            jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+            lent.lent = 0;
             for (uint32_t i = 0; i < n; i++) {
                 int32_t sum = 0;
                 for (uint32_t t = 0; t < count; t++) {

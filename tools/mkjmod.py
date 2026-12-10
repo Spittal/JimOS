@@ -59,17 +59,18 @@ HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
 BASE = 0xFFFF
 MMR = 0xFFC00000
-DESCRIPTOR_BYTES = 280  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
+DESCRIPTOR_BYTES = 276  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
          9: "clock", 10: "utility"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
 PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
-# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): these kinds, and a module with one of
-# these flags (JIM_FLAG_LIVE_LOAD, JIM_FLAG_TRACKS, JIM_FLAG_ALBUM). Any other module should ship isolated.
-PRIVILEGED_KINDS = ("tape", "mixer", "recorder", "utility")
-PRIVILEGED_FLAGS = 0x10 | 0x20 | 0x40
+# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): this kind. Any other module should ship
+# isolated (E285: the tape, the mixer and the recorder run isolated on the tracks and album services; no flag needs
+# privileges any more).
+PRIVILEGED_KINDS = ("utility",)
+PRIVILEGED_FLAGS = 0
 # E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
 # constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
 # at least DATA_GAP bytes after the constants' end, and every reference lands on its symbol's side of the data's
@@ -81,12 +82,13 @@ DATA_GAP = 32
 # comes as each service is built (its order of building, section 2).
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
-                "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000}
+                "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000,
+                "tracks": 0x400000, "album": 0x1000000}  # 0x800000: "play-style" (the types lane)
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.
 CHANGING = ("screen-set", "storage", "time-set")
-PLANNED = ("midi", "tracks", "album", "output-set")
+PLANNED = ("midi", "output-set")
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }

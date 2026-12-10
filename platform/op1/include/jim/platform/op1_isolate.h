@@ -20,6 +20,11 @@
  *   14, 15 two of the module's pages: the two its calls last touched. A call that touches another of its pages takes a
  *      miss (crash_entry.S), which puts that page in, in turn; a page that isn't its own is its fault.
  * Entry 12 is the core's own view of the arena (1 KB pages the miss handler maps, crash_entry.S).
+ * Lent memory (E286): the core's own big memory a module holds for its role (the multitrack's tracks, the album's
+ * ring) is outside the arena, in the rotation's 4 MB pages (entries 2-11: user-readable, never user-writable). The
+ * whole 4 MB pages inside it are lent to the module's domain: while a call of that domain is the one being made the
+ * rotation's entries for those pages carry CPLB_USER_WR (p6-63), and no other time. A user-mode write to any other
+ * page of the rotation is a protection violation (EXCAUSE 0x23, Table 4-13 p4-43), the module's fault as before.
  */
 #ifndef JIM_PLATFORM_OP1_ISOLATE_H
 #define JIM_PLATFORM_OP1_ISOLATE_H
@@ -43,6 +48,7 @@ typedef struct jim_op1_domain {
     uint32_t addr[2], data[2]; /* entries 14 and 15 as its calls last left them (data 0: none) */
     uint32_t next;             /* which of the two the next miss replaces */
     jim_op1_page page[JIM_OP1_PAGES];
+    uint32_t lent_lo, lent_hi; /* E286: [lo, hi), whole 4 MB pages of the core's memory lent to it (0, 0: none) */
 } jim_op1_domain;
 
 enum {
@@ -91,6 +97,10 @@ uint32_t jim_op1_isolate_take(jim_op1_domain *d, uint32_t bytes, uint32_t flags,
 void jim_op1_isolate_give(jim_op1_domain *d, uint32_t page);
 /* [p, p + bytes) inside one of its pages zeroed, through the page's own window. Main loop only. */
 void jim_op1_isolate_wipe(jim_op1_domain *d, uint32_t p, uint32_t bytes);
+/* E286: the whole 4 MB pages inside the core's [base, base + bytes) lent to the domain, writable by its calls only:
+ * the first's address and *got their bytes, or 0 (no whole page inside, or one that holds anything of the core's or
+ * the arena). One piece a domain. base 0: taken back. Main loop only. */
+uint32_t jim_op1_isolate_lend(jim_op1_domain *d, uint32_t base, uint32_t bytes, uint32_t *got);
 /* The context page of a call `d` makes now (the audio path's from a handler, else the main loop's): the core's exchange,
  * below the user stack. `d`'s windows are put in first (E236). */
 void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes);
@@ -99,7 +109,8 @@ void *jim_op1_isolate_draw_window(uint32_t *bytes);
 /* 1 if [p, p + bytes) is memory a supervisor read never harms: SDRAM below 64 MB, L1 data banks A and B, the
  * scratchpad. Never an MMR (a read may change one: a FIFO), the async banks, L1 code (a data read faults) or a hole. */
 int jim_op1_readable(uint32_t p, uint32_t bytes);
-/* 1 if [p, p + bytes) is inside one of the domain's pages or the context page of the call being made. */
+/* 1 if [p, p + bytes) is inside one of the domain's pages, what it is lent, or the context page of the call being
+ * made. */
 int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes);
 /* fn(args...) in user mode with the domain's windows (and, `flags` JIM_OP1_DRAW from the main loop, the draw window),
  * at most `budget` cycles; up to 6 arguments. From the main loop or an interrupt handler (the audio's). The result's

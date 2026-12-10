@@ -30,6 +30,13 @@ extern jim_transport_status jim_service_transport;
 extern jim_screen_status jim_service_screen;
 extern jim_system_status jim_service_system;
 
+/* The tracks' (E285): the audio path's. What every module but an isolated multitrack reads: the core's own buffers,
+ * `lent` set for each chunk. An isolated multitrack reads the other: its buffers are in its call's exchange
+ * (isolate.c's jim_isolated_multitrack), copied to the core's after the call. */
+extern jim_tracks_status jim_service_tracks, jim_service_tracks_lent;
+/* The album's (E285): the main loop's (audio.c's jim_audio_album). */
+extern jim_album_status jim_service_album;
+
 /* At start (jim_os_start): which services this platform has, their states at their starting values. */
 void jim_services_init(uint32_t now_ms);
 /* Main loop, every pass, after the signals are fed from the shared state: the states kept current from the platform

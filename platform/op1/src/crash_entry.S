@@ -89,10 +89,21 @@ _jim_crash_entry_exception:
     R3.H = 0x0240;          /* .persist's page: uncached */
     R3.L = 0x0000;
     CC = R0 == R3;
-    IF !CC JUMP .Lmiss_write;
+    IF !CC JUMP .Lmiss_lent;
     P1.H = _jim_op1_dcplb_uncached;
     P1.L = _jim_op1_dcplb_uncached;
     R2 = [P1];
+    JUMP .Lmiss_write;
+.Lmiss_lent:                /* E286: a page lent to the domain whose call is being made (isolate.c's jim_op1_lent: */
+    P1.H = _jim_op1_lent;   /* lo, hi; 0, 0 when none) is user-writable while it is: CPLB_USER_WR, bit 3 (PRM rev 2.2 */
+    P1.L = _jim_op1_lent;   /* p6-63). Every other page of the rotation stays read-only in user mode. */
+    R3 = [P1];
+    CC = R0 < R3 (IU);
+    IF CC JUMP .Lmiss_write;
+    R3 = [P1 + 4];
+    CC = R0 < R3 (IU);
+    IF !CC JUMP .Lmiss_write;
+    BITSET (R2, 3);
 .Lmiss_write:               /* R1 the entry, R0 its address, R2 its flags */
     R1 <<= 2;
     R3.H = 0xFFE0;          /* DCPLB_DATAn: invalid while its address changes */

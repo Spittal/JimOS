@@ -85,8 +85,14 @@ static int readable(const void *p, uint32_t bytes)
     return jim_op1_readable((uint32_t)p, bytes);
 }
 
+/* E286: the core's memory lent to a domain: the whole 4 MB pages inside it. */
+static void *lend(void *domain, void *base, uint32_t bytes, uint32_t *got)
+{
+    return (void *)jim_op1_isolate_lend(domain, (uint32_t)base, bytes, got);
+}
+
 static const jim_isolation_ops ops = { call, open_domain, close_domain, take, give, wipe, exchange, readable,
-                                       jim_op1_isolate_draw_window };
+                                       jim_op1_isolate_draw_window, lend };
 
 void jim_op1_isolation_start(void)
 {

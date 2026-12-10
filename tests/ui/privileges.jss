@@ -33,9 +33,9 @@ expect log module: replaced org.jimos.drive (sim), privileged
 expect log module: loaded org.jimos.gears (disk), isolated
 expect log module: loaded org.jimos.reverb (disk), isolated
 expect log module: loaded org.jimos.metronome (disk), isolated
-expect log module: loaded org.jimos.tape (disk), privileged
-expect log module: loaded org.jimos.mixer (disk), privileged
-expect log module: loaded org.jimos.recorder (disk), privileged
+expect log module: loaded org.jimos.tape (disk), isolated
+expect log module: loaded org.jimos.mixer (disk), isolated
+expect log module: loaded org.jimos.recorder (disk), isolated
 expect log module: loaded org.jimos.stack (disk), privileged
 
 # nothing asks, nothing is granted, the old file is as it was

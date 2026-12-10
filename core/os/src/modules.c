@@ -133,7 +133,8 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m)
 /* ADR 0020: the capabilities by name, in the order of their bits from bit 8 (tools/mkjmod.py's CAPABILITIES). */
 static const char *const cap_names[] = { "log",    "radio",  "power",      "time",   "input",   "output", "transport",
                                          "screen", "system", "screen-set", "motion", "samples", "storage",
-                                         "time-set" };
+                                         "time-set", "tracks", 0 /* 0x800000: "play-style", the types lane's */,
+                                         "album" };
 
 JIM_COLD const char *jim_os_capability_name(uint32_t bit)
 {

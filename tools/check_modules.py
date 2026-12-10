@@ -210,9 +210,10 @@ def self_test() -> int:
     if check_manifest({**good, "kind": "utility", "privileged": True}, utility, "case") or WARNINGS:
         failures += 1
         print("self-test: a privileged utility is a problem or a warning")
-    if not any("can't run isolated" in p for p in check_manifest(good, {**descriptor, "flags": 0x20}, "case")):
-        failures += 1
-        print("self-test: a module with the tracks flag that doesn't declare privileged passed")
+    for kind in ("tape", "mixer", "recorder"):  # E285: they run isolated on the tracks and album services
+        if check_manifest({**good, "kind": kind}, {**descriptor, "kind": kind}, "case") or WARNINGS:
+            failures += 1
+            print(f"self-test: a {kind} that doesn't declare privileged is a problem or a warning")
     if check_manifest({**good, "privileged": True}, descriptor, "case") or len(WARNINGS) != 1:
         failures += 1
         print("self-test: a privileged synth isn't exactly a warning")

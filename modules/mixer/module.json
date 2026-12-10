@@ -10,6 +10,7 @@
   "authors": [
     "JimOS contributors"
   ],
-  "privileged": true,
-  "privileged_reason": "The mixer reads and mixes the core's tracks: its kind can't run isolated."
+  "capabilities": [
+    "tracks"
+  ]
 }

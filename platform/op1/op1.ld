@@ -173,7 +173,10 @@ SECTIONS
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
     /* ADR 0009: the slow arena (effects' and samplers' big memory), not loaded, above everything an image or the
      * RAM-run loader uses, to the 64 MB TE-BOOT sets the SDRAM controller up for */
-    .slow (NOLOAD) : { *(.slow .slow.*) ___slow_end = .; } > slow
+    /* E286: in name order: .slow.0store (the storage's index and queue), .slow.1pool (shared), .slow.2album (the
+     * album's share, the last 6 MB: SDRAM's 4 MB page at 0x03800000 is whole inside it, the page lent to an isolated
+     * recorder: os_main.c) */
+    .slow (NOLOAD) : { *(.slow) *(SORT_BY_NAME(.slow.*)) ___slow_end = .; } > slow
     /* ADR 0019 (E221): SDRAM's last 4 MB is the isolation arena (isolate_ops.c, docs/memory.md): .slow stops below it. */
     ASSERT(___slow_end <= 0x03C00000, "op1.ld: .slow runs into the isolation arena (0x03C00000-0x03FFFFFF)")
     .disk (NOLOAD) : { *(.disk .disk.*) } > disk

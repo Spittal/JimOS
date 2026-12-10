@@ -181,6 +181,9 @@ typedef struct tape_state {
     uint32_t clip_len;
     seg clip[CLIP];
     uint8_t clip_track[CLIP];
+    /* the tracks service's state (E285): the buffers a mixer is lent; null: none. Last: the fields above keep their
+     * offsets, and handle_event its stack (276 bytes, the most a module's may take) */
+    const jim_tracks_status *tracks;
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -208,6 +211,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->zoom = ZOOM_START;
     s->inertia = INERTIA_START;
     s->ts = config->transport;
+    s->tracks = config->tracks ? config->tracks->state : 0;
     s->shared = s->ts ? s->ts->state : 0;
     s->next_take = 1;
     s->loop_start = 0;
@@ -1222,9 +1226,9 @@ JIM_INLINE uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
 #define HOT
 #endif
 
-/* The tape's per-sample work, shared by process() (the tracks summed into the live sound) and process_tracks() (each
- * track on its own, for a mixer: ABI 6, m5-mix.md). Inlined into both, so `tracks` is a constant in each: process()
- * keeps its code and its bits. A track is written as its 16-bit sample times the tape's gain (Q12) shifted up by 4:
+/* The tape's per-sample work, for both ways process() runs: the tracks summed into the live sound, or each track on
+ * its own for a mixer (the tracks service lends their buffers: m5-mix.md, E285). Inlined into both, so `tracks` is a
+ * constant in each: the sum keeps its code and its bits. A track is written as its 16-bit sample times the tape's gain (Q12) shifted up by 4:
  * at the gain's top that is the sample << 16, and the sum of the tracks >> 16 is exactly what process() adds. */
 JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                          q31 *const *tracks, uint32_t count, uint32_t frames)
@@ -1616,17 +1620,18 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
 }
 
+/* The tracks service (E285): while a mixer mixes the tracks (`lent`), each track on its own into the buffers lent for
+ * this call, and out the live sound it lets through (the mixer adds it; the tape still records it). Otherwise the
+ * tracks summed into the live sound. */
 static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                         uint32_t frames)
 {
-    run(state, in_left, in_right, out_left, out_right, 0, 0, frames);
-}
-
-/* ABI 6: each track on its own for the mixer, which adds the live sound itself (the tape still records it). */
-static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
-                               uint32_t count, q31 *out_left, q31 *out_right, uint32_t frames)
-{
-    run(state, in_left, in_right, out_left, out_right, tracks, count, frames);
+    const jim_tracks_status *lent = ((const tape_state *)state)->tracks;
+    if (lent && lent->lent) {
+        run(state, in_left, in_right, out_left, out_right, lent->track, lent->lent, frames);
+    } else {
+        run(state, in_left, in_right, out_left, out_right, 0, 0, frames);
+    }
 }
 
 /* ---- the screen ---- */
@@ -2173,8 +2178,8 @@ static const jim_key_help key_help[] = {
 };
 
 /* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, record level,
- * track, direction, count-in, the loop and what its end does to a recording, the zoom. Not what is on the tape. JIM_FLAG_LIVE_LOAD: load sets plain fields only, so the host
- * may give it the live state between process() calls. */
+ * track, direction, count-in, the loop and what its end does to a recording, the zoom. Not what is on the tape. A
+ * multitrack's load may be given the live state between process() calls (jim/module.h): it sets plain fields only. */
 #define SETTINGS_VERSION 1u
 #define SETTINGS_BYTES 24u
 
@@ -2271,7 +2276,6 @@ const jim_module jim_engine_tape = {
     .state_size = sizeof(tape_state),
     .state_align = _Alignof(tape_state),
     .state_version = SETTINGS_VERSION,
-    .flags = JIM_FLAG_LIVE_LOAD,
     .save = save,
     .load = load,
     .bulk_size = 40u * 1024u * 1024u, /* the pool: about 7.9 minutes of mono audio in all (tape.md) */
@@ -2294,7 +2298,6 @@ const jim_module jim_engine_tape = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
-    .process_tracks = process_tracks,
     .tracks = TRACKS,
     .draw = draw,
     .animating = animating,

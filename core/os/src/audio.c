@@ -87,7 +87,8 @@ static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
 static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
 enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD, CMD_MOVE, CMD_RETARGET };
-/* Loads into a live state (JIM_FLAG_LIVE_LOAD): the bytes wait here until the audio path has used them. */
+/* Loads into a live state (a multitrack's, a mixer's: live_loadable): the bytes wait here until the audio path has used
+ * them. */
 #define LIVE_LOADS 4u
 static struct {
     _Alignas(8) uint8_t data[JIM_STATE_LIVE_MAX]; /* load() reads it as its own struct */
@@ -140,8 +141,9 @@ static uint32_t audio_action_count;
 static volatile uint8_t in_audio; /* jim_os_audio running: a post is the audio path's */
 static void *audio_scratch; /* config.audio_scratch */
 static uint32_t audio_scratch_bytes;
-/* The multitrack's tracks for the mixer (ADR 0009): chunk-long mono buffers, allocated with the first mixer. */
-#define TRACKS_MAX 16u
+/* The multitrack's tracks (ADR 0009; E285: the tracks service's, services.c's jim_service_tracks): chunk-long mono
+ * buffers, allocated with the first module that declares the capability. */
+#define TRACKS_MAX JIM_TRACKS_MAX
 static q31 *tracks[TRACKS_MAX];
 static uint8_t track_count;
 static uint8_t flush[JIM_UNITS]; /* a note effect turned off: its last notes go to the source at the next chunk */
@@ -185,9 +187,10 @@ static struct {
 static uint8_t held_for_on;
 static jim_motion motion; /* M7: the unit's motion, for modules given it (E272: "motion"; follow_motion) */
 /* ADR 0010, M7: the album. Its recording lives in storage (streamed as it grows); the recorder's memory is a
- * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
- * otherwise (read in). album_load: a recording to read back at start (its length and overview first). */
-static jim_album_window album_window MAIN_LOOP_DATA; /* the recorder reads it a few times a block */
+ * ring over it (the album service's state, E285: services.c's jim_service_album, read by the recorder a few times a
+ * block): filled behind the head while recording (streamed out), ahead of the playhead otherwise (read in).
+ * album_load: a recording to read back at start (its length and overview first). */
+#define album_window jim_service_album
 static struct {
     const jim_module *module;
     void *state;
@@ -628,8 +631,6 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
         .audio_scratch = audio_scratch, .audio_scratch_bytes = audio_scratch_bytes,
-        .tracks = e->flags & JIM_FLAG_TRACKS ? track_count : 0u,
-        .album = e->flags & JIM_FLAG_ALBUM ? &album_window : 0,
         .log = jim_log_given(e), /* ADR 0020: the log service, if it declared "log" */
     };
     jim_module_config c = config;
@@ -653,7 +654,7 @@ JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_mo
 JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, const char *sample, uint32_t loaded);
 JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, const int16_t *values, const void *data,
                         uint32_t bytes, uint16_t version, const char *sample);
-JIM_COLD static int make_tracks(void);
+JIM_COLD static int make_tracks(const jim_module *e);
 
 /* The main loop's data in SDRAM cleared and the clock started, once, by whichever comes first: jim_os_memory, or a
  * slot set by a platform (or a test) that has no arenas. */
@@ -699,7 +700,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     }
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
-    if ((e->flags & JIM_FLAG_TRACKS) && !make_tracks()) {
+    if (!make_tracks(e)) {
         jim_hal_log(JIM_LOG_ERROR, "module", "refused: no memory for the tracks");
         return;
     }
@@ -958,6 +959,7 @@ JIM_COLD static const char *where(const void *state)
 
 JIM_COLD static void unalloc(void *p)
 {
+    p = jim_isolate_unlend(p); /* E285: a role's share lent to an isolated module: the core's allocation back */
     if (!jim_isolate_free(p)) { /* an isolated module's own memory (ADR 0019) */
         jim_mem_free(p); /* ignores what isn't its own (the platform's memory too) */
     }
@@ -970,9 +972,23 @@ JIM_COLD static void *state_for(const jim_module *e, int role, uint32_t bytes, u
     return jim_isolate_has_memory(e) ? jim_isolate_state(e, bytes, align) : jim_mem_state(role, bytes, align);
 }
 
+/* E285: a role's big share (the multitrack's, the album's) is the core's whoever holds the role: an isolated module
+ * there is lent it (what the platform can lend of it), rather than given tens of MB of its own. */
 JIM_COLD static void *bulk_for(const jim_module *e, int role, uint32_t want, uint32_t *got)
 {
-    return jim_isolate_has_memory(e) ? jim_isolate_bulk(e, want, got) : jim_mem_bulk(role, want, got);
+    if (!jim_isolate_has_memory(e)) {
+        return jim_mem_bulk(role, want, got);
+    }
+    if (jim_mem_share_big(role) && !jim_mem_share_busy_big(role)) {
+        uint32_t all = 0;
+        void *base = jim_mem_bulk(role, want, &all);
+        void *lent = base ? jim_isolate_lend(e, base, all, got) : 0;
+        if (lent) {
+            return lent;
+        }
+        jim_mem_free(base);
+    }
+    return jim_isolate_bulk(e, want, got);
 }
 
 
@@ -1034,7 +1050,7 @@ JIM_COLD static void prepare_init(unsigned unit, const jim_module *e, void *stat
 {
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     jim_module_call_init(e, state, &config);
-    if ((e->flags & JIM_FLAG_ALBUM) && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane): */
+    if (config.album && unit == JIM_UNIT_RECORDER && e->load && bulk && !bytes) { /* album: its recording back: */
         album_load.module = e;                                       /* jim_audio_album, once storage is ready */
         album_load.state = state;
         album_load.length = 0;
@@ -1370,20 +1386,36 @@ JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
     return 0;
 }
 
-/* The multitrack's tracks for a mixer: chunk-long mono buffers, one per track the multitrack declares (fast memory
- * first). 1 if there are as many as it declares (none is fine). */
-JIM_COLD static int make_tracks(void)
+/* The multitrack's tracks (the tracks service, E285): chunk-long mono buffers, one per track the multitrack declares
+ * (fast memory first), made when a module that declares the capability is put (`e`: the multitrack itself, or one that
+ * reads them). 1 if there are as many as the multitrack declares (none is fine). */
+JIM_COLD static int make_tracks(const jim_module *e)
 {
-    const jim_module *tape = view[JIM_UNIT_TAPE][0].module;
-    const unsigned want = tape && tape->process_tracks ? (tape->tracks < TRACKS_MAX ? tape->tracks : TRACKS_MAX) : 0u;
+    if (!e || !(jim_os_module_capabilities(e) & JIM_MODFILE_CAP_TRACKS)) {
+        return 1;
+    }
+    const jim_module *tape = e->kind == JIM_MODULE_TAPE ? e : view[JIM_UNIT_TAPE][0].module;
+    const unsigned want = tape && (jim_os_module_capabilities(tape) & JIM_MODFILE_CAP_TRACKS)
+                              ? (tape->tracks < TRACKS_MAX ? tape->tracks : TRACKS_MAX) : 0u;
     for (unsigned i = track_count; i < want; i++) {
         tracks[i] = jim_mem_state(-1, CHUNK * sizeof(q31), 32u); /* the shared fast memory first */
         if (!tracks[i]) {
             return 0;
         }
+        jim_service_tracks.track[i] = tracks[i];
         track_count = (uint8_t)(i + 1u); /* only ever grows: the audio path may be reading them */
     }
+    if (e == tape) { /* known to a mixer loaded before the first chunk (the audio path writes the same) */
+        jim_service_tracks.count = (uint8_t)(want < track_count ? want : track_count);
+    }
     return 1;
+}
+
+/* E285: whether load() may be given `m`'s live state from the audio path: what a multitrack and a mixer are (jim/module.h,
+ * JIM_MODULE_TAPE): the song's setup, kept across restarts, in modules too big or too much the song's to put again. */
+JIM_COLD int jim_os_live_loadable(const jim_module *m)
+{
+    return m && m->load && (m->kind == JIM_MODULE_TAPE || m->kind == JIM_MODULE_MIXER);
 }
 
 JIM_COLD int jim_os_set_source(jim_unit unit, const jim_module *e, const int16_t *values, const void *data,
@@ -1542,7 +1574,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (!why && slot == PENDING) {
         why = "refused: busy, try again"; /* too many changes still in flight */
     }
-    if (!why && e && (e->flags & JIM_FLAG_TRACKS) && !make_tracks()) {
+    if (!why && e && !make_tracks(e)) {
         why = "refused: no memory for the tracks";
     }
     const int role = jim_mem_role(unit, place);
@@ -1762,7 +1794,7 @@ JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned
 JIM_COLD int jim_os_load_live(jim_unit unit, unsigned place, const void *data, uint32_t bytes, uint16_t version)
 {
     const jim_module *m = (unsigned)unit < JIM_UNITS && place < PLACES ? view[unit][place].module : 0;
-    if (!m || !m->load || !(m->flags & JIM_FLAG_LIVE_LOAD) || bytes > JIM_STATE_LIVE_MAX || queue_full()) {
+    if (!jim_os_live_loadable(m) || bytes > JIM_STATE_LIVE_MAX || queue_full()) {
         return -1;
     }
     unsigned k = LIVE_LOADS;
@@ -2317,10 +2349,11 @@ static void apply(uint32_t t)
             follow_places(unit, place, place + 1u, 0);
         }
         break;
-    case CMD_LOAD: { /* JIM_FLAG_LIVE_LOAD: between process() calls, so process never sees half of it */
+    case CMD_LOAD: { /* a multitrack's or a mixer's (E285): between process() calls, so process never sees half of it */
         const unsigned k = queue[i].event.note;
         const place_t *g = &graph[unit][place];
-        if (k < LIVE_LOADS && g->module && g->module->load && (g->module->flags & JIM_FLAG_LIVE_LOAD)) {
+        if (k < LIVE_LOADS && g->module && g->module->load &&
+            (g->module->kind == JIM_MODULE_TAPE || g->module->kind == JIM_MODULE_MIXER)) {
             (void)jim_module_call_load(g->module, g->state, live_loads[k].data, live_loads[k].bytes, live_loads[k].version);
         }
         break;
@@ -2426,22 +2459,27 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
     return 1;
 }
 
-/* The multitrack hears the live sum in `l`/`r`; with a mixer, it gives its tracks and the mixer mixes them in. */
+/* The multitrack hears the live sum in `l`/`r`; with a mixer, it gives its tracks and the mixer mixes them in (E285:
+ * through the tracks service's state, `lent` for this chunk; both in their plain process()). */
 static void multitrack(q31 *l, q31 *r, uint32_t n)
 {
     const place_t *tape = &graph[JIM_UNIT_TAPE][0], *mixer = &graph[JIM_UNIT_MIXER][0];
     if (!tape->module) {
+        jim_service_tracks.count = jim_service_tracks.lent = 0;
         return;
     }
     const uint32_t count = tape->module->tracks < track_count ? tape->module->tracks : track_count;
-    if (mixer->module && tape->module->process_tracks && count) {
+    jim_service_tracks.count = (uint8_t)count;
+    if (mixer->module && count) {
+        jim_service_tracks.lent = (uint8_t)count;
         uint32_t t0 = jim_hal_cycles();
-        jim_module_call_tracks(tape->module, tape->state, l, r, tracks, count, l, r, n); /* the live it lets through */
+        jim_module_call_multitrack(tape->module, tape->state, l, r, n, tracks, count); /* the live it lets through */
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
-        jim_module_call_tracks(mixer->module, mixer->state, l, r, tracks, count, l, r, n);
+        jim_module_call_process(mixer->module, mixer->state, l, r, l, r, n);
         cycles_now[JIM_UNIT_MIXER][0] += jim_hal_cycles() - t1;
     } else {
+        jim_service_tracks.lent = 0;
         run(JIM_UNIT_TAPE, 0, l, r, l, r, n); /* the tape hears the channels, in place (ADR 0007) */
     }
 }

@@ -42,7 +42,8 @@ typedef struct {
     uint32_t column, column_left; /* the column being recorded and the frames left in it */
     uint8_t overview[COLUMNS];  /* each column's peak, 0-128; kept in the saved state (M7) */
     uint32_t loaded;            /* the recording came from load() without an overview: none drawn */
-    jim_album_window *window;   /* M7: the ring over a long recording (config.album), or null: what fits */
+    const jim_album_status *window; /* M7: the ring over a long recording (the album service's state), or null: what
+                                     * fits */
     uint32_t most;              /* the longest recording: a ring's JIM_RECORDER_MAX_FRAMES, else the memory */
 } recorder_state;
 
@@ -51,7 +52,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     recorder_state *s = state;
     s->buf = config && config->bulk ? config->bulk : 0;
     s->capacity = s->buf ? config->bulk_bytes / 4u : 0u;
-    s->window = config ? config->album : 0;
+    s->window = config && config->album ? config->album->state : 0;
     s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
     s->per_column = s->most / COLUMNS + 1u;
     s->trim = s->level = Q15_MAX;
@@ -384,7 +385,6 @@ static const jim_key_help key_help[] = {
 const jim_module jim_engine_recorder = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_RECORDER,
-    .flags = JIM_FLAG_ALBUM, /* ABI 7: the ring by flag */
     .id = "org.jimos.recorder",
     .name = "recorder",
     .state_size = sizeof(recorder_state),

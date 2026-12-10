@@ -9,11 +9,13 @@
 #include "support/test.h"
 
 #define BLOCK 64u
-#define MAX_TRACKS 20u
+#define MAX_TRACKS JIM_TRACKS_MAX /* as many as the tracks service lends (E285) */
 
 static uint64_t state[512];
 static q31 track_data[MAX_TRACKS][BLOCK];
 static q31 *tracks[MAX_TRACKS];
+static jim_tracks_status lent; /* the tracks service's state (E285) */
+static const jim_tracks_service lent_service = { &lent };
 static q31 live_l[BLOCK], live_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static uint32_t seed;
 static jim_rgb565 pixels[320 * 160];
@@ -39,7 +41,9 @@ static void start(uint8_t count)
         state[i] = 0;
     }
     jim_module_config config = { .max_frames = BLOCK };
-    config.tracks = count;
+    config.tracks = &lent_service; /* the tracks service (E285): the multitrack's count, the buffers lent a call */
+    lent.count = count;
+    lent.lent = 0;
     jim_engine_mixer.init(state, &config);
     for (unsigned t = 0; t < MAX_TRACKS; t++) {
         tracks[t] = track_data[t];
@@ -83,9 +87,20 @@ static void fill(uint32_t count, uint32_t frames, int with_live)
     }
 }
 
+/* The mixer's process() with `count` tracks lent, as the core lends them for a chunk. */
+static void mix_into(uint32_t count, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t frames)
+{
+    for (uint32_t t = 0; t < JIM_TRACKS_MAX; t++) {
+        lent.track[t] = t < MAX_TRACKS ? tracks[t] : 0;
+    }
+    lent.lent = (uint8_t)count;
+    jim_engine_mixer.process(state, il, ir, ol, or_, frames);
+    lent.lent = 0;
+}
+
 static void mix(uint32_t count, uint32_t frames)
 {
-    jim_engine_mixer.process_tracks(state, live_l, live_r, tracks, count, out_l, out_r, frames);
+    mix_into(count, live_l, live_r, out_l, out_r, frames);
 }
 
 static int32_t sat16(int64_t v)
@@ -102,7 +117,7 @@ static q31 add_sat(q31 a, int64_t b)
 /* The defaults: out = live + the tracks' sum, 16-bit as the tape makes it, for any count. */
 static void test_defaults_are_the_sum(void)
 {
-    static const uint8_t counts[] = { 1, 2, 3, 8, 16, 19 };
+    static const uint8_t counts[] = { 1, 2, 3, 8, 12, 16 };
     for (unsigned k = 0; k < sizeof counts; k++) {
         start(counts[k]);
         for (unsigned block = 0; block < 20; block++) {
@@ -124,7 +139,7 @@ static void test_defaults_are_the_sum(void)
     }
 }
 
-/* With the real tape: its process() with silence in equals process_tracks() through the mixer at its defaults. */
+/* With the real tape: its process() with silence in equals its tracks through the mixer at its defaults. */
 static uint64_t tape_a[JIM_TAPE_STATE_BYTES / 8u], tape_b[JIM_TAPE_STATE_BYTES / 8u];
 static int16_t pool_a[44100], pool_b[44100];
 
@@ -138,11 +153,18 @@ static void test_with_the_tape(void)
 {
     start(JIM_TAPE_TRACKS);
     const jim_module_config ca = { .max_frames = BLOCK, .bulk = pool_a, .bulk_bytes = sizeof pool_a };
-    const jim_module_config cb = { .max_frames = BLOCK, .bulk = pool_b, .bulk_bytes = sizeof pool_b };
+    static jim_tracks_status tape_lent; /* the second tape's: its tracks lent, into the mixer's buffers */
+    static const jim_tracks_service tape_service = { &tape_lent };
+    tape_lent.count = tape_lent.lent = JIM_TAPE_TRACKS;
+    for (unsigned t = 0; t < JIM_TAPE_TRACKS; t++) {
+        tape_lent.track[t] = tracks[t];
+    }
+    const jim_module_config cb = { .max_frames = BLOCK, .bulk = pool_b, .bulk_bytes = sizeof pool_b,
+                                   .tracks = &tape_service };
     jim_engine_tape.init(tape_a, &ca);
     jim_engine_tape.init(tape_b, &cb);
     void *both[2] = { tape_a, tape_b };
-    q31 in[BLOCK], ta_l[BLOCK], ta_r[BLOCK];
+    q31 in[BLOCK], ta_l[BLOCK], ta_r[BLOCK], tb_l[BLOCK], tb_r[BLOCK];
     int bad = 0;
     /* record three tracks of noise on both, then play: one through process, the other through the mixer */
     for (unsigned phase = 0; phase < 4; phase++) {
@@ -164,7 +186,7 @@ static void test_with_the_tape(void)
                 in[i] = phase < 3 ? (q31)(rnd() & 0xFFFF0000u) >> 1 : 0;
             }
             jim_engine_tape.process(tape_a, in, in, ta_l, ta_r, BLOCK);
-            jim_engine_tape.process_tracks(tape_b, in, in, tracks, JIM_TAPE_TRACKS, 0, 0, BLOCK);
+            jim_engine_tape.process(tape_b, in, in, tb_l, tb_r, BLOCK);
             if (phase == 3) {
                 for (uint32_t i = 0; i < BLOCK; i++) {
                     live_l[i] = live_r[i] = 0;
@@ -405,14 +427,14 @@ static void test_in_place(void)
 {
     start(2);
     fill(2, BLOCK, 1);
-    jim_engine_mixer.process_tracks(state, live_l, live_r, tracks, 2, out_l, out_r, BLOCK);
+    mix_into(2, live_l, live_r, out_l, out_r, BLOCK);
     static q31 a[BLOCK], b[BLOCK];
     for (uint32_t i = 0; i < BLOCK; i++) {
         a[i] = out_l[i];
         b[i] = out_r[i];
     }
     start(2);
-    jim_engine_mixer.process_tracks(state, live_l, live_r, tracks, 2, live_l, live_r, BLOCK);
+    mix_into(2, live_l, live_r, live_l, live_r, BLOCK);
     int bad = 0;
     for (uint32_t i = 0; i < BLOCK; i++) {
         bad += live_l[i] != a[i] || live_r[i] != b[i];

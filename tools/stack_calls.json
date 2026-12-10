@@ -118,6 +118,9 @@
     "core/os/src/isolate.c wipe": [
       "platform/op1/src/isolate_ops.c:wipe"
     ],
+    "core/os/src/isolate.c lend": [
+      "platform/op1/src/isolate_ops.c:lend"
+    ],
     "core/os/src/isolate.c exchange": [
       "platform/op1/src/isolate_ops.c:exchange"
     ],

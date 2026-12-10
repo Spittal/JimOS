@@ -61,6 +61,10 @@ typedef struct jim_isolation_ops {
     int (*readable)(const void *p, uint32_t bytes);
     /* The draw window (the main loop's): memory a call with JIM_ISOLATE_DRAW may write, and only that call. */
     void *(*draw_window)(uint32_t *bytes);
+    /* E285: the core's [base, base + bytes) lent to the domain: the part of it the domain may write while its calls
+     * run and at no other time (*got its bytes; the platform's page sizes: less than all of it, or null: none of it
+     * can be). One piece a domain; base null takes it back. Null: the platform lends nothing. */
+    void *(*lend)(void *domain, void *base, uint32_t bytes, uint32_t *got);
 } jim_isolation_ops;
 
 #define JIM_ISOLATED_MAX 40 /* modules isolated at once (E252: one that is placed nowhere holds no memory) */
@@ -87,7 +91,7 @@ void jim_isolate_close(const jim_module *m);
 /* How many modules are isolated, and whether `m` is (the entry points' test: modules.h). */
 extern volatile uint32_t jim_isolated_count;
 int jim_isolate_is(const jim_module *m);
-/* What the kind and flags of `m` need that an isolated module can't have yet: null, or why ("a mixer"). */
+/* What the kind of `m` needs that an isolated module can't have yet: null, or why (E285: a utility alone). */
 const char *jim_isolate_unsupported(const jim_module *m);
 
 /* Whether `m`'s memory is its own (isolated, and the platform isolates): its states and bulk come from these. */
@@ -100,6 +104,13 @@ int jim_isolate_has_memory(const jim_module *m);
 void *jim_isolate_state(const jim_module *m, uint32_t bytes, uint32_t align);
 void *jim_isolate_bulk(const jim_module *m, uint32_t want, uint32_t *got);
 int jim_isolate_free(void *p);
+/* E285: the core's memory lent to an isolated module: its role's big share (the multitrack's, the album's ring), which
+ * the core allocated ([base, base + bytes), cleared) and still owns. The part the module may write while its calls
+ * run (*got its bytes), or null: the platform can't lend any of it (the caller frees it and gives the module its own
+ * memory instead). jim_isolate_unlend: `p` (what jim_isolate_lend returned) taken back, the core's allocation
+ * returned for the caller to free; any other pointer is returned as it is. */
+void *jim_isolate_lend(const jim_module *m, void *base, uint32_t bytes, uint32_t *got);
+void *jim_isolate_unlend(void *p);
 /* E254: `bytes` of its own memory (zeroed) for its file's data and bss, kept until it is closed: the loader links
  * its file with them there (jim_modfile_link_apart), so its code can write them in user mode. Null: there is no
  * platform to isolate it (its data stays in its block), or no room. */
@@ -126,6 +137,8 @@ int jim_isolate_owns(const jim_module *m, const void *p, uint32_t bytes);
 /* The callbacks (modules.h). Each as the descriptor's, made isolated. */
 void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r,
                           uint32_t frames);
+void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, uint32_t frames, q31 *const *tracks,
+                             uint32_t count);
 void jim_isolated_init(const jim_module *m, void *state, const jim_module_config *config);
 void jim_isolated_event(const jim_module *m, void *state, const jim_event *event);
 void jim_isolated_idle(const jim_module *m, void *state);

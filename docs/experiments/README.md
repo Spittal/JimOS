@@ -11536,3 +11536,94 @@ to the storage as it does every default module; nothing installed).
    path for a clock that lost its supply: the battery fully drained) is by the manual only. If the clock ever reads
    2010 with "prescaler off" in the log, `jimos clock set` takes that path: expect `rtc: set` about a second later
    than usual, or "set failed: the prescaler didn't come on" (tell the agent).
+## E285: The tracks and album services: the tape, the mixer and the recorder isolated (2026-12-09, tracks lane)
+
+**Question.** The tape, the mixer and the recorder were the last three kinds that had to run privileged, for three
+reasons `jim_isolate_unsupported` gave: the eight-argument `process_tracks` (an isolated call carries six), the
+live load (`JIM_FLAG_LIVE_LOAD`), and the album's ring (`JIM_FLAG_ALBUM`, `config.album` a pointer into the core).
+Can all three reach what they need through services (ADR 0020) and run isolated, with the same bits out?
+
+**What was built.**
+- **`tracks`** (capability `tracks`, `jim_tracks_service`): its state says how many tracks there are and, for the
+  block being made, which buffers hold them (`count`, `lent`, `track[JIM_TRACKS_MAX = 16]`). The multitrack writes
+  them, the mixer reads them, both in their plain `process()`: `process_tracks` is gone from the descriptor (276 bytes,
+  18 function fields), and `JIM_FLAG_TRACKS` with it. `lent` is 0 when no mixer mixes: the tape then sums its tracks
+  into the live sound as before.
+- **`album`** (capability `album`, `jim_album_service`): the ring's window and what is saved as state
+  (`jim_album_status`); `JIM_FLAG_ALBUM` gone. The ring itself stays the recorder's bulk (`bulk_recording`,
+  `bulk_used`, `bulk_wanted`).
+- **The live load** is what a tape and a mixer are (`jim_os_live_loadable`: the kind and a `load`): the flag is gone.
+- **Isolated.** A multitrack's track buffers are lent in its call's exchange (the context page, DCPLB entry 13: after
+  the two sound buffers, 8 x 64 words), and the core copies them to its own L1 buffers after the call; the mixer reads
+  those where they are (the core's memory is readable in user mode, never writable). A role's big share (the
+  multitrack's 27 MB, the album's 6 MB) is lent to the isolated module holding the role (`jim_isolate_lend`, the
+  platform's `lend`: E286) rather than given again from the arena.
+- The three manifests declare `tracks` / `album` and no longer `"privileged": true`; `mkjmod`'s kinds that need
+  privileges: the utility alone.
+
+**Results** (host tests, the 77 simulator sessions, `scripts/check.sh --device`: all pass).
+- Golden hashes unchanged: the tape's, the mixer's (0x18961c15), the recorder's, every session's sound.
+  `test_mixer` now mixes at most 16 tracks (it tried 19: more than the service lends).
+- Blackfin simulator cycles a 64-frame block (an instruction-level estimate; privileged calls, since the simulator
+  has no user mode):
+
+  | | before | after |
+  |---|---|---|
+  | tape, stopped | 6207 | 6046 |
+  | tape, playing | 66487 | 62468 |
+  | tape, playing, its tracks lent (was `process_tracks`) | 77266 | 69218 |
+  | tape, recording | 88583 | 84884 |
+  | mixer, defaults / levels and pans / gains moving | 5413 / 8634 / 10914 | 5373 / 8610 / 10817 |
+  | recorder, recording / playing | 5637 / 3621 | 5637 / 3621 |
+  | core audio, one / two channels / two and the input | 4744 / 6431 / 7804 | 4768 / 6463 / 7836 |
+
+  The tape's gain is the compiler's (one `process` instead of two inlined copies of the per-sample work laid out
+  apart); the core's 24 to 32 cycles are the service state set each block.
+- The tape's `handle_event` needs 276 bytes of stack, exactly a module's limit: the new pointer went at the end of
+  its state so the fields before keep their offsets (in the middle, the compiler's frame grew to 280).
+- The worst-case stack: 3668 of 4080 bytes, 412 free (was 408).
+
+## E286: Memory lent to an isolated module: the rotation's pages user-writable for its calls (2026-12-09, tracks lane)
+
+**Question.** An isolated tape needs tens of MB it may write; the arena has 8 MB for everyone. How is the multitrack's
+own 27 MB (and the album's ring) given to an isolated module, with how many data CPLBs?
+
+**The manual** (PRM rev 2.2): a data CPLB's page is 1 KB, 4 KB, 1 MB or 4 MB, aligned to its size (p6-54); its
+descriptor has separate bits for user reads, user writes and supervisor writes (CPLB_USER_RD, CPLB_USER_WR,
+CPLB_SUPV_WR: Figure 6-24, p6-63); a user-mode write to a valid page without CPLB_USER_WR is a protection violation
+(EXCAUSE 0x23, Table 4-13 p4-43), a different exception from a miss (0x26); two valid entries must never cover one
+address (0x27). p6-31 has descriptors changed with the CPLBs disabled; JimOS has changed single entries with them on
+since E156 (the entry invalid while its address changes, interrupts off, SSYNC after), proven on the unit there.
+
+**What was built.** Nothing new is mapped. The core's big memory is already in the rotation (entries 2-11, 4 MB
+pages, user-readable). The whole 4 MB pages inside what a module is lent (`jim_op1_isolate_lend`: a domain's
+`lent_lo`, `lent_hi`) get CPLB_USER_WR while a call of that domain is the one being made:
+- `lend_set` (isolate.c, L1, about 100 bytes compiled for size; 598 as -O3 unrolled it) at each call's start: if the range differs from the
+  last call's, it rewrites the permission bit of the rotation's valid entries (ten reads, a write for each that
+  changes; the address never changes, so no overlap can arise) with interrupts off;
+- the miss handler (crash_entry.S) sets the bit when it maps a page inside the range (8 instructions on the
+  rotation's path, none on the others);
+- a main-loop call the audio path preempts gets its range back when the audio path's call ends.
+A page with anything of the core's in it is never lent (the write-back page, .persist, the code, the arena).
+
+**The data CPLBs of a call** (16 entries: 0 L1, 1 the core's page, 2-11 the rotation, 12 the core's arena view,
+13 the call's context page, 14-15 two of the module's pages):
+- the tape: its context page (13: the user stack, the sound in and out and the eight track buffers: the call's queue,
+  288 bytes, then 2 + 8 buffers of 64 words, 2560 bytes, of its 3072: a block is one call, up to 69 frames); its state, 5560 bytes in two 4 KB pages (14 and 15, both always in: no miss);
+  its tape memory through the rotation, as when privileged: 24 MB is six 4 MB pages of the ten entries;
+- the mixer: its context page and one state page; the tracks read from the core's L1 buffers (entry 0);
+- the recorder: its context page, one state page, the ring's one 4 MB page in the rotation.
+No call needs an entry that isn't there.
+
+**What is lent on the unit.**
+- The multitrack's share is 0x00100000 to 0x01C00000 (27 MB); the whole pages inside are 0x00400000 to 0x01C00000:
+  **24 MB isolated against 27 MB privileged** (the tape's pool: about 4.7 against 5.3 track-minutes). The 3 MB below
+  4 MB stay unused by an isolated tape. Getting them back needs the bulk to start on a 4 MB boundary (the first MB
+  holds nothing of the bulk: op1.ld), not built.
+- The album's share is now a region of its own, .slow's last 6 MB (0x03600000 to 0x03C00000; op1.ld sorts .slow so:
+  the storage's index and queue first, the shared pool, the album): the 4 MB page at 0x03800000 is whole inside it.
+  **The ring is 4 MB isolated (23.8 s of stereo) against 6 MB privileged (35 s)**; sides longer than the ring stream
+  to the storage past it either way. The shared pool keeps its 5.44 MB in one piece.
+
+**Results.** `scripts/check.sh` and `--device` pass; L1 code 46312 of 49152 bytes (was 45234 at the last check here:
+`lend_set`, the multitrack's call, the miss handler's 24 bytes). On the unit: E290.

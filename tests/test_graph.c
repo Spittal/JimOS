@@ -539,31 +539,38 @@ static void test_input_and_tails(void)
 
 /* A multitrack of two tracks (100 and 200; its process: in + 300), a mixer (in + t0 + 2 t1), a recorder (+ its value)
  * and a clock (a click of 3; its clock_out at 60 BPM). */
+static const jim_tracks_status *seen_tracks; /* E285: the tracks service's state, as the two were given it */
+static void one_init(void *state, const jim_module_config *config);
+static void tracks_init(void *state, const jim_module_config *config)
+{
+    one_init(state, config);
+    seen_tracks = config->tracks ? config->tracks->state : 0;
+}
 static void tape_process(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
     (void)state;
+    const uint32_t count = seen_tracks ? seen_tracks->lent : 0u;
     for (uint32_t i = 0; i < n; i++) {
-        ol[i] = il[i] + 300;
-        or_[i] = ir[i] + 300;
-    }
-}
-static void tape_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t, uint32_t count, q31 *ol, q31 *or_,
-                        uint32_t n)
-{
-    (void)state, (void)il, (void)ir, (void)ol, (void)or_;
-    for (uint32_t i = 0; i < n; i++) {
-        t[0][i] = 100;
-        if (count > 1) {
-            t[1][i] = 200;
+        if (count) { /* a mixer mixes them: each track on its own, the live sound let through */
+            seen_tracks->track[0][i] = 100;
+            if (count > 1) {
+                seen_tracks->track[1][i] = 200;
+            }
+            ol[i] = il[i];
+            or_[i] = ir[i];
+        } else {
+            ol[i] = il[i] + 300;
+            or_[i] = ir[i] + 300;
         }
     }
 }
-static void mix_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t, uint32_t count, q31 *ol, q31 *or_,
-                       uint32_t n)
+static void mix_tracks(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
     (void)state;
+    const uint32_t count = seen_tracks ? seen_tracks->lent : 0u;
+    q31 *const *t = seen_tracks->track;
     for (uint32_t i = 0; i < n; i++) {
-        ol[i] = il[i] + t[0][i] + (count > 1 ? 2 * t[1][i] : 0);
+        ol[i] = il[i] + (count ? t[0][i] : 0) + (count > 1 ? 2 * t[1][i] : 0);
         or_[i] = ir[i];
     }
 }
@@ -589,8 +596,13 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
                                     .name = #var, .state_size = sizeof(one_state), .state_align = 4,                 \
                                     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
                                     .init = one_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
-M5(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2, .process_tracks = tape_tracks);
-M5(mixer, JIM_MODULE_MIXER, dc, .process_tracks = mix_tracks, .flags = JIM_FLAG_TRACKS);
+#define M5T(var, kind_, fn, ...)                                                                                      \
+    static const jim_module var = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = kind_, .id = "test." #var,        \
+                                    .name = #var, .state_size = sizeof(one_state), .state_align = 4,                 \
+                                    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
+                                    .init = tracks_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
+M5T(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2);
+M5T(mixer, JIM_MODULE_MIXER, mix_tracks);
 M5(recorder, JIM_MODULE_RECORDER, plus);
 M5(album_rec, JIM_MODULE_RECORDER, plus, .bulk_size = 16u << 20); /* asks more than the album's share */
 static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_CLOCK,

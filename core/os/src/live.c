@@ -383,7 +383,7 @@ JIM_COLD static void restore(uint32_t bytes)
             } else if (jim_sound_decode(&one, file + at + 8u, n) == JIM_SOUND_OK) {
                 const jim_sound_module *m = &one.modules[0];
                 const jim_module *e = module_named(unit, place, m->id);
-                if (e && e == jim_os_slot_module(unit, place) && (e->flags & JIM_FLAG_LIVE_LOAD)) {
+                if (e && e == jim_os_slot_module(unit, place) && jim_os_live_loadable(e)) {
                     jim_os_set_values(unit, place, m->values); /* too big to put again (the tape): loaded live */
                     if (m->state_bytes && jim_os_load_live(unit, place, m->state, m->state_bytes, m->state_version)) {
                         jim_hal_log(JIM_LOG_WARN, "live", "a module's settings couldn't be loaded");

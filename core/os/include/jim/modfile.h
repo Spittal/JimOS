@@ -47,7 +47,7 @@
 #define JIM_MODFILE_VERSION 1u
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
-#define JIM_MODFILE_DESCRIPTOR 280u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
+#define JIM_MODFILE_DESCRIPTOR 276u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
 #define JIM_MODFILE_MAX (256u * 1024u) /* a file's bytes, at most */
 #define JIM_MODFILE_HOST_MAX (4u << 20) /* a host module file's (the simulator's), at most */
 #define JIM_MODFILE_MACHINE_BLACKFIN 0u
@@ -56,10 +56,10 @@
  * function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215), at least 128.
  * tools/check_stack.py counts a module file taking exactly these in every image, so one within them never takes the
  * stack past what the image's check passed; mkjmod and the loader refuse one over any of them. */
-#define JIM_MODFILE_FIELDS 19u /* init handle_event process draw animating idle save load bulk_used notes modulate
-                                * process_tracks controls background bulk_recording bulk_wanted setting visual show */
+#define JIM_MODFILE_FIELDS 18u /* init handle_event process draw animating idle save load bulk_used notes modulate
+                                * controls background bulk_recording bulk_wanted setting visual show */
 #define JIM_MODFILE_STACKS                                                                                            \
-    { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 376, 128, 128, 128, 128, 128, 1204, 152 }
+    { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 128, 128, 128, 128, 128, 1204, 152 }
 #define JIM_MODFILE_ID_MAX 64u
 
 /* Relocation types: Blackfin's (GNU binutils' R_BFIN_*), as mkjmod writes them. A PC-relative reference inside the
@@ -91,6 +91,9 @@ enum {
 #define JIM_MODFILE_CAP_SAMPLES 0x80000u /* "samples": the sample library, read only (E272) */
 #define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/, within the core's limits (E270) */
 #define JIM_MODFILE_CAP_TIME_SET 0x200000u /* "time-set": setting the real-time clock (E278) */
+#define JIM_MODFILE_CAP_TRACKS 0x400000u /* "tracks": the multitrack's tracks, a chunk at a time (E285) */
+/* 0x800000u: "play-style" (the types lane) */
+#define JIM_MODFILE_CAP_ALBUM 0x1000000u /* "album": a recorder's ring over a long recording (E285) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
  * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the
