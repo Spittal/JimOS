@@ -12,6 +12,7 @@
   ],
   "capabilities": [
     "time",
-    "time-set"
+    "time-set",
+    "power"
   ]
 }

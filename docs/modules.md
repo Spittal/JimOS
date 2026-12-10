@@ -295,7 +295,7 @@ defaults filled in.
 | What it is | A page about the unit itself, with no audio. |
 | Its place and keys | Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the core draws its parameters as the kit's blocks, and the bottom bar. |
 | Settings of its own | none |
-| Capabilities it typically declares | `system`, `screen`, `power`, `time`, `storage`, `log` |
+| Capabilities it typically declares | `system`, `screen`, `power`, `time`, `time-set`, `storage`, `log` |
 | What the core calls | `init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, `idle`, `animating`, all in the main loop; never `process`. |
 
 **`synth-play-style`**

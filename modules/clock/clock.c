@@ -31,6 +31,7 @@ enum { MONTH, DAY, HOUR, MINUTE, PARTS }; /* an encoder each, in order */
 typedef struct clock_state {
     const jim_time_service *time;    /* the core's tables (not into this state), or null */
     const jim_time_set_service *set;
+    const jim_power_service *power;  /* for its bar's battery (a utility with a draw() draws its own bar: E281) */
     uint16_t year;       /* the new time, while `editing` or `sent` */
     uint8_t month, day, hour, minute;
     uint8_t editing;     /* a new time is being made: not set yet */
@@ -62,6 +63,7 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
     clock_state *s = state;
     s->time = config ? config->time : 0;
     s->set = config ? config->time_set : 0;
+    s->power = config ? config->power : 0;
 }
 
 /* The first turn: the new time starts as the clock reads, within the years the page sets. */
@@ -185,12 +187,12 @@ JIM_COLD static int part(const jim_canvas *c, int x, int y, int scale, uint32_t 
 #define TIME_SCALE 4
 #define TEXT_MAX 48
 
-JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
+JIM_COLD static void draw_page(const void *state, const struct jim_canvas *canvas)
 {
     static const char *const days[7] = { "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday" };
     const clock_state *s = state;
     const jim_canvas *c = canvas;
-    const jim_rect screen = jim_ui_screen(), area = jim_ui_safe(); /* the bottom bar is the host's, below */
+    const jim_rect screen = jim_ui_screen(), area = jim_ui_safe(); /* the bottom bar: draw(), below */
     const int cx = (area.x0 + area.x1) / 2, top = area.y0 + JIM_UI_MARGIN + 4;
     char text[TEXT_MAX];
     jim_fill(c, 0, 0, screen.x1, screen.y1, JIM_BLACK);
@@ -286,6 +288,15 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
         jim_text(c, how_x + 18, line_y + 13, 1, how, orange);
         jim_ui_note("clock.confirm", "orange click", how_x, line_y + 10, how_w, 13);
     }
+}
+
+/* The page, then the bottom bar: a utility with its own draw() has the whole screen (E281), so the bar is its own. */
+JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const clock_state *s = state;
+    const jim_power_status *p = s->power ? s->power->state : 0;
+    draw_page(state, canvas);
+    jim_ui_bar(canvas, "utilities", "clock", p ? p->percent : -1, p ? p->charging : 0, 1, 0);
 }
 
 /* The seconds move by themselves (the time's signal follows the minute): drawn every frame while there is a clock. */

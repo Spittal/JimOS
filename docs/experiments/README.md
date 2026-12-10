@@ -12020,7 +12020,8 @@ The effects themselves are unchanged (`bench_effect`: the EQ flat 1193 a 32-fram
   with the EQ in it (E280): flat, it copies its input, 1193 cycles a 32-frame block (0.41 % of the audio time),
   always.
 - **Memory.** L1 code 45,288 of 49,152 bytes (3864 free; +124 for the reducer's two cases, the rest of the service
-  is cold, in SDRAM). L1 data A 15,592 of 16,384 (792 free; +72: the two rows in the reducer's work). The stack's
+  is cold, in SDRAM). L1 data A 15,592 of 16,384 (792 free; +72: the two rows in the reducer's work). With the clock's
+  time-set (E278) under it after the rebase: code 45,656 (3496 free), data A 15,612 (772 free). The stack's
   worst case is unchanged: 3668 of 4080 bytes, 412 free against a margin of 400; no module's `process` is deeper
   than before (E283).
 
