@@ -12697,6 +12697,22 @@ and 1086.0; recording 1326.4 and 1366.6 (the slot's check, the old sound's, the 
 pool's numbering beyond 2^31 samples (13.5 hours recorded in all: the tape then says "tape full"); reusing the
 numbers of an emptied tape.
 
+**In the simulator, the whole OS (the same day).** Two sessions, the module isolated as on the unit (its requests
+carried from `background()`), the tape started again by replacing its module (`module load`: a new state and
+memory, as after a power-off):
+- `tests/ui/tape_song.jss`: three seconds recorded are `tape/00/0000` to `0002` and `tape/table` a second
+  later; started again, the take is there and plays; wound to 5:31 (41 s of fast forward), a take on track 2 there
+  (chunks 2 to 4: the pool goes on, wherever on the tape), wound away and back, it is there and plays; started
+  again, it plays backwards from its end; the track erased, its chunks 3 and 4 leave the storage and chunk 2 (the
+  first take's end) stays.
+- `tests/ui/tape_song_trouble.jss`: the simulator's store refusing everything (`store fail`), 23 s recorded:
+  the sound goes on, "storage full" shown, no table; well again (`store well`), all of it kept within 3 s. A
+  write every 400 ms (`store slow 400`), 30 s recorded: nothing shown, kept. Started again: both tracks.
+
+One fault found by the first session: the screen stopped at "loading". The tape says `animating` while it
+loads, and the frame after the table was taken was never drawn. The audio path now keeps the screen drawing a
+quarter of a second after the window changes (the bar mark's count, `snap_flash`, with a bar no tape has).
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a

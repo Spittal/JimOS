@@ -77,6 +77,8 @@
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
  *                            as the first start of a new version would: the modules folder then read again
  *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
+ *   store slow MS            the storage takes a read or a write only every MS ms (E303); store fail: none;
+ *                            store well: as it was
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -1389,6 +1391,9 @@ static void run_line(char *line)
             crash_lines[count++] = part;
         }
         jim_os_crash(crash_lines, count);
+    } else if (!strcmp(command, "store") && a && (!strcmp(a, "slow") || !strcmp(a, "fail") || !strcmp(a, "well"))) {
+        const char *ms = strtok(NULL, " \t\r\n"); /* E303: a storage in trouble, or well again */
+        jim_sim_store_trouble(!strcmp(a, "slow") && ms ? (uint32_t)strtoul(ms, 0, 10) : 0u, !strcmp(a, "fail"));
     } else if (!strcmp(command, "store") && a && !strcmp(a, "rm")) { /* ADR 0018: as the owner removes a file */
         char *path = strtok(NULL, "\r\n");
         if (!path || jim_hal_store_remove(path)) {

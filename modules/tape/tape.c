@@ -304,12 +304,16 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     s->pool = 0;
     s->pool_len = s->pool_max = 0;
     s->rec_lo = NO_REC;
+    s->apply = s->halt = s->loading = 0;
     if (slots < 2u) {
         return; /* no memory to speak of: the live sound passes */
     }
     for (uint32_t i = 0; i < head; i++) {
         bulk[i] = 0;
     }
+    /* a count this state hasn't seen, whatever it held before (a module put again in a state not cleared): the audio
+     * path finds its cursors again at its next block, and takes the table when it comes */
+    w->gen = s->win_gen + 1u;
     w->slots = slots;
     w->chunks = song ? JIM_SONG_CHUNKS : slots;
     w->info_at = head;
@@ -1011,6 +1015,10 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
         s->apply = 0;
         s->loading = 0;
     }
+    /* the screen drawn a moment longer (animating), so the frame after "loading" came or went is shown: the bar
+     * mark's count, with a bar no tape has */
+    s->snap_flash = RATE / 4u;
+    s->snap_bar = 0xFFFFFFFFu;
 }
 
 /* Shift + split: the take under the head joins the nearer of its neighbours. */

@@ -119,9 +119,41 @@ int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t nam
     return 0;
 }
 
+/* E303: a storage in trouble (the session's "store slow MS", "store fail"): slow, a read or a write is taken only
+ * every `slow_ms` (a read answers "not now", a write is refused, as the unit's with its queue full); failing, none
+ * is. For what must never wait for the storage (the tape's sound). */
+static uint32_t slow_ms, last_taken_ms;
+static int failing;
+
+void jim_sim_store_trouble(uint32_t slow, int fail)
+{
+    slow_ms = slow;
+    failing = fail;
+}
+
+/* 0: carried out now. -1: failing. -2: not now. */
+static int trouble(void)
+{
+    if (failing) {
+        return -1;
+    }
+    if (slow_ms) {
+        const uint32_t now = jim_sim_now_ms();
+        if (now - last_taken_ms < slow_ms) {
+            return -2;
+        }
+        last_taken_ms = now;
+    }
+    return 0;
+}
+
 int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_t max)
 {
     char file[1024];
+    const int t = trouble();
+    if (t) {
+        return t;
+    }
     FILE *f = full(file, sizeof file, path) ? 0 : fopen(file, "rb");
     if (!f) {
         return -1;
@@ -150,7 +182,7 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
                         uint32_t body_bytes)
 {
     char file[1024], temp[1100];
-    if (jim_hal_store_protected(path) || full(file, sizeof file, path)) {
+    if (jim_hal_store_protected(path) || full(file, sizeof file, path) || trouble()) {
         return -1;
     }
     make_dirs(file);
