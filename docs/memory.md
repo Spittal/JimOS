@@ -40,10 +40,9 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 
 | Region | Size | Holds |
 |---|---|---|
-| below the code | 27 MB | the multitrack's share (the tape asks 40 MB, gets 27: about 39 s of eight tracks; E235: 31 MB and 45 s before the isolation arena's second page) |
+| below the code | 27 MB | the multitrack's share (the tape asks 40 MB, gets 27: about 39 s of eight tracks; E235: 31 MB and 45 s before the isolation arena's second page). An isolated tape is lent its whole 4 MB pages: 24 MB, from 0x00400000 (E286) |
 | the isolation arena's second page | 4 MB | 0x01C00000-0x01FFFFFF (E235, ADR 0019): four of the six 1 MB pages, or one 4 MB bulk, for isolated modules; the bulk ends below it (bulk.h, op1.ld). Given back, the tape has 31 MB again and isolated modules two 1 MB pages (E255: the owner's trade) |
-| `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
-| `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
+| `.slow` | 16.4 MB | in this order (op1.ld sorts it, E286): the storage's index and write queue (ADR 0011, 4.5 MB); shared (5.44 MB in one piece): samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157); the album's share, its last 6 MB (0x03600000-0x03C00000), so the 4 MB page at 0x03800000 is whole inside it: an isolated recorder's ring |
 | the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (255 pages of 4 KB for states, small bulks and static data; two 1 MB pages), the draw window (1 MB, E234) and the two context pages (each a call's exchange and user stack). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
 | module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
@@ -74,8 +73,24 @@ one and given back when nothing in it is in use. A module that is loaded but pla
 - **The default set** has eleven modules that ask for big memory (belt, delay, drumsampler, eq, fabric, fwfft, halo,
   library, moon, reverb, sampler). Run isolated, nine of them want a 1 MB page (eq and fwfft take small pages), and
   six can have one at a time. It binds every isolated module, and since E276 most of the default set runs isolated.
+- **A utility's state** (up to 4 KB) is a small page taken when its page opens and given back when it closes (E288).
 - **Not built** (E267): cutting a 1 MB page into 4 KB pages when the 255 run out. The miss handler finds a page by
   its module, not by where it lies, so only the allocator would change. No set has come near 255 yet.
+
+## Memory lent to an isolated module (E286)
+
+A role's big share (the multitrack's, the album's) is too big for the arena. An isolated module holding the role is
+lent it where it is (`jim_isolate_lend`, the platform's `lend`):
+
+- Only whole 4 MB pages, and only pages with nothing of the core's in them: between 4 MB and the arena's second
+  page, or between 0x03400000 and the arena. The core's write-back page, `.persist`, the code and the arena are
+  never lent.
+- The pages are the rotation's (data CPLB entries 2-11), which every call already reads through. While a call of
+  that module is the one being made they are user-writable (CPLB_USER_WR, PRM rev 2.2 Figure 6-24 p6-63); for any
+  other module's call they are not. No entry is added.
+- A call's data CPLBs: its context page (13), two of its own pages (14, 15), and the rotation for what it is lent.
+  The tape's 24 MB is six 4 MB pages of the rotation's ten; the recorder's ring is one; the mixer is lent nothing.
+- On the unit an isolated tape has 24 MB (27 privileged) and an isolated recorder's ring 4 MB (6 privileged).
 
 ## The contract for modules (the module ABI, ADR 0013)
 

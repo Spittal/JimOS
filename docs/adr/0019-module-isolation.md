@@ -143,9 +143,26 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    error a handler or a DMA caused while a module's call was open counts as the module's: they can't be told apart.
    A module's own windows are real memory, so its CPLBs already keep it from causing one; this closes the case all
    the same. The async banks' instruction CPLBs lost their user bit: a jump there is a protection exception.
-8. **What an isolated module can't be yet:** a tape, a mixer, a recorder or a utility, or have the tracks, album or
-   live-load flags (their core interfaces hand it pointers into the core's state). Such a module declares
-   `"privileged": true`; without it the loader refuses the file, saying why and what to add.
+8. **Every kind runs isolated** (E285, E286, E288); `jim_isolate_unsupported` refuses none. Until then a tape, a
+   mixer, a recorder and a utility couldn't: their core interfaces handed them pointers into the core's state.
+   - **The tracks and the album are services** (ADR 0020: `tracks`, `album`), states the module reads. The
+     eight-argument `process_tracks` and the flags `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM` and `JIM_FLAG_LIVE_LOAD` are
+     gone. An isolated multitrack's track buffers are lent in its call's exchange (after the two sound buffers; a
+     block of up to 69 frames is one call) and copied to the core's after it; the mixer reads the core's.
+   - **A role's big memory is lent** (E286): the multitrack's share and the album's ring are too big for the arena,
+     and are already mapped by the rotation (entries 2-11, 4 MB pages, user-readable). The whole 4 MB pages inside
+     what a module is lent get CPLB_USER_WR (PRM rev 2.2 Figure 6-24, p6-63) while a call of that module is the one
+     being made: `lend_set` at the call's start rewrites the bit of the rotation's valid entries when the range
+     differs from the last call's, and the miss handler sets it on a page it maps inside the range. No entry is
+     added and no address changes. A page with anything of the core's in it is never lent. On the unit: 24 MB of the
+     tape's 27, 4 MB of the album's 6.
+   - **A utility's state is its own** (E288): it was a buffer in the core's data (`os.c`), given to whichever
+     utility was open. Isolated, it is a page of the arena taken at open and given back at close, with the
+     isolated config (the services' isolated tables). The system service's list of modules is the core's copies
+     (`jim_system_installed`), not the descriptors.
+   - What it costs on the unit: E290, and the table below.
+   - **No module in the tree declares privileges** (E289): the last, the sample library's page, waits for the
+     samples service's answer over a few `idle()` passes.
 9. **A pushed copy** is as any other file: privileged if its manifest says so (E276). E237's `push --privileged`
    (request 15's value 0x7E58) and E275's `push --grant` (0x7E59) are gone; request 15 takes 0x7E57 alone.
 
@@ -195,6 +212,8 @@ validated before it is played, and the whole kit is the module's.
 | the FM page drawn (input_radio's `visual`), frame mean: isolated / privileged (E236) | 577-583 us / 442-448 us |
 | input_radio's audio, per mille: isolated / privileged (E236) | 13 / 5 |
 | **chef** (FM chords through it), per mille of the audio: isolated / privileged | **136 / 136** (E224) |
+| the tape, per mille of the processor, isolated / privileged: stopped; playing; overdubbing (E290) | 47-48 / 30-31; 123-124 / 108-114; 164-169 / 146 |
+| the mixer; the recorder recording, playing: isolated / privileged (E290) | 22-24 / 11-12; 8, 19 / 2, 13 |
 
 A module's own code runs at full speed: the same instructions from the same cache. What costs is getting in and out,
 and, for drawing, the list's check and copy (about 20 % on a heavy page). For chef the difference is under the meter's 1 per mille.

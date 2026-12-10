@@ -225,6 +225,14 @@ All of the host's half above is in `core/os` (audio.c, os.c) and both platforms;
 - **Cost** (Blackfin simulator, bench_os_audio): the core's own per-frame overhead with one channel heard rose
   from 9.9 to 15.0 cycles a frame (0.06% of the budget): the clock, the modulator pass, the tail checks.
 
+### Amendment (2026-12-09, E285): the tracks and the album are services
+
+`process_tracks`, `jim_module_config.tracks` (the count) and `.album` (the window), and the flags `JIM_FLAG_TRACKS`,
+`JIM_FLAG_ALBUM` and `JIM_FLAG_LIVE_LOAD` are gone. A multitrack and a mixer read the tracks service's state in
+their plain `process()` (`count`, `lent`, `track[]`: the same buffers, the same bits out), a recorder the album
+service's (ADR 0020; docs/modules.md, "The services"). What this record says of `process_tracks` below and above
+holds for `process()` with the tracks lent.
+
 ### Amendment (2026-12-03): JIM_EVENT_SHOWN, and the multitrack's live sound
 
 For the owner's record preview (the stock's: on the tape's page you hear what will be recorded), two additions that

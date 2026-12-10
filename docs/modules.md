@@ -42,8 +42,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set` | the services, each null without its capability ("The services", below) |
-| `tracks`, `album` | the mixer's and the recorder's (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), privileged-only until they are services (ADR 0020) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album` | the services, each null without its capability ("The services", below) |
 
 ## Your first module
 
@@ -465,13 +464,42 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
   asks about once a second. No signal: a page showing them says `animating`.
 - The table's own fields are about you: `system->id` (your descriptor's) and `system->version` (your file's, as
   major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
-- `system->installed` and `installed_count` list every module the unit has, for a utility that isn't isolated (the
-  stack); null and 0 for the others.
-- For the same utility, `system->module(m, &how)` says how one of them runs (a `jim_system_module`: `privileged`,
-  the capability bits its manifest `declared`, and of those the ones that change the unit or keep something on it,
-  `changes`), and `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows
-  them.
+- `system->installed` and `installed_count` list every module the unit has (E288), each a `jim_system_installed`:
+  its `name` (24 characters), `kind`, `flags` and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
+  `_PRIVILEGED`), the capability bits its manifest `declared`, and of those the ones that change the unit or keep
+  something on it, `changes`. They are the core's copies, read only: no module is handed another's descriptor.
+  `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows them.
 - `modules/status` shows all three on its second page (orange turned).
+
+**`tracks`**: the multitrack's tracks, a block at a time (E285). Read only.
+
+```c
+s->tracks = config->tracks ? config->tracks->state : 0;         /* in init */
+for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() */
+    const q31 *track = s->tracks->track[t];                     /* `frames` long, this call's */
+}
+```
+
+- `count` is how many mono tracks the multitrack has (0: none is placed); `lent` is how many of `track[]` are lent
+  for this block: `count` while a mixer mixes them, else 0. At most `JIM_TRACKS_MAX` (16).
+- **A multitrack** (a tape) writes track t < `lent` into `track[t]` and the live sound it lets through into its
+  outputs; with `lent` 0 it sums its tracks into its outputs itself.
+- **A mixer** reads them with its input (the live sound) and writes the mix; with `lent` 0 it passes its input.
+- Any other module with the capability may read them in `process()`. Only the multitrack writes them.
+- The buffers are lent for the call: they hold this block and nothing after it. In the main loop read `count` only.
+- There is no `process_tracks` and no `JIM_FLAG_TRACKS`: both kinds use their plain `process()`.
+
+**`album`**: a recorder's memory as a ring over a recording longer than it (E285). Read only.
+
+- The ring is your `bulk`: frame f lives at bulk frame f % (`bulk_bytes` / 4).
+- `state->saved` is how many frames the core has taken to the storage while you record: never record more than a
+  ring past it (stop instead). `state->first` and `end` are the frames the ring holds for playback; outside them,
+  play silence and hold the playhead until the core brings them.
+- The core learns what you do from the contract: `bulk_recording`, `bulk_used`, `bulk_wanted`.
+- Null: no ring; the recording is what fits.
+
+A tape's and a recorder's big memory is their role's share (docs/memory.md). Isolated, it is lent to them in whole
+4 MB pages (E286): on the unit a tape has 24 MB (27 privileged) and a recorder's ring 4 MB (6 privileged).
 
 **`motion`**: the accelerometer.
 
@@ -501,6 +529,9 @@ const int32_t n = s->samples->count("drums");           /* in idle() or backgrou
   8192 bytes a read: ask again from where it ended), then `samples->state->done` counts up and `state->result` is the
   answer. Two requests a callback. Ask only from `idle()` or `background()`; a pointer that isn't your own memory is
   refused.
+- With two requests in a callback, `result` is the second's. `modules/library` (E289) shows one way to wait: one
+  kind of request a pass, `animating` while it waits so the passes come, and a mark in the first read's last
+  frame to tell whether it was read whole.
 - `indexing()` is 1 while the library is still being read after start.
 
 **`storage`**: your own folder of files on the unit, `data/<your id>/`. Settings, presets, anything you want
@@ -616,8 +647,8 @@ These are checked by the build, by `mkjmod`, or on the unit:
 ## Isolated or privileged
 
 A module file runs **isolated** unless its manifest says `"privileged": true`
-([ADR 0019](adr/0019-module-isolation.md), SAFETY.md S10). **Ship isolated.** Privileged is there for the few kinds
-that can't run isolated yet, and is highly advised against for anything else (the owner, 2026-12-09: "only request
+([ADR 0019](adr/0019-module-isolation.md), SAFETY.md S10). **Ship isolated.** Every kind runs isolated (E285, E288);
+privileged is highly advised against (the owner, 2026-12-09: "only request
 privilege access if you absolutely need to ... [as] in Docker, it should be highly advised against if you don't need
 it").
 
@@ -664,19 +695,16 @@ Compiled C that keeps to the exports never meets these. The check is a first lin
     says what that can mean);
   - the tools print "privileged: runs outside isolation" before anything else about your module, and an owner who
     reads that may reasonably not install it.
-- **When you need it.** What an isolated module can't (yet) be or have:
-  - a tape, a mixer, a recorder or a utility;
-  - the tracks, album or live-load flags.
-
-  Such a module must declare it: without, the loader refuses the file, saying why and what to add ("it needs
-  "privileged": true in its module.json"), and so does `jimos module check`. Every export works isolated.
-- **When you don't.** `jimos module check` and the build warn (they don't fail) when a module declares it and its
-  kind and flags could run isolated. If a service doesn't give you what you need isolated, that is a missing piece of
-  JimOS: say so, and say why in `"privileged_reason"` meanwhile (optional; JimOS's own privileged modules each have
-  one, as examples).
-- Of JimOS's default set only the tape, the mixer, the recorder, the utilities and the sample library's page are
-  privileged; every synth, effect, modulator, sequencer and input runs isolated.
-- Isolated, `config->idle_scratch`, `audio_scratch` and `samples` are null: use your state and bulk.
+- **You don't need it for your kind.** Every kind runs isolated, the tape, the mixer, the recorder (E285) and the
+  utilities (E288) too, and every export works isolated. `jimos module check` and the build warn (they don't fail)
+  whenever a module declares it. If a service doesn't give you what you need isolated, that is a missing piece of
+  JimOS: say so, and say why in `"privileged_reason"` meanwhile (optional).
+- **What isolation costs the three roles on the unit** (E290, per mille of the processor): the tape 123 against
+  108-114 playing, the mixer 22-24 against 11-12, the recorder 8 against 2; a tape has 24 MB against 27 and a
+  recorder's ring 4 MB against 6.
+- None of JimOS's own modules declares it. The last was the sample library's page (E289): it now waits for the
+  samples service's answer, as you must ("The services", `samples`).
+- Isolated, `config->idle_scratch` and `audio_scratch` are null: use your state and bulk.
 - `./jimos module list --target device` says which module runs how. `./jimos module info X.jmod` says what a file
   declares: privileged or isolated, and its capabilities.
 

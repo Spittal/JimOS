@@ -57,12 +57,12 @@ file dropped in `modules/`). Nothing on the unit is asked and nothing is kept ab
 
 | What a manifest declares | What the module gets |
 |---|---|
-| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`; later `midi`, `tracks`, `album`, `output-set`) | that service's table in its config; every other is null |
+| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`, `tracks`, `album`; later `midi`, `output-set`) | that service's table in its config; every other is null |
 | `"privileged": true` | everything, in supervisor mode, outside isolation (ADR 0019) |
 
 - The core carries out every capability's requests, so none reaches hardware: S10's fence holds for any module that
-  isn't privileged. A tape, a mixer or a recorder can run isolated once their capabilities are services, which is
-  the point of `tracks` and `album`; until then they declare `"privileged": true` (ADR 0019).
+  isn't privileged. The tape, the mixer and the recorder run isolated since their capabilities, `tracks` and
+  `album`, are services (E285), and no kind needs `"privileged": true` (E288; ADR 0019).
 - The owner's protection is reading what a module declares before installing it: `jimos module install`, `info` and
   `list` print it (the capabilities that change the unit or keep something on it by name, privileged first and
   loudest), and the stack's second page shows it on the unit.
@@ -127,7 +127,7 @@ platform.
 
 **Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247),
 `transport` (E257), `screen` and `screen-set` (E258), `system` (E259), `storage` (E270), `motion` and `samples` behind
-their capabilities (E272), `time-set` (E278). The owner's grant of a capability (E273) and of privileges (ADR 0019) were built and then
+their capabilities (E272), `time-set` (E278), `tracks` and `album` (E285). The owner's grant of a capability (E273) and of privileges (ADR 0019) were built and then
 removed (E276). How each is built is in docs/modules.md, "The
 services", and `core/os/src/services.c`. With the transport, `config.state`, `config.post`, `jim_state` and the
 numbered actions left the module ABI: a module's config holds its memory, `max_frames` and services.
@@ -142,6 +142,22 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   2099-09-18) and hands it to the platform in the main loop; the clock takes it on its own tick, one to two seconds
   later, and the `time` state and signal follow. The platform's own asker (`jimos clock set`) goes the same way.
   It is among the capabilities that change the unit for everyone, which the tools name at install.
+- **`tracks`** (E285): `config->tracks`, a state alone: `count`, `lent` and `track[16]`, the buffers of the block
+  being made. The multitrack writes them and the mixer reads them in their plain `process()`; `process_tracks`
+  left the descriptor. The buffers are lent for the call, as a canvas is to `draw()`. Isolated, the multitrack's
+  are in its call's exchange and the core copies them out. A longer tape (a window over a song kept in the storage,
+  as the album's) would add the window's frames to this state and a request for the part wanted; the memory is the
+  role's share, lent already.
+- **`album`** (E285): `config->album`, a state alone: `saved`, `first`, `end`, written by the core in the main
+  loop. The ring is the recorder's bulk; the core knows the recorder through the contract (`bulk_recording`,
+  `bulk_used`, `bulk_wanted`).
+- **`samples`, waited for** (E289): the library's page, the one module that listed and read the library at once,
+  asks a pass and takes the answer the next (the count; the rows two a pass; the sample two 8 KB reads a pass,
+  688 KB a second at the panel's rate against 2.7 MB privileged). With two requests a callback `result` is the
+  second's: a request that says how each went would spare the module its mark; not built.
+- **`system`'s list is copies** (E288): `installed` is the core's `jim_system_installed` for each module (name,
+  kind, flags, state size, how it runs, what it declared), so a utility, isolated, reads no descriptor. `module()`
+  is gone; `capability(bit)` stays.
 - **No grants** (E276). The storage's `system/privileged` (E273's lines `<crc> <id> privileged` and `grant <crc> <id>
   storage screen-set`) is no longer read or written. A file left on a unit from before is left alone.
 - **`storage`** (E270, E276): `data/<id>/`, flat; names by the store's rule, 24 characters. Asked from `idle()` and
@@ -154,10 +170,15 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
     writes (16, then one every 4 seconds) are gone. A module can fill the storage and can wear the flash by writing
     often; a full store answers `JIM_STORAGE_FAILED`. The state has `used`, `files` and the storage's `free_bytes`.
   - A file is written whole in one request (the store's write is whole and atomic), so its size is bounded by the
-    memory the module holds it in. Writing in pieces isn't built: it needs an append in the platform's store.
+    memory the module holds it in. Writing in pieces isn't built. It needs no change to the NAND driver (SAFETY.md
+    S3): the platform already streams a file (`jim_hal_store_stream_begin`, `_stream`, `_end`: the album's side as
+    it records). It needs deciding: the platform has one stream open at a time, so a module
+    writing in pieces and an album being recorded would wait on each other; a stream a module leaves open (stopped,
+    unloaded, or it just never ends it) must be ended by the core; and three requests (begin, more, end) in place
+    of one.
 - **On the unit** (E271, E276): the stack utility's second page (orange, "runs") lists every installed module as
   "privileged", or as "isolated", or by the capabilities it declares that change the unit or keep something on it
-  ("storage", "screen-set"), from the system service (`module`: `privileged`, `declared`, `changes`).
+  ("storage", "screen-set"), from the system service (`installed`: `runs`, `declared`, `changes`).
 - **`samples`** isolated (E272) goes the same way, a read at most 8192 bytes; `motion` is the state alone. The flag
   `JIM_FLAG_MOTION` is gone.
 - **`screen`** has the size, the safe area and the panel's refresh (its period and count). Whether a module's own
