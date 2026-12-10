@@ -646,20 +646,53 @@ int jim_hal_usb_out(jim_usb_out what)
     return 0;
 }
 
-/* E244: a computer on the USB port, by its starts of frame (one a millisecond, or eight at high speed, while it is
- * connected and not asleep): any since the last look, at most once every 100 ms. A charger sends none: the core adds
- * the charging. */
+/* E277: power on the USB cable, read from the controller's PHY: USB_OTG_DEV_CTL's VBUS level (HRM p26-132; op1_usb.h),
+ * "above VBUS valid" (3) being a cable with power in it, whatever is at its other end: a computer, a wall charger, a
+ * battery full or not. And a computer talking (E244): its starts of frame (one a millisecond, or eight at high speed,
+ * while it is connected and not asleep), any since the last look; a computer talking is power too, whatever the level
+ * reads. Looked at most once every 100 ms. -1 (can't tell: the core goes by the charging) only before the controller
+ * is started, the PHY still in reset. The raw register and what was made of it are logged when either changes. */
+JIM_COLD static void usb_power_log(int level, uint16_t raw, int computer, int answer)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    char line[96];
+    const char r[5] = { hex[raw >> 12 & 15u], hex[raw >> 8 & 15u], hex[raw >> 4 & 15u], hex[raw & 15u], 0 };
+    const char l[2] = { (char)('0' + (level < 0 ? 0 : level)), 0 };
+    jim_str_copy(line, sizeof line, "usb: dev_ctl 0x");
+    jim_str_append(line, sizeof line, level < 0 ? "----" : r);
+    jim_str_append(line, sizeof line, " vbus ");
+    jim_str_append(line, sizeof line, level < 0 ? "-" : l);
+    jim_str_append(line, sizeof line, computer ? " frames yes: " : " frames no: ");
+    jim_str_append(line, sizeof line, answer < 0                        ? "can't tell"
+                                      : answer & JIM_HAL_USB_COMPUTER ? "cable power, a computer"
+                                      : answer                        ? "cable power, no computer"
+                                                                      : "no cable power");
+    jim_hal_log(JIM_LOG_INFO, "power", line);
+}
+
 int jim_hal_usb_power(void)
 {
     static uint32_t seen __attribute__((section(".sdram"))), at_ms __attribute__((section(".sdram")));
-    static int on __attribute__((section(".sdram"))); /* main loop only: SDRAM, zeroed at start */
-    if ((uint32_t)(now_ms - at_ms) >= 100u) {
+    static int answer __attribute__((section(".sdram"))); /* main loop only: SDRAM, zeroed at start */
+    static uint16_t raw_was __attribute__((section(".sdram")));
+    static uint8_t looked __attribute__((section(".sdram")));
+    if (!looked || (uint32_t)(now_ms - at_ms) >= 100u) {
         const uint32_t count = jim_op1_usb_sof_count(0);
-        on = count != seen;
+        const int computer = looked && count != seen;
+        uint16_t raw = 0;
+        const int level = jim_op1_usb_vbus(&raw);
+        const int was = answer;
         seen = count;
         at_ms = now_ms;
+        answer = level < 0 ? -1
+                           : (level == 3 || computer ? JIM_HAL_USB_POWER : 0) | (computer ? JIM_HAL_USB_COMPUTER : 0);
+        if (!looked || answer != was || raw != raw_was) {
+            usb_power_log(level, raw, computer, answer);
+        }
+        raw_was = raw;
+        looked = 1;
     }
-    return on;
+    return answer;
 }
 
 int jim_hal_clock(jim_hal_datetime *out)

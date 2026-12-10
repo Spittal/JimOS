@@ -42,6 +42,10 @@ int jim_op1_usb_speed_high(void);
 void jim_op1_usb_interrupt_start(void);
 /* Starts of frame counted by the interrupt (one a millisecond at full speed), and the cycle count at the last. */
 uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles);
+/* E277: the level on the cable's power wire as the controller's PHY reads it (USB_OTG_DEV_CTL's VBUS1-0, HRM
+ * p26-132): 0 below session end, 1 above it, 2 above session valid, 3 above VBUS valid (a cable with power); -1
+ * before jim_op1_usb_start (the PHY still in reset). The whole register in *dev_ctl if given. A read, nothing else. */
+int jim_op1_usb_vbus(uint16_t *dev_ctl);
 /* Step 2: the master, from the audio render (its interrupt), to the computer while it streams (alternate 1); Q31. */
 void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames);
 /* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token). */

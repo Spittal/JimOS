@@ -431,30 +431,53 @@ static void power_follows_the_signals_and_the_platform(void)
     CHECK_EQ_I(p->usb, 1); /* charging: on USB power, whatever the platform can tell */
     CHECK(jim_signals_revision() != rev); /* its own signal moved: a page showing it is drawn again */
     jim_signal_set(JIM_SIGNAL_CHARGING, 0);
-    hal_usb = 1; /* a computer, the battery full */
+    hal_usb = JIM_HAL_USB_POWER; /* E277: a charger, the battery full: nothing charges, the cable still carries power */
     hal_low = 0;
     jim_services_tick(500);
     CHECK_EQ_I(p->usb, 0); /* the platform is asked once a second */
+    rev = jim_signals_revision();
     jim_services_tick(1100);
     CHECK_EQ_I(p->usb, 1);
+    CHECK_EQ_I(p->computer, 0);
     CHECK_EQ_I(p->charging, 0);
+    CHECK(jim_signals_revision() != rev);
+    hal_usb = JIM_HAL_USB_POWER | JIM_HAL_USB_COMPUTER; /* a computer talking on it */
+    rev = jim_signals_revision();
+    jim_services_tick(2200);
+    CHECK_EQ_I(p->usb, 1);
+    CHECK_EQ_I(p->computer, 1);
+    CHECK(jim_signals_revision() != rev); /* the computer alone moves the signal */
+    hal_usb = JIM_HAL_USB_COMPUTER; /* a platform that only hears the traffic: a computer is power */
+    jim_services_tick(3300);
+    CHECK_EQ_I(p->usb, 1);
+    CHECK_EQ_I(p->computer, 1);
+    hal_usb = 0; /* the cable out, the gauge still saying it charges (it is read every few seconds) */
+    jim_signal_set(JIM_SIGNAL_CHARGING, 1);
+    jim_services_tick(4400);
+    CHECK_EQ_I(p->usb, 1); /* charging is cable power, whatever the platform reads */
+    CHECK_EQ_I(p->computer, 0);
+    jim_signal_set(JIM_SIGNAL_CHARGING, 0);
+    hal_usb = -1; /* a platform that can't tell, nothing charging */
+    jim_services_tick(5500);
+    CHECK_EQ_I(p->usb, 0);
+    CHECK_EQ_I(p->computer, 0);
     hal_usb = 0;
     hal_low = 1;
     jim_signal_set(JIM_SIGNAL_BATTERY, 2);
     rev = jim_signals_revision();
-    jim_services_tick(2200);
+    jim_services_tick(6600);
     CHECK_EQ_I(p->low, 1);
     CHECK_EQ_I(p->usb, 0);
     CHECK_EQ_I(p->percent, 2);
     CHECK(jim_signals_revision() != rev);
     rev = jim_signals_revision();
-    jim_services_tick(3300);
+    jim_services_tick(7700);
     CHECK_EQ_I(jim_signals_revision(), rev); /* nothing changed: nothing drawn again */
     jim_signal_set(JIM_SIGNAL_BATTERY, 250); /* out of range: kept to 0-100 */
-    jim_services_tick(3400);
+    jim_services_tick(7800);
     CHECK_EQ_I(p->percent, 100);
     jim_signal_set(JIM_SIGNAL_BATTERY, -1);
-    jim_services_tick(3500);
+    jim_services_tick(7900);
     CHECK_EQ_I(p->percent, -1);
 }
 

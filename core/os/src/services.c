@@ -80,7 +80,7 @@ static struct {
     uint32_t radio_next; /* ms: when to ask the receiver again while the route is the radio */
     uint8_t radio_poll;  /* ask it now (a request was handed to it, or it became the input) */
     uint32_t power_next; /* ms: when to ask the platform about the battery again */
-    uint8_t low, usb;    /* what it said */
+    uint8_t low, usb, computer; /* what it said */
     uint32_t time_next;  /* ms: when to read the clock again */
     uint32_t up_last_ms; /* the time since start, counted from the passes' own clock (which wraps: 49 days) */
     uint32_t up_ms;      /* milliseconds of it not yet a second */
@@ -108,7 +108,7 @@ JIM_COLD static uint32_t version_number(const char *s)
 JIM_COLD static void starting_values(void)
 {
     jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
-    jim_service_power = (jim_power_status){ -1, 0, 0, 0 };
+    jim_service_power = (jim_power_status){ -1, 0, 0, 0, 0 };
     jim_service_time = (jim_time_status){ 0 };
     jim_service_output.speaker = 1;
     jim_service_output.volume = -1;
@@ -757,13 +757,17 @@ JIM_COLD static void radio_step(uint32_t now_ms)
 }
 
 /* E244: the power service's state, from the core's battery and charging signals (os.c feeds them from the platform
- * once a second) and what the platform says besides: low, and on USB power (a computer's traffic, or charging). */
+ * once a second) and what the platform says besides: low, and the USB cable (E277: power on it, a computer talking on
+ * it). A battery that charges is on cable power whatever the platform reads, and that is all there is to go by where
+ * the platform can't tell. */
 JIM_COLD static void power_step(uint32_t now_ms)
 {
     if ((int32_t)(now_ms - sv.power_next) >= 0) {
+        const int usb = jim_hal_usb_power();
         sv.power_next = now_ms + POWER_POLL_MS;
         sv.low = jim_hal_battery_low() != 0;
-        sv.usb = jim_hal_usb_power() == 1;
+        sv.computer = usb > 0 && (usb & JIM_HAL_USB_COMPUTER) != 0;
+        sv.usb = sv.computer || (usb > 0 && (usb & JIM_HAL_USB_POWER) != 0);
     }
     const int32_t percent = jim_signal_get(JIM_SIGNAL_BATTERY);
     const int charging = jim_signal_get(JIM_SIGNAL_CHARGING) == 1;
@@ -771,7 +775,9 @@ JIM_COLD static void power_step(uint32_t now_ms)
     jim_service_power.charging = (uint8_t)charging;
     jim_service_power.low = sv.low;
     jim_service_power.usb = (uint8_t)(sv.usb || charging);
-    jim_signal_set(JIM_SIGNAL_POWER, jim_service_power.low | jim_service_power.usb << 1);
+    jim_service_power.computer = sv.computer;
+    jim_signal_set(JIM_SIGNAL_POWER,
+                   jim_service_power.low | jim_service_power.usb << 1 | jim_service_power.computer << 2);
 }
 
 /* 0 Monday .. 6 Sunday (Sakamoto's method; main loop: its divisions are by constants). */

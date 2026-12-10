@@ -36,6 +36,14 @@
 #define USB_EP0_TXMAXP REG(0x200)
 #define USB_EP0_RXMAXP REG(0x208)
 #define USB_EP0_TXCOUNT REG(0x228)
+/* E277: read only here. HRM rev 1.2 p26-132/133 (Figure 26-60), its address 0xFFC03900 in the register list (pA-28):
+ * bits 4-3, VBUS1-0, are "read-only bits that encode the current VBUS level" from the PHY's level detection
+ * (p26-53, "VBUS and USB_ID level detection"): 00 below session end, 01 above it, 10 above session valid, 11 above
+ * VBUS valid. Bit 0, SESSION, is the controller's own as the 'B' device (p26-79: set when VBUS rises above session
+ * valid, cleared when it falls below); bit 7, B_DEVICE. Nothing writes this register: JimOS is never the 'A' device. */
+#define USB_OTG_DEV_CTL REG(0x100)
+#define GLOBAL_ENA 0x0001u
+#define DEV_CTL_VBUS_SHIFT 3u
 
 #define POWER_SOFT_CONN 0x0040u
 #define POWER_HS_ENABLE 0x0020u /* HRM p26-98: negotiate high speed at the bus reset (TE-BOOT's 0x20, then 0x60: E30) */
@@ -749,6 +757,21 @@ void jim_op1_usb_interrupt_start(void)
     __asm__ volatile("CLI %0;" : "=d"(mask));
     mask |= 1u << USB_IVG;
     __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+}
+
+/* E277: the cable's power as the PHY sees it: one read of USB_OTG_DEV_CTL, no write. Only once the controller is out
+ * of reset (GLOBAL_ENA, p26-96: it "brings the USB PHY and USB PLL out of reset state"; before that the controller's
+ * behaviour is undefined): -1 until then. */
+int jim_op1_usb_vbus(uint16_t *dev_ctl)
+{
+    if (!(USB_GLOBAL_CTL & GLOBAL_ENA)) {
+        return -1;
+    }
+    const uint16_t raw = USB_OTG_DEV_CTL;
+    if (dev_ctl) {
+        *dev_ctl = raw;
+    }
+    return (int)(raw >> DEV_CTL_VBUS_SHIFT & 3u);
 }
 
 uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles)

@@ -59,8 +59,12 @@ int jim_hal_battery_charging(void);
 /* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row
  * while not charging), else 0. */
 int jim_hal_battery_low(void);
-/* 1 if the unit is on USB power as far as the platform can tell (on the OP-1: a computer's USB traffic), 0 if not, -1
- * if it can't tell (the core then goes by the charging alone). Main loop; must not block. */
+/* Power on the USB cable (E277): JIM_HAL_USB_POWER if the cable carries power, whatever is at its other end (on the
+ * OP-1 the USB controller's own reading of the cable's power wire), with JIM_HAL_USB_COMPUTER if a computer is talking
+ * on it (its USB traffic; a computer asleep is silent). 0: no power on the cable. -1: the platform can't tell (the
+ * core then goes by the charging alone). Main loop; must not block. */
+#define JIM_HAL_USB_POWER 1
+#define JIM_HAL_USB_COMPUTER 2
 int jim_hal_usb_power(void);
 /* The date and the time of day from the platform's real-time clock (E82, E245). `set`: 1 if the clock was set at some
  * time, 0 if it only counts from its reset (the date then means nothing). 0, or -1: no clock here. Read only: nothing

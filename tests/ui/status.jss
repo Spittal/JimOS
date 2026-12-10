@@ -42,7 +42,7 @@ wait 1100ms
 expect ui status.battery == 62 %
 battery 62 charging
 wait 1100ms
-expect ui status.battery == 62 %  charging
+expect ui status.battery == 62 %  charging  usb: power         # a platform that can't read the cable: charging says it
 expect ui bar.battery == 62%+                                  # the bottom bar's, from the same signals
 
 # the input (E246): which of the platform's inputs, the gain the platform gave, heard or not, a cable in the jack, and
@@ -100,7 +100,7 @@ wait 100ms
 expect ui status.transport == 120.00 bpm  4/4  stopped
 expect ui status.screen == 320x160  safe 0,0,317,147          # the simulator has no refresh to lock to: no rate
 expect ui status.jimos == 0.1.4  abi 1
-expect ui status.module == org.jimos.status  1.1.0             # its own id and its file's version
+expect ui status.module == org.jimos.status  1.2.0             # its own id and its file's version
 expect no ui status.time
 expect screen golden/status-system.png
 turn enc4 -1                                                   # and back

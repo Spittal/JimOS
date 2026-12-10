@@ -11344,3 +11344,82 @@ No audio golden hash changed (the modules' own tests and the 147 host tests).
 With the storage, after a release is installed: keep's trim kept across a restart; an old `system/privileged` left
 as it was; the six newly privileged manifests replacing their seeded files at the same version (ADR 0018's rule);
 how long a large write holds the main loop, and what a full storage answers.
+
+## E277: Power on the USB cable, read from the USB controller (2026-12-09, usbpower lane)
+
+The owner: "love the idea of the USB power reading and that being part of the power service ... you should build it."
+E244's `usb` was inferred from a computer's starts of frame or the battery charging, so a wall charger with a full
+battery read 0 with the cable in. Now it is read. One new register read, no write, no pin, no I2C traffic.
+
+**What the manuals say.**
+- **The processor's USB controller reads the cable's power wire itself.** `USB_OTG_DEV_CTL` (0xFFC03900, HRM rev 1.2
+  pA-28; Figure 26-60, p26-132): bits 4-3, VBUS1-0, "read-only bits that encode the current VBUS level" (p26-133):
+  00 below session end, 01 above it, 10 above session valid, 11 above VBUS valid. The level comes from the on-chip
+  PHY's "VBUS and USB_ID level detection" (p26-53) on the USB_VBUS ball (the BF52x data sheet's pin table, Rev. D p24:
+  an input but for the session request protocol's pulse, which only a write of SESSION starts).
+- **It needs no session and no write.** As the 'B' device the controller sets SESSION itself when VBUS rises above
+  session valid and clears it when it falls below (p26-79, "Detecting Activity"); the level bits are the PHY's
+  comparators whatever the session. The PHY must be out of reset: GLOBAL_ENA in `USB_GLOBAL_CTL` (p26-96), which
+  `jim_op1_usb_start` has set since E30. The hibernate section (p26-82) names the same bits as the way to see that no
+  session is valid.
+- **Nothing else on the board can be read for it.** The power manager (LTC3576, 0x09) is a "receive-only" I2C device
+  (its data sheet, rev B, p27): it has no status to read; its CHRG and ACPR pins (p15) report charging and a wall
+  adapter on WALL, and nobody knows where, or whether, they are wired here (reading one would need a pin identified
+  first). The gauge (LTC2941, 0x64) reports charge alerts, a low battery and its own undervoltage (status register A,
+  rev C, p8): nothing about the input. So the VBUS level is the only source, and it is a plain read.
+- **The safety rules:** SAFETY.md and `tools/check_safety.py` restrict the OTP, NAND, I2C and panel/pin registers;
+  the USB controller's are not among them, so no read entry and no change to either file. The register is never
+  written (JimOS is never the 'A' device and never asks for a session).
+
+**Built.**
+- `jim_op1_usb_vbus()` (`platform/op1/src/usb.c`): one read of `USB_OTG_DEV_CTL`, the level 0-3; -1 while GLOBAL_ENA
+  is clear (the PHY in reset: p26-96 calls the controller's behaviour undefined then).
+- `jim_hal_usb_power()` now answers bits: `JIM_HAL_USB_POWER` (the cable carries power) and `JIM_HAL_USB_COMPUTER` (a
+  computer is talking: E244's starts of frame); 0 no power; -1 can't tell. On the OP-1: power is level 3 ("above VBUS
+  valid", 4.4 V or more by the on-the-go supplement), or a computer talking (it can't without power); looked at ten
+  times a second at most. **The fallback** to E244's inference is kept in two places only: the platform answers -1
+  before the controller is started (never in `jimos-os`, where USB starts before the first pass), and the core still
+  counts a charging battery as cable power (a charger sagging under 4.4 V but above the power manager's 4.3 V lockout,
+  its data sheet p3, would charge and read level 2; and the gauge's "charging" lags a pulled cable by up to 8 s, so
+  `charging` never shows without `usb`).
+- **The service:** `usb` now means "the USB cable carries power", whoever supplies it. One field added at the end of
+  `jim_power_status`: `computer`, 1 while a computer talks on the cable (0 for a charger, and for a computer asleep).
+  Worth having because the two differ exactly where a module would care (a charger: stay as you are; a computer: the
+  disk, MIDI, audio may come), and the platform already knew. `JIM_SIGNAL_POWER` is low | usb << 1 | computer << 2:
+  it moves when either changes.
+- **The simulator:** `usb power|computer|off|none` (`none`, the start: can't tell, charging alone says so, as before).
+  Session `tests/ui/power_usb.jss`; `tests/test_services.c` and the status module's test cover the states.
+- **The status utility** (1.2.0): the battery row says `usb: power` or `usb: computer` after the percent and
+  `charging`; nothing when no cable power.
+- **The log** (the unit): a line whenever the raw register or the answer changes:
+  `power: usb: dev_ctl 0x0099 vbus 3 frames yes: cable power, a computer`.
+
+**On the unit** (a RAM run of `jimos-os-nostore.ldr`, the gate passed; the status utility pushed `--privileged`;
+nothing installed, nothing written to the storage), the computer's cable in, the battery full:
+- at the first pass: `power: usb: dev_ctl 0x0099 vbus 3 frames no: cable power, no computer` (no frame counted yet);
+- at 1 s: `power: usb: dev_ctl 0x0099 vbus 3 frames yes: cable power, a computer`; no further line in 65 s (the
+  reading doesn't flap; 7,570 starts of frame a second, high speed);
+- 0x0099 is B_DEVICE | VBUS 11 | SESSION, HOST_MODE 0: exactly the manual's peripheral with a valid session;
+- the gauge: `status 80 control E0 count FFFF 0 ~100%`, not charging: E244 would have said "on usb" here only because
+  of the computer's frames;
+- the status page: `battery  100 %  usb: computer`. Audio late 0, the display 42 frames a second, as before.
+
+**Not checked: every state without the computer.** The agent can't pull the cable. That USB_VBUS is wired to the
+connector (and not to a rail that is always up) is likely, not proven: the controller would hold no session
+without it, and the power manager's own 5 V output on VBUS is off (0x09 0x01 0xFE, E54). **For the owner** (two
+minutes, and it settles it):
+1. With the computer: `./jimos run build/bfin-sim/platform/op1/jimos-os-nostore.ldr`, then
+   `./jimos module push modules/status --privileged --target device`; on the unit shift + help, utilities, status.
+   The battery row: `N %  usb: computer` (with `charging` before it if it charges).
+2. **Pull the cable** (the unit runs on from its battery; the image stays in RAM). Within a second or two the row
+   should read `N %` alone (after `charging  usb: power` for up to 8 s if it was charging: the gauge's next read).
+   Expected in the log: `vbus` falling 3 to 0, ending `dev_ctl 0x0080 vbus 0 frames no: no cable power` (0x0080 is
+   the register's reset value; 0x0000 would be as good). **If the row keeps `usb: power` with no cable for more than
+   ten seconds, the ball isn't the connector's power wire: tell the agent; the reading must go back to E244's.**
+3. **A wall charger, the battery full:** `100 %  usb: power` (the case E244 got wrong). Log:
+   `dev_ctl 0x0099 vbus 3 frames no: cable power, no computer` (0x0098 or 0x0018 would do: only the level matters).
+   If the row shows nothing, look for `vbus 2` in the log: that charger sags below 4.4 V under the unit's load.
+4. **A wall charger, the battery not full:** `N %  charging  usb: power` (`charging` up to 16 s after the cable).
+5. The computer's cable back in: `usb: computer` within a second; `./jimos log --target device --once` then shows
+   each change with its time (the ring holds about eight minutes).
+The row is on the screen throughout: steps 2 to 4 need no computer.

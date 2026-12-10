@@ -323,12 +323,14 @@ static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
 }
 
 /* The power (capability "power"; null on a platform without a battery): read only. The core keeps it from the
- * platform's gauge, about once a second. */
+ * platform's gauge and its USB port, about once a second. `computer` was added at the end (E277): the four before it
+ * are where they were. */
 typedef struct jim_power_status {
     int8_t percent;   /* the battery's charge, 0-100 (an estimate); -1: not known yet */
     uint8_t charging; /* the battery is charging */
     uint8_t low;      /* it is about to run out: the unit goes to standby soon */
-    uint8_t usb;      /* on USB power, as far as the platform can tell: a computer is connected, or it charges */
+    uint8_t usb;      /* the USB cable carries power: a computer or a charger, the battery full or not (E277) */
+    uint8_t computer; /* a computer is talking on the USB cable (0 for a charger, and for a computer asleep) */
 } jim_power_status;
 typedef struct jim_power_service {
     const jim_power_status *state;

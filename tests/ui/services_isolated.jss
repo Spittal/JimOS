@@ -47,4 +47,4 @@ expect ui status.transport == 90.00 bpm  4/4  stopped      # the tempo the isola
 expect ui status.song == bar 2 beat 1  rate 1.00  by module 4   # and who asked last: the tempo page, by its `who`
 expect ui status.screen == 320x160  safe 0,0,317,147
 expect ui status.jimos == 0.1.4  abi 1
-expect ui status.module == org.jimos.status  1.1.0
+expect ui status.module == org.jimos.status  1.2.0

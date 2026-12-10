@@ -1,6 +1,7 @@
 /*
  * Status: a utility (ADR 0015) showing what the core's services say about the unit (ADR 0020, E244-E247, E257-E259),
- * on two pages the orange encoder turns between. The first: the time and the date, the time since start, the battery,
+ * on two pages the orange encoder turns between. The first: the time and the date, the time since start, the battery
+ * (with what the USB cable carries, E277: "usb: power" for a charger, "usb: computer" for a computer talking on it),
  * the input channel and the output with their levels, the load. The second: the transport (the tempo, the meter,
  * playing or not, where the song is, who changed it last), the screen (its size, its safe area, the panel's refresh)
  * and the system (JimOS's version and ABI, this module's own id and version, the memory still free). It reads each
@@ -132,8 +133,9 @@ JIM_COLD static void power_row(const status_state *s, const jim_canvas *c, int x
     }
     if (p->charging) {
         jim_str_append(text, sizeof text, "  charging");
-    } else if (p->usb) {
-        jim_str_append(text, sizeof text, "  on usb");
+    }
+    if (p->usb) { /* E277: the cable carries power; and whether a computer talks on it (a charger doesn't) */
+        jim_str_append(text, sizeof text, p->computer ? "  usb: computer" : "  usb: power");
     }
     if (p->low) {
         jim_str_append(text, sizeof text, "  low");

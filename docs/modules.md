@@ -301,9 +301,11 @@ if (s->power && s->power->state->low) { /* about to run out: save what matters *
 ```
 
 - `state->percent` is the charge, 0 to 100, an estimate; -1 until the platform has read it.
-- `state->charging`, `state->low` (the unit goes to standby soon) and `state->usb` are 0 or 1. `usb` is "on USB
-  power" as far as the platform can tell: on the OP-1 a computer's traffic on the port, or the battery charging (a
-  charger with a full battery reads 0).
+- `state->charging` and `state->low` (the unit goes to standby soon) are 0 or 1.
+- `state->usb` is 1 while the USB cable carries power, whatever is at its other end: a computer or a charger, the
+  battery full or not. On the OP-1 it is the USB controller's own reading of the cable's power wire (E277).
+- `state->computer` is 1 while a computer talks on the cable (its USB traffic). A charger reads 0, and so does a
+  computer asleep. Added at the end of the state (E277).
 - The core keeps it from the gauge about once a second.
 
 **`time`**: the date and the time of day from the unit's real-time clock, and the time since JimOS started.

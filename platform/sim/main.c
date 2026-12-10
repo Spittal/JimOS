@@ -34,6 +34,9 @@
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
+ *   usb power|computer|off      the USB cable from now (E277): carrying power (a charger), a computer talking on it,
+ *                               or no power on it; "usb none": the platform can't tell (as at start: the core then
+ *                               goes by the battery's charging)
  *   clock YYYY-MM-DD HH:MM:SS   the real-time clock set so, running from now (E245; until then it counts from
  *                               2010-01-01 00:00:00, never set); "clock none": no clock here
  *   volume N                    the volume knob at N, 0-1000, from now (E247); "volume none": no knob here
@@ -202,9 +205,11 @@ int jim_hal_battery_percent(void)
     return battery_percent;
 }
 
+static int usb_cable = -1; /* E277: can't tell (the core goes by the charging) until a "usb" command */
+
 int jim_hal_usb_power(void)
 {
-    return -1; /* can't tell: the core goes by the charging ("battery PERCENT charging") */
+    return usb_cable;
 }
 
 /* E245: a pretend real-time clock: never set, counting from 2010-01-01 00:00:00 at the session's start, until a "clock"
@@ -1313,6 +1318,18 @@ static void run_line(char *line)
             sim_clock.at_ms = now_ms;
         } else {
             bad_command("clock YYYY-MM-DD HH:MM:SS (2010-2099), or clock none, not '%s'", a);
+        }
+    } else if (!strcmp(command, "usb") && a) {
+        if (!strcmp(a, "none")) {
+            usb_cable = -1;
+        } else if (!strcmp(a, "off")) {
+            usb_cable = 0;
+        } else if (!strcmp(a, "power")) {
+            usb_cable = JIM_HAL_USB_POWER;
+        } else if (!strcmp(a, "computer")) {
+            usb_cable = JIM_HAL_USB_POWER | JIM_HAL_USB_COMPUTER;
+        } else {
+            bad_command("usb power|computer|off|none, not '%s'", a);
         }
     } else if (!strcmp(command, "volume") && a) {
         volume_knob = strcmp(a, "none") ? atoi(a) : -1;

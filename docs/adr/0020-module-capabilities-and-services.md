@@ -101,7 +101,7 @@ platform.
 |---|---|---|---|---|
 | `transport` | tempo, meter, rate, running, armed, recording, the tick clock, the groove | set tempo / meter / rate / groove, start, stop, arm, record, locate | `jim_state.transport`, `.groove`, actions 1-8 and 13 | `transport` |
 | `time` | the date and the time of day (the RTC), whether it was ever set, seconds since start | set the date and time (its own capability: `time-set`) | nothing: no module can see the time | `time` |
-| `power` | battery percent, charging, low, on USB power | none | nothing: the core's signals only | `power` |
+| `power` | battery percent, charging, low, power on the USB cable, a computer talking on it (E277) | none | nothing: the core's signals only | `power` |
 | `input` | the route (mic, line, radio, USB), gain asked and applied, monitoring, the input's peak level, a cable in the input jack | set route, gain, monitor; take a sample | `jim_state.input`, actions 9-12 and 15; no level, no jack | `input` |
 | `output` | the speaker on or off, a cable in the output jack, the volume knob, the master's peak and the load meter, what USB sends | speaker on / off, what USB sends (its own capability: `output-set`) | nothing: the core's signals and settings only | `output` |
 | `radio` | frequency, signal strength, signal-to-noise, busy; the band's limits | tune, seek up / down | `jim_state.radio`, actions 16-17, seen by every module | `radio` |
