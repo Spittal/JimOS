@@ -11674,6 +11674,50 @@ once, while it draws; isolated, the samples service answers after the call (two 
 `idle()` doesn't wait for yet. What it takes: its rows filled over several `idle()` calls (the count, then two
 entries a call, into its own state), and a sample loaded 8 KB a call (JIM_SAMPLES_READ_MAX; at 42 calls a second
 that is 340 KB a second, 3 s for a 1 MB sample, against one 64 KB piece a call now). Not built here.
+Built since: E289.
+
+## E289: The library isolated: it waits for the samples service's answer; no module declares privileges (2026-12-09, tracks lane)
+
+**Question.** The sample library's page was the last module in the tree declaring `"privileged": true`: it listed
+and read the library at once in `idle()`, and an isolated module is answered after the call (E272: `JIM_ASKED`, two
+requests a callback, `samples->state`'s `done` and `result`). Can it wait, and what does waiting cost?
+
+**What was built** (`modules/library/library.c`). With `samples->state` (isolated), `idle()` is a few passes:
+- the folder's count; then its rows, two a pass, into rows of their own in its state, shown together once all are
+  in (so the list never shows half of one folder and half of another); the cursor moves at once inside the rows
+  cached and is clamped to them until the new ones come;
+- then the sample, two reads of 8192 bytes (`JIM_SAMPLES_READ_MAX`) a pass. `result` is the last request's, so the
+  first piece's last frame is marked before asking: a mark gone says the first was read whole; a mark still there
+  says nothing, and the first is asked again alone (the sample's end, the storage not ready, or a frame that is
+  the mark's value: one pass more, never a wrong byte);
+- an orange click on a folder asks its entry first; a click on a sample still loading waits until it is loaded
+  (both ways of running: it used to be dropped);
+- `animating` is true while it waits or has something to ask, so the passes come; with nothing to ask, one pass
+  rests and the frames stop. The rows are read again when the drive's walk begins or ends.
+Answered at once (privileged, or a host with no isolation), `idle()` does what it did, through the same helpers.
+The manifest no longer declares privileges: **no module in the tree does**.
+
+**Results.**
+- `test_library` gains `test_asked`: a library that answers after the call (two requests a callback, a third
+  refused), every answer checked to land in the module's own state or bulk. The same folders, rows, sample bytes
+  and sound as answered at once; the storage not ready for three reads; the drive losing a row under it; never a
+  third request. The other tests and the golden hash unchanged.
+- The 78 sessions pass. `library.jss`, `library_preview.jss` and `sampler_input.jss` wait longer where the library
+  is asked something (the simulator makes one main-loop pass a frame). Goldens changed and looked at:
+  `library-folder.png` and `library-preview.png` (the playhead elsewhere on the same waveform: the sample starts a
+  few passes later), `stack-all.png` (the inputs' tower: the library's state is 1488 bytes).
+- **What waiting costs**, at the unit's 42 passes a second: rows 3 to 4 passes after a turn that scrolls them
+  (about 0.1 s; the cursor itself at once); a sample at 16 KB a pass, 688 KB a second (7.8 s of sound a second)
+  against 64 KB a pass privileged: a 3 s sample in 17 passes (0.4 s) against 5 (0.12 s), the longest (24 s, 2.1 MB)
+  in 3.1 s against 0.8 s.
+- **Its memory isolated.** Its bulk is 2.1 MB (24 s). Isolated that is the arena's second page whole (4 MB) when
+  all four of its 1 MB pages are free, leaving two 1 MB pages for every other isolated module while the library is
+  the input; otherwise a 1 MB page (11.9 s, longer samples cut) or less (docs/memory.md). Privileged it came from
+  the shared pool (5.44 MB). For the owner: the library could ask 1 MB (11.9 s of preview) and always fit a page.
+- On the unit (a push into RAM over `jimos-os-nostore.ldr`, so no storage: the page says "no samples"): loaded
+  isolated, its page opened, turned and clicked, not stopped; 9 per mille; the frames stop when it has nothing to
+  ask (2 in 10 s); audio late 0. **Not checked on the unit: browsing and loading real samples**, which needs an
+  image with the storage.
 
 ## E290: On the unit: the tape, the mixer, the recorder and the utilities isolated (2026-12-09, tracks lane)
 

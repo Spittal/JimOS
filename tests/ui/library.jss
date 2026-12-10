@@ -4,6 +4,8 @@
 # (stereo mixed down; .aif too, tested in tests/test_store.c); placeholders under 64 bytes left out. The fixtures are synthetic tones
 # (tools/gen_test_samples.py). An orange click in a folder puts the sample in the synth's sampler, read a piece a
 # pass ("loading" in the bar). Goldens: golden/library-*.png, looked at before committing.
+# The library runs isolated (E289): the samples service answers it after the call, so its rows come a few passes after
+# they are asked for and a sample two 8 KB pieces a pass; the waits here give it those passes.
 
 store put two_hits.wav samples/two hits.wav
 store put data/tone.raw content/audio/factory_synth/tone.raw
@@ -19,7 +21,7 @@ up shift
 turn enc4 4
 press enc4                                  # the library
 expect ui empty == reading the drive        # mounting (the simulator's 600 ms), then walked a step a pass
-wait 700ms
+wait 1500ms
 expect ui list.rows == 4
 expect ui row.0 == samples
 expect ui row.1 == content/audio/drum
@@ -30,24 +32,24 @@ expect screen golden/library-folders.png
 
 turn enc4 1
 press enc4                                  # into content/audio/drum: the placeholder left out
-wait 100ms
+wait 300ms
 expect ui library.folder == content/audio/drum
 expect ui list.rows == 2
 expect ui list.selected == blip
 expect ui list.value == 23 kB 0.3 s
 turn enc4 1                                 # a stereo WAV, mixed down
-wait 200ms
+wait 400ms
 expect ui list.selected == chord
 expect ui list.value == 89 kB 0.5 s
 expect ui library.waveform == chord
 expect screen golden/library-folder.png
 
 press enc1                                  # back to the folders, on the one it came from
-wait 50ms
+wait 200ms
 expect ui list.selected == content/audio/drum
 turn enc4 1
 press enc4                                  # content/audio/factory_synth
-wait 200ms
+wait 900ms
 expect ui list.selected == tone
 expect ui list.value == 177 kB 2.0 s
 instrument synth sampler                    # the synth's source: a sampler, empty

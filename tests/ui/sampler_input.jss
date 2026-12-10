@@ -27,7 +27,7 @@ expect ui list.selected == mic
 turn enc4 4
 expect ui list.selected == library
 press enc4
-wait 50ms
+wait 200ms
 expect ui bar.mode == input
 expect ui list.rows == 2                       # the folders
 expect ui row.0 == samples
@@ -37,7 +37,7 @@ expect screen golden/sampler-input-library.png
 # a sample into the sampler: back to it, the sample in it
 turn enc4 1
 press enc4                                     # into content/audio/factory_synth
-wait 200ms
+wait 900ms
 expect ui list.selected == tone
 press enc4                                     # orange click: into the sampler
 expect log its sample loading
@@ -92,12 +92,12 @@ press mic
 up shift
 turn enc4 4
 press enc4
-wait 50ms
+wait 200ms
 expect ui bar.mode == input
 expect no ui drumsampler.status
 expect ui list.selected == samples              # the library put again: at its top
 press enc4                                     # samples
-wait 200ms
+wait 500ms
 expect ui list.selected == two hits
 press enc4                                     # into the drum sampler
 wait 300ms

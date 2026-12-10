@@ -11,6 +11,9 @@
  *             never clicks. The live input (in_*) is not heard: the library is the input
  *   handing   process() never reads bulk while idle() writes it: idle() stops playback first (`ready` 0), writes, then
  *             sets `ready` (a volatile handshake, as a ring's: E90's rule for idle and process)
+ *   isolated  the library answers after the call that asked (E272; `samples->state`), so idle() is then a few passes
+ *             (E289): the folder's count, its rows two a pass into rows of their own, shown together once all are
+ *             in; then the sample, two 8 KB reads a pass. While it waits it says `animating`, so the passes come
  */
 #include "jim/engines/library.h"
 
@@ -59,7 +62,25 @@ typedef struct library {
     q31 env;         /* 0 to 1 over the first 64 frames; back to 0 over a once-played sample's last 64 */
     uint8_t ended, fading;
     uint8_t overview[OVERVIEW]; /* the loaded sample's peak a column, 0-255 (idle(), main loop) */
+    /* the file under the cursor, as the rows were read: what idle() loads next */
+    char want[PATH];
+    int32_t want_id;
+    uint8_t wanted;
+    /* E289: an isolated library's (samples->state): what it asked and waits for, and the rows as they come */
+    uint8_t waiting, asked; /* ASK_*; how many requests (1 or 2: `result` is the last one's) */
+    uint8_t fresh;          /* the rows were read and nothing has changed since: one pass rests */
+    uint8_t again;          /* the drive's walk began or ended since: the rows are read once more */
+    uint8_t scan_named;
+    uint32_t seen;          /* the service's `done` when it asked */
+    int32_t scan_first, scan_count, scan_selected;
+    int32_t shown_selected; /* the cursor the cached rows were read for */
+    uint32_t read_want[2];
+    jim_sample_entry entry[2]; /* the answers land in its own memory */
+    char scan_names[ROWS][NAME_MAX];
+    char scan_values[ROWS][VALUE_MAX];
 } library;
+
+enum { ASK_NONE, ASK_ENTER, ASK_COUNT, ASK_ROWS, ASK_READ };
 
 static void start(library *s)
 {
@@ -224,12 +245,16 @@ static JIM_COLD void loaded(library *s, int32_t got)
     s->ready = 1; /* auditioned from the start */
 }
 
-/* The sample being loaded, a piece further (storage: milliseconds, so here, never in process). */
-static JIM_COLD void load_piece(library *s)
+/* A piece's size: what is left of the room from byte `at`, `most` at most. */
+static JIM_COLD uint32_t piece(const library *s, uint32_t at, uint32_t most)
 {
-    const uint32_t room = s->capacity * 2u - s->load_at;
-    const uint32_t want = room < JIM_LIBRARY_PIECE ? room : JIM_LIBRARY_PIECE;
-    const int32_t n = want ? s->samples->read(s->loading, s->load_at / 2u, s->data + s->load_at / 2u, want) : 0;
+    const uint32_t room = s->capacity * 2u - at;
+    return room < most ? room : most;
+}
+
+/* A piece of `want` bytes was read: `n` as the library's read() answers. */
+static JIM_COLD void piece_read(library *s, int32_t n, uint32_t want)
+{
     if (n == -2) {
         return; /* the storage isn't ready: again next time */
     }
@@ -242,14 +267,16 @@ static JIM_COLD void load_piece(library *s)
     loaded(s, n < 0 && !s->load_at ? -1 : (int32_t)s->load_at);
 }
 
-/* The rows around the cursor, the folder entered or left, and the chosen sample into memory. */
-static JIM_COLD void idle(void *state)
+/* The sample being loaded, a piece further (storage: milliseconds, so here, never in process). */
+static JIM_COLD void load_piece(library *s)
 {
-    library *s = state;
-    if (!s->samples) {
-        return;
-    }
-    jim_sample_entry e;
+    const uint32_t want = piece(s, s->load_at, JIM_LIBRARY_PIECE);
+    piece_read(s, want ? s->samples->read(s->loading, s->load_at / 2u, s->data + s->load_at / 2u, want) : 0, want);
+}
+
+/* A blue click: back to the folders. */
+static JIM_COLD void back(library *s)
+{
     if (s->go_back) {
         s->go_back = 0;
         if (s->folder[0]) {
@@ -257,21 +284,263 @@ static JIM_COLD void idle(void *state)
             s->selected = s->top_selected;
         }
     }
-    if (s->go_in) {
-        s->go_in = 0;
-        if (!s->folder[0] && s->samples->entry("", (uint32_t)s->selected, &e) == 0 && e.folder) {
-            jim_str_copy(s->folder, PATH, e.path);
-            s->top_selected = s->selected;
-            s->selected = 0;
-            s->want_request = 0; /* the click opened it */
-        }
+}
+
+/* An orange click at the top, on `e`: into the folder. `from`: the row it was on. */
+static JIM_COLD void enter(library *s, const jim_sample_entry *e, int32_t from)
+{
+    if (e->folder) {
+        jim_str_copy(s->folder, PATH, e->path);
+        s->top_selected = from;
+        s->selected = 0;
+        s->want_request = 0; /* the click opened it */
     }
-    if (s->want_request) { /* ADR 0012: asked for, by its id; the host loads it into the instrument on screen */
+}
+
+/* An orange click on a loaded sample (ADR 0012): asked for, by its id; the host loads it into the instrument on
+ * screen. A click on one still being read waits until it is. */
+static JIM_COLD void request(library *s)
+{
+    if (s->want_request && !(s->folder[0] && s->loading[0])) {
         s->want_request = 0;
         if (s->folder[0] && s->loaded[0] && s->length) {
             (void)jim_input_take(s->input, s->loaded_id);
         }
     }
+}
+
+/* The first row to cache for `count` rows and the cursor. */
+static JIM_COLD int32_t first_of(const library *s, int32_t count)
+{
+    int32_t first = s->selected - ROWS / 2;
+    first = first + ROWS > count ? count - ROWS : first;
+    return first < 0 ? 0 : first;
+}
+
+/* A row from its entry. The file under the cursor is the sample wanted in memory. */
+static JIM_COLD void row_from(library *s, char *name, char *value, const jim_sample_entry *e, int under_cursor)
+{
+    jim_str_copy(name, NAME_MAX, e->name);
+    if (e->folder) {
+        value[0] = 0; /* an arrow: it opens */
+    } else {
+        file_value(value, e->bytes, e->frames);
+    }
+    if (!e->folder && under_cursor) {
+        jim_str_copy(s->want, PATH, e->path);
+        s->want_id = e->id;
+        s->wanted = 1;
+        if (jim_str_equal(s->want, s->loaded)) {
+            s->loaded_id = e->id; /* the drive walked again since it loaded: its id now */
+        } else if (jim_str_equal(s->want, s->loading)) {
+            s->loading_id = e->id;
+        } else {
+            jim_str_copy(s->loaded_name, NAME_MAX, e->name);
+        }
+    }
+}
+
+/* The rows are read: the sample under the cursor, if it is another, is the one to load. */
+static JIM_COLD void chosen(library *s)
+{
+    if (s->wanted && s->data && !jim_str_equal(s->want, s->loaded) && !jim_str_equal(s->want, s->loading)) {
+        s->ready = 0; /* process() stops reading bulk before it is written */
+        s->loaded[0] = 0;
+        jim_str_copy(s->loading, PATH, s->want);
+        s->loading_id = s->want_id;
+        s->load_at = 0;
+    }
+}
+
+/* ---- isolated (E289): each request is answered after the call, so a pass asks and a later one takes the answer ---- */
+
+/* `asked` requests were taken (0: refused, the next pass begins again). */
+static JIM_COLD void wait_for(library *s, uint8_t what, uint8_t asked)
+{
+    s->waiting = asked ? what : ASK_NONE;
+    s->asked = asked;
+}
+
+static JIM_COLD void ask_count(library *s)
+{
+    wait_for(s, ASK_COUNT, s->samples->count(s->folder) == JIM_ASKED ? 1u : 0u);
+}
+
+/* The next rows, `most` of them (two a pass: the answer says how the last went, and so that the first went well). */
+static JIM_COLD void ask_rows(library *s, uint8_t most)
+{
+    uint8_t n = 0;
+    for (; n < most && s->scan_named + n < ROWS && s->scan_first + s->scan_named + n < s->scan_count; n++) {
+        const uint32_t index = (uint32_t)(s->scan_first + s->scan_named + n);
+        if (s->samples->entry(s->folder, index, &s->entry[n]) != JIM_ASKED) {
+            break;
+        }
+    }
+    wait_for(s, ASK_ROWS, n);
+}
+
+/* The sample being loaded, `most` pieces further, each as much as one request gives. With two, the answer is the
+ * second's: the first piece's last frame is marked, and a mark gone says the first was read whole (a mark still
+ * there says nothing: the frame may be the mark's value, so the first is then asked again alone). */
+#define MARK 0x5A5B
+static JIM_COLD void ask_read(library *s, uint8_t most)
+{
+    uint32_t at = s->load_at;
+    uint8_t n = 0;
+    for (; n < most; n++) {
+        const uint32_t want = piece(s, at, JIM_SAMPLES_READ_MAX);
+        if (want < 2u || s->samples->read(s->loading, at / 2u, s->data + at / 2u, want) != JIM_ASKED) {
+            break;
+        }
+        s->read_want[n] = want;
+        at += want;
+        if (!n) {
+            s->data[at / 2u - 1u] = MARK; /* ready is 0: process() isn't reading it */
+        }
+    }
+    if (!n && !piece(s, s->load_at, JIM_SAMPLES_READ_MAX)) {
+        piece_read(s, 0, 0); /* no room left: it is what was read */
+    }
+    wait_for(s, ASK_READ, n);
+}
+
+/* The rows as they came, shown together, and the sample under the cursor begun. */
+static JIM_COLD void rows_done(library *s)
+{
+    for (uint32_t r = 0; r < s->scan_named; r++) {
+        jim_str_copy(s->names[r], NAME_MAX, s->scan_names[r]);
+        jim_str_copy(s->values[r], VALUE_MAX, s->scan_values[r]);
+    }
+    s->count = s->scan_count;
+    s->first_row = s->scan_first;
+    s->named = s->scan_named;
+    s->shown_selected = s->scan_selected;
+    s->fresh = 1;
+    chosen(s);
+}
+
+/* Whether anything has been asked of the library since its rows were read. */
+static JIM_COLD int changed(const library *s)
+{
+    return s->go_in || s->go_back || (s->want_request && !s->loading[0]) || s->again ||
+           s->selected != s->shown_selected;
+}
+
+static JIM_COLD void idle_asked(library *s)
+{
+    const jim_ask_status *answer = s->samples->state;
+    const uint8_t indexing = s->samples->indexing && s->samples->indexing() ? 1u : 0u;
+    s->again = indexing != s->indexing ? 1u : s->again;
+    s->indexing = indexing;
+    if (s->waiting) {
+        if (answer->done == s->seen) {
+            return; /* not carried out yet */
+        }
+        const uint8_t what = s->waiting, asked = s->asked;
+        const int32_t r = answer->result;
+        s->waiting = ASK_NONE;
+        s->seen = answer->done;
+        if (what == ASK_ENTER) {
+            if (r == 0 && !s->folder[0]) {
+                enter(s, &s->entry[0], s->scan_selected);
+            }
+            request(s);
+            ask_count(s);
+        } else if (what == ASK_COUNT) {
+            if (r < 0 && s->folder[0]) { /* the folder went (the drive changed): back to the top */
+                s->folder[0] = 0;
+                s->selected = s->top_selected;
+                ask_count(s);
+                return;
+            }
+            const int32_t count = r < 0 ? 0 : r;
+            if (s->selected >= count) {
+                s->selected = count ? count - 1 : 0;
+            }
+            s->scan_count = count;
+            s->scan_first = first_of(s, count);
+            s->scan_selected = s->selected;
+            s->scan_named = 0;
+            s->wanted = 0;
+            if (count) {
+                ask_rows(s, 2);
+                return;
+            }
+            rows_done(s);
+        } else if (what == ASK_ROWS) {
+            if (r != 0 && asked == 2u) {
+                ask_rows(s, 1); /* the second isn't there: whether the first is, asked alone */
+                return;
+            }
+            for (uint8_t i = 0; r == 0 && i < asked; i++, s->scan_named++) {
+                row_from(s, s->scan_names[s->scan_named], s->scan_values[s->scan_named], &s->entry[i],
+                         s->scan_first + s->scan_named == s->scan_selected);
+            }
+            if (r == 0 && s->scan_named < ROWS && s->scan_first + s->scan_named < s->scan_count) {
+                ask_rows(s, 2);
+                return;
+            }
+            rows_done(s);
+        } else if (asked == 2u) { /* two pieces read */
+            if (s->data[(s->load_at + s->read_want[0]) / 2u - 1u] != MARK) { /* the first was read whole */
+                s->load_at += s->read_want[0];
+                piece_read(s, r, s->read_want[1]);
+            } else {
+                ask_read(s, 1); /* it ended in the first, or wasn't read: asked alone */
+                return;
+            }
+        } else {
+            piece_read(s, r, s->read_want[0]);
+        }
+        if (s->waiting) {
+            return;
+        }
+    }
+    /* nothing asked and nothing waited for */
+    if (s->loading[0] && s->data && s->fresh && !changed(s)) {
+        ask_read(s, 2); /* the sample first, while nothing else is asked of it */
+        return;
+    }
+    if (s->fresh && !changed(s)) {
+        s->fresh = 0; /* a pass's rest: the rows are read again at the next one (the drive may change) */
+        return;
+    }
+    s->fresh = 0;
+    s->again = 0;
+    back(s);
+    if (s->go_in) {
+        s->go_in = 0;
+        if (!s->folder[0]) {
+            s->scan_selected = s->selected;
+            wait_for(s, ASK_ENTER,
+                     s->samples->entry("", (uint32_t)s->selected, &s->entry[0]) == JIM_ASKED ? 1u : 0u);
+            return;
+        }
+    }
+    request(s);
+    ask_count(s);
+}
+
+/* The rows around the cursor, the folder entered or left, and the chosen sample into memory. */
+static JIM_COLD void idle(void *state)
+{
+    library *s = state;
+    if (!s->samples) {
+        return;
+    }
+    if (s->samples->state) {
+        idle_asked(s); /* isolated: answered after the call */
+        return;
+    }
+    jim_sample_entry e;
+    back(s);
+    if (s->go_in) {
+        s->go_in = 0;
+        if (!s->folder[0] && s->samples->entry("", (uint32_t)s->selected, &e) == 0) {
+            enter(s, &e, s->selected);
+        }
+    }
+    request(s);
     s->count = s->samples->count(s->folder);
     if (s->count < 0) { /* the folder went (the drive changed): back to the top */
         s->folder[0] = 0;
@@ -283,46 +552,18 @@ static JIM_COLD void idle(void *state)
     if (s->selected >= s->count) {
         s->selected = s->count ? s->count - 1 : 0;
     }
-    int32_t first = s->selected - ROWS / 2;
-    first = first + ROWS > s->count ? s->count - ROWS : first;
-    first = first < 0 ? 0 : first;
+    const int32_t first = first_of(s, s->count);
     s->first_row = first;
     s->named = 0;
-    const char *want = 0;
-    char want_path[PATH];
-    int32_t want_id = -1;
+    s->wanted = 0;
     for (int32_t r = 0; r < ROWS && first + r < s->count; r++) {
         if (s->samples->entry(s->folder, (uint32_t)(first + r), &e) != 0) {
             break;
         }
-        jim_str_copy(s->names[r], NAME_MAX, e.name);
-        if (e.folder) {
-            s->values[r][0] = 0; /* an arrow: it opens */
-        } else {
-            file_value(s->values[r], e.bytes, e.frames);
-        }
-        if (!e.folder && first + r == s->selected) {
-            jim_str_copy(want_path, PATH, e.path);
-            want = want_path;
-            want_id = e.id;
-            if (jim_str_equal(want, s->loaded)) {
-                s->loaded_id = e.id; /* the drive walked again since it loaded: its id now */
-            } else if (jim_str_equal(want, s->loading)) {
-                s->loading_id = e.id;
-            }
-            if (!jim_str_equal(want, s->loaded) && !jim_str_equal(want, s->loading)) {
-                jim_str_copy(s->loaded_name, NAME_MAX, e.name);
-            }
-        }
+        row_from(s, s->names[r], s->values[r], &e, first + r == s->selected);
         s->named++;
     }
-    if (want && s->data && !jim_str_equal(want, s->loaded) && !jim_str_equal(want, s->loading)) {
-        s->ready = 0; /* process() stops reading bulk before it is written */
-        s->loaded[0] = 0;
-        jim_str_copy(s->loading, PATH, want);
-        s->loading_id = want_id;
-        s->load_at = 0;
-    }
+    chosen(s);
     if (s->loading[0] && s->data) {
         load_piece(s);
     }
@@ -333,11 +574,13 @@ static JIM_COLD int playing(const library *s)
     return s->ready && !s->ended && s->length;
 }
 
-/* Frames (and so idle() calls) while it plays, loads, or the drive is being walked. */
+/* Frames (and so idle() calls) while it plays, loads, or the drive is being walked; isolated, also while it waits
+ * for an answer or has something to ask. */
 static JIM_COLD int animating(const void *state)
 {
     const library *s = state;
-    return playing(s) || s->loading[0] || s->indexing;
+    const int asking = s->samples && s->samples->state && (s->waiting || changed(s));
+    return playing(s) || s->loading[0] || s->indexing || asking;
 }
 
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
@@ -358,7 +601,9 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         rows[r].value = s->values[r]; /* loaded and playing: the waveform and its playhead below */
         rows[r].bars[0] = rows[r].bars[1] = rows[r].bars[2] = 0;
     }
-    jim_ui_list(c, rows, s->named, s->selected - s->first_row);
+    int32_t cursor = s->selected - s->first_row; /* past the rows cached: a turn since they were read */
+    cursor = cursor >= s->named ? s->named - 1 : cursor;
+    jim_ui_list(c, rows, s->named, cursor < 0 ? 0 : cursor);
     /* the loaded sample's waveform below the list, the playhead on it (the owner: previews where samples are used) */
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
     const int top = a.y0 + 6 + ROWS * 15 + 4, bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2;
