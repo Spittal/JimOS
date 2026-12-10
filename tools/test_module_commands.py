@@ -136,7 +136,7 @@ def of_the_tree(work: Path) -> None:
     if jmod.exists():
         read = parsed(jimos("module", "info", jmod, "--json"), "jimos module info X.jmod --json")
         check((read.get("id"), read.get("kind"), read.get("version"), read.get("crc_ok"), read.get("privileged")) ==
-              ("org.jimos.trim", "master-secondary", "1.0.0", True, False),
+              ("org.jimos.trim", "master", "1.0.0", True, False),
               f"jimos module info of the built file: not trim's: {read}")
         jimos("module", "info", jmod, has="isolated: it can't reach the hardware")
 

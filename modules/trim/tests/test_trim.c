@@ -1,5 +1,5 @@
 /*
- * trim's tests (docs/modules.md, "Testing"): a master secondary with a process() (E300). At the top the sound passes
+ * trim's tests (docs/modules.md, "Testing"): a master module with a process() (E300). At the top the sound passes
  * as it came; turned down it glides to the level; golden, and the same whatever the host's block size. The same on
  * the Mac and in the Blackfin simulator.
  */
@@ -59,7 +59,7 @@ static uint32_t render(uint32_t block, int turn, q31 *last)
 
 static void its_type(void)
 {
-    CHECK_EQ_I(jim_engine_trim.kind, JIM_MODULE_MASTER_SECONDARY);
+    CHECK_EQ_I(jim_engine_trim.kind, JIM_MODULE_MASTER);
     CHECK(jim_engine_trim.process != 0); /* a stage on the master's sound, not a page only */
     CHECK(jim_engine_trim.draw == 0);    /* its page is the kit's blocks, from its named parameter */
 }

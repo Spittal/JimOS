@@ -67,7 +67,7 @@ static int shown(void *s, char *text)
 
 static void its_type(void)
 {
-    CHECK_EQ_I(jim_engine_wheel.kind, JIM_MODULE_MASTER_SECONDARY);
+    CHECK_EQ_I(jim_engine_wheel.kind, JIM_MODULE_MASTER);
     CHECK(jim_engine_wheel.process == 0); /* a page only: nothing on the audio path */
     CHECK(jim_engine_wheel.draw == 0);    /* the kit's blocks, from its named parameter */
 }

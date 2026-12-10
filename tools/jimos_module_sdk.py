@@ -13,7 +13,7 @@ usage:
           drum                 the same on the drum channel
           effect               a tone control, a mix and a level: it passes its input
           input                the effect's code on the line input, as the input channel's source
-          master-secondary     the effect's code as mixer mode's T2 page, on the master after its effects
+          master               the effect's code as mixer mode's T2 page, on the master before its effects
           note                 a note effect: each note played, and a second note above it
           modulator            a triangle wave moving another module's parameter
           clock                the tempo's page and a click on each beat
@@ -1616,15 +1616,15 @@ SCAFFOLDS = {
                             "        s->values[event->param] = event->value < 0 ? 0 : event->value;\n"
                             "    } else if (event->type == JIM_EVENT_SHOWN && event->value) {\n"
                             "        (void)jim_input_route(s->input, JIM_ROUTE_LINE);\n    }\n"))),
-    "master-secondary": dict(
+    "master": dict(
         source=EFFECT, test=EFFECT_TEST, params=EFFECT_PARAMS, capabilities=("log",),
-        about="A tone control, a dry/wet mix and a level on the master, after its effects: a starting point.",
+        about="A tone control, a dry/wet mix and a level on the master, before its effects: a starting point.",
         changes=((EFFECT_FIRST,
-                  " * NAME: a JimOS master secondary, from `jimos module new --kind master-secondary` "
-                  "(docs/modules.md, \"The master\n * secondary\"). Yours to change.\n *\n * A master secondary is "
-                  "mixer mode's T2. Its process() is on the master's sound, after the master's effects and\n * "
-                  "before the output (without one it would be a page only).\n"),
-                 (EFFECT_LISTED, "    .kind = JIM_MODULE_MASTER_SECONDARY,\n"))),  # no `listed`: in no effects list
+                  " * NAME: a JimOS master module, from `jimos module new --kind master` "
+                  "(docs/modules.md, \"The\n * master\"). Yours to change.\n *\n * A master module is "
+                  "mixer mode's T2. Its process() is on the master's sound, after the mixer and before\n * "
+                  "the master's effects (without one it would be a page only).\n"),
+                 (EFFECT_LISTED, "    .kind = JIM_MODULE_MASTER,\n"))),  # no `listed`: in no effects list
     "note": dict(source=NOTE, test=NOTE_TEST, params=("INTERVAL",), capabilities=("log",),
                  about="A note effect: every note played, and a second note above it. A starting point."),
     "modulator": dict(source=MODULATOR, test=MODULATOR_TEST, params=("RATE", "DEPTH"), capabilities=("log",),

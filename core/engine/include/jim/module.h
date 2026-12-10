@@ -78,7 +78,7 @@ typedef enum jim_module_kind {
                                * LFO); no audio: process() is never called and may be null */
     JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks (the tracks service) and the live sound; its load()
                                * as the multitrack's (above) */
-    JIM_MODULE_RECORDER = 8,  /* records the master after its effects and its master secondary (one recording) */
+    JIM_MODULE_RECORDER = 8,  /* records the master after the master module and its effects (one recording) */
     JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
      * listed in settings under "utilities". No audio: process() is never
@@ -101,14 +101,15 @@ typedef enum jim_module_kind {
      * settings as they are. */
     JIM_MODULE_SYNTH_PLAY_STYLE = 12,
     JIM_MODULE_DRUM_PLAY_STYLE = 13,
-    /* The master's second page (the owner, 2026-12-09: "open for whatever module developers want to do"): mixer
-     * mode's T2, shift + T2 the list of those installed (and "none"). The place is empty until the owner chooses one.
-     * A page as any module's (draw() or the kit's blocks from its parameters and `show`; turns, taps, the keys it
-     * asks for, JIM_EVENT_SHOWN; idle(); the services its manifest declares). process() is optional: with one, it is
-     * given the master's stereo sound after the master's effects and returns it in place (`in` and `out` are the same
-     * buffers, as an effect's), before the click, the recorder and the output; without one (null) it is a page only
-     * and costs the audio path nothing. It needs init, handle_event, and draw or a named first parameter. */
-    JIM_MODULE_MASTER_SECONDARY = 14,
+    /* The master (E300's "master secondary", renamed and moved by the owner's decisions 4-5 of 2026-12-10: E332):
+     * the master's own page, "open for whatever module developers want to do" (the owner, 2026-12-09): mixer mode's
+     * T2, shift + T2 the list of those installed (and "none"). The place is empty until the owner chooses one. A page
+     * as any module's (draw() or the kit's blocks from its parameters and `show`; turns, taps, the keys it asks for,
+     * JIM_EVENT_SHOWN; idle(); the services its manifest declares). process() is optional: with one, it is given the
+     * mixer's stereo sound BEFORE the master's effects and returns it in place (`in` and `out` are the same buffers,
+     * as an effect's); the overload guard bypasses it as an effect. Without one (null) it is a page only and costs
+     * the audio path nothing. It needs init, handle_event, and draw or a named first parameter. */
+    JIM_MODULE_MASTER = 14,
 } jim_module_kind;
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on

@@ -56,7 +56,7 @@ SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expressio
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
   bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
-                                  input, master-secondary, note, modulator, clock, utility, synth-play-style,
+                                  input, master, note, modulator, clock, utility, synth-play-style,
                                   drum-play-style)
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos-module test DIR       its tests/test_*.c on this computer

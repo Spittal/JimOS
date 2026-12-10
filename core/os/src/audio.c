@@ -62,6 +62,14 @@ static struct jim_view_place {
     uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
 } view[JIM_UNITS][PLACES] MAIN_LOOP_DATA; /* main loop only: SDRAM (cleared once, at the first jim_os_memory) */
 static int view_ready; /* L1 .bss, zeroed at start: whether `view` has been cleared */
+static uint32_t inserts; /* the count `added` takes: an effect inserted, the master put (E332) */
+
+/* E332: the first place of a unit the guard may bypass: an effect's (1), and for the master its place 0 too (the
+ * master, decision 5 of 2026-12-10: "the same overload protection (bypass) as effects"), when it has a process(). */
+static unsigned guarded_first(unsigned unit)
+{
+    return unit == JIM_UNIT_MASTER ? 0u : 1u;
+}
 static uint8_t view_lengths[JIM_UNITS];
 /* ADR 0009: each place's big memory's size, and the library sample loaded into it (its name, and a checksum of what
  * the module said it uses, so saving knows whether it changed). */
@@ -623,7 +631,7 @@ JIM_COLD static int named(const char *name)
 
 /* Why the host refuses `e`, or null. What a type doesn't need may be absent (ADR 0020, section 4; E324): a control
  * without a name is unused (no block, no help line, no event, and its encoder does nothing), and a type with no audio
- * (a note effect, a modulator, a utility, a play style) needs no process(); a master secondary's is optional (E300).
+ * (a note effect, a modulator, a utility, a play style) needs no process(); a master module's is optional (E300).
  * What is given must be right: a name is 1 to JIM_NAME_MAX characters. */
 JIM_COLD static const char *refusal(const jim_module *e)
 {
@@ -637,7 +645,7 @@ JIM_COLD static const char *refusal(const jim_module *e)
         return "refused: no id, or no name (12 characters at most)";
     }
     const int page = e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
-                     e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER_SECONDARY;
+                     e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER;
     /* its page is what it must have (a play style's: E283) */
     if (page && (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name))) {
         return "refused: a page needs init and handle_event, and draw or named parameters";
@@ -682,13 +690,13 @@ JIM_COLD static unsigned slot_unit(jim_slot slot)
     return units[slot];
 }
 
-/* The kind a place takes: a unit's place 0 its slot's (the master's: a master secondary, E300), the note
+/* The kind a place takes: a unit's place 0 its slot's (the master's: a master module, E300), the note
  * place a note effect, the play-style place the channel's play style (E283), a modulator's a modulator, the rest
  * effects; 0: none (the note and play-style places outside synth and drum). */
 JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 {
     static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_DRUM,     JIM_MODULE_INPUT,
-                                                JIM_MODULE_TAPE,  JIM_MODULE_MASTER_SECONDARY, JIM_MODULE_MIXER,
+                                                JIM_MODULE_TAPE,  JIM_MODULE_MASTER, JIM_MODULE_MIXER,
                                                 JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
     if (unit >= JIM_UNITS || place >= PLACES) {
         return 0;
@@ -1338,7 +1346,6 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     view[unit][place].bulk = bulk;
     view[unit][place].bypassed = 0;
     view[unit][place].off = 0;
-    static uint32_t inserts;
     view[unit][place].added = ++inserts;
     starting_values(unit, place, e);
     record(unit, place, bulk_bytes, sample, loaded);
@@ -1378,7 +1385,7 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     view[unit][view_lengths[unit]].module = 0;
     view_lengths[unit]--;
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* room again, maybe: the bypassed get another go (the guard) */
-        for (unsigned p = 1; p <= view_lengths[u]; p++) {
+        for (unsigned p = guarded_first(u); p <= view_lengths[u]; p++) {
             if (view[u][p].bypassed && !queue_full()) {
                 const jim_event on = { 0, JIM_EVENT_PARAM, view[u][p].off, 0, 0, 0 }; /* the player's off stays off */
                 push(CMD_BYPASS, u, p, &on, 0, 0);
@@ -1391,7 +1398,8 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
 
 JIM_COLD int jim_os_bypassed(jim_unit unit, unsigned place)
 {
-    return (unsigned)unit < JIM_UNITS && place >= 1u && place <= view_lengths[unit] && view[unit][place].bypassed;
+    return (unsigned)unit < JIM_UNITS && place >= guarded_first(unit) && place <= view_lengths[unit] &&
+           view[unit][place].bypassed;
 }
 
 /* An effect's place (1..length) or a modulator's that holds one: what the player may turn off. */
@@ -1440,16 +1448,19 @@ JIM_COLD const jim_module *jim_audio_guard(void)
     }
     seen = overloads;
     unsigned best_u = 0, best_p = 0;
+    int found = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
-        for (unsigned p = 1; p <= view_lengths[u]; p++) {
-            if (!view[u][p].bypassed && !view[u][p].off &&
-                (!best_p || view[u][p].added > view[best_u][best_p].added)) {
+        for (unsigned p = guarded_first(u); p <= view_lengths[u]; p++) {
+            const struct jim_view_place *v = &view[u][p];
+            if (v->module && (p || v->module->process) && !v->bypassed && !v->off &&
+                (!found || v->added > view[best_u][best_p].added)) {
                 best_u = u;
                 best_p = p;
+                found = 1;
             }
         }
     }
-    if (!best_p) {
+    if (!found) {
         return 0; /* nothing to bypass: the sources alone are too much */
     }
     const jim_event off = { 0, JIM_EVENT_PARAM, 1, 0, 0, 0 };
@@ -1857,6 +1868,7 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     view[unit][place].bulk = bulk;
     view[unit][place].bypassed = 0;
     view[unit][place].off = 0;
+    view[unit][place].added = ++inserts; /* E332: the master is the guard's as an effect is */
     if (e) {
         starting_values(unit, place, e);
         record(unit, place, bulk_bytes, sample, loaded);
@@ -2467,8 +2479,8 @@ static void apply(uint32_t t)
         if (place == JIM_NOTE_PLACE) { /* the note effect on (0) or off (1): off, its last notes still go out */
             flush[unit] = graph[unit][place].module && queue[i].event.note && !graph[unit][place].bypassed;
             graph[unit][place].bypassed = queue[i].event.note;
-        } else if (place >= 1u && place <= lengths[unit]) {
-            graph[unit][place].bypassed = queue[i].event.note;
+        } else if ((place >= 1u && place <= lengths[unit]) || (unit == JIM_UNIT_MASTER && place == 0u)) {
+            graph[unit][place].bypassed = queue[i].event.note; /* E332: the master's place 0 too, as an effect */
             over_run = 0;
             overloads_at_bypass = overloads;
         } else if (place >= JIM_MOD_PLACE) { /* a modulator off: not run, its target back to its base */
@@ -2624,16 +2636,17 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             }
         }
         multitrack(l, r, n);
+        /* E332 (the owner's decisions 4 and 5, 2026-12-10): the master (the master's place 0, E300's master module), if
+         * it has a process() and the guard hasn't bypassed it: the mixer's sound, in place, before the master's effects
+         * (T3), which the master's modulators move. One without is a page only; an empty place costs a compare. */
+        const place_t *master = &graph[JIM_UNIT_MASTER][0]; /* empty is the usual case: none ships */
+        if (__builtin_expect(master->module != 0, 0) && master->module->process && !master->bypassed) {
+            run(JIM_UNIT_MASTER, 0, l, r, l, r, n);
+        }
         for (unsigned p = 1; p <= lengths[JIM_UNIT_MASTER]; p++) {
             if (!graph[JIM_UNIT_MASTER][p].bypassed) {
                 run(JIM_UNIT_MASTER, p, l, r, l, r, n);
             }
-        }
-        /* E300: the master secondary (the master's place 0), if it has a process(): the master's sound after its
-         * effects, in place, before the click, the recorder and the output's meter. One without is a page only. */
-        const jim_module *second = graph[JIM_UNIT_MASTER][0].module; /* empty is the usual case: none ships */
-        if (__builtin_expect(second != 0, 0) && second->process) {
-            run(JIM_UNIT_MASTER, 0, l, r, l, r, n);
         }
         if (graph[JIM_UNIT_CLOCK][0].module) { /* the click, to every output (the owner, ADR 0009) */
             run(JIM_UNIT_CLOCK, 0, 0, 0, tmp_left, tmp_right, n);

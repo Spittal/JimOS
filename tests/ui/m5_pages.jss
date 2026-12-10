@@ -160,16 +160,16 @@ press t3
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
-press t2             # E300: the master secondary's place: nothing ships in it (tests/ui/master_secondary.jss)
-expect ui bar.crumbs == secondary
-expect ui empty == no secondary installed
+press t2             # E300: the master module's place: nothing ships in it (tests/ui/master_place.jss)
+expect ui bar.crumbs == master
+expect ui empty == no masters installed
 press t1
 expect ui bar.crumbs == master / mixer
 down shift
-press t2             # shift + T2: the master secondaries installed: none
+press t2             # shift + T2: the master modules installed: none
 up shift
-expect ui bar.crumbs == master / secondary
-expect ui empty == no secondary installed
+expect ui bar.crumbs == master / masters
+expect ui empty == no masters installed
 press enc1           # a blue click: back
 expect ui bar.crumbs == master / mixer
 down shift

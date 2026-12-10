@@ -1,5 +1,5 @@
 # The midi service (ADR 0020, E313): what arrives over USB MIDI reaches a module that declares "midi", and what it
-# asks to send goes out. wheel (modules/wheel) is the example: a master secondary with no process(), a page only. As
+# asks to send goes out. wheel (modules/wheel) is the example: a master module with no process(), a page only. As
 # a file it loads isolated, so everything here goes the isolated way: its requests through its call's exchange.
 # The core still plays the notes itself, and a pitch bend bends them. Run: jimos test. Golden:
 # golden/midi-service-wheel.png, looked at.
@@ -9,12 +9,12 @@ wait 1500ms
 expect log module: loaded org.jimos.wheel (disk), isolated
 press mixer
 down shift
-press t2                                         # shift + T2: the master secondaries installed
+press t2                                         # shift + T2: the master modules installed
 up shift
 turn enc4 1
 expect ui list.selected == wheel
 press enc4
-expect ui bar.crumbs == secondary / wheel
+expect ui bar.crumbs == master / wheel
 expect ui block.enc1.label == wheel
 expect ui block.enc1 == 0
 

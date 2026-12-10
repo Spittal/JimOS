@@ -137,7 +137,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    some types, plain manifest settings; there are no flags (ADR 0020, section 3; docs/modules.md, "The manifest by
    type"). The quickest start for any type: `./jimos module new <name> --kind KIND modules/<name>` writes all of this,
    working and tested (synth, drum, effect, input, note, modulator, clock, utility, synth-play-style,
-   drum-play-style, master-secondary); then change its id from `com.example.<name>`.
+   drum-play-style, master); then change its id from `com.example.<name>`.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
    No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/`. To ship
    it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On

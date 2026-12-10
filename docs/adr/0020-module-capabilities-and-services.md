@@ -7,7 +7,8 @@ docs/architecture.md's principle 8. Built in the order of section 2; each step's
 **Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). **Section 3 replaced
 2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the play style a service).
 **Section 3 amended 2026-12-09** (no master-bus effect and no effect settings; the type `master-secondary`; mixer
-mode's keys: E300). The
+mode's keys: E300). **Amended 2026-12-10** (the owner's decisions 4 and 5: the type renamed `master`, before the
+master's effects, the guard's as an effect: E332). The
 owner asked for "a super expressive, flexible, and safe
 bunch of APIs for the modules to hook into", after a review of the module system found parts designed when every
 module was compiled into the image.
@@ -250,7 +251,7 @@ until the owner chooses another (shift + the place's T key lists them).
 | `synth`, `drum` | a channel's instrument (the synth's, the drum's) |
 | `effect` | a channel's or the master's effects rack (T3) |
 | `synth-play-style`, `drum-play-style` | the channel's play-style page (T2) |
-| `master-secondary` | the master's second page (mixer mode's T2): empty until the owner chooses one |
+| `master` | the master's own page and first stage (mixer mode's T2): empty until the owner chooses one |
 | `input`, `tape`, `mixer`, `recorder`, `clock`, `note`, `modulator`, `utility` | as before |
 
 **Settings** are facts about one type, in the manifest, with defaults. No type has one today: the two an effect had
@@ -258,7 +259,8 @@ until the owner chooses another (shift + the place's T key lists them).
 type's keys and defaults (`tools/mkjmod.py`'s `TYPES`); a key that isn't its type's is refused, and docs/modules.md's
 reference by type is written from the table.
 
-**Amended 2026-12-09: no master-bus effect; the type `master-secondary`** (E300). The owner: "on master, three
+**Amended 2026-12-09: no master-bus effect; the type `master-secondary`** (E300; renamed `master` and moved before the
+effects on 2026-12-10, below). The owner: "on master, three
 should just be the effects rack. Four should be modulators. Two should be a type of module called master secondary.
 And I think what I want to put in there is nothing right now but is open for whatever module developers want to do.
 So get rid of this idea of the master bus effect because we already have an effects list ... it was stupid in the
@@ -268,19 +270,31 @@ first place."
   header's bits 2 and 3 are written 0 and not read), the master bus's place and its lists, and the system service's
   `settings` word. An effect is an effect: every effects list offers every installed effect. The EQ is an ordinary
   effect and is put nowhere by default: every rack, the master's too, starts empty.
-- **Mixer mode's keys:** T1 the mixer (shift + T1: the mixers), T2 the master secondary (shift + T2: those
+- **Mixer mode's keys:** T1 the mixer (shift + T1: the mixers), T2 the master module (shift + T2: those
   installed, and "none"), T3 the master's effects rack (shift + T3: the effects list), T4 the master's modulators
   (shift + T4: their list).
-- **The type `master-secondary`** is deliberately open. It is a page in mixer mode, as any module's: `draw()` or
-  the kit's blocks, its parameters, taps and keys, `idle()`, the services its manifest declares, isolated. Its
-  `process()` is optional. With one, it is given the master's stereo sound after the master's effects rack and
-  returns it in place, before the click, the recorder and the output:
+- **The type** (then `master-secondary`, now `master`) is deliberately open. It is a page in mixer mode, as any
+  module's: `draw()` or the kit's blocks, its parameters, taps and keys, `idle()`, the services its manifest
+  declares, isolated. Its `process()` is optional. Without one it is a page only, and the audio path never calls it.
+  Nothing ships in the type; the place is empty until the owner chooses a module from the list, and an empty place
+  costs the audio path nothing (E300's bench, E332's). `modules/trim` is the example and the test fixture, not in
+  the default set.
 
-  `channels + tape -> mixer -> the master's effects (T3) -> the master secondary (T2) -> + the click -> the recorder -> out`
+**Amended 2026-12-10: the type `master`, before the master's effects** (E332; docs/plans/owner-decisions-2026-12-10.md,
+decisions 4 and 5). The owner: the master secondary "is renamed master" and sits before the master's effects rack;
+the master place "costs nothing and is skipped when empty, and gets the same overload protection (bypass) as
+effects". So:
 
-  Without one it is a page only, and the audio path never calls it. Nothing ships in the type; the place is empty
-  until the owner chooses a module from the list, and an empty place costs the audio path nothing (E300's bench).
-  `modules/trim` is the example and the test fixture, not in the default set.
+- the type `master-secondary` is `master` everywhere: the manifest's `kind`, the kind `JIM_MODULE_MASTER` (its number,
+  14, unchanged: a file built before still loads), `jimos module new --kind master`, the words on screen ("master",
+  "masters", "no masters installed");
+- with a `process()`, it is given the mixer's stereo sound and returns it in place, before the master's effects, which
+  the master's modulators move:
+
+  `channels + tape -> mixer -> the master (T2) -> the master's effects (T3) -> + the click -> the recorder -> out`
+
+- the overload guard bypasses it as an effect: the newest put or inserted first, its sound passed through, another go
+  after a removal.
 
 **What a manifest says travels in the `.jmod` header** (the requests word), never as a C flag: the unit never parses
 JSON, and a module's descriptor says nothing the manifest says. A module linked into a host test gets the same facts

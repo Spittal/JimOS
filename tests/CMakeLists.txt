@@ -257,7 +257,7 @@ endif()
 if(JIM_TARGET STREQUAL "host")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
-        foreach(kind synth drum effect input master-secondary note modulator clock utility synth-play-style
+        foreach(kind synth drum effect input master note modulator clock utility synth-play-style
                      drum-play-style)
             add_test(NAME test_module_scaffold_${kind}
                      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_module_scaffold.py

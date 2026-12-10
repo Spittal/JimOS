@@ -82,12 +82,12 @@ expect ui bar.crumbs == input / wire
 expect ui block.enc3 == x1.0
 """),
     # on the master after its effects: at its level's bottom the synth is no longer heard
-    "master-secondary": ("last", "default", "press mixer\n" + LIST.format(key="t2") + """turn enc4 5
+    "master": ("last", "default", "press mixer\n" + LIST.format(key="t2") + """turn enc4 5
 expect ui list.selected == last
 press enc4
 wait 100ms
 expect log {id}: hello from last
-expect ui bar.crumbs == secondary / last
+expect ui bar.crumbs == master / last
 expect ui block.enc3 == x1.0
 down c4
 wait 500ms

@@ -276,10 +276,10 @@ def self_test() -> int:
         if (not problems) != (expect is None) or (expect and not any(expect in p for p in problems)):
             failures += 1
             print(f"self-test: an effect with {change}: expected {expect or 'no problem'}, got {problems}")
-    second = {**descriptor, "kind": "master-secondary"}
-    if check_manifest({**good, "kind": "master-secondary"}, second, "case"):
+    second = {**descriptor, "kind": "master"}
+    if check_manifest({**good, "kind": "master"}, second, "case"):
         failures += 1
-        print("self-test: a master-secondary is a problem")
+        print("self-test: a master is a problem")
     if not check_manifest(good, {**descriptor, "abi": 2, "core_abi": 1}, "case"):
         failures += 1
         print("self-test: a descriptor built for another ABI passed")

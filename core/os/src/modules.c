@@ -935,7 +935,7 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
  * them). The OS names no module (the owner, 2026-12-09; ADR 0018, "The fixed places"): each place takes the first
  * installed module of its kind, in the order the modules were read (the folder's, or the image's payload); a channel's
  * source the first instrument of that channel (a synth the synth channel's, a drum the drum channel's). The chains
- * (effects, modulators, note effects) start empty, the master's too, and so does the master secondary's place (the
+ * (effects, modulators, note effects) start empty, the master's too, and so does the master module's place (the
  * master's place 0, E300: the owner chooses one, or none). The multitrack first, so the mixer finds its tracks. After each later reading, and after a module pushed into RAM, an
  * empty place is filled so too (a synth installed into an empty JimOS plays at once); a place that has a module is
  * never touched, so a choice the owner made stays. The input (E265) is the inputs list's first row (os.c's

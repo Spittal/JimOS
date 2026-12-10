@@ -489,28 +489,28 @@ static void test_note_place(void)
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, 0, 0), -1); /* a channel keeps its source */
 }
 
-/* E300: the master secondary's place (the master's place 0) takes a JIM_MODULE_MASTER_SECONDARY and no other kind.
- * Nothing fills it. With a process() it is given the master's sound after the master's effects; without one it is a
- * page only, and the sound is what it was. */
+/* E300, E332: the master's place (the master's place 0) takes a JIM_MODULE_MASTER and no other kind. Nothing fills
+ * it. With a process() it is given the mixer's sound BEFORE the master's effects (decision 4 of 2026-12-10); without
+ * one it is a page only, and the sound is what it was. The guard bypasses it as an effect (decision 5). */
 static const jim_module second_plus = {
-    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.second", .name = "second",
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER, .id = "test.second", .name = "second",
     .state_size = sizeof(one_state), .state_align = 4,
     .params = { { "a", 1000 } },
     .init = one_init, .handle_event = one_event, .process = plus,
 };
 static const jim_module second_page = { /* no process(): a page, by the kit's blocks from its one named parameter */
-    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.page", .name = "page",
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER, .id = "test.page", .name = "page",
     .state_size = sizeof(one_state), .state_align = 4,
     .params = { { "a", 1000 } },
     .init = one_init, .handle_event = one_event,
 };
 static const jim_module second_blank = { /* neither a draw() nor a named parameter: no page to show */
-    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.blank", .name = "blank",
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER, .id = "test.blank", .name = "blank",
     .state_size = sizeof(one_state), .state_align = 4,
     .init = one_init, .handle_event = one_event, .process = plus,
 };
 
-static void test_master_secondary(void)
+static void test_master_place(void)
 {
     fresh();
     CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == 0); /* empty unless one is chosen */
@@ -520,7 +520,7 @@ static void test_master_secondary(void)
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &source_7), -1);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_blank), -1);
-    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &second_plus), -1); /* nor is a master secondary an effect */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &second_plus), -1); /* nor is a master module an effect */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_STYLE_PLACE, &second_plus), -1);
     CHECK_EQ_I(block(), 0);
     /* with a process(): heard on the master, and not one of its effects (T3's rack) */
@@ -528,13 +528,32 @@ static void test_master_secondary(void)
     CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &second_plus);
     CHECK_EQ_I(jim_os_chain_length(JIM_UNIT_MASTER), 0);
     CHECK_EQ_I(block(), P);
-    /* after the rack: the effect's x 2 of silence first, then its + P (before it, this would be 2 P) */
+    /* before the rack: its + P first, then the effect's x 2 (after it, this would be P) */
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_times2), 0);
-    CHECK_EQ_I(block(), P);
-    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_plus), 0); /* the rack: + P, x 2; then + P */
-    CHECK_EQ_I(block(), P * 3);
-    /* without a process(): a page only; the master's sound is its effects' */
+    CHECK_EQ_I(block(), P * 2);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_plus), 0); /* + P; then the rack: + P, x 2 */
+    CHECK_EQ_I(block(), P * 4);
+    /* E332: over budget, the guard bypasses the newest of the effects and the master: the master, put after them */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_plus), 0);
+    CHECK(jim_audio_guard() == 0); /* within budget: nothing */
+    cycles_step = 100000;
+    for (int i = 0; i < 4; i++) {
+        block();
+    }
+    CHECK(jim_audio_guard() == &second_plus);
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_MASTER, 0), 1);
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_MASTER, 1), 0);
+    cycles_step = 0;
+    CHECK_EQ_I(block(), P * 2); /* the master passes the sound: the rack's + P, x 2 alone */
+    CHECK_EQ_I(jim_os_remove(JIM_UNIT_MASTER, 2), 0); /* a removal: the bypassed get another go */
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_MASTER, 0), 0);
+    CHECK_EQ_I(block(), P * 2); /* + P, + P */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 2, &fx_times2), 0);
+    /* a page-only master is no place for the guard: nothing of it runs */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_page), 0);
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_MASTER, 0), 0);
+    /* without a process(): a page only; the master's sound is its effects' */
     CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &second_page);
     CHECK_EQ_I(block(), P * 2);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, 0), 0); /* emptied: "none" */
@@ -1437,7 +1456,7 @@ int main(void)
     RUN(test_guard);
     RUN(test_set_source);
     RUN(test_note_place);
-    RUN(test_master_secondary);
+    RUN(test_master_place);
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);

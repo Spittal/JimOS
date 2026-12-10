@@ -1,10 +1,10 @@
 /*
- * trim: a level on the master, after the master's effects (E300).
+ * trim: a level on the master, before the master's effects (E300, E332).
  *
- * The example of the type master-secondary (ADR 0020, section 3; docs/modules.md, "The manifest by type"): the page on
- * mixer mode's T2 and, because it has a process(), a stage on the master's stereo sound after the effects rack and
- * before the click, the recorder and the output. Small on purpose: one parameter, the page drawn by the core from it
- * (the kit's blocks). A master secondary without a process() would be a page only.
+ * The example of the type master (ADR 0020, section 3; docs/modules.md, "The manifest by type"): the page on
+ * mixer mode's T2 and, because it has a process(), the first stage on the master's stereo sound: after the mixer,
+ * before the effects rack, the click, the recorder and the output. Small on purpose: one parameter, the page drawn by the core from it
+ * (the kit's blocks). A master module without a process() would be a page only.
  *
  * The level glides to its new value (1/128 of the way each sample, about 3 ms), so a turn doesn't zipper and the
  * output is the same whatever the host's block size. At the top (where it starts) the sound passes as it came, bit
@@ -53,13 +53,13 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 const jim_module jim_engine_trim = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_MASTER_SECONDARY,
+    .kind = JIM_MODULE_MASTER,
     .id = "org.jimos.trim",
     .name = "trim",
     .state_size = sizeof(trim_state),
     .state_align = _Alignof(trim_state),
     .params = { [TRIM_PARAM_LEVEL] = { "level", Q15_MAX } },
-    .help = { "the master's level, after its effects" },
+    .help = { "the master's level, before its effects" },
     .init = init,
     .handle_event = handle_event,
     .process = process,

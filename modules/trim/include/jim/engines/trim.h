@@ -1,4 +1,4 @@
-/* trim: a level on the master after its effects, the example of the master-secondary type (E300). */
+/* trim: a level on the master before its effects, the example of the master type (E300). */
 #ifndef JIM_ENGINES_TRIM_H
 #define JIM_ENGINES_TRIM_H
 

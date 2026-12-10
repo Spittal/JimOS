@@ -194,14 +194,14 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's play style (E283); the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). The slot lists (the
  * owner, 2026-12-04: one list for each kind of module a key holds): shift + tape the multitracks, shift + mic the
- * inputs, shift + COM the recorders. A mode key leaves. In mixer mode (E300, the owner, 2026-12-09): T2 the master
- * secondary (the master's place 0: empty until one is chosen), shift + T1 the mixers, shift + T2 the master
- * secondaries and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
-enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_SECONDARY, OVER_TAPE_LIST,
-       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_SECONDARY_LIST, OVER_STYLE_LIST };
+ * inputs, shift + COM the recorders. A mode key leaves. In mixer mode (E300, the owner, 2026-12-09; E332: the type
+ * `master`): T2 the master (the master's place 0: empty until one is chosen), shift + T1 the mixers, shift + T2 the
+ * master modules and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
+enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MASTER, OVER_TAPE_LIST,
+       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST };
 static const char *const over_names[] = { "", "play style", "sequencer", "sequencers", "tempo", "input", "album",
-                                          "secondary", "multitracks", "inputs", "recorders", "mixers",
-                                          "secondary", "play styles" };
+                                          "master", "multitracks", "inputs", "recorders", "mixers",
+                                          "masters", "play styles" };
 #define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_STYLE_LIST)
 
 static int clamp(int v, int lo, int hi)
@@ -221,7 +221,7 @@ static jim_unit mode_unit(int mode)
 {
     static const uint8_t over_units[] = { 0, 0, 0, 0, JIM_UNIT_CLOCK, JIM_UNIT_INPUT, JIM_UNIT_RECORDER,
                                           JIM_UNIT_MASTER };
-    if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_SECONDARY) {
+    if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_MASTER) {
         return (jim_unit)over_units[os.over];
     }
     if (mode == MODE_MASTER && os.view == VIEW_PAGE && os.page[mode] == PAGE_SOURCE &&
@@ -325,8 +325,8 @@ static const jim_module *mode_module(int mode)
     if (on_stack(mode) >= 0 && !stack_count(on_stack(mode), mode_unit(mode))) {
         return 0;
     }
-    if (mode_unit(mode) == JIM_UNIT_MASTER && mode_place(mode) == 0u && !(mode == os.mode && os.over == OVER_SECONDARY)) {
-        return 0; /* the mixer key's T1 with no mixer: not the master secondary, which is T2's (E300) */
+    if (mode_unit(mode) == JIM_UNIT_MASTER && mode_place(mode) == 0u && !(mode == os.mode && os.over == OVER_MASTER)) {
+        return 0; /* the mixer key's T1 with no mixer: not the master module, which is T2's (E300) */
     }
     return jim_os_slot_module(mode_unit(mode), mode_place(mode));
 }
@@ -464,8 +464,8 @@ static int shell_t_hints(jim_ui_hint *h, int n, int max)
     } else if (n < max) { /* E280: each key its place's module, shift + it the list of those it can hold */
         const jim_module *second = jim_os_slot_module(JIM_UNIT_MASTER, 0);
         h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "mixer", "list");
-        if (n < max) { /* E300: the master secondary's page */
-            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, second ? second->name : "secondary", "list");
+        if (n < max) { /* E300: the master module's page */
+            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, second ? second->name : "master", "list");
         }
     }
     if (n < max) {
@@ -739,17 +739,17 @@ static void __attribute__((noinline)) draw_no_style(const jim_canvas *c)
     }
 }
 
-/* T2 in mixer mode with master secondaries installed and none chosen (E300): the place is empty, as an empty chain's
+/* T2 in mixer mode with master modules installed and none chosen (E300): the place is empty, as an empty chain's
  * page (E104): what it is, and shift + T2 for the list, the only way to choose one. */
-static void __attribute__((noinline)) draw_no_secondary(const jim_canvas *c)
+static void __attribute__((noinline)) draw_no_master(const jim_canvas *c)
 {
-    jim_ui_bar(c, over_names[OVER_SECONDARY], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+    jim_ui_bar(c, over_names[OVER_MASTER], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-    const jim_ui_hint how[] = { jim_ui_key_hint(JIM_UI_KEY_T2, 0, "secondary list") };
-    jim_ui_empty(c, "no secondary", how, 1);
+    const jim_ui_hint how[] = { jim_ui_key_hint(JIM_UI_KEY_T2, 0, "master list") };
+    jim_ui_empty(c, "no master", how, 1);
     if (os.help) {
         jim_ui_hint hints[4];
-        over_help(c, over_names[OVER_SECONDARY], hints, shell_t_hints(hints, 0, 4));
+        over_help(c, over_names[OVER_MASTER], hints, shell_t_hints(hints, 0, 4));
     }
 }
 
@@ -803,13 +803,13 @@ static const struct {
     { "recorders", "no recorders installed", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0,
       "its page" },
     { "mixers", "no mixers installed", "use it", JIM_MODULE_MIXER, JIM_UNIT_MIXER, JIM_UI_KEY_T1, 0, "the mixer" },
-    /* E300: the master secondaries, after a row "none" (the place is optional: the owner chooses one, or none) */
-    { "secondary", "no secondary installed", "use it", JIM_MODULE_MASTER_SECONDARY, JIM_UNIT_MASTER,
+    /* E300: the master modules, after a row "none" (the place is optional: the owner chooses one, or none) */
+    { "masters", "no masters installed", "use it", JIM_MODULE_MASTER, JIM_UNIT_MASTER,
       JIM_UI_KEY_T2, 1, "its page" },
     /* E283: the mode's channel's play styles (its kind and unit follow the mode: slot_kind, slot_unit) */
     { "play styles", "no play styles installed", "use it", 0, 0, JIM_UI_KEY_T2, 0, "its page" },
 };
-enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_SECONDARY, LIST_STYLES };
+enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES };
 
 /* A slot list's place: its unit, the place in it, the kind it takes. */
 static jim_unit slot_unit(int l)
@@ -839,7 +839,7 @@ static unsigned slot_modules(int l, const jim_module **list)
     return jim_audio_catalogue_of(slot_kind(l), list, 16u);
 }
 
-/* The rows a slot list has before its `n` modules: the master secondaries' "none" (E300); none while nothing is
+/* The rows a slot list has before its `n` modules: the master modules' "none" (E300); none while nothing is
  * installed for it (the list is then its "none installed" page). */
 static unsigned slot_fixed(int l, unsigned n)
 {
@@ -983,7 +983,7 @@ static void slot_list_choose(void)
         if (jim_os_slot_module(slot_unit(l), slot_place(l)) && jim_os_put(slot_unit(l), slot_place(l), 0) != 0) {
             return;
         }
-        os.over = OVER_SECONDARY;
+        os.over = OVER_MASTER;
         return;
     }
     if (l == LIST_INPUTS) {
@@ -1010,7 +1010,7 @@ static void slot_list_choose(void)
         os.notice_until = os.now_ms + 4000u;
         return;
     }
-    os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_SECONDARY ? OVER_SECONDARY
+    os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_MASTER ? OVER_MASTER
               : l == LIST_STYLES ? OVER_STYLE : OVER_NONE;
     if (l == LIST_MIXERS) {
         os.view = VIEW_PAGE;
@@ -1491,9 +1491,9 @@ static void draw_scene(const jim_canvas *c)
         draw_slot_list(c);
         return;
     }
-    if (os.over == OVER_SECONDARY && !jim_os_slot_module(JIM_UNIT_MASTER, 0) &&
-        kind_installed(JIM_MODULE_MASTER_SECONDARY)) {
-        draw_no_secondary(c); /* E300: some installed, none chosen */
+    if (os.over == OVER_MASTER && !jim_os_slot_module(JIM_UNIT_MASTER, 0) &&
+        kind_installed(JIM_MODULE_MASTER)) {
+        draw_no_master(c); /* E300: some installed, none chosen */
         return;
     }
     if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
@@ -1588,7 +1588,7 @@ static void draw_scene(const jim_canvas *c)
         draw_none_installed(c, os.over == OVER_TEMPO   ? "no clock installed"
                                : os.over == OVER_INPUT ? "no inputs installed"
                                : os.over == OVER_ALBUM ? "no recorder installed"
-                               : os.over == OVER_SECONDARY ? "no secondary installed"
+                               : os.over == OVER_MASTER ? "no masters installed"
                                                            : none[os.mode]);
         return;
     }
@@ -2611,13 +2611,13 @@ static int pages_key(jim_key key, int down)
         }
         return 0;
     case JIM_KEY_T2: {
-        if (os.mode == MODE_MASTER) { /* E300: the mixer key's T2, the master secondary; shift: which, or none */
+        if (os.mode == MODE_MASTER) { /* E300: the mixer key's T2, the master module; shift: which, or none */
             if (down && os.shift) {
-                open_slot_list(OVER_SECONDARY_LIST);
+                open_slot_list(OVER_MASTER_LIST);
             } else if (down) {
                 jim_browser_close();
                 os.view = VIEW_PAGE;
-                os.over = OVER_SECONDARY; /* none there: "no secondary installed", or "none chosen" */
+                os.over = OVER_MASTER; /* none there: "no masters installed", or "none chosen" */
             }
             return 1;
         }

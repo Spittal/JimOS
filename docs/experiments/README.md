@@ -13571,6 +13571,35 @@ empty call going on after them.
 **Costs.** No instruction changed on a call's path (the windows' install has one compare less); L1: code and data
 unchanged (3328 and 616 bytes free).
 
+## E332: The master place, before the master's effects (2026-12-10, decide lane)
+
+**The decision** (docs/plans/owner-decisions-2026-12-10.md, 4 and 5): the type `master-secondary` is `master` everywhere
+(the type, `JIM_MODULE_MASTER`, `--kind master`, the docs, the word on screen: "master", its list "masters"), and
+its place moves before the master's effects: the mixer, then the master (T2), then the effects (T3), then out. An
+empty place costs nothing; a master module meets the same overload bypass as an effect.
+
+**What was there** (E300): the master secondary ran after the master's effects, just before the output, and was
+never bypassed by the guard.
+
+**Built** (core/os/src/audio.c): the master unit's place 0 runs on the mixed bus, in place, before the effects
+loop (`graph[JIM_UNIT_MASTER][0]`: a module with a `process()`, not bypassed; a page-only module is never run). The
+guard (`jim_audio_guard`) now looks at place 0 of the master unit too, when its module has a `process()`; as
+before it bypasses the place added last (a counter stamps each place as it is filled), so a master
+module added after an effect goes first, and a removal gives the bypassed places another go. `CMD_BYPASS` accepts
+the master place. trim ("the master's level, before its effects") and wheel follow; the scaffold's master is the
+same with the new words.
+
+**Tests.** tests/test_graph.c `test_master_place`: a master adding P and an effect doubling give 2P (the order),
+with a second effect 4P; under the guard the master place (the newest) is bypassed first, reported by
+`jim_os_bypassed`, back after a removal; a page-only master is never bypassed. tests/ui/master_place.jss (was
+master_secondary.jss): the same screens, the new words (goldens master-*.png, were master-secondary-*.png: the
+crumb "master", "no masters installed", "no master", "shift+2: master list", trim's help); midi-service-wheel.png's
+crumb reads "master / wheel".
+
+**Measured** (bench_os_audio, bfin-sim, an instruction estimate; cycles a 128-frame block, before → after): an
+empty master place (the input-channel effect case) 10202 → 10212; a page-only master 10242 → 10232; one with a
+`process()` 10962 → 10976. The empty place costs a load and an untaken branch, 10 cycles a block (0.08 a frame).
+
 ## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
 
 **The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes

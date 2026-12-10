@@ -47,7 +47,7 @@ type that uses services only, and says a line in the log:
 | `drum` | the same on the drum channel | drum mode: shift + T1 |
 | `effect` | a tone control, a dry/wet mix and a level; it passes its input at its initial values | shift + T3: the effects list of a channel or the master |
 | `input` | the line input (asked for through the input service) through the effect's code | shift + mic: the inputs |
-| `master-secondary` | the effect's code on the master, after its effects | mixer mode: shift + T2 |
+| `master` | the effect's code on the master, before its effects | mixer mode: shift + T2 |
 | `note` | a note effect: every note played, and a second note above it | synth or drum mode: shift + the sequencer key |
 | `modulator` | a triangle wave that moves another module's parameter | shift + T4: the modulators list |
 | `clock` | the tempo's page (the transport service) and a click on each beat | the tempo key, while it is the only clock installed |
@@ -366,12 +366,12 @@ defaults filled in.
 | Capabilities it typically declares | `play-style` |
 | What the core calls | As a synth play style. |
 
-**`master-secondary`**
+**`master`**
 
 | | |
 |---|---|
-| What it is | The master's second page, open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, a stage on the master's sound. None ships with JimOS. |
-| Its place and keys | Mixer mode's T2. Shift + T2: the installed master secondaries to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the master's effects rack (T3) and before the click, the recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master secondary, then the click, the recorder, the output. |
+| What it is | The master's own page and stage (E300, E332), open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the master's sound. None ships with JimOS. |
+| Its place and keys | Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the mixer and before the master's effects rack (T3), which the master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then the click, the recorder, the output. |
 | Settings of its own | none |
 | Capabilities it typically declares | `output`, `transport`, `midi`, `log` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
@@ -395,17 +395,18 @@ there: no empty function, no placeholder name.
   - a synth, a drum, an effect, an input, a clock, a tape, a mixer and a recorder must have one;
   - a note module and a modulator have none (leave it null: it is never called). Their work is `notes` and
     `modulate`, which they must have;
-  - a utility and a play style have none; a master secondary's is optional.
-- **A utility, a play style, a master secondary:** a page, so `draw` or a named first parameter (a utility: either,
+  - a utility and a play style have none; a master module's is optional.
+- **A utility, a play style, a master module:** a page, so `draw` or a named first parameter (a utility: either,
   or neither).
 - **A modulator's** white and orange are the core's (the target, and the target's parameter): whatever it names
   there isn't shown.
 - **A synth and a drum** can't ask for the number keys (they are the sound keys).
 
-### The master secondary
+### The master
 
-The type `master-secondary` is open on purpose (the owner, 2026-12-09: "open for whatever module developers want to
-do"; ADR 0020, section 3; E300). JimOS ships none: mixer mode's T2 is empty until the owner installs one and chooses
+The type `master` (E300's "master secondary", renamed and moved before the effects by the owner's decisions 4 and 5
+of 2026-12-10, E332) is open on purpose (the owner, 2026-12-09: "open for whatever module developers want to
+do"; ADR 0020, section 3). JimOS ships none: mixer mode's T2 is empty until the owner installs one and chooses
 it from shift + T2's list, where "none" empties the place again.
 
 - **Its page** is any module's: your own `draw()` (docs/drawing.md) or the kit's blocks from your parameters, `show`
@@ -419,19 +420,22 @@ it from shift + T2's list, where "none" empties the place again.
 
   ```
   synth, drum and input channels (source, then its effects) + the tape
-      -> the mixer -> the master's effects rack (T3, in order)
-      -> the master secondary's process()                        <- here
+      -> the mixer
+      -> the master's process()                                <- here
+      -> the master's effects rack (T3, in order), moved by the master's modulators (T4)
       -> + the click -> the recorder (the album records it, and adds its playback) -> the output's meter -> out
   ```
 
-  So what it does is heard and recorded, the click is not passed through it, and the master's modulators (T4) can't
-  aim at it: they aim at channels' modules and the master's effects.
+  So what it does is heard and recorded, the master's effects come after it (a compressor or a channel strip here,
+  the EQ and the rest of the rack after), the click is not passed through it, and the master's modulators (T4) can't
+  aim at it: they aim at channels' modules and the master's effects. An empty place costs the audio path a compare.
 - **What it may declare:** any capability, as any module (`output` for the master's peak and the volume knob,
   `transport`, `time`, `storage`, `log`...). It has no settings of its own in `module.json`. It runs isolated.
-- **Limits today:** one at a time; the overload guard bypasses effects, never this place, so a `process()` here must
-  fit the budget on its own (measure it: `bench/`); white's click doesn't switch it off (choose "none").
+- **The overload guard** bypasses it as it bypasses an effect (the newest put or inserted first, its sound passed
+  through; a removal gives it another go). **Limits today:** one at a time; white's click doesn't switch it off
+  (choose "none").
 - **The example** is `modules/trim` (a level, the page from one parameter, 66 lines), not in the default set:
-  `./jimos module new NAME --kind master-secondary` writes a working one, `./jimos module install DIR --target device`
+  `./jimos module new NAME --kind master` writes a working one, `./jimos module install DIR --target device`
   puts it on a unit.
 
 ## The libraries

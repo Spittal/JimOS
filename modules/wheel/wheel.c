@@ -1,7 +1,7 @@
 /*
  * wheel: the example of the midi service (ADR 0020, E313; docs/modules.md, "The services", `midi`).
  *
- * A page on mixer mode's T2 (the type master-secondary, with no process(): a page only, nothing on the audio path)
+ * A page on mixer mode's T2 (the type master, with no process(): a page only, nothing on the audio path)
  * that shows a MIDI keyboard's modulation wheel (controller 1, any channel) as it arrives over USB, and sends two
  * things back out: turning blue sends controller 1 on channel 1, and a blue click sends middle C, on and a quarter
  * of a second later off.
@@ -102,7 +102,7 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
 
 const jim_module jim_engine_wheel = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_MASTER_SECONDARY,
+    .kind = JIM_MODULE_MASTER,
     .id = "org.jimos.wheel",
     .name = "wheel",
     .state_size = sizeof(wheel_state),

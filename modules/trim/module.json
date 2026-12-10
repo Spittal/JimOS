@@ -2,10 +2,10 @@
   "schema": 1,
   "id": "org.jimos.trim",
   "version": "1.0.0",
-  "kind": "master-secondary",
+  "kind": "master",
   "abi": 1,
   "name": "trim",
-  "description": "A level on the master after its effects: the example of the master-secondary type (mixer mode's T2).",
+  "description": "A level on the master before its effects: the example of the master type (mixer mode's T2).",
   "license": "MIT",
   "authors": [
     "JimOS contributors"

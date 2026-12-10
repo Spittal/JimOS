@@ -41,7 +41,7 @@ static struct {
 } live;
 
 /* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings),
- * the master secondary (E300) and each channel's play-style page (E283). */
+ * the master module (E300) and each channel's play-style page (E283). */
 static const struct {
     uint8_t unit, place;
 } places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
@@ -329,7 +329,7 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
         return now;
     }
     const jim_module *list[16];
-    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER_SECONDARY,
+    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER,
                                 JIM_MODULE_SYNTH_PLAY_STYLE, JIM_MODULE_DRUM_PLAY_STYLE };
     for (unsigned k = 0; k < 5u; k++) {
         const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);

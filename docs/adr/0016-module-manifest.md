@@ -38,7 +38,7 @@ never parses JSON (portable code is freestanding C with no heap).
 | `schema` | author | 1 |
 | `id` | author | reverse-DNS, as the descriptor's `id`; stable forever |
 | `version` | author | the module's release, semver (`1.2.0`); rules in 3 |
-| `kind` | author | the module's type (ADR 0020 section 3): `synth`, `drum`, `effect`, `input`, `note`, `modulator`, `tape`, `mixer`, `recorder`, `clock`, `utility`, `synth-play-style`, `drum-play-style`, `master-secondary`. A type may have settings of its own (none has one today: E300): docs/modules.md, "The manifest by type"; a key that isn't its type's is refused |
+| `kind` | author | the module's type (ADR 0020 section 3): `synth`, `drum`, `effect`, `input`, `note`, `modulator`, `tape`, `mixer`, `recorder`, `clock`, `utility`, `synth-play-style`, `drum-play-style`, `master`. A type may have settings of its own (none has one today: E300): docs/modules.md, "The manifest by type"; a key that isn't its type's is refused |
 | `abi` | author | the module ABI it is built for, `JIM_MODULE_ABI_VERSION` |
 | `name` | author | as shown on screen, at most `JIM_NAME_MAX` characters |
 | `description` | author | one line, at most 160 characters |

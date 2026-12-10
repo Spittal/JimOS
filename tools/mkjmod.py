@@ -65,7 +65,7 @@ DESCRIPTOR_BYTES = 272  # sizeof(jim_module) on a 32-bit target (modfile.c asser
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
          9: "clock", 10: "utility", 11: "drum", 12: "synth-play-style", 13: "drum-play-style",
-         14: "master-secondary"}
+         14: "master"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
 # ADR 0020, section 3: a type's settings in the requests word, each `key: (bit, the value that sets it)`. None today:
 # bits 2 and 3 were an effect's "master-bus" and "effect-list" (E280), removed by E300 (the owner, 2026-12-09: an
@@ -215,15 +215,15 @@ TYPES = {
         keys={},
         capabilities=("play-style",),
         calls="As a synth play style."),
-    "master-secondary": dict(
-        what="The master's second page, open for whatever a module developer wants to do there (the owner, "
-             "2026-12-09): a page in mixer mode and, if it has a `process`, a stage on the master's sound. None "
-             "ships with JimOS.",
-        place="Mixer mode's T2. Shift + T2: the installed master secondaries to choose from, and `none`. The place "
+    "master": dict(
+        what="The master's own page and stage (E300, E332), open for whatever a module developer wants to do there "
+             "(the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the "
+             "master's sound. None ships with JimOS.",
+        place="Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place "
               "starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the "
-              "signal path its `process` comes after the master's effects rack (T3) and before the click, the "
-              "recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master "
-              "secondary, then the click, the recorder, the output.",
+              "signal path its `process` comes after the mixer and before the master's effects rack (T3), which the "
+              "master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then "
+              "the click, the recorder, the output.",
         keys={},
         capabilities=("output", "transport", "midi", "log"),
         calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, "
@@ -247,7 +247,7 @@ def type_settings(manifest: dict | None) -> dict:
 
 # What a descriptor must have, by type (ADR 0020, section 4; E324): the core's own rule (audio.c's refusal()), so a
 # module the unit would refuse is refused at build. What a type doesn't need may be absent.
-PAGE_KINDS = ("utility", "synth-play-style", "drum-play-style", "master-secondary")  # a page: process never or optional
+PAGE_KINDS = ("utility", "synth-play-style", "drum-play-style", "master")  # a page: process never or optional
 NO_AUDIO = {"note": "notes", "modulator": "modulate"}  # no process(): their work is this callback, which they must have
 # The function fields' offsets in the descriptor on a 32-bit target (jim/module.h; modfile.c asserts the size), and
 # the parameters' names: 8 of jim_param_info (a name, a q15) from +40.
