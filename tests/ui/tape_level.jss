@@ -6,12 +6,12 @@
 press tape
 down c4                     # the keyboard plays in every mode
 wait 300ms
-expect ui tape.meter == 35      # gears' saw (Sub's saw and pulse read 38)
+expect ui tape.meter == 38      # gears' saw at full velocity (E294; 35 at 100)
 expect ui tape.gain == 0          # the record level in dB (the owner: the number alone), its mark on the meter's scale
 expect screen golden/tape-level.png
 turn enc4 -50               # the record level down: the meter falls with it
 wait 300ms
-expect ui tape.meter == 29
+expect ui tape.meter == 34
 expect ui tape.gain == -6
 expect ui tape.gain_shown == yes  # turned: its number by the meter for a second
 expect screen golden/tape-level-turned.png

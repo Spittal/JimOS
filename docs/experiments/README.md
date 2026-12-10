@@ -12299,3 +12299,53 @@ held at the wait 80, as a plain voice; a note-on with velocity and key tracking 
 
 **Result.** `scripts/check.sh`, `scripts/check.sh --device`, `./jimos test` (80 sessions) pass. No audio golden
 changed. L1 code 2504 bytes free, the stack's worst case unchanged.
+
+## E294: The unit's keys play at velocity 127 (2026-12-09, play-style lane)
+
+**Question.** The unit's keys have no velocity; the core sent 100 for each (to the instrument and to USB MIDI). The
+owner: "since we don't have a way to detect key velocity it should be full level". Do the levels rise with it, or
+are they scaled to stay?
+
+**How the instruments scale.** Every synth multiplies a voice's level by `velocity`, linear (`struck x 258`, Q15:
+25800 at 100, 32766 at 127), so 127 is +2.08 dB; bricks also opens its index with velocity. The drums scale each
+hit linearly too, before their own shaper.
+
+**Measured** (the simulator's master output, `--wav`, `tools/audio_stats.py`; notes sent as MIDI at 100 and at 127,
+an eight-note chord C3 E3 G3 B3 D4 F4 A4 C5 held 2 s, each instrument at its defaults; dBFS):
+
+| instrument | peak at 100 | peak at 127 | RMS at 100 | RMS at 127 | clipped samples |
+|---|---|---|---|---|---|
+| gears | -9.4 | -7.3 | -21.1 | -19.0 | 0 |
+| sine | -14.1 | -12.0 | -23.9 | -21.8 | 0 |
+| sink | -12.9 | -10.8 | -24.9 | -22.8 | 0 |
+| hottub | -11.7 | -9.7 | -22.2 | -20.2 | 0 |
+| bricks | -8.8 | -7.3 | -20.1 | -18.3 | 0 |
+| toad | -12.7 | -10.6 | -23.1 | -21.0 | 0 |
+| fabric | -3.9 | -1.9 | -17.2 | -15.1 | 0 |
+| collage | -11.3 | -9.2 | -22.3 | -20.2 | 0 |
+
+Drumsynth, hits at once: kick alone peak -6.3 at both (its own shaper sets the peak), RMS -10.6 -> -10.0; snare
+-6.3 at both, RMS -19.1 -> -17.9; kick + snare -1.4 at both; kick + snare + hat -0.1 -> 0.0, no clipped sample;
+four at once 68 clipped samples at 100, 100 at 127; all 24 keys 244 -> 296. (belt and the samplers need a sample:
+not measured; their level is linear in velocity by the same code.)
+
+**Decision: the levels rise.** A key is a note at full level, which is what the owner asked; scaling the level back
+would make 127 mean what 100 did and leave no way to play at full level from outside either. Every synth's full
+chord keeps headroom (fabric the least, 1.9 dB) and none clips. The drum kit was already at the ceiling with three
+hits at once at 100 and clips a little more with four (100 samples against 68): its headroom is its own question,
+not this change's (for the owner).
+
+**Changed.** `KEY_VELOCITY` 127 in the shell's `play()` (the note event and the USB MIDI note-on). The sequencers'
+default for a note that comes with no velocity (arp, endless: `VELOCITY`) 100 -> 127, so a step entered from the
+keys or without one plays as the keys do.
+
+**Goldens**, each changed on purpose and looked at: no audio hash (the engines' tests send their own velocities).
+Screens that draw the sound, all a little louder (a gear a few degrees on, a meter 2 dB up, a scope's line taller):
+belt-playing, bricks-playing, chef-hot, chef-sizzle, collage-playing, collage-spread, fabric-playing,
+filter-envelope, fwfft-chord, fwfft-frozen, fwfft-shift, fwfft-shifted, gears-playing, halo-frozen, halo-ringing,
+halo-shift, halo-shimmer, hottub-bubbling, hottub-lofi, m5-octave, module-file, moon-echoes, moon-shift,
+moon-singing, moon-three, opto-limit, opto-squeezed, sink-flowing, sink-turned, tape-count-in, tape-features,
+tape-level, tape-level-turned, tape-recorded, toad-oo, toad-singing. tape_level.jss's meter readings 35 -> 38 and
+29 -> 34 (of 48); midi.jss expects `90 3c 7f` from the keyboard.
+
+**Result.** `scripts/check.sh --device` passes.

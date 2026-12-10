@@ -1819,6 +1819,9 @@ static int style_post(unsigned ch)
 #define LOWEST_NOTE 53
 #define OCTAVES 3   /* the arrows move the keyboard -3..+3 octaves (the owner, 2026-12-03): f3 + 3 octaves' top is 112 */
 #define DRUM_NOTE 36 /* E98: the drum slot's key 0 (jim/engines/drumsynth.h's JIM_DRUMSYNTH_NOTE_BASE) */
+/* E294 (the owner, 2026-12-09): the unit's keys have no velocity, so each note is at full level, 127: to the
+ * instrument and to USB MIDI. It was 100. */
+#define KEY_VELOCITY 127u
 
 static void send_param(jim_unit unit, unsigned place, int e)
 {
@@ -2335,8 +2338,8 @@ static void play(jim_key key, int down)
         os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
         /* ADR 0009: while the channel's note effect is on, the keyboard plays it (shift in `param`: endless records) */
         os.held_note[k] = (uint8_t)jim_os_note_is_on(keyboard_channel());
-        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
-        midi_send(0x90u, (uint8_t)note, 100u); /* M7: for outside (USB MIDI) */
+        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, KEY_VELOCITY, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
+        midi_send(0x90u, (uint8_t)note, KEY_VELOCITY); /* M7: for outside (USB MIDI) */
         if (os.held_note[k]) {
             jim_audio_send_to(keyboard_channel(), JIM_NOTE_PLACE, &ev);
         } else {

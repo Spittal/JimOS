@@ -36,7 +36,7 @@
 #define MODES 5u
 #define PATTERNS 9u
 #define TYPES 4u
-#define VELOCITY 100u
+#define VELOCITY 127u /* a note that came with none: full level, as the unit's keys send (E294) */
 
 enum { MODE_NONE, MODE_ONCE, MODE_EACH, MODE_ALL, MODE_TRIG };
 

@@ -34,7 +34,7 @@
 #define STEP_CHOICES 8u
 #define PATTERNS 9u
 #define DIRECTIONS 3u
-#define VELOCITY 100u
+#define VELOCITY 127u /* a note that came with none: full level, as the unit's keys send (E294) */
 
 enum { FORWARD, REVERSE, RANDOM };
 
