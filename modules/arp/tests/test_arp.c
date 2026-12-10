@@ -254,6 +254,27 @@ static void test_groove(void)
     note_run_groove = 0;
 }
 
+/* E327: the arpeggiator passes no key through: every note it plays is made here and carries no id, whatever ids
+ * the keys had (an MPE controller's). */
+static void test_ids(void)
+{
+    jim_event events[6] = {
+        ON(10, 64), ON(10, 60), ON(10, 67), OFF(100, 64), OFF(100, 60), OFF(100, 67),
+    };
+    for (unsigned i = 0; i < 6u; i++) {
+        events[i].value = (q15)(20 + i % 3u); /* ids 20, 21, 22 */
+    }
+    play(events, 6, F(120), 12000);
+    unsigned notes = 0;
+    for (uint32_t i = 0; i < run.count; i++) {
+        if (run.log[i].type == JIM_EVENT_NOTE_ON || run.log[i].type == JIM_EVENT_NOTE_OFF) {
+            CHECK_EQ_I(JIM_NOTE_ID(&run.log[i]), 0);
+            notes++;
+        }
+    }
+    CHECK(notes >= 8);
+}
+
 int main(void)
 {
     RUN(test_chord);
@@ -263,5 +284,6 @@ int main(void)
     RUN(test_script);
     RUN(test_edges);
     RUN(test_groove);
+    RUN(test_ids);
     return test_summary();
 }

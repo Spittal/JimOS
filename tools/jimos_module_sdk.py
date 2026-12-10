@@ -903,6 +903,7 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
             continue; /* no second note to start or to end */
         }
         e.note = (uint8_t)(s->above[key] - 1u);
+        e.value = 0; /* the note played keeps its id (an MPE controller's); the one made here has none */
         out[n++] = e;
         s->above[key] = e.type == JIM_EVENT_NOTE_ON ? s->above[key] : 0u;
     }
@@ -942,7 +943,8 @@ const jim_module jim_engine_NAME = {
 
 NOTE_TEST = r'''/*
  * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`. A note played comes
- * out with its second note, once; its note-off ends both; with no interval there is no second note.
+ * out with its second note, once; its note-off ends both; with no interval there is no second note. A note with an id
+ * (an MPE controller's) keeps it; the second note has none.
  */
 #include "jim/engines/NAME.h"
 #include "support/test.h"
@@ -982,6 +984,17 @@ static void a_note_and_its_second(void)
     CHECK_EQ_I(out[1].type, JIM_EVENT_NOTE_OFF);
 }
 
+static void a_note_keeps_its_id(void)
+{
+    jim_event out[JIM_NOTES_MAX];
+    void *s = fresh();
+    const jim_event on = { 0, JIM_EVENT_NOTE_ON, 60, 100, 0, 5 }; /* id 5 (JIM_NOTE_ID) */
+    jim_engine_NAME.handle_event(s, &on);
+    CHECK_EQ_I(jim_engine_NAME.notes(s, 64, out, JIM_NOTES_MAX), 2);
+    CHECK_EQ_I(JIM_NOTE_ID(&out[0]), 5);
+    CHECK_EQ_I(JIM_NOTE_ID(&out[1]), 0);
+}
+
 static void no_interval_no_second(void)
 {
     jim_event out[JIM_NOTES_MAX];
@@ -995,6 +1008,7 @@ static void no_interval_no_second(void)
 int main(void)
 {
     RUN(a_note_and_its_second);
+    RUN(a_note_keeps_its_id);
     RUN(no_interval_no_second);
     return test_summary();
 }

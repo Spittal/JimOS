@@ -13341,3 +13341,27 @@ its synth share is 128 bytes bigger), looked at.
 instrument: a note pressed swells, two fingers on one pitch bend apart; on gears and hottub, sliding up a key
 (controller 74) opens the filter. The log at boot: no synth's state "in SDRAM" (each fits the 1792 share). The
 load of gears with eight notes held, against E297's figure.
+
+## E327: Note effects keep a passed-through note's id (2026-12-10, author-experience lane)
+
+**The question.** E314: a note with an id (an MPE controller's member channel) has its own expression, which the
+core sends to the instrument directly, naming the note by its id. Between the keys and the instrument a note effect
+gives the notes: does a key it passes on keep its id, and does a note it makes have none (two notes with one id
+would take each other's bends)?
+
+**Found.** Both note effects set `value` to 0 on everything they gave. The arpeggiator passes no key through (every
+note is a step it makes): right as it was. Endless passes the keys through while recording (shift held: each key
+is heard as played): those lost their id, so an MPE controller's note played into a recording had no expression.
+The note scaffold (`jimos module new --kind note`) did the opposite: its second note, a copy of the played one, kept
+the played note's id.
+
+**Built.** Endless keeps each recorded key's id (`rec_ids`, 4 bytes of state) and gives it on the key's note on, its
+note off and the note off a stop sends; the sequence's notes keep none. The scaffold's second note has none.
+
+**Tests.** `modules/endless/tests/test_endless.c` (`test_ids`: two recorded keys with ids 9 and 10 heard with them,
+the sequence a key with id 11 starts played with none, a key held at a stop ended with its id);
+`modules/arp/tests/test_arp.c` (`test_ids`: a chord with ids 20 to 22, every note played without one); the note
+scaffold's test (`a_note_keeps_its_id`). Golden hashes unchanged (the plain notes' `value` is 0 as before).
+
+**Unit check worth doing** (none done): with an MPE controller, endless recording (shift held): each finger's
+bend heard on its own note while recording.

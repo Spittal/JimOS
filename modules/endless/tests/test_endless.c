@@ -315,6 +315,46 @@ static void test_groove(void)
     note_run_groove = 0;
 }
 
+/* E327: a key heard while recording passes through with its id (an MPE controller's note: the instrument hears its
+ * own expression); the notes the sequence plays are made here and have none, whatever id the key that starts them
+ * had. A stop ends a held key with its id too. */
+#define ID_ON(f, n, id, shift) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 90, \
+                                 .param = (shift) ? JIM_NOTE_SHIFT : 0, .value = (id) }
+#define ID_OFF(f, n, id, shift) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n), \
+                                  .param = (shift) ? JIM_NOTE_SHIFT : 0, .value = (id) }
+static const jim_event id_events[] = {
+    ID_ON(0, 60, 9, 1), ID_OFF(1, 60, 9, 1), ID_ON(2, 64, 10, 1), ID_OFF(3, 64, 10, 1),
+    ID_ON(20, 62, 11, 0), ID_OFF(300, 62, 11, 0),
+    ID_ON(320, 67, 12, 1), STOP(330),
+};
+
+static void test_ids(void)
+{
+    const note_script s = { id_events, sizeof id_events / sizeof id_events[0], 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(400), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    unsigned kept = 0, made = 0;
+    for (uint32_t i = 0; i < run.count; i++) {
+        const jim_event *e = &run.log[i];
+        if (e->type != JIM_EVENT_NOTE_ON && e->type != JIM_EVENT_NOTE_OFF) {
+            continue;
+        }
+        if (e->frame < F(4)) { /* the keys recorded, heard as played: 60 with 9, 64 with 10 */
+            CHECK_EQ_I(JIM_NOTE_ID(e), e->note == 60 ? 9 : 10);
+            kept++;
+        } else if (e->frame < F(300) + 64u) { /* the sequence, a tone up: made here */
+            CHECK_EQ_I(JIM_NOTE_ID(e), 0);
+            made++;
+        } else if (e->note == 67) { /* the key held at the stop: on and off with its id */
+            CHECK_EQ_I(JIM_NOTE_ID(e), 12);
+            kept++;
+        }
+    }
+    CHECK_EQ_I(kept, 6);
+    CHECK(made >= 4);
+}
+
 int main(void)
 {
     RUN(test_record_and_play);
@@ -326,5 +366,6 @@ int main(void)
     RUN(test_chords);
     RUN(test_chord_tie);
     RUN(test_groove);
+    RUN(test_ids);
     return test_summary();
 }

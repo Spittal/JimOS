@@ -1105,7 +1105,8 @@ case JIM_EVENT_EXPRESSION:
 - Without the block the voices take every note as a plain one and ignore expression: `jim_voices_note_on_id` is
   then `jim_voices_note_on`. The block is optional because a synth's fast state is 1792 bytes (docs/memory.md):
   check your `state_size` before adding it.
-- A note effect that passes notes on keeps the event's `value` (the id) as it came.
+- A note effect that passes notes on keeps the event's `value` (the id) as it came; a note it makes has none (0),
+  so two notes never share an id (E327: endless's recorded keys, the note scaffold's played note).
 - Costs (the Blackfin simulator's cycles, an instruction-level estimate, E314): nothing arriving, 1 cycle a voice
   a tick; an expression event about 1000; a tick with all eight notes' bend and pressure on their way about 450 a
   voice (81 steady).

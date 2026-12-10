@@ -68,6 +68,7 @@ typedef struct endless_state {
     uint16_t swung;     /* the second step's tick in the pair */
     /* the keys */
     uint8_t rec_keys[CHORD_MAX]; /* the keys held while recording (shift), each heard while held; NO_NOTE: none */
+    uint8_t rec_ids[CHORD_MAX];  /* E327: each one's id as it came (JIM_NOTE_ID; 0: none), kept on what is heard */
     uint8_t rec_count;  /* how many: the step is done when it comes back to 0 */
     uint8_t rec_step;   /* the step they write to */
     uint8_t held[HELD_MAX];
@@ -109,7 +110,9 @@ static void timing(endless_state *s)
     s->swung = (uint16_t)((s->pair * s->swing_pct * 41944u) >> 22); /* / 100, exact below 14,400 * 2 */
 }
 
-static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)
+/* A note to give at the next chunk; `id` the note's (E327: a key passed through keeps its own, so the instrument
+ * hears its expression; a note the sequence makes has none). */
+static void pend_id(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity, uint8_t id)
 {
     if (s->pending_count < PENDING_MAX) {
         jim_event *e = &s->pending[s->pending_count++];
@@ -118,8 +121,13 @@ static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)
         e->note = note;
         e->velocity = velocity;
         e->param = 0;
-        e->value = 0;
+        e->value = id;
     }
+}
+
+static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)
+{
+    pend_id(s, type, note, velocity, 0);
 }
 
 static void silence(endless_state *s)
@@ -234,8 +242,9 @@ static void note_on(endless_state *s, const jim_event *e)
             s->rec_step = JIM_ENDLESS_STEPS; /* full: heard, not stored */
         }
         s->rec_keys[free] = e->note;
+        s->rec_ids[free] = JIM_NOTE_ID(e);
         s->rec_count++;
-        pend(s, JIM_EVENT_NOTE_ON, e->note, velocity);
+        pend_id(s, JIM_EVENT_NOTE_ON, e->note, velocity, s->rec_ids[free]);
         return;
     }
     held_remove(s, e->note);
@@ -255,7 +264,7 @@ static void note_off(endless_state *s, const jim_event *e)
         if (s->rec_keys[i] == e->note) { /* a recorded key let go: the step is done when they all are */
             s->rec_keys[i] = NO_NOTE;
             s->rec_count--;
-            pend(s, JIM_EVENT_NOTE_OFF, e->note, 0);
+            pend_id(s, JIM_EVENT_NOTE_OFF, e->note, 0, s->rec_ids[i]);
             return;
         }
     }
@@ -339,7 +348,7 @@ static void handle_event(void *state, const jim_event *e)
         stop(s);
         for (uint32_t i = 0; i < CHORD_MAX; i++) {
             if (s->rec_keys[i] != NO_NOTE) {
-                pend(s, JIM_EVENT_NOTE_OFF, s->rec_keys[i], 0);
+                pend_id(s, JIM_EVENT_NOTE_OFF, s->rec_keys[i], 0, s->rec_ids[i]);
                 s->rec_keys[i] = NO_NOTE;
             }
         }

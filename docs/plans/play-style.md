@@ -81,7 +81,8 @@ Left:
   fabric, gears, hottub, the sampler, sink, toad), the synth's fast share grown to 1792 bytes for the block.
 - Timbre is heard by gears and hottub, as their filter's cutoff (E326); the others keep it unused.
 - An upper zone's notes play as plain ones. A note effect (a sequencer, the arpeggiator) between the keyboard and
-  the instrument passes on what it makes: its notes carry no id unless it keeps the event's `value`.
+  the instrument passes on what it makes: its notes carry no id unless it keeps the event's `value`. Endless keeps
+  it on the keys it passes through while recording, and the arpeggiator passes none through (E327).
 - On the unit, with an MPE controller: not tried (docs/experiments, E314's checks).
 
 The unit's own keys can't send any of it: it is for a MIDI keyboard.
