@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Everything CI checks, runnable locally, in two tiers.
 #
-#   scripts/check.sh            about 2 s: safety, layering, tables, the Mac build and tests, the Blackfin build.
+#   scripts/check.sh            about 11 s warm: safety, layering, tables, the Mac build and tests (ctest 7 s), the
+#                               Blackfin build.
 #                               Before every commit.
 #   scripts/check.sh --device   also the Blackfin tests in GDB's simulator and the cycle benchmark, in one parallel
 #                               run, only those whose compiled program changed since they last passed (the simulator
 #                               is deterministic: the same bytes, the same result): when core/ or modules/ change, and
-#                               before a release. They never exercise the drivers (platform/op1).
-#   scripts/check.sh --device --full   every one of them (about 130 s on 14 cores): at milestones.
+#                               before a release. They never exercise the drivers (platform/op1). 15 s with none to
+#                               run; 4 to 6 minutes after a change to core/ (every program links it). A Mac is kept
+#                               awake while they run (caffeinate, E305).
+#   scripts/check.sh --device --full   every one of them (about 5.5 minutes on 14 cores; the longest, toad's and
+#                               collage's first shards, about 3 each): at milestones. (E328: measured 2026-12-10.)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -68,7 +72,12 @@ if [[ "${1:-}" == "--device" ]]; then
   # The tests and the benchmark in one parallel run (long tests sharded, tests/CMakeLists.txt), skipping each whose
   # program, simulator and command are the bytes that last passed (tools/check_device.py); --full: all of them.
   say "Blackfin tests and cycle benchmark (simulator, $jobs at a time)"
-  python3 -I tools/check_device.py build/bfin-sim "$jobs" ${2:-}
+  # E305: a Mac that sleeps mid-run stops the simulators' clocks and the tests "time out": kept awake while they run.
+  awake=()
+  if [[ "$(uname)" == Darwin ]] && command -v caffeinate >/dev/null; then
+    awake=(caffeinate -i)
+  fi
+  ${awake[@]+"${awake[@]}"} python3 -I tools/check_device.py build/bfin-sim "$jobs" ${2:-}
 fi
 
 say "all checks passed"

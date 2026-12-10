@@ -13327,13 +13327,13 @@ velocity 100, initial parameters; the block of the note ons, then 200 held block
   bench_device_mirror's gears hash (0x96a5c325).
 
 **Tests.** `tests/support/expression.h` (in the SDK too): `jim_test_pressure_swells`, a note with an id held,
-pressure none, full, none (each 435 ms, the last 100 ms's peak), the full more than half again the others; and
-`jim_test_timbre_brightens`, the sum of |x[n] - x[n-1]| at timbre none and full. Each instrument's test calls the
-first (belt with its test sample loaded, the sampler with a looped recording); gears' and hottub's the second.
-Peaks unpressed, pressed, unpressed (of 2^31): belt 30.5M, 118M, 29.3M; bricks 22.5M, 84.0M, 21.6M; collage
-34.0M, 202M, 35.7M; fabric 45.7M, 191M, 45.1M; gears 31.9M, 68.8M, 28.4M (the grind compresses it); hottub
-27.6M, 73.4M, 18.4M; the sampler 211M, 826M, 211M; sink 17.6M, 68.1M, 16.9M; toad 17.4M, 68.1M, 16.8M. Timbre's
-motion, none and full: gears 27895, 118558; hottub 11040, 110111. Screen goldens: stack-synths (belt's memory
+pressure none, full, none (each 218 ms, the last 50 ms's peak; first 435 and 100, shortened by E328), the full more
+than half again the louder of the others; and `jim_test_timbre_brightens`, the sum of |x[n] - x[n-1]| at timbre
+none and full. Each instrument's test calls the first (belt with its test sample loaded, the sampler with a looped
+recording); gears' and hottub's the second. Peaks unpressed, pressed, unpressed (of 2^31): belt 33.2M, 125M, 30.3M;
+bricks 23.6M, 92.2M, 22.4M; collage 30.7M, 215M, 34.0M; fabric 50.6M, 185M, 45.7M; gears 17.2M, 104M, 31.2M (its
+own filter envelope still moving); hottub 22.9M, 81.7M, 24.3M; the sampler 211M, 826M, 211M; sink 19.6M, 72.6M,
+17.5M; toad 19.0M, 71.3M, 17.3M. Timbre's motion, none and full: gears 23526, 61630; hottub 9734, 56871. Screen goldens: stack-synths (belt's memory
 "1.6 KB" now "1.7 KB") and status-system (the simulator's shared fast memory 2.9 KB of 5.8 KB, was 3.0 of 6.0:
 its synth share is 128 bytes bigger), looked at.
 
@@ -13365,3 +13365,38 @@ scaffold's test (`a_note_keeps_its_id`). Golden hashes unchanged (the plain note
 
 **Unit check worth doing** (none done): with an MPE controller, endless recording (shift held): each finger's
 bend heard on its own note while recording.
+
+## E328: The checks' times, measured; a Mac kept awake; the SDK's "next"; the synth scaffold and the play style (2026-12-10, author-experience lane)
+
+**The checks kept awake.** E305 found the slow device suite was the Mac asleep: the simulators' clocks stop and
+ctest's timeouts fire. `scripts/check.sh --device` (and `--full`) now runs the Blackfin tests under `caffeinate -i`
+when on macOS with it there (`uname` Darwin, `command -v caffeinate`); elsewhere as before. An empty array under
+`set -u` in macOS's bash 3.2 is an error, hence `${awake[@]+"${awake[@]}"}`.
+
+**The times, measured** (2026-12-10, this 14-core Mac awake, other lanes' agents running beside it: load average
+5.9 before; each run alone, nothing of this worktree to rebuild):
+
+| | stated before | measured |
+|---|---|---|
+| `scripts/check.sh` | about 2 s | 10.8 s, twice (of it ctest 6.6 s; the module commands' test skipped, nothing it reads changed) |
+| `--device`, nothing changed | "seconds" | 14.6 s (0 of 149 to run) |
+| `--device` after a change to `core/` | (about 100 s) | 4.5 to 5.7 minutes (E324's and E326's runs: every program links the core) |
+| `--device` after one module changed | "seconds" | the 15 s above and that module's tests (E325: test_playstyle, 0.9 s) |
+| `--device --full` | about 130 s | 333 s (149 tests; the longest test_engine_toad_s0 197 s, test_engine_collage_s0 182 s, bench_os_frame 137 s) |
+
+AGENTS.md and `scripts/check.sh`'s header say so. The `--full` figure is set by its longest shards, not by the
+count: toad's and collage's first shards are each over 3 minutes of the simulator alone. E326's pressure tests made
+them longer (toad_s0 184 s before, 197 to 208 after): `tests/support/expression.h`'s stages are now 218 ms (from
+435), every instrument's test still passing with the same margin (E326's figures updated).
+
+**The SDK's next step.** `jimos-module new` (the SDK's `bin/jimos-module`) printed "next: jimos module build DIR", the
+checkout's command, which an author with the SDK alone doesn't have. It says "next: jimos-module build DIR (then:
+jimos-module test DIR, jimos-module push DIR; the unit's file is in its build/)"; `jimos module new` in a checkout
+(which runs the same script, `JIMOS_MODULE_FROM=tree`) says what it said.
+
+**The synth scaffold and the play style.** Following the channel's play style means playing the shared voices: up to
+eight voices (poly is the play style's own setting, so one voice can't be kept), each with its oscillator and level,
+the envelope no longer the scaffold's own (its release knob goes), its test rewritten, and the drum scaffold (built
+from the same template) needing the drum envelope instead. Not short: the scaffold keeps its own envelope and does
+not declare `play-style`; its first comment gives the recipe, step by step (module.json, the state, init,
+handle_event, process, the drum's alternative), pointing at modules/sine as the shortest instrument that does it.

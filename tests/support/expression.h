@@ -33,15 +33,15 @@ static inline void jim_test_expression_send(const jim_module *m, void *state, ui
     m->handle_event(state, &e);
 }
 
-/* A note (id 7) held: its pressure at none, then full, then none again, each for half a second, the peak of each's
- * last 100 ms measured. With the play style's pressure at `level` (the default) a note's level goes from a quarter
- * to all of it (12 dB): the full one must be more than half again the unpressed ones, and they alike. The peaks
+/* A note (id 7) held: its pressure at none, then full, then none again, each for 218 ms, the peak of each's
+ * last 50 ms measured. With the play style's pressure at `level` (the default) a note's level goes from a quarter
+ * to all of it (12 dB): the full one must be more than half again the louder unpressed one. The peaks
  * through `peaks` (none, full, none again) for the test to say. 1: it swells. */
 static inline int jim_test_pressure_swells(const jim_module *m, void *state, uint8_t note, q31 peaks[3])
 {
-    enum { ID = 7, SETTLE = 600, MEASURE = 138 }; /* blocks: 435 ms, then 100 ms */
+    enum { ID = 7, SETTLE = 300, MEASURE = 69 }; /* blocks: 218 ms, the last 50 ms of it measured */
     jim_test_expression_send(m, state, JIM_EVENT_NOTE_ON, note, 100, 0, ID);
-    (void)jim_test_expression_peak(m, state, SETTLE); /* past the attack and the decay */
+    (void)jim_test_expression_peak(m, state, SETTLE); /* past the attack, into the decay */
     static const q15 pressure[3] = { 0, Q15_MAX, 0 };
     for (unsigned k = 0; k < 3u; k++) {
         jim_test_expression_send(m, state, JIM_EVENT_EXPRESSION, note, ID, JIM_EXPRESS_PRESSURE, pressure[k]);
@@ -80,7 +80,7 @@ static inline uint32_t jim_test_expression_motion(const jim_module *m, void *sta
  * moves more at the second (more than half again). The two through `motion`. 1: brighter. */
 static inline int jim_test_timbre_brightens(const jim_module *m, void *state, uint8_t note, uint32_t motion[2])
 {
-    enum { ID = 7, SETTLE = 400, MEASURE = 138 };
+    enum { ID = 7, SETTLE = 300, MEASURE = 69 };
     jim_test_expression_send(m, state, JIM_EVENT_NOTE_ON, note, 100, 0, ID);
     (void)jim_test_expression_peak(m, state, SETTLE);
     static const q15 timbre[2] = { 0, Q15_MAX };

@@ -290,7 +290,11 @@ def cmd_new(args: list[str]) -> int:
     say(f"{"an" if kind[0] in "aeiou" else "a"} {kind} called {name} in {folder}:")
     for rel in files:
         print(f"  {rel}")
-    print(f"next: jimos module build {folder}    (then: jimos module push {folder} --target sim, test, install)")
+    if os.environ.get("JIMOS_MODULE_FROM") == "tree":  # `jimos module new` in a JimOS checkout (tools/jimos_module.py)
+        print(f"next: jimos module build {folder}    (then: jimos module push {folder} --target sim, test, install)")
+    else:  # the SDK's own command, bin/jimos-module
+        print(f"next: jimos-module build {folder}    (then: jimos-module test {folder}, jimos-module push {folder}; "
+              "the unit's file is in its build/)")
     return 0
 
 
@@ -346,6 +350,18 @@ SYNTH = r'''/*
  * shaped by an envelope (jim/dsp/env.h) ticked every TICK frames. Fixed point throughout (jim/dsp/fixed.h): no
  * floating point, no heap. Its page is the UI kit's blocks with a picture (visual) and the cutoff in words (show); it
  * says hello in JimOS's log (config->log, the capability "log" in module.json).
+ *
+ * Its envelope is its own. To play by the channel's play style instead (T2: the envelope, play mode, glide, velocity,
+ * the voices, per-note expression), as JimOS's instruments do (docs/modules.md, "The services", play-style;
+ * modules/sine is the shortest):
+ *   - module.json: "play-style" in "capabilities";
+ *   - the state: a jim_voices (jim/dsp/voice.h), a jim_play_style_reader, and per voice its oscillator;
+ *   - init: jim_voices_init, then jim_play_style_open(&s->style, config->play_style);
+ *   - handle_event: if jim_play_style_changed(&s->style), JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+ *     notes to jim_voices_note_on_id / jim_voices_note_off_id, JIM_EVENT_BEND to jim_voices_bend;
+ *   - process: every 32 frames jim_voices_tick, then for each active voice jim_voice_tick (its level) times its
+ *     velocity, and its increment (`moved` says it changed);
+ *   - a drum instead: a jim_drum_env_shape, jim_drum_env_follow, and a jim_drum_env each voice (jim/dsp/drum_env.h).
  */
 #include "jim/engines/NAME.h"
 

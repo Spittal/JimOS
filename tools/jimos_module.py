@@ -112,7 +112,8 @@ def outside(name: str) -> Path | None:
 def sdk(args: list[str]) -> int:
     """The module SDK's command (build/sdk/bin/jimos-module), the SDK exported first if it's missing or stale."""
     path = tool("jimos_sdk").ensure()
-    return subprocess.run([sys.executable, "-I", str(path / "tools" / "jimos_module_sdk.py"), *args]).returncode
+    return subprocess.run([sys.executable, "-I", str(path / "tools" / "jimos_module_sdk.py"), *args],
+                          env={**os.environ, "JIMOS_MODULE_FROM": "tree"}).returncode  # its "next:" in our words
 
 
 def resolve(name: str) -> Path:

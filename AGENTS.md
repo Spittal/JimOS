@@ -68,9 +68,9 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
-scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
-scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (seconds): core/ or modules/ changed, releases
-scripts/check.sh --device --full   # every Blackfin test (~130 s): milestones
+scripts/check.sh            # ~11 s warm: safety, layering, tables, host build + tests, Blackfin build (before every commit)
+scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (15 s with none; 4-6 min after a core/ change): core/ or modules/ changed, releases
+scripts/check.sh --device --full   # every Blackfin test (~5.5 min on 14 cores): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: sine (default), gears; INDEX=VALUE sets a parameter (gears' 3: grind)
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
@@ -87,9 +87,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 ## Git
 
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
-  commit: `scripts/check.sh` passes (about 2 s) and the experiment log is
-  current. `scripts/check.sh --device` (the Blackfin simulator tests, about
-  100 s) too when `core/` or `modules/` changed, and before a release. The safety nets, the bursttest and
+  commit: `scripts/check.sh` passes (about 11 s) and the experiment log is
+  current. `scripts/check.sh --device` (the Blackfin simulator tests whose
+  program changed: seconds for a module, 4 to 6 minutes for `core/`) too when `core/` or `modules/` changed, and before a release. The safety nets, the bursttest and
   `--full` are for big milestones only (docs/first-flash.md).
 - Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
   a dedicated commit that explains the change and its evidence. Allowlist and
