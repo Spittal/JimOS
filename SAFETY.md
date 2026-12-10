@@ -178,7 +178,7 @@ TE-BOOT in op1emu.
   through its watchdog, so the owner can reach TE-BOOT with COM held while
   USB powers the unit. Nothing is stored.
 - **Developer commands** (the owner's decision, 2026-11-30).
-  `tools/jimos` may send a running JimOS image four kinds of command:
+  `tools/jimos` may send a running JimOS image five kinds of command:
   - an image to run from RAM;
   - a module to load into RAM (ADR 0018: `jimos module push`, the file
     staged with request 4's chunks, then request 15 with its length and
@@ -192,7 +192,15 @@ TE-BOOT in op1emu.
     backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
     `jimos ls`, `pull` and `backup` read them (request 9); `jimos push`,
     `rm` and `restore` write or remove them (requests 10–12,
-    `platform/op1/src/store_usb.c`).
+    `platform/op1/src/store_usb.c`);
+  - the clock (the owner's decision, 2026-12-09: "have a general setting
+    called set clock and the user can run it on their own and we'll build a
+    little UI in to change it as well"): `jimos clock` reads the unit's date
+    and time (request 16, device to host); `jimos clock set` sets them
+    (request 16, host to device, value 0x7E57, 7 bytes: the year, month,
+    day, hour, minute and second). The core checks the date as it checks a
+    module's `time-set` request, and the write is S11's. Only this command
+    sets the clock: no other command does it as a side effect.
 
   Limits:
   - The receiver writes only SDRAM and L1, never NAND, OTP or an I²C
@@ -202,7 +210,8 @@ TE-BOOT in op1emu.
     which refuse TE-BOOT's files, and replaces the old file only after a
     CRC-32 over all of it matches. From there it reaches the NAND only as
     any file does: S3's driver, blocks 132–4095. Nothing received names a
-    block or a page.
+    block or a page. The other is the clock: the date and time asked for
+    stay in the real-time clock, written as S11 says and no other way.
   - The loader arms an 8-second watchdog. An image that hangs restarts the
     unit into the installed image (tested, E45).
   - An image run from RAM is built with the same rules compiled in, and
@@ -416,6 +425,56 @@ controller has registers that look like its own power supply
 
     The only differences allowed are the ones listed above.
   - Review of the driver.
+
+### S11. The real-time clock: only the time, set when the owner asks
+
+The processor's real-time clock (`0xFFC00300`–`0xFFC003FF`; HRM rev 1.2
+ch. 14) keeps the date and the time of day on its own supply while the unit
+is off. A wrong time damages nothing, and nothing in the boot chain above
+is known to read it. But its alarm and stopwatch can interrupt or wake the processor (pp. 14-14 to
+14-17), and a prescaler switched off makes it count 32768 times too fast
+(p. 14-6). So its registers aren't open to any code.
+
+- **One driver.** Only `platform/op1/src/rtc.c` (`RTC_DRIVER_FILES` in
+  `tools/check_safety.py`) names the clock's registers.
+- **What it may write, and for what:**
+  - `RTC_STAT` (`0xFFC00300`): the date and the time of day, when the owner
+    asks: `jimos clock set` (S5), or the clock page on the unit, confirmed
+    (the `time-set` service, ADR 0020). Never as a side effect of anything
+    else. The core checks the request first: a real date from 2011-01-01 to
+    2099-09-18, the range the 15-bit day count holds from the stock
+    firmware's epoch, 2010-01-01 (E84).
+  - `RTC_PREN` (`0xFFC00314`) = 1, the prescaler on: only as the first step
+    of such a set, and only when it reads 0 (a clock whose supply was lost:
+    Table 14-2, p. 14-18, "Power on from no power"). It is the one value the
+    stock firmware's own clock set-up writes (E84), and the manual calls it
+    safe at every boot (p. 14-6). Never 0.
+- **What it never touches:** `RTC_ALARM`, `RTC_SWCNT` and `RTC_ICTL` aren't
+  named anywhere: the alarm, the stopwatch and the interrupt enables stay as
+  they are, and no RTC interrupt is enabled. `RTC_ISTAT` (`0xFFC00308`) is
+  only read, for its write-pending bit; none of its flags is cleared.
+- **On what authority.** This is an exception to S4's rule that a write
+  needs evidence from TE's firmware. The stock firmware was seen reading
+  `RTC_STAT` and writing `RTC_PREN` = 1 (E84), never writing `RTC_STAT`.
+  The owner, 2026-12-09: "Yeah, I'm totally fine with the exception to just
+  do the normal way of setting the clock." The normal way is the manual's,
+  HRM rev 1.2 ch. 14:
+  - "Register Writes", pp. 14-8 to 14-9: a write is held and lands on the
+    clock's next 1 Hz tick; the write-pending bit says so; a register isn't
+    written again, or read back, while it is set.
+  - "Write Latency", p. 14-9: a write is posted just after a tick, and the
+    hardware adds the second that passes before it lands.
+  - "Setting Time of Day", p. 14-13, and Figure 14-4, p. 14-20: the fields
+    of `RTC_STAT`; 32-bit accesses only.
+  - "Prescaler Enable", pp. 14-5 to 14-6, and Table 14-2, p. 14-18.
+- **It never waits in place.** A set is asked for and lands over later
+  main-loop passes (two seconds at most); the audio path is never held up.
+  A write cut short by a restart or by power-off is dropped by the hardware
+  (p. 14-9) and the old time stays.
+- **Enforced by:** `tools/check_safety.py`: the clock's registers, by name
+  or address, outside the driver; in the driver, any of its addresses but
+  the three above, the three names never touched, and any write but a plain
+  assignment to `RTC_STAT` and `RTC_PREN = 1`. Review of the driver.
 
 ## Everywhere
 

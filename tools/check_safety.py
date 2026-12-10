@@ -49,6 +49,16 @@ TWI_READS = "platform/op1/twi_reads.def"
 # S8: the only file allowed to touch the panel controller's bus and pin functions.
 PANEL_DRIVER_FILES = ("platform/op1/panel.c",)
 PANEL_SEQUENCE = "platform/op1/panel_sequence.def"
+# S11 (the owner's approval, 2026-12-09): the processor's real-time clock. One file may name its registers. There, only
+# RTC_STAT (the time), RTC_ISTAT (read: the write-pending bit) and RTC_PREN appear; the only writes are a plain
+# assignment to RTC_STAT and `RTC_PREN = 1`. The alarm, the stopwatch and the interrupt control are never named.
+RTC_MMR = (0xFFC00300, 0xFFC003FF)
+RTC_DRIVER_FILES = ("platform/op1/src/rtc.c",)
+RTC_ADDRESSES = {0xFFC00300, 0xFFC00308, 0xFFC00314}  # RTC_STAT, RTC_ISTAT, RTC_PREN (HRM rev 1.2 Table A-5, pA-6)
+RTC_NAMES = re.compile(r"\bRTC_(STAT|ICTL|ISTAT|SWCNT|ALARM|PREN)\b")
+RTC_NEVER = re.compile(r"\bRTC_(ICTL|SWCNT|ALARM)\b")
+RTC_ASSIGN = re.compile(r"\bRTC_(STAT|ISTAT|PREN)\s*((?:<<|>>|[-+*/%&|^])?=)(?!=)\s*([^;]*)")
+RTC_STEP = re.compile(r"(\+\+|--)\s*RTC_(STAT|ISTAT|PREN)\b|\bRTC_(STAT|ISTAT|PREN)\s*(\+\+|--)|(?<!&)&\s*RTC_(STAT|ISTAT|PREN)\b")
 # S5: the only place that may address device volumes.
 DEVICE_TOOL_DIR = "tools/device/"
 # S6: file types that are Teenage Engineering material or device dumps.
@@ -56,7 +66,8 @@ DEVICE_TOOL_DIR = "tools/device/"
 FORBIDDEN_SUFFIXES = (".op1", ".ldr", ".db", ".aif", ".aiff", ".nand", ".img", ".bin", ".key")
 OTP_DUMP_SIZE = 8192
 
-HEX = re.compile(r"0[xX]([0-9a-fA-F]{1,8})\b")
+# A C integer suffix (0xFFC03600u, UL) is part of the literal: without it here, a suffixed address matched nothing.
+HEX = re.compile(r"0[xX]([0-9a-fA-F]{1,8})(?:[uU][lL]{0,2}|[lL]{1,2}[uU]?)?\b")
 ASM_HIGH = re.compile(r"\.H\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
 ASM_LOW = re.compile(r"\.L\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
 OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
@@ -153,6 +164,22 @@ def check_device_source(path: str, text: str) -> list[Finding]:
             any(in_range(v, r) for v in values for r in PANEL_MMR) or PANEL_NAMES.search(line)
         ):
             findings.append(Finding("S8", path, number, "touches the panel bus or pin functions outside the guarded driver"))
+        if path not in RTC_DRIVER_FILES:
+            if any(in_range(v, RTC_MMR) for v in values) or RTC_NAMES.search(line):
+                findings.append(Finding("S11", path, number, "touches the real-time clock outside its driver"))
+        else:
+            if any(in_range(v, RTC_MMR) and v not in RTC_ADDRESSES for v in values) or RTC_NEVER.search(line):
+                findings.append(Finding("S11", path, number,
+                                        "the clock's alarm, stopwatch or interrupt control (never touched)"))
+            for assign in RTC_ASSIGN.finditer(line):
+                register, operator, value = assign.group(1), assign.group(2), assign.group(3).strip()
+                if register == "STAT" and operator == "=":
+                    continue  # the time: validated by the core, the day count by the driver
+                if register == "PREN" and operator == "=" and re.fullmatch(r"1[uU]?", value):
+                    continue  # the prescaler started: the only value (E84; HRM p14-5)
+                findings.append(Finding("S11", path, number, f"a write to RTC_{register} the rules don't list"))
+            if RTC_STEP.search(line):
+                findings.append(Finding("S11", path, number, "a clock register changed in place, or its address taken"))
     # Split .H/.L loads can sit on different lines: check the whole file too.
     whole = addresses_in(code)
     if not findings:
@@ -164,6 +191,8 @@ def check_device_source(path: str, text: str) -> list[Finding]:
             findings.append(Finding("S4", path, 0, "assembles an I2C controller address from .H/.L halves"))
         if path not in PANEL_DRIVER_FILES and any(in_range(v, r) for v in whole for r in PANEL_MMR):
             findings.append(Finding("S8", path, 0, "assembles a panel bus or pin function address from .H/.L halves"))
+        if any(in_range(v, RTC_MMR) and (path not in RTC_DRIVER_FILES or v not in RTC_ADDRESSES) for v in whole):
+            findings.append(Finding("S11", path, 0, "assembles a real-time clock address from .H/.L halves"))
     return findings
 
 
@@ -582,6 +611,23 @@ def self_test() -> int:
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_SPI_PINS(\"P1 s\")\n"
                                b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
         ("S8", "platform/op1/display.c", b"#define SPI_CTL (*(volatile short *)0xFFC00500)\n"),
+        ("S1", "core/x.c", b"#define X (*(volatile short *)0xFFC03600u)\n"),       # a suffix hides nothing
+        ("S4", "platform/op1/codec.c", b"x = *(volatile short *)0xFFC01400UL;\n"),
+        ("S11", "core/os/src/services.c", b"RTC_STAT = 0;\n"),                      # outside the driver
+        ("S11", "platform/op1/src/os_main.c", b"x = *(volatile uint32_t *)0xFFC00300u;\n"),
+        ("S11", "modules/clock/clock.c", b"*(volatile uint32_t *)0xFFC00300 = 0;\n"),
+        ("S11", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x0304;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"#define RTC_ALARM (*(volatile uint32_t *)0xFFC00310u)\n"),
+        ("S11", "platform/op1/src/rtc.c", b"RTC_SWCNT = 0;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"x = RTC_ICTL;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"*(volatile uint16_t *)0xFFC00304u = 0x8000u;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"RTC_PREN = 0;\n"),                      # the prescaler stopped
+        ("S11", "platform/op1/src/rtc.c", b"RTC_PREN = on;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"RTC_PREN &= ~1u;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"RTC_ISTAT = 0x807Fu;\n"),               # a status flag cleared
+        ("S11", "platform/op1/src/rtc.c", b"RTC_STAT |= 1u;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"RTC_STAT++;\n"),
+        ("S11", "platform/op1/src/rtc.c", b"volatile uint32_t *p = &RTC_STAT;\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
         ("S6", "release/JIMOS.KEY", b"x"),
@@ -611,6 +657,12 @@ def self_test() -> int:
                          b"JIM_PANEL_SPI(0x70, 0x00, 0x02, \"P3 spi 1\")\nJIM_PANEL_SPI(0x72, 0x01, 0x92, \"P3 spi 2\")\n"
                          b"JIM_PANEL_RGB_TIMERS(\"P3 t\")\nJIM_PANEL_RGB_START(\"P3 r\")\n"),
         ("platform/op1/src/op1_display.c", b"#define PPI_CONTROL 0xFFC01000\n#define DMA0 0xFFC00C00\n"),
+        ("platform/op1/src/rtc.c", b"#define RTC_STAT (*(volatile uint32_t *)0xFFC00300u)\n"
+                                   b"#define RTC_ISTAT (*(volatile uint16_t *)0xFFC00308u)\n"
+                                   b"#define RTC_PREN (*(volatile uint16_t *)0xFFC00314u)\n"
+                                   b"if (RTC_ISTAT & 0x4000u) {\n    return;\n}\nif (RTC_PREN == 0) {\n    RTC_PREN = 1u;\n}\n"
+                                   b"RTC_STAT = days << 17 | hour << 12 | minute << 6 | second;\n"
+                                   b"x = RTC_STAT >> 17;\nif (ready && RTC_PREN == 1) {\n}\n"),
     ]
     for path, data in clean:
         found = check_file(path, data)
