@@ -766,6 +766,13 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
 - Any other module with the capability may read them in `process()`. Only the multitrack writes them.
 - The buffers are lent for the call: they hold this block and nothing after it. In the main loop read `count` only.
 - A tape and a mixer use their plain `process()`, as every type does.
+- **The song** (E302; a multitrack alone, where there is storage; else `config->tracks->song` is null): a
+  recording longer than your memory, kept on the storage in chunks you number, with a table you write. Ask from
+  `background()`, one request a call: `jim_tracks_fetch` (a chunk read into your `bulk`), `jim_tracks_keep` (a
+  chunk written), `jim_tracks_commit` (the table, after the chunks it names; the chunks it no longer names are then
+  removed) and `jim_tracks_table` (the table read back). Each names a place by its offset in your `bulk`. The
+  answers come later, in order: `song->done` counts them and `song->result[n % JIM_SONG_RESULTS]` is request n's
+  (the bytes, or -1). Never wait for one in `process()`: play silence until the chunk is there.
 
 **`album`**: a recorder's memory as a ring over a recording longer than it (E285). Read only.
 

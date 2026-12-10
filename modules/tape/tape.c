@@ -223,6 +223,9 @@ typedef struct tape_state {
     uint16_t *slot_of;
     const jim_tracks_service *svc;
     uint32_t pool_max, pool_top, win_gen, table_gen, rec_lo, rec_at;
+    /* the window's count of changes, the main loop's (here, not in the window: the audio path reads it every block,
+     * and a stopped tape then touches no big memory, E304) */
+    volatile uint32_t gen;
     /* the main loop's words to the audio path, taken when the window's count moves: `apply`: the table read from the
      * storage is ready; `halt`: the song went away (a computer has the files): stop. `loading`: no table yet */
     uint8_t loading, apply, halt, pad2;
@@ -265,7 +268,6 @@ typedef struct ask_note {
 } ask_note;
 
 typedef struct window {
-    volatile uint32_t gen; /* first: the audio path reads it every block */
     uint32_t slots, chunks;
     uint32_t info_at, map_at, table_at, used_at, slots_at; /* offsets into the big memory */
     uint8_t song, phase, pending, bad;
@@ -313,7 +315,7 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     }
     /* a count this state hasn't seen, whatever it held before (a module put again in a state not cleared): the audio
      * path finds its cursors again at its next block, and takes the table when it comes */
-    w->gen = s->win_gen + 1u;
+    s->gen = s->win_gen + 1u;
     w->slots = slots;
     w->chunks = song ? JIM_SONG_CHUNKS : slots;
     w->info_at = head;
@@ -980,7 +982,7 @@ static void split(tape_state *s)
  * what the main loop left to do here is done. Once in a while: not inlined. */
 static __attribute__((noinline)) void window_changed(tape_state *s)
 {
-    s->win_gen = *(volatile uint32_t *)s->win; /* (the window's first word: its count) */
+    s->win_gen = s->gen;
     for (unsigned t = 0; t < TRACKS; t++) {
         invalidate(s, t);
     }
@@ -1853,7 +1855,7 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
 JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                     q31 *const *tracks, uint32_t count, uint32_t frames)
 {
-    if (s->win && *(volatile uint32_t *)s->win != s->win_gen) { /* E303: a load and a compare a block */
+    if (s->gen != s->win_gen) { /* E303: a load and a compare a block */
         window_changed(s);
     }
     if (s->shared) {
@@ -2598,7 +2600,7 @@ static JIM_COLD uint32_t victim(tape_state *s, uint32_t d)
     if (idle != NO_SLOT) {
         s->slot_of[in[idle].chunk] = NO_SLOT;
         in[idle].state = SL_FREE;
-        w->gen = w->gen + 1u;
+        s->gen = s->gen + 1u;
     }
     return idle;
 }
@@ -2682,7 +2684,7 @@ static JIM_COLD void ask_done(tape_state *s, const ask_note *n, int32_t result)
         in->stamp = w->pass;
         s->slot_of[in->chunk] = n->slot;
         w->coming--;
-        w->gen = w->gen + 1u;
+        s->gen = s->gen + 1u;
     } else if (n->op == OP_KEEP) {
         in->busy = 0;
         w->keeping--;
@@ -2705,7 +2707,7 @@ static JIM_COLD void ask_done(tape_state *s, const ask_note *n, int32_t result)
         }
         s->apply = 1;
         w->phase = W_APPLY;
-        w->gen = w->gen + 1u;
+        s->gen = s->gen + 1u;
         return;
     }
     if (n->op != OP_FETCH) { /* the storage full or failing: said on the screen, tried again in a while */
@@ -2730,7 +2732,7 @@ static JIM_COLD void window_reset(tape_state *s)
     w->keeping = w->coming = w->committing = w->pending = w->bad = 0;
     w->phase = W_WAIT;
     s->halt = 1;
-    w->gen = w->gen + 1u;
+    s->gen = s->gen + 1u;
 }
 
 /* What is wanted this pass, by how far it is from the head the way the tape runs: the chunks under the tracks AHEAD

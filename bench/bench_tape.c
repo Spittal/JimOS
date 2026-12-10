@@ -102,7 +102,7 @@ static void report(const char *label, uint64_t total, uint32_t worst)
     jim_sim_puts("\n");
 }
 
-enum { STOPPED, PLAYING, BY_TRACKS, RECORDING, COUNTING, RUNNING_DOWN };
+enum { STOPPED, PLAYING, BY_TRACKS, RECORDING, COUNTING, RUNNING_DOWN, STOPPED_LENT };
 
 static void bench(const char *label, int what)
 {
@@ -125,7 +125,7 @@ static void bench(const char *label, int what)
     uint32_t worst = 0;
     for (uint32_t b = 0; b < BLOCKS; b++) {
         const uint32_t start = jim_cycles();
-        lent.lent = what == BY_TRACKS ? JIM_TAPE_TRACKS : 0u; /* E285: the tracks lent, as with a mixer */
+        lent.lent = what == BY_TRACKS || what == STOPPED_LENT ? JIM_TAPE_TRACKS : 0u; /* E285: the tracks lent, as with a mixer */
         jim_engine_tape.process(state_memory, in_l, in_r, out_l, out_r, BLOCK);
         const uint32_t spent = jim_cycles() - start;
         total += spent;
@@ -145,6 +145,7 @@ int main(void)
         tracks[t] = data[t];
     }
     bench("stopped", STOPPED);
+    bench("stopped, its tracks lent", STOPPED_LENT); /* E304: as it stands beside a mixer */
     bench("playing", PLAYING);
     bench("playing, its tracks lent", BY_TRACKS);
     bench("recording", RECORDING);

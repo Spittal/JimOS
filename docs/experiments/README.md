@@ -12713,6 +12713,65 @@ One fault found by the first session: the screen stopped at "loading". The tape 
 loads, and the frame after the table was taken was never drawn. The audio path now keeps the screen drawing a
 quarter of a second after the window changes (the bar mark's count, `snap_flash`, with a bar no tape has).
 
+## E304: The six-minute tape on the unit (2026-12-09, tape6 lane)
+
+**Question.** E301 to E303 on the unit: six minutes recorded, wound through, overdubbed and kept, the audio never
+late? What does it cost beside main's tape?
+
+**How.** RAM runs of `jimos-os.ldr` (the gate passed each time; the storage mounted; nothing installed), the
+unit's own keys by `jimos do`, the numbers from its log (10 s lines). The image seeds its own modules; the mixer
+file on the unit was built for another JimOS and is refused (by main's image too), so this tree's mixer and
+metronome were pushed into RAM. Main's image (b3350fa) was run the same way for the comparison. The tape is
+isolated; its requests go from `background()`.
+
+**Result: it works.**
+- 3 s recorded: `tape/00/0000` to `0002` (131,328 bytes each) and `tape/table` (5,208 bytes) on the storage.
+- Six minutes recorded on track 1 (to the tape's end, 5:59.9), a note held: 243 chunks. Then six minutes on track 2
+  while track 1 plays (reading ahead and writing behind at once): 485 chunks in `tape/00` and `tape/01`, 64 MB.
+  **Audio late 0 in both, the screen at 42 frames a second** but for one second at 21 in the twelve minutes (one
+  frame of 24 ms).
+- Wound with fast forward to 5:46 and played forwards, backwards, wound back 20 s and played: sound each time
+  (the log's peak), late 0.
+- The image run again from RAM (its memory cleared at start, 21,760 KB): the tape is back, both tracks, and plays
+  at 4:46. Main's image run in between (it knows nothing of `tape/`), then this one again: still back.
+- Three tracks erased: all 485 chunks gone from the storage within 30 s (a removal a pass). `tape/table` and the
+  two empty folders removed with `jimos rm`: the storage is as it was.
+
+**The cost (the unit's `cpu: per mille` of a block, means over 10 s; measured on the unit, not the simulator):**
+
+| | main (b3350fa) | this |
+|---|---|---|
+| tape, stopped, no mixer | 23 | 22-24 |
+| tape, stopped, its tracks lent to the mixer | 46 | 65-66 |
+| tape, recording track 1 (nothing else on it) | 162 | 177 |
+| tape, two tracks playing | 160 | 140-146 |
+| tape, recording a track over the others playing (one in main's run, one and two here) | 224 | 183-185 |
+| the audio path, recording over the others, mean/worst | 320/348 | 283-285/328 |
+| the main loop's longest pass, stopped | 3-8 ms | 3-7 ms |
+| the main loop's longest pass, recording | 4-8 ms | 22-28 ms (29 once) |
+| a frame's wall time, recording, mean/worst | 2.6/3.2 ms | 9.3-12.1/12.7 ms |
+| data CPLB misses a block, stopped / playing | 0.7 / 0.7 | 1.1 / 2.6 |
+
+- **Stopped beside a mixer costs 20 per mille more, and the cause isn't found.** The Blackfin simulator counts the
+  same instructions for that case (bench_tape's new "stopped, its tracks lent": 172.0 cycles a frame main's, 172.1
+  this), so it is the memory on the unit, not the code. Moving the window's change count out of the big memory
+  into the state (so a stopped tape touches none) changed nothing (65 before and after; kept, it is simpler).
+  Playing and overdubbing cost less than main's, recording alone 15 more. To do: find it (the state's place and
+  size against the data cache and the two page windows of an isolated module, E290).
+- **The main loop's longest pass while recording is 22 to 28 ms** (E301 predicted a 5.7 ms write call a chunk):
+  a chunk's write call and a frame's drawing in one pass. Nothing is late for it and the screen stays at 42, but it
+  is the figure to watch (E290's were 3 to 8 ms).
+- E301's write rate held: every chunk of the twelve minutes was on the storage when listed a few seconds after the
+  stop. Whether the reads kept up while winding at eight times the speed wasn't measured (a chunk not yet here is
+  silence); playing after each wind gave sound within the 6 s before the log's next line.
+
+**Seen once, not the tape's.** At the first start `tempo stopped: misaligned access (00049960) at 000DA514` (the
+metronome, isolated, with no mixer installed); not at the three later starts, nor on main's image.
+
+**Not done on the unit.** A real power-off (the installed firmware is an older JimOS: the owner's steps are in
+the report); a loop set across a window's edge and lift and drop there (the host's tests and the simulator's
+sessions cover them); the storage full.
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a
