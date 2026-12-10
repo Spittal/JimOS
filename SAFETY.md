@@ -542,12 +542,10 @@ What is true now:
     S1-S9 against a third party's privileged file.** Such a file can break
     either goal: push a chip past its limits, or erase TE-BOOT. Installing
     one is trusting its author as you trust this repository.
-  - So it is highly advised against. A module declares it only when its
-    kind can't run isolated yet (a tape, a mixer, a recorder, a utility;
-    ADR 0019), `jimos module check` and the build warn when a module that
-    could run isolated declares it, and a module that needs it and doesn't
-    declare it is refused, with the reason. Of JimOS's default set seven
-    declare it, each with its reason; the rest run isolated.
+  - So it is highly advised against. Every kind of module runs isolated
+    (the tape, the mixer and the recorder since E285, the utilities since
+    E288; ADR 0019), and `jimos module check` and the build warn whenever
+    a module declares it. Of JimOS's own modules none declares it (E289).
 - **A capability is a service of the core's** (ADR 0020). A module has only
   the services its manifest declares; every other is null. An isolated
   module with every capability still runs in user mode and reaches no MMR:
@@ -583,6 +581,12 @@ What is true now:
   page of the core's writable in user mode. Only these are:
   - its windows in the isolation arena (0x03C00000 and 0x01C00000, 4 MB
     each): its states, its bulk;
+  - the big memory of the role it holds, lent to it (E286): the
+    multitrack's tape memory, the album recorder's ring. Whole 4 MB pages
+    with nothing of the core's in them (never the core's write-back page,
+    `.persist`, the code or the arena), user-writable only while a call of
+    that module is the one being made (CPLB_USER_WR, PRM rev 2.2 Figure
+    6-24, p6-63), and for no other module's call;
   - the call's context page: its exchange and its stack;
   - during its `draw` or `visual` only, the draw window (the arena's second
     MB): its canvas's list and the UI kit's working state (E234).
