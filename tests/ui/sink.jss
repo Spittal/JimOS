@@ -1,8 +1,9 @@
-# Sink's own screen (docs/drawing.md): a faucet over a sink, line art. Blue the stream (sync: its ripples are the
-# sound's wave, the slave's cycles in each master cycle, torn where the master restarts it), green the tap's handle
-# (shape, saw to triangle), white the rings on the water and the splash (bright), orange the swirl in the basin
-# (sweep). It flows with the sound: the stream thickens and falls, the rings spread, the swirl turns; silent, it stands
-# still. Run: jimos test. Goldens: golden/sink-*.png, looked at before committing.
+# Sink's own screen (docs/drawing.md, jim/iso.h): a block of counter, a round basin and a square-piped tap, seen from
+# above at an angle. Blue the stream (sync: its ripples are the sound's wave, the slave's cycles in each master cycle,
+# torn where the master restarts it), green the tap's lever (shape, saw to triangle), white the rings on the water and
+# the splash (bright), orange the swirl in the basin (sweep). It flows with the sound: the stream thickens and falls,
+# the rings spread, the swirl turns; silent, it stands still. Run: jimos test. Goldens: golden/sink-*.png, looked at
+# before committing.
 
 instrument synth sink
 press synth
@@ -20,7 +21,7 @@ expect screen golden/sink-flowing.png       # the stream thick and falling, the 
 up c4
 up g4
 turn enc1 40                                # sync up: more ripples a master cycle
-turn enc2 50                                # the triangle: the handle turned down
+turn enc2 50                                # the triangle: the lever turned round
 turn enc3 25                                # brighter: stronger rings, more splash
 turn enc4 60                                # a deep sweep: the swirl long
 down e4

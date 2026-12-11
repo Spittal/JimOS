@@ -14814,4 +14814,69 @@ page mode state -2": a page-mode read failed once and the session read by the co
 straight after the 46 installs, likely with the storage still busy (E364: the loader doesn't quiet the NAND
 controller). Not seen on a start through TE-BOOT.
 
-## E366: six screens isometric, as Bricks and the stack (in progress, lane/iso)
+## E366: six screens isometric, as Bricks and the stack (2026-12-11)
+
+The owner (2026-12-11): "I would like hottub, toad, gears, fabric, moon, sink, to all be isometric like bricks and
+stack. I really like that look"; "fun and stylized"; "for Hottub, I would like a cute grey kitty chilling in the
+Hottub like a capybara or those monkeys in a hottub". Simulator only (lane/iso, without the unit): **a device check
+is owed**, below.
+
+**What they share: `jim/iso.h`** (core/gfx, header only: static inline, no export, the module ABI untouched). Bricks'
+projection (x down the right, y down the left, z up; screen x = x - y, y = (x + y) / 2 - z), a pen (a path in the
+caller's static words), a colour's faded tint, a face filled opaque, and a box: top the brightest, left face 5/8,
+right 3/8, one stroke for its outline. docs/drawing.md has a new section, "Isometric". Bricks and the stack are as
+they were (their own copies of the same; not churned).
+
+**The six** (every encoder keeps its part and its colour; all motion still follows what is heard):
+- **Hot Tub:** a round tub of sixteen staves shaded round from the left, two hoops, the orange rim's top filled, the
+  wall inside, water. The lo-fi's waver and steps move the rim, the staves' tops and the water's front together. **The
+  cat:** grey, at the back, arms along the rim, a folded towel (a little box) on its head, its tail out of the water.
+  Silent, its eyes are open and it looks at you; as soon as anything is heard they shut (a fade), it nods and its tail
+  sways. Its colours are nobody's (grey, a pink nose).
+- **Toad:** first built of blocks on a slab of pond: the owner, the same day: "Toad is terrible. When I say isometric
+  I don't mean voxel art I would love a cute but still chonky toad in a bit of water, swampy. It looks like it's on a
+  platform in space... a real ass looking toad." Redrawn: a round toad (olive back in three tones, pale chin, gold
+  eyes with flat pupils, warts, fat front legs, a folded hind leg) in murky water that fills the picture, lily pads,
+  reeds and cattails. Blue the mouth across its face, orange the sac under its chin, green the swamp (the water's
+  tint, its rings, the pads), white the flies. **The lesson, now in drawing.md: isometric is the point of view and
+  the light, not blocks; a living thing stays round, and a scene isn't a slab floating in space unless it is a thing
+  (a tub, a loom, a sink).**
+- **Gears:** it was isometric already, on black tops. Now the true 2:1 projection (it was 0.87 wide), each gear's top
+  a faded tint of its colour, brighter as it sounds (104 to 176 of 256), walls 5/8 where they face left and 3/8
+  where they face right. `GOLDEN_SCREEN` 0x708a8291 -> 0x28f7a07d (test_engine_gears), on purpose: the goldens
+  looked at.
+- **Fabric:** first a flat loom frame with the weave on it. The owner, on seeing that idea: "I actually love the idea
+  of the synth being like a jaquard loom that the weave of the fabric gets made as you play then like piles into an
+  infinite pile." So: a loom on legs; blue warp threads from the back beam under the head, which lifts some of them
+  each row (cords down from it, the card's holes on top: the table's pattern); a green shuttle crossing with the weft;
+  the cloth on over the front beam, down, and folded back and forth onto a pile that sinks as fast as it is laid, so
+  it never gets higher. **It weaves only while it sounds** (2.7 to 12 px of cloth a second with the level), and
+  **the cloth is a record of the playing**: each row keeps how loud it was (its brightness) and its pattern (the
+  table, moved along by the position and the pitch). That is 68 bytes more state (`woven`, 32 rows of two bytes),
+  written in follow_sound; not saved (a picture). The threads on their way in still vibrate with the frame's
+  harmonics; tightness: more threads, less sag, a brighter frame; spread: the orange ply.
+- **Sink:** a block of counter, a round basin, a square-piped tap (pillar, arm, spout), the green lever flat on the
+  pillar's top. The stream falls straight down the screen as before, so its wave code is unchanged (FALL_PERIOD still
+  30); rings and swirl lie flat on the water and stop 21 px out, where the basin's near edge would hide them.
+- **Moon** (under the kit's blocks, about 60 rows): a block of moon 80 px wide with craters and a flag; an astronaut a
+  head runs laps round it, the echoes' echoes behind (20 degrees apart), those on the far half drawn first.
+
+**Found by the Blackfin build, not the host's:** `P(side * 10.5)` with `side` a variable is floating point at run
+time; mkjmod refused Hot Tub ("it imports __floatsidf"). P() takes literals only; mirrored coordinates are
+`side * P(10.5)`.
+
+**Checks:** `jimos test` 99 of 99; goldens changed and looked at, every one: hottub-*, toad-*, gears-*, fabric-*,
+sink-*, moon-* and the four that show Gears behind something (battery-charging, cpu-low, cpu-high, finder-applied,
+m5-octave). `scripts/check.sh` and `--device` pass. Module files: hottub 29,030 bytes (draw's stack 1,140), toad
+22,322 (1,152), gears 26,670 (1,252), fabric 30,768 (1,356), sink 27,040 (1,152), moon 11,972 (visual 1,180);
+Bricks, for scale, 28,666 (1,284).
+
+**Not measured: what a frame costs.** These screens fill more than they did (Toad's water is one rectangle over
+the art; Hot Tub about 21,000 pixels of solid fill in 19 paths; Fabric sixteen boxes and up to 15 rows of dashes),
+all through `jim_fill_path_solid` and thin strokes.
+
+**Device check owed (Platform lane):** install the six modules; on each synth, and Moon on a synth, hold a chord 20 s
+and read `jimos log --target device`: `display: frames` (drawing under about 15 ms for 42 a second),
+`frames a second`, and `stack: least free bytes` (over 400). Expect Toad and Hot Tub to be the dearest. Look at the
+greys on the panel: the cat's coat (0x5e616c) and Moon's block (white at 0.2) may be too dark there (drawing.md,
+style 4).

@@ -1,6 +1,7 @@
-# Moon, the tape echo: added to the synth from the effects list, its page the UI kit's blocks under a picture: a full
-# moon rising from the bottom edge and an astronaut for each head playing, running over its horizon while its echoes
-# sound (standing, dimmed, when they don't), faint green copies behind it for the echoes' echoes. Blue turns the time,
+# Moon, the tape echo: added to the synth from the effects list, its page the UI kit's blocks under a picture: a block
+# of the moon seen from above at an angle (jim/iso.h) and an astronaut for each head playing, running laps round its
+# flag while its echoes sound (standing, dimmed, when they don't), faint green copies behind it for the echoes'
+# echoes. Blue turns the time,
 # green the feedback (past 0.9 it sings on by itself, held by the tape), white chooses the heads; shift holds wow,
 # tone, drive and spread. Run: jimos test. Goldens: golden/moon-*.png.
 

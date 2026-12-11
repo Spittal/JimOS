@@ -1,7 +1,7 @@
-# Toad's own screen (docs/drawing.md; the mockup the owner chose): a toad front on in contour lines, in shallow
-# water, flies round it. Blue the mouth (the vowel), green the water's ripples (murk), white the flies (buzz), orange
-# the throat (size). It sings with the sound: the mouth opens into the vowel, the head leans back, the throat pulses.
-# Run: jimos test. Goldens: golden/toad-*.png, looked at before committing.
+# Toad's own screen (docs/drawing.md): a fat toad sitting in a swamp, seen from above at an angle; murky water over the
+# whole picture, lily pads, reeds, flies. Blue the mouth (the vowel), green the swamp (murk: the water, its rings, the
+# pads), white the flies (buzz), orange the throat's sac (size). It sings with the sound: the mouth opens into the
+# vowel, the throat swells, it breathes in. Run: jimos test. Goldens: golden/toad-*.png, looked at before committing.
 
 instrument synth toad
 press synth
@@ -14,7 +14,7 @@ down e4
 wait 700ms
 expect audio active
 expect ui toad.singing == yes
-expect screen golden/toad-singing.png       # the jaw drops, the head leans back, the tongue shows
+expect screen golden/toad-singing.png       # the mouth open, the tongue shows, the throat swollen
 
 up c4
 up e4

@@ -62,6 +62,10 @@ typedef struct fabric_state {
     /* The screen's: what is heard (Gears' E178), and a clock for its motion. */
     uint32_t clock;
     int32_t heard_x, pitch_x;
+    /* The cloth the loom on the screen weaves while it sounds: how much (Q16 pixels, wrapping), and what each of its
+     * last rows was woven from (screen.h). */
+    uint32_t woven;
+    uint8_t row_loud[FABRIC_ROWS], row_pattern[FABRIC_ROWS];
     q31 dc_x[2], dc_y[2]; /* the output's DC blocker: the bend and the fold shift a wave's mean */
     jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } fabric_state;
@@ -335,6 +339,20 @@ static void follow_sound(fabric_state *s, const q31 *left, const q31 *right, uin
     s->heard_x += ((((level << 8) - s->heard_x) >> 4) * k) >> 12;
     s->pitch_x += ((((pitch << 8) - s->pitch_x) >> 4) * k) >> 12;
     s->clock += frames;
+    /* The loom weaves while it is heard, faster as it is louder (2.7 to 12 pixels a second); each new row keeps how
+     * loud it was and its pattern: the table, moved along by the position and the pitch. */
+    const int32_t heard = s->heard_x >> 8;
+    if (heard > 64) {
+        const uint32_t row = s->woven >> FABRIC_ROW_SHIFT;
+        s->woven += frames * (4u + (uint32_t)(heard > 3584 ? 3584 : heard) / 256u);
+        const uint32_t now = s->woven >> FABRIC_ROW_SHIFT;
+        if (now != row) {
+            const uint32_t loud = (uint32_t)heard >> 3;
+            s->row_loud[now % FABRIC_ROWS] = (uint8_t)(loud > 255u ? 255u : loud);
+            s->row_pattern[now % FABRIC_ROWS] =
+                (uint8_t)(s->table | ((((s->frame_q16 >> 16) + ((uint32_t)s->pitch_x >> 14)) & 31u) << 3));
+        }
+    }
 }
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
@@ -404,6 +422,9 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         .loud = heard < 0 ? 0 : heard > 256 ? 256 : heard,
         .pitch = s->pitch_x >> 8,
         .clock = s->clock,
+        .woven = s->woven,
+        .row_loud = s->row_loud,
+        .row_pattern = s->row_pattern,
     };
     fabric_draw_picture(&p, canvas);
     const jim_rect a = jim_ui_safe();

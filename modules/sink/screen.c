@@ -1,22 +1,28 @@
 /*
- * Sink's screen: a faucet over a sink, line art on black (docs/drawing.md). The porcelain and the tap's pipe are a quiet
- * grey-blue; each part an encoder changes is in that encoder's colour:
+ * Sink's screen: a block of counter with a round basin in it and a square-piped tap over it, seen from above at an
+ * angle (isometric, as Bricks and the stack page: jim/iso.h, docs/drawing.md). The porcelain and the tap are a quiet
+ * grey-blue, lit from the left; each part an encoder changes is in that encoder's colour:
  *   blue    sync: the stream of water. Its edges ripple with the sound's own wave: down each length of the stream that
  *           stands for one master cycle, the slave's wave runs as many cycles as the sync's ratio and is cut off where
  *           the next master cycle restarts it (the tear), exactly as the sound does
- *   green   shape: the tap's handle, turned from one side (saw) to the other (triangle)
+ *   green   shape: the tap's lever, on top of its pillar, turned from one side (saw) round to the other (triangle)
  *   white   bright: rings on the water where the stream lands, and a splash while it sounds
  *   orange  sweep: a swirl in the basin, as long as the sweep is deep
  * Motion follows what is heard (sink.c: follow_sound, idle): the stream thickens and falls as it gets louder, the rings
  * spread, the swirl turns; silent, the water stands still, a thin line showing the wave.
  *
  * The stream's ripples are piecewise straight (the wave is: a saw, a triangle or a line between), so they are drawn
- * exactly, a point at each corner, the points fixed to the wave and falling with it: nothing shimmers (style 9).
+ * exactly, a point at each corner, the points fixed to the wave and falling with it: nothing shimmers (style 9). It
+ * falls straight down the screen, as anything falling does seen this way.
+ *
+ * The world, in pixels from the middle of the basin on the counter's top: x down to the right, y down to the left, z
+ * up. A circle of radius r lying flat is an ellipse r * 1.41 by r * 0.71 on the screen.
  */
 #include "screen.h"
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
+#include "jim/iso.h"
 #include "jim/path.h"
 
 #define P(v) ((int)((v) * JIM_SUB))
@@ -33,15 +39,22 @@
 #define RIM 30  /* 1.9 px */
 
 /* The scene, in pixels. */
-#define STREAM_X 160
-#define STREAM_TOP 50  /* the spout's mouth */
-#define STREAM_END 111 /* where it meets the water */
+#define OX 160         /* the basin's middle on the screen */
+#define OY 74
+#define BASIN 32       /* its radius */
+#define DEEP 6         /* the water below the counter's top */
+#define REACH 21       /* how far the rings and the swirl may spread: further, the basin's near edge hides them */
+#define TAP_X (-40)    /* the tap's pillar, behind the basin */
+#define TAP_Z 34       /* the arm's underside */
+#define STREAM_X OX
+#define STREAM_TOP (OY - TAP_Z + 5) /* the spout's mouth */
+#define STREAM_END (OY + DEEP)      /* where it meets the water */
 #define PERIOD 30      /* a master cycle's length down the stream (sink.c's FALL_PERIOD) */
-#define POOL_X 160
-#define POOL_Y 113
-#define NECK_X 195     /* the gooseneck's centre; the pillar stands under its right end */
-#define NECK_Y 44
-#define NECK_R 35
+#define POOL_X OX
+#define POOL_Y (OY + DEEP)
+
+#define RX(r) (((r) * 362) >> 8) /* a radius lying flat, as the ellipse's on the screen */
+#define RY(r) (((r) * 181) >> 8)
 
 static int16_t words[2048]; /* off the stack (docs/drawing.md, speed 8): one path at a time */
 static jim_path path;
@@ -195,66 +208,69 @@ static uint32_t hash(uint32_t x)
     return x;
 }
 
+static jim_iso iso = { .words = words, .max = (int)(sizeof words / sizeof words[0]), .ox = P(OX), .oy = P(OY) };
+
+/* The counter, a block, and the basin in it: its wall, then the water, whose near part the counter's edge hides. */
 static void counter_and_basin(const jim_canvas *c)
 {
-    begin(); /* the counter's back and front edges */
-    jim_move(&path, P(12), P(78)); /* behind the pillar: not through it */
-    jim_line_to(&path, P(NECK_X + NECK_R - 7), P(78));
-    jim_move(&path, P(NECK_X + NECK_R + 7), P(78));
-    jim_line_to(&path, P(308), P(78));
-    jim_move(&path, P(4), P(133));
-    jim_line_to(&path, P(316), P(133));
-    stroke(c, PORCELAIN, FINE, 150);
-    begin(); /* the basin's rim */
-    ellipse(P(POOL_X), P(106), P(120), P(25), 0, 0xFFFFFFFFu, 44, 1);
-    stroke(c, PORCELAIN, RIM, 256);
-    begin(); /* inside the rim, and the bowl's far wall going down to the water */
-    ellipse(P(POOL_X), P(107), P(108), P(20), 0, 0xFFFFFFFFu, 40, 1);
-    stroke(c, PORCELAIN, FINE, 200);
-    begin(); /* the water's edge */
-    ellipse(P(POOL_X), P(POOL_Y), P(74), P(12), 0, 0xFFFFFFFFu, 32, 1);
-    stroke(c, PORCELAIN, FINE, 110);
-}
-
-/* The faucet: a pillar on the counter behind the basin, a gooseneck over to the spout above the water. */
-static void faucet(const jim_canvas *c)
-{
+    const jim_iso_box counter = { -P(50), -P(40), -P(10), P(100), P(80), P(10) };
+    jim_iso_draw_box(&iso, &counter, PORCELAIN, 84, LINE, 256);
+    const int rx = RX(P(BASIN)), ry = RY(P(BASIN));
     begin();
-    /* the gooseneck, two arcs over the top (a half turn from the right, anticlockwise on screen: up and over) */
-    ellipse(P(NECK_X), P(NECK_Y), P(NECK_R + 4), P(NECK_R + 4), 0x80000000u, 0x80000000u, 20, 0);
-    ellipse(P(NECK_X), P(NECK_Y), P(NECK_R - 4), P(NECK_R - 4), 0x80000000u, 0x80000000u, 16, 0);
-    /* the pillar down to the counter, the spout's short drop */
-    const int right = NECK_X + NECK_R;
-    jim_move(&path, P(right + 4), P(NECK_Y));
-    jim_line_to(&path, P(right + 4), P(90));
-    jim_move(&path, P(right - 4), P(NECK_Y));
-    jim_line_to(&path, P(right - 4), P(90));
-    const int left = NECK_X - NECK_R;
-    jim_move(&path, P(left - 4), P(NECK_Y));
-    jim_line_to(&path, P(left - 4), P(STREAM_TOP));
-    jim_move(&path, P(left + 4), P(NECK_Y));
-    jim_line_to(&path, P(left + 4), P(STREAM_TOP));
-    stroke(c, PORCELAIN, LINE, 256);
-    begin(); /* the base and the spout's mouth */
-    ellipse(P(right), P(90), P(9), P(2.5), 0, 0xFFFFFFFFu, 16, 1);
-    ellipse(P(left), P(STREAM_TOP), P(4), P(1.2), 0, 0xFFFFFFFFu, 12, 1);
-    stroke(c, PORCELAIN, FINE, 220);
+    ellipse(P(OX), P(OY), rx, ry, 0, 0xFFFFFFFFu, 40, 1);
+    jim_fill_path_solid(c, &path, jim_iso_tint(PORCELAIN, 30));
+    begin(); /* the water: its far edge, and the basin's near edge */
+    for (int k = 0; k < 36; k++) {
+        const uint32_t a = (uint32_t)k * (0xFFFFFFFFu / 36u);
+        const int x = P(OX) + ((rx * cos_of(a)) >> 15);
+        int y = P(OY) + ((ry * sin_of(a)) >> 15);
+        if (a >= 0x80000000u) {
+            const int front = P(OY) - ((ry * sin_of(a)) >> 15);
+            y = y + P(DEEP) > front ? front : y + P(DEEP);
+        }
+        if (k == 0) {
+            jim_move(&path, x, y);
+        } else {
+            jim_line_to(&path, x, y);
+        }
+    }
+    jim_close(&path);
+    jim_fill_path_solid(c, &path, jim_iso_tint(BLUE, 34));
+    begin();
+    ellipse(P(OX), P(OY), rx, ry, 0, 0xFFFFFFFFu, 40, 1);
+    stroke(c, PORCELAIN, RIM, 256);
+    begin(); /* the water's far edge */
+    ellipse(P(OX), P(OY + DEEP), rx, ry, 0x80000000u + 0x0A000000u, 0x80000000u - 0x14000000u, 18, 0);
+    stroke(c, PORCELAIN, FINE, 150);
 }
 
-/* The handle (green): a lever on the pillar, from up and to the right (saw) round to down and to the right
+/* The tap: a pillar behind the basin, an arm out over it, the spout under the arm's end. */
+static void faucet(void)
+{
+    const jim_iso_box pillar = { P(TAP_X - 3), -P(3), 0, P(6), P(6), P(TAP_Z) };
+    const jim_iso_box spout = { -P(3), -P(3), P(TAP_Z - 5), P(6), P(6), P(5) };
+    const jim_iso_box arm = { P(TAP_X - 3), -P(3), P(TAP_Z), P(46 - TAP_X - 40), P(6), P(6) };
+    jim_iso_draw_box(&iso, &pillar, PORCELAIN, 150, LINE, 256);
+    jim_iso_draw_box(&iso, &spout, PORCELAIN, 150, LINE, 256);
+    jim_iso_draw_box(&iso, &arm, PORCELAIN, 150, LINE, 256);
+}
+
+/* The lever (green): flat on top of the pillar, turned from toward us (saw) round to the far left
  * (triangle). */
 static void handle(const jim_canvas *c, int shape)
 {
-    const int px = NECK_X + NECK_R + 4, py = 66;
-    const uint32_t angle = 0xD5555555u + (uint32_t)shape * 0xAAAAu; /* -60 to +60 degrees */
-    const int ex = P(px) + ((P(22) * cos_of(angle)) >> 15), ey = P(py) + ((P(22) * sin_of(angle)) >> 15);
+    const uint32_t angle = 0x1C71C71Cu + (uint32_t)shape * 0xAAAAu; /* 40 to 160 degrees on the floor */
+    const jim_iso_pt pivot = jim_iso_at(&iso, P(TAP_X), 0, P(TAP_Z + 8));
+    const jim_iso_pt end = jim_iso_at(&iso, P(TAP_X) + ((P(18) * cos_of(angle)) >> 15), (P(18) * sin_of(angle)) >> 15,
+                                      P(TAP_Z + 8));
     begin();
-    jim_move(&path, P(px), P(py));
-    jim_line_to(&path, ex, ey);
+    jim_move(&path, pivot.x, pivot.y + P(2));
+    jim_line_to(&path, pivot.x, pivot.y);
+    jim_line_to(&path, end.x, end.y);
     stroke(c, GREEN, RIM, 256);
     begin();
-    ellipse(ex, ey, P(3), P(3), 0, 0xFFFFFFFFu, 12, 1);
-    ellipse(P(px), P(py), P(3.5), P(3.5), 0, 0xFFFFFFFFu, 12, 1);
+    jim_circle(&path, end.x, end.y, P(2.6));
+    jim_fill_path_solid(c, &path, jim_iso_tint(GREEN, 110));
     stroke(c, GREEN, LINE, 256);
 }
 
@@ -265,14 +281,14 @@ static void swirl(const jim_canvas *c, const sink_picture *p)
         return;
     }
     const int fade = p->sweep >= 6554 ? 230 : (p->sweep * 230) / 6554; /* fades in over the first fifth */
-    const int reach = P(14) + ((P(52) * p->sweep) >> 15);
+    const int reach = P(6) + ((P(REACH - 6) * p->sweep) >> 15);
     begin();
     for (int arm = 0; arm < 2; arm++) {
         const uint32_t a0 = p->swirl + (uint32_t)arm * 0x80000000u;
         for (int k = 0; k <= 14; k++) {
-            const int r = P(6) + (((reach - P(6)) * k) / 14);
+            const int r = P(3) + (((reach - P(3)) * k) / 14);
             const uint32_t a = a0 + (uint32_t)k * 0x06000000u; /* three quarters of a turn along an arm */
-            const int x = P(POOL_X) + ((r * cos_of(a)) >> 15), y = P(POOL_Y) + (((r * sin_of(a)) >> 15) * 11) / 64;
+            const int x = P(POOL_X) + ((RX(r) * cos_of(a)) >> 15), y = P(POOL_Y) + ((RY(r) * sin_of(a)) >> 15);
             if (k == 0) {
                 jim_move(&path, x, y);
             } else {
@@ -291,14 +307,14 @@ static void rings(const jim_canvas *c, const sink_picture *p)
     const uint32_t phase = p->scroll * 3u / 4u; /* the fall's clock: they spread with it */
     for (int k = 0; k < 3; k++) {
         const int32_t t = (int32_t)(((uint32_t)k * 21845u + (phase & 0xFFFFu)) % 65536u); /* 0..1, Q16 */
-        const int rx = P(8) + ((P(62) * t) >> 16), ry = P(1.4) + ((P(9.6) * t) >> 16);
+        const int r = P(3) + ((P(REACH - 3) * t) >> 16);
         const int born = t < 8192 ? t >> 5 : 256, dying = (65536 - t) >> 8;
         const int alpha = (strength * (born < dying ? born : dying)) >> 8;
         if (alpha < 8) {
             continue;
         }
         begin();
-        ellipse(P(POOL_X), P(POOL_Y), rx, ry, 0, 0xFFFFFFFFu, 24, 1);
+        ellipse(P(POOL_X), P(POOL_Y), RX(r), RY(r), 0, 0xFFFFFFFFu, 24, 1);
         stroke(c, WHITE, FINE, alpha);
     }
 }
@@ -351,10 +367,11 @@ void sink_draw_picture(const sink_picture *p, const struct jim_canvas *canvas)
         art.height = ART_ROWS - art.y0;
     }
     const jim_canvas *c = &art;
+    iso.c = c;
     counter_and_basin(c);
     swirl(c, p);
     rings(c, p);
-    faucet(c);
+    faucet();
     handle(c, p->shape);
     stream(c, p);
     splash(c, p);

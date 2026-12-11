@@ -1,8 +1,9 @@
-# Hot Tub's own screen (docs/drawing.md): a wooden hot tub, line art. Blue the steam (cutoff: taller as it opens),
-# green rings on the water from the jets (resonance), white the bubbles (detune: more of them), orange the rim (lo-fi:
-# smooth at none; it wavers and turns to steps, the lost bits). It bubbles with the sound: the steam rises, bubbles
-# swell and pop, rings spread, the rim wavers; silent, it stands still. Run: jimos test. Goldens: golden/hottub-*.png,
-# looked at before committing.
+# Hot Tub's own screen (docs/drawing.md, jim/iso.h): a round wooden hot tub seen from above at an angle, a grey cat
+# in it with a towel on its head. Blue the steam (cutoff: taller as it opens), green rings on the water from the jets
+# (resonance), white the bubbles (detune: more of them), orange the rim (lo-fi: smooth at none; it wavers and turns to
+# steps, the lost bits). It bubbles with the sound: the steam rises, bubbles swell and pop, rings spread, the rim
+# wavers, the cat shuts its eyes; silent, it stands still and the cat looks at you. Run: jimos test. Goldens:
+# golden/hottub-*.png, looked at before committing.
 
 instrument synth hottub
 press synth

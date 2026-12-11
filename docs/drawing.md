@@ -38,6 +38,30 @@ words and values on it come from the kit.
    angles while the shape turned under them, Gears' teeth flashed in and out. Where a shape has edges (a square
    wave's), put points on them.
 
+## Isometric: the look of Bricks and the stack
+
+The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Hot Tub, Toad,
+Gears, Fabric, Moon and Sink follow Bricks and the stack page (E366). `jim/iso.h` holds what they share:
+
+- **One projection:** x down to the right, y down to the left, z up; screen x = x - y, screen y = (x + y) / 2 - z. A
+  square on the floor is a diamond twice as wide as high, a circle of radius r an ellipse 1.41 r by 0.71 r. Something
+  falling falls straight down the screen.
+- **Solid things, lit from the left:** a face is filled opaque (`jim_fill_path_solid`, its edge under the outline) in
+  a faded tint of its part's colour: the top the brightest, a face toward the left 5/8 of it, toward the right 3/8;
+  then outlined in the colour itself, 1.4 px. `jim_iso_draw_box` does a box. A round thing is a prism: a face a side,
+  shaded round from the left (Hot Tub's staves).
+- **A thing on black:** on its own plate or floor, the picture's middle near the
+  screen's (a 2:1 diamond 200 px wide is 100 high: the art's 136 rows decide the size). Under the kit's blocks the
+  picture has about 60 rows: a block 80 px wide (Moon).
+- **Drawn back to front:** what is further from the eye (smaller x + y, then lower) first; nothing is sorted at run
+  time that the scene's layout already orders.
+- **Isometric is the point of view and the light, not blocks** (the owner, on a toad built of boxes: "I don't mean
+  voxel art"; "it looks like it's on a platform in space"). A made thing may be boxes (a tap, a loom); a living thing
+  stays round and looks like itself (Toad: tones of its own colour, the light on top, shade down its right). A place
+  (a swamp) fills the picture; only a thing stands alone on black.
+- **Characters are welcome** (Bricks' hand, Hot Tub's cat, Toad): in colours of their own, never an encoder's, moving
+  only with the sound.
+
 ## Speed: what the measurements showed
 
 1. **The panel refreshes 42.3 times a second: a frame is 23.7 ms**, not 60 (E179; changing the panel's timing is off

@@ -1,6 +1,6 @@
 /*
- * Gears' screen: a clock movement floating on black, seen isometric, its gears extruded, their walls a faded tint of
- * their colour (docs/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder
+ * Gears' screen: a clock movement floating on black, seen isometric, its gears solid as Bricks' bricks are (jim/iso.h):
+ * their tops a faded tint of their colour, brighter as it sounds, their walls lit from the left (docs/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder
  * owns a part in its colour (E176, the owner, 2026-12-07, as the mockup); turning one changes only its part (E177:
  * nothing dims):
  *   blue    shape: the driver, every gear's teeth the oscillator's wave (sine, saw, square, pulse); shift: sub, a big
@@ -23,6 +23,7 @@
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
+#include "jim/iso.h"
 #include "jim/path.h"
 
 #define PX(v) ((v) * JIM_SUB)
@@ -57,7 +58,10 @@
 #define ONE 22   /* 1.4 px */
 #define AXLE 26  /* 1.6 px */
 #define RIM 30   /* 1.9 px */
-#define WALL 96  /* the walls: the gear's colour at 0.375 (E176: the depth seen on the OP-1's screen) */
+/* The light on a gear, of 256, as Bricks' (jim/iso.h): its top a faded tint of its colour, brighter as it sounds; the
+ * walls facing left 5/8 of that, those facing right 3/8 (0.375 was the depth seen on the OP-1's screen, E176). */
+#define TOP_STILL 104
+#define TOP_MORE 72
 
 typedef struct gear {
     int x, y;          /* the axle on the plane */
@@ -83,7 +87,7 @@ static int cos_of(uint32_t turn)
 /* Isometric, the plane flat: x runs down-right, y down-left, z up. */
 static jim_point project(int x, int y, int z)
 {
-    return (jim_point){ (int16_t)(CENTRE_X + (((x - y) * 14189) >> 14)), (int16_t)(CENTRE_Y + ((x + y) >> 1) - z) };
+    return (jim_point){ (int16_t)(CENTRE_X + x - y), (int16_t)(CENTRE_Y + ((x + y) >> 1) - z) };
 }
 
 static jim_rgb565 dimmed(jim_rgb565 colour, int dim)
@@ -275,18 +279,20 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
     const int h = g->height, a = g->alpha;
     const jim_rgb565 col = colour_of(g->part);
     const int n = outline(p, g, g->angle, h, ring);
-    /* The walls, a faded tint of the gear's colour: a wall faces us where the outline runs left on screen. The top's
-     * black face, drawn after, hides the rest. No edge lines on them (E175, E176). */
-    const jim_rgb565 face = dimmed(col, (WALL * a) >> 8);
+    /* The walls, faded tints of the gear's colour: a wall faces us where the outline runs left on screen, and is lit
+     * where it faces left (its top edge falls to the right). The top, drawn after, hides the rest. No edge lines on
+     * them (E175, E176). */
+    const int glow = ((TOP_STILL + ((p->heard * TOP_MORE) >> 15)) * a) >> 8;
+    const jim_rgb565 lit = dimmed(col, JIM_ISO_LEFT(glow)), shade = dimmed(col, JIM_ISO_RIGHT(glow));
     for (int k = 0; k < n; k++) {
         const int kn = k + 1 == n ? 0 : k + 1;
         if (ring[kn].x < ring[k].x) {
-            wall(c, ring[k], ring[kn], h, face);
+            wall(c, ring[k], ring[kn], h, ring[kn].y < ring[k].y ? lit : shade);
         }
     }
     const uint32_t turn = (uint32_t)g->angle << 16;
-    /* The top: black, its rim in the part's colour. Opaque, the rim covers the top's edge: a solid fill, without the
-     * edge's shading (E180: a quarter of the frame's time went on the tops' edges, unseen under the rims). */
+    /* The top: the brightest tint, its rim in the part's colour. Opaque, the rim covers the top's edge: a solid fill,
+     * without the edge's shading (E180: a quarter of the frame's time went on the tops' edges, unseen under the rims). */
     if (a >= 256) {
         jim_path top;
         jim_path_begin(&top, 0, 0);
@@ -295,9 +301,10 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
             jim_line_to(&top, ring[k].x, ring[k].y);
         }
         jim_close(&top);
-        jim_fill_path_solid(c, &top, JIM_BLACK);
+        jim_fill_path_solid(c, &top, dimmed(col, glow));
     } else {
-        trace(c, ring, n, 1, 0, JIM_BLACK, a);
+        trace(c, ring, n, 1, 0, JIM_BLACK, a); /* fading in: what is behind goes, then its own light comes */
+        trace(c, ring, n, 1, 0, dimmed(col, TOP_STILL), a);
     }
     trace(c, ring, n, 1, RIM, col, a);
     /* The face: a hub ring, three spokes, the axle. */

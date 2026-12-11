@@ -42,6 +42,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/ring.h"
 #include "jim/gfx.h"
+#include "jim/iso.h"
 #include "jim/path.h"
 #include "jim/ui.h"
 
@@ -467,7 +468,6 @@ static void process(void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q
 
 #define WHITE JIM_RGB(0xee, 0xee, 0xee)
 #define MOON JIM_RGB(0x9a, 0x9a, 0x9a)        /* white, faded: the moon is the stage, not a control */
-#define CRATER JIM_RGB(0x59, 0x59, 0x59)      /* white at 0.375 */
 #define GREEN_FADED JIM_RGB(0x13, 0x88, 0x5c) /* feedback's green at 0.6: the echoes' echoes */
 #define STAR JIM_RGB(0x59, 0x59, 0x59)
 
@@ -498,17 +498,19 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
     return -2;
 }
 
-/* Where things stand on the moon: its centre and radius (JIM_SUB units) and the cos and sin of an angle on it. */
+/* Where an astronaut stands: a point on the screen (JIM_SUB units), a radius out from it (none here) and the cos and
+ * sin of the way up (straight up the screen: things stand upright seen from above at an angle). */
 typedef struct frame_on {
     int cx, cy, r;
     q31 c, sn;
+    int flip; /* 1, or -1: running the other way */
 } frame_on;
 
 /* A point u along the horizon (the way the astronaut runs) and v up from it, JIM_SUB units, to the screen. */
 static JIM_COLD void at_point(const frame_on *f, int u, int v, int *x, int *y)
 {
     const int d = f->r + v;
-    *x = f->cx + (q31_mul_q31(f->c, d << 4) >> 4) - (q31_mul_q31(f->sn, u << 4) >> 4);
+    *x = f->cx + (q31_mul_q31(f->c, d << 4) >> 4) - (q31_mul_q31(f->sn, (u * f->flip) << 4) >> 4);
     *y = f->cy + (q31_mul_q31(f->sn, d << 4) >> 4) + (q31_mul_q31(f->c, u << 4) >> 4);
 }
 
@@ -568,79 +570,105 @@ static JIM_COLD void astronaut(const jim_canvas *c, const frame_on *f, uint32_t 
     jim_stroke(c, &p, &style);
 }
 
+/* A circle lying flat on the moon (jim/iso.h), `n` pieces, added to the pen's path. */
+static JIM_COLD void flat_ring(jim_iso *iso, int cx, int cy, int r, int n)
+{
+    for (int k = 0; k < n; k++) {
+        const uint32_t a = (uint32_t)k * (0xFFFFFFFFu / (uint32_t)n);
+        const jim_iso_pt at = jim_iso_at(iso, cx + times(jim_sine_at(a + 0x40000000u), r), cy + times(jim_sine_at(a), r), 0);
+        if (k == 0) {
+            jim_iso_move(iso, at);
+        } else {
+            jim_iso_line(iso, at);
+        }
+    }
+    jim_close(&iso->path);
+}
+
+/* The picture: a block of the moon seen from above at an angle (isometric, as Bricks and the stack page: jim/iso.h,
+ * docs/drawing.md), craters and a flag on it, and an astronaut for each head playing, running laps round it while
+ * its echoes sound (standing, dimmed, when they don't), faint green copies behind it for the echoes' echoes. */
 static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1)
 {
     const moon_state *s = state;
     const jim_canvas *c = canvas;
     const int S = JIM_SUB;
     const int h = y1 - y0;
-    const int r = h - 19; /* room above for the astronauts */
-    const int cx = (x0 + x1) / 2 * S, cy = y1 * S;
+    const int side = (h - 21) * S; /* the block's side: room above for the astronauts, below for its depth */
+    static int16_t words[256];
+    jim_iso iso = { .c = c, .words = words, .max = (int)(sizeof words / sizeof words[0]),
+                    .ox = (x0 + x1) / 2 * S, .oy = (y0 + 15) * S };
+    const int mid = side / 2;
 
-    /* A few stars, fixed (in 1/256 of the picture's width and height). */
+    /* A few stars, fixed (in 1/256 of the picture's width and height), none behind the moon. */
     static const uint8_t stars[12][2] = {
         { 14, 40 }, { 40, 150 }, { 62, 70 }, { 88, 200 }, { 104, 24 }, { 150, 12 },
         { 176, 110 }, { 196, 30 }, { 214, 170 }, { 232, 60 }, { 246, 130 }, { 120, 90 },
     };
     for (int i = 0; i < 12; i++) {
         const int x = x0 + stars[i][0] * (x1 - x0) / 256, y = y0 + stars[i][1] * h / 256;
-        const int dx = x * S - cx, dy = y * S - cy;
-        if ((dx / S) * (dx / S) + (dy / S) * (dy / S) > (r + 3) * (r + 3)) { /* none in front of the moon */
+        const int dx = x * S - iso.ox, dy = y * S - (iso.oy + mid);
+        if ((dx < 0 ? -dx : dx) / 2 + (dy < 0 ? -dy : dy) > mid + 16 * S) {
             jim_fill(c, x, y, x + 1, y + 1, STAR);
         }
     }
 
-    /* The moon: its horizon, and a few craters. */
-    jim_path p;
-    jim_path_begin(&p, 0, 0);
-    jim_arc(&p, cx, cy, r * S, JIM_DEG(180), JIM_DEG(360));
-    jim_style rim = JIM_STYLE(MOON);
-    rim.width = 30;
-    jim_stroke(c, &p, &rim);
-    static const int8_t craters[5][3] = { /* x, y (from the centre, up is negative), radius: in 1/64 of the moon's */
-        { -30, -24, 8 }, { 10, -42, 6 }, { 30, -16, 10 }, { -6, -14, 4 }, { -18, -50, 4 },
-    };
-    jim_path_begin(&p, 0, 0);
-    for (int i = 0; i < 5; i++) {
-        jim_circle(&p, cx + craters[i][0] * r * S / 64, cy + craters[i][1] * r * S / 64, craters[i][2] * r * S / 64);
+    /* The moon: a block, lit from the left, and a few craters on it. */
+    const jim_iso_box block = { 0, 0, -5 * S, side, side, 5 * S };
+    jim_iso_draw_box(&iso, &block, MOON, 52, 26, 256);
+    static const int8_t craters[4][3] = { { 15, 22, 7 }, { 44, 13, 5 }, { 50, 46, 7 }, { 21, 52, 4 } }; /* 1/64 of it */
+    jim_iso_begin(&iso);
+    for (int i = 0; i < 4; i++) {
+        flat_ring(&iso, craters[i][0] * side / 64, craters[i][1] * side / 64, craters[i][2] * side / 64, 12);
     }
-    jim_style pit = JIM_STYLE(CRATER);
-    pit.width = 18;
-    jim_stroke(c, &p, &pit);
+    jim_iso_stroke(&iso, 18, MOON, 130);
 
-    /* An astronaut a head; the echoes' echoes behind each. */
+    /* An astronaut a head, the echoes' echoes behind each; those on the far half of the lap, the flag, the rest. */
     const int echoes = (int)(s->feedback_set >> 28); /* 0..4: a copy for each quarter of 0.575 */
+    const int track = mid - 5 * S;
     char note[16];
     int shown = 0;
-    for (uint32_t k = 0; k < HEADS; k++) {
-        const q31 g = s->gain[k].value > s->gain[k].target ? s->gain[k].value : s->gain[k].target;
-        const int there = (int)(((uint32_t)g >> 23) * 256u / ((uint32_t)Q31_MAX >> 23)); /* 0..256, with its head */
-        if (there < 8) {
-            continue;
-        }
-        shown++;
-        const q31 level = s->level[k];
-        const int activity = level > (Q31_MAX >> 5) ? 256 : (int)((uint32_t)level >> 18); /* full from -30 dB */
-        const int lit = there * (128 + activity / 2) / 256;
-        for (int j = echoes; j >= 0; j--) {
-            const uint32_t back = (uint32_t)j * 0x16C16C17u; /* 16 degrees apart (half a lap is the horizon) */
-            const uint32_t lap = s->run[k] - back;
-            const uint32_t angle = 0x80000000u + (lap >> 1); /* the left end to the right over a lap */
-            /* in from behind the horizon, out at the far side */
-            const q31 above = jim_sine_at(angle - 0x80000000u);
-            const int edge = above > (Q31_MAX >> 2) ? 256 : (int)((uint32_t)above >> 21);
-            int alpha = lit * edge / 256;
-            for (int e = 0; e < j; e++) {
-                alpha = alpha * 5 / 9;
-            }
-            if (j > 0) {
-                alpha = alpha * activity / 256;
-            }
-            if (alpha < 6) {
+    for (int near = 0; near < 2; near++) {
+        for (uint32_t k = 0; k < HEADS; k++) {
+            const q31 g = s->gain[k].value > s->gain[k].target ? s->gain[k].value : s->gain[k].target;
+            const int there = (int)(((uint32_t)g >> 23) * 256u / ((uint32_t)Q31_MAX >> 23)); /* 0..256, with its head */
+            if (there < 8) {
                 continue;
             }
-            const frame_on f = { cx, cy, r * S + S / 2, jim_sine_at(angle + 0x40000000u), jim_sine_at(angle) };
-            astronaut(c, &f, (lap >> 1) * 9u, j ? GREEN_FADED : WHITE, alpha);
+            shown += near;
+            const q31 level = s->level[k];
+            const int activity = level > (Q31_MAX >> 5) ? 256 : (int)((uint32_t)level >> 18); /* full from -30 dB */
+            const int lit = there * (128 + activity / 2) / 256;
+            for (int j = echoes; j >= 0; j--) {
+                const uint32_t lap = s->run[k] - (uint32_t)j * 0x0E38E38Eu; /* 20 degrees apart */
+                const uint32_t angle = lap + k * 0x55555555u;               /* each head starts a third round */
+                const q31 cs = jim_sine_at(angle + 0x40000000u), sn = jim_sine_at(angle);
+                if (((cs >> 1) + (sn >> 1) > 0) != near) {
+                    continue;
+                }
+                int alpha = lit;
+                for (int e = 0; e < j; e++) {
+                    alpha = alpha * 5 / 9;
+                }
+                if (j > 0) {
+                    alpha = alpha * activity / 256;
+                }
+                if (alpha < 6) {
+                    continue;
+                }
+                const jim_iso_pt feet = jim_iso_at(&iso, mid + times(cs, track), mid + times(sn, track), 0);
+                const frame_on f = { feet.x, feet.y, 0, 0, -Q31_MAX, (cs >> 1) + (sn >> 1) < 0 ? 1 : -1 };
+                astronaut(c, &f, lap * 4u, j ? GREEN_FADED : WHITE, alpha);
+            }
+        }
+        if (!near) { /* the flag, in the middle */
+            const jim_iso_pt foot = jim_iso_at(&iso, mid, mid, 0);
+            jim_iso_begin(&iso);
+            jim_move(&iso.path, foot.x, foot.y);
+            jim_line_to(&iso.path, foot.x, foot.y - 12 * S);
+            jim_line_to(&iso.path, foot.x + 7 * S, foot.y - 10 * S);
+            jim_line_to(&iso.path, foot.x, foot.y - 8 * S);
+            jim_iso_stroke(&iso, 18, MOON, 256);
         }
     }
     jim_decimal(note, shown);

@@ -1,18 +1,28 @@
 /*
- * Fabric's screen: woven strings, straight on and abstract (the mockup, tools/mockups/engines.html; docs/drawing.md).
- * Blue strings hang down from the top of the screen to a white bar and green ones cross them; where two cross, one passes over the
- * other. Each part in its encoder's colour:
- *   blue    table: how the strings lie (grid, twist, zigzag, bands, braid) and which passes over which
- *   green   position: the green strings slide down through the weave as it scans the frames
- *   white   tightness: slack and few strings, or taut and many; the bars brighter
- *   orange  spread: a second ply beside each blue string (width moves it further off)
- * Each string vibrates with its own harmonic of the frame being played, as loud as what is heard (fabric.c,
- * follow_sound): still when silent. Times from the audio's clock, never from frames drawn.
+ * Fabric's screen: a Jacquard loom, seen from above at an angle (isometric, as Bricks and the stack page: jim/iso.h,
+ * docs/drawing.md), weaving a cloth out of what is played. Blue threads (the warp) run from the beam at the back,
+ * under the loom's head, to where the cloth begins; the head lifts some of them, row by row, as its punched cards say,
+ * and a green shuttle carries the weft across under the lifted ones. The cloth moves on over the front beam, falls,
+ * and folds itself onto a pile that never gets higher. Each part in its encoder's colour:
+ *   blue    table: the pattern (which threads are lifted: the holes in the cards, the cloth's weave), and how the
+ *           threads lie on their way in (straight, twisted, in bands, braided)
+ *   green   position: the weft; it moves the pattern along, so the same table weaves a different cloth
+ *   white   tightness: the loom's frame, brighter as it tightens; slack, the threads are few and sag, taut they are
+ *           many and straight
+ *   orange  spread: a second ply beside each blue thread (width moves it further off)
+ * Motion follows what is heard (fabric.c, follow_sound): the loom weaves only while it sounds, faster as it is louder,
+ * and each row of the cloth is as bright as it was loud when woven, in the pattern of that moment: the cloth is a record
+ * of the playing. The threads on their way in vibrate, each with its own harmonic of the frame being played. Silent,
+ * everything stands still.
+ *
+ * World coordinates in JIM_SUB units from the back beam's far end on the floor: x along the threads (down to the
+ * right), y across them (down to the left), z up.
  */
 #include "screen.h"
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
+#include "jim/iso.h"
 #include "jim/path.h"
 #include "wavetable.h"
 
@@ -26,32 +36,31 @@
 
 #define FINE 18
 #define LINE 22
-#define HALO 72 /* the black under a string passing over another: 4.5 px */
 
-#define TOP 0      /* the strings run from the screen's top (the owner, 2026-12-07: no bar there) to the bar under BOTTOM */
-#define BOTTOM 126
-#define WARP_POINTS 9
-#define WEFT_POINTS 13
-#define MAX_WARP 20
-#define MAX_WEFT 12
+/* The loom, pixels. */
+#define ACROSS 64  /* the warp's width */
+#define HIGH 24    /* the threads' height off the floor */
+#define FELL 50    /* where the cloth begins */
+#define FRONT 94   /* the front beam, 6 long; the cloth falls just past it */
+#define FALL (FRONT + 7)
+#define HEAD 24    /* the loom's head, over the threads */
+#define HEAD_Z (HIGH + 14)
+#define PILE 16    /* the pile's length */
+#define FOLD 3     /* a fold's thickness */
+#define FOLDS 4    /* the pile's height in folds */
+#define FOLD_ROWS 8 /* rows of cloth to a fold */
+#define WARP_POINTS 5
+#define MAX_WARP 12
 
-static int16_t words[2048]; /* one path at a time, off the stack (docs/drawing.md, speed 8) */
+static int16_t words[1024]; /* one path at a time, off the stack (docs/drawing.md, speed 8) */
+static jim_iso s = { .words = words, .max = (int)(sizeof words / sizeof words[0]) };
 
 static int sin_of(uint32_t turn)
 {
     return jim_sine_table[turn >> JIM_SINE_INDEX_SHIFT];
 }
 
-static jim_style style(jim_rgb565 colour, int width, int alpha)
-{
-    jim_style s = JIM_STYLE(colour);
-    s.width = width;
-    s.alpha = alpha;
-    s.join = JIM_JOIN_ROUND;
-    return s;
-}
-
-/* How far a string swings, JIM_SUB: its harmonic's level (times h, so a saw's all swing alike and a square's evens
+/* How far a thread swings, JIM_SUB: its harmonic's level (times h, so a saw's all swing alike and a square's evens
  * rest), as loud as what is heard, at most 3 px. */
 static int swing(const fabric_picture *p, int h)
 {
@@ -61,48 +70,7 @@ static int swing(const fabric_picture *p, int h)
     return (int)((((PX(3) * a) >> 15) * p->loud) >> 8);
 }
 
-/* A string's displacement at u (0..4096 along it): a standing wave, `mode` half-waves, its swing now. */
-static int vibrate(int amp, int mode, int u, uint32_t now)
-{
-    if (!amp) {
-        return 0;
-    }
-    const int shape = sin_of((uint32_t)(u * mode) << 19); /* sin(pi u mode) */
-    return (((amp * shape) >> 15) * sin_of(now)) >> 15;
-}
-
-/* The blue strings' x (JIM_SUB) at row y (px), string i of n, as the table lays them. */
-static int warp_x(const fabric_picture *p, int i, int n, int y)
-{
-    int x;
-    if (p->table == 3) { /* bands: in threes, a gap between */
-        const int slot = (i / 3) * 4 + i % 3, total = (n * 4 + 2) / 3;
-        x = ((2 * slot + 1) * PX(320)) / (2 * total);
-    } else {
-        x = ((2 * i + 1) * PX(320)) / (2 * n);
-    }
-    if (p->table == 1) { /* twist: each leans in a wave, out of step with the next */
-        x += (PX(6) * sin_of((uint32_t)y * 61505000u + (uint32_t)i * 478544000u)) >> 15;
-    } else if (p->table == 4) { /* braid: neighbours swing opposite ways */
-        x += ((i & 1 ? PX(7) : -PX(7)) * sin_of((uint32_t)y * 82030000u)) >> 15;
-    }
-    return x;
-}
-
-/* The green strings' y (JIM_SUB) at column x (px), string j: its row (JIM_SUB) shaped by the table. */
-static int weft_y(const fabric_picture *p, int row, int j, int x)
-{
-    if (p->table == 2) { /* zigzag: corners on the drawn points (every 316 / 12 px), 9 px high */
-        const int t = (((x - 2) * 12 * 1024) / 316 + j * 1024) & 2047; /* 0..2047: two points a period */
-        return row + ((((t < 1024 ? t : 2047 - t) - 512) * PX(9)) >> 10);
-    }
-    if (p->table == 4) { /* braid: a gentle wave */
-        return row + ((PX(3) * sin_of((uint32_t)x * 34180000u + (uint32_t)j * 683565000u)) >> 15);
-    }
-    return row;
-}
-
-/* Which passes over at a crossing: the table's pattern. 1: the green string over the blue. */
+/* Which passes over at a crossing: the table's pattern. 1: the weft over warp thread i in row j. */
 static int weft_over(int table, int i, int j)
 {
     switch (table) {
@@ -114,85 +82,167 @@ static int weft_over(int table, int i, int j)
     }
 }
 
-typedef struct weave {
-    int n, m;              /* blue strings, green ones */
-    int spacing, slide;    /* the green strings' spacing and their slide down, JIM_SUB */
-    int warp_amp[MAX_WARP], weft_amp[MAX_WEFT + 2];
-    uint32_t warp_now[MAX_WARP], weft_now[MAX_WEFT + 2];
-} weave;
+typedef struct loom {
+    int n;          /* warp threads */
+    int sag;        /* how far the slack warp hangs, JIM_SUB */
+    int glow, line; /* the frame's light and its lines' strength */
+    uint32_t row;   /* the row being woven */
+    int through;    /* how far through it, 0..63 (JIM_SUB of cloth) */
+    int open;       /* the shed: how far the lifted threads are lifted now, Q15 */
+} loom;
 
-static weave w; /* off the stack */
+static loom w; /* off the stack */
 
-static int warp_point_x(const fabric_picture *p, int i, int y_px)
+/* Whether row r lifts warp thread i (the weft passes under it): as that row was woven, or will be. */
+static int lifted(const fabric_picture *p, uint32_t r, int i)
 {
-    const int u = ((y_px - TOP) * 4096) / (BOTTOM - TOP);
-    return warp_x(p, i, w.n, y_px) + vibrate(w.warp_amp[i], 1 + i % 3, u, w.warp_now[i]);
+    const int pattern = p->row_pattern ? p->row_pattern[r % FABRIC_ROWS] : 0;
+    const int table = r == w.row ? p->table : pattern & 7;
+    return !weft_over(table < FABRIC_TABLES ? table : 0, i, (int)(r & 31u) + (pattern >> 3));
 }
 
-static int weft_row(int j)
+/* Thread i's place across (JIM_SUB): evenly, but the bands' in threes. */
+static int thread_across(const fabric_picture *p, int i)
 {
-    return PX(TOP) + (j * 2 + 1) * w.spacing / 2 + w.slide - w.spacing;
+    if (p->table == 3) {
+        const int slot = (i / 3) * 4 + i % 3, total = (w.n * 4 + 2) / 3;
+        return ((2 * slot + 1) * PX(ACROSS)) / (2 * total);
+    }
+    return ((2 * i + 1) * PX(ACROSS)) / (2 * w.n);
 }
 
-static int weft_point_y(const fabric_picture *p, int j, int x_px)
+/* Point k of warp thread i on its way in (`ply`: moved across that far), on the screen: where the table lays it, as
+ * high as the head lifts it, swinging. */
+static jim_iso_pt warp_point(const fabric_picture *p, int i, int k, int ply, int amp, uint32_t now)
 {
-    const int u = ((x_px - 2) * 4096) / 316;
-    return weft_y(p, weft_row(j), j, x_px) + vibrate(w.weft_amp[j], 1 + j % 2, u, w.weft_now[j]);
+    const int along = (k * FELL) / (WARP_POINTS - 1);
+    const int bow = sin_of((uint32_t)k * (0x80000000u / (WARP_POINTS - 1))); /* none at either end */
+    int y = thread_across(p, i) + ply;
+    if (p->table == 1) { /* twist: each leans in a wave, out of step with the next */
+        y += (((PX(4) * sin_of((uint32_t)along * 155000000u + (uint32_t)i * 478544000u)) >> 15) * bow) >> 15;
+    } else if (p->table == 4) { /* braid: neighbours swing opposite ways */
+        y += (((i & 1 ? PX(5) : -PX(5)) * sin_of((uint32_t)along * 206000000u)) >> 15) * bow >> 15;
+    }
+    const int shed = along <= HEAD ? (along * 4096) / HEAD : ((FELL - along) * 4096) / (FELL - HEAD);
+    const int lift = ((lifted(p, w.row, i) ? PX(5) : -PX(3)) * w.open) >> 15;
+    int z = PX(HIGH) + PX(1) + ((lift * shed) >> 12) - ((w.sag * bow) >> 15);
+    if (amp) {
+        z += (((amp * sin_of((uint32_t)(k * (1 + i % 3)) * (0x80000000u / (WARP_POINTS - 1)))) >> 15) * sin_of(now)) >> 15;
+    }
+    return jim_iso_at(&s, PX(along), y, z);
 }
 
-/* A string where it is drawn: between its drawn points, a straight line (so what passes over lies on it). */
-static int warp_at(const fabric_picture *p, int i, int y_px16)
+static void warp(const fabric_picture *p, int ply, int width, jim_rgb565 colour, int alpha)
 {
-    const int span = PX(BOTTOM - TOP), at = y_px16 - PX(TOP);
-    int k = (at * (WARP_POINTS - 1)) / span;
-    k = k < 0 ? 0 : k > WARP_POINTS - 2 ? WARP_POINTS - 2 : k;
-    const int y0 = TOP + (k * (BOTTOM - TOP)) / (WARP_POINTS - 1), y1 = TOP + ((k + 1) * (BOTTOM - TOP)) / (WARP_POINTS - 1);
-    const int x0 = warp_point_x(p, i, y0), x1 = warp_point_x(p, i, y1);
-    return x0 + ((x1 - x0) * (y_px16 - PX(y0))) / (PX(y1 - y0));
-}
-
-static int weft_at(const fabric_picture *p, int j, int x_px16)
-{
-    int k = ((x_px16 - PX(2)) * (WEFT_POINTS - 1)) / PX(316);
-    k = k < 0 ? 0 : k > WEFT_POINTS - 2 ? WEFT_POINTS - 2 : k;
-    const int xa = 2 + (k * 316) / (WEFT_POINTS - 1), xb = 2 + ((k + 1) * 316) / (WEFT_POINTS - 1);
-    const int ya = weft_point_y(p, j, xa), yb = weft_point_y(p, j, xb);
-    return ya + ((yb - ya) * (x_px16 - PX(xa))) / PX(xb - xa);
-}
-
-static void stroke_strings(const jim_canvas *c, const fabric_picture *p, int blue, int offset, const jim_style *s)
-{
-    jim_path path;
-    jim_path_begin(&path, words, (int)(sizeof words / sizeof words[0]));
-    if (blue) {
-        for (int i = 0; i < w.n; i++) {
-            for (int k = 0; k < WARP_POINTS; k++) {
-                const int y = TOP + (k * (BOTTOM - TOP)) / (WARP_POINTS - 1);
-                const int x = warp_point_x(p, i, y) + offset;
-                if (k == 0) {
-                    jim_move(&path, x, PX(y));
-                } else {
-                    jim_line_to(&path, x, PX(y));
-                }
+    const uint32_t rate = 97391u; /* 1 Hz a frame of the clock: 2^32 / 44100 */
+    jim_iso_begin(&s);
+    for (int i = 0; i < w.n; i++) {
+        const int amp = swing(p, 1 + i);
+        const uint32_t now = p->clock * (rate * (uint32_t)(5 + (i % 5) * 2) / 2u) + (uint32_t)i * 0x2F000000u;
+        for (int k = 0; k < WARP_POINTS; k++) {
+            const jim_iso_pt at = warp_point(p, i, k, ply, amp, now);
+            if (k == 0) {
+                jim_iso_move(&s, at);
+            } else {
+                jim_iso_line(&s, at);
             }
         }
-    } else {
-        for (int j = 0; j < w.m + 2; j++) {
-            const int row = weft_row(j);
-            if (row < PX(TOP + 2) || row > PX(BOTTOM - 2)) {
-                continue; /* slid past the bars */
-            }
-            for (int k = 0; k < WEFT_POINTS; k++) {
-                const int x = 2 + (k * 316) / (WEFT_POINTS - 1);
-                if (k == 0) {
-                    jim_move(&path, PX(x), weft_point_y(p, j, x));
-                } else {
-                    jim_line_to(&path, PX(x), weft_point_y(p, j, x));
-                }
-            }
+        if (!ply) { /* on through the cloth, to where it falls */
+            jim_iso_line(&s, jim_iso_at(&s, PX(FALL), thread_across(p, i), PX(HIGH) + PX(1)));
         }
     }
-    jim_stroke(c, &path, s);
+    jim_iso_stroke(&s, width, colour, alpha);
+}
+
+static void part(const jim_iso_box *b)
+{
+    jim_iso_draw_box(&s, b, WHITE, w.glow, LINE, w.line);
+}
+
+/* A point of the cloth `far` (JIM_SUB) from where it was woven, `across` over: along the loom, then down the fall. */
+static jim_iso_pt cloth_at(int far, int across)
+{
+    const int flat = PX(FALL - FELL);
+    if (far <= flat) {
+        return jim_iso_at(&s, PX(FELL) + far, across, PX(HIGH) + PX(1));
+    }
+    return jim_iso_at(&s, PX(FALL), across, PX(HIGH) + PX(1) - (far - flat));
+}
+
+/* The cloth (blue and green): from where it is woven to the front beam and down to the pile, each row a green line
+ * broken where the blue thread passes over it, as bright as it was loud. */
+static void cloth(void)
+{
+    const int top = PX(HIGH) + PX(1), low = PX(FOLDS * FOLD);
+    const jim_iso_pt a = jim_iso_at(&s, PX(FELL), 0, top), b = jim_iso_at(&s, PX(FALL), 0, top);
+    const jim_iso_pt d = jim_iso_at(&s, PX(FALL), PX(ACROSS), top), e = jim_iso_at(&s, PX(FELL), PX(ACROSS), top);
+    jim_iso_quad(&s, a, b, d, e, jim_iso_tint(BLUE, 56));
+    jim_iso_quad(&s, b, d, jim_iso_at(&s, PX(FALL), PX(ACROSS), low), jim_iso_at(&s, PX(FALL), 0, low),
+                 jim_iso_tint(BLUE, 30));
+    jim_iso_begin(&s); /* its edges */
+    jim_iso_move(&s, a);
+    jim_iso_line(&s, b);
+    jim_iso_line(&s, jim_iso_at(&s, PX(FALL), 0, low));
+    jim_iso_move(&s, e);
+    jim_iso_line(&s, d);
+    jim_iso_line(&s, jim_iso_at(&s, PX(FALL), PX(ACROSS), low));
+    jim_iso_move(&s, b);
+    jim_iso_line(&s, d);
+    jim_iso_stroke(&s, FINE, BLUE, 200);
+}
+
+static void rows(const fabric_picture *p)
+{
+    const int length = PX(FALL - FELL) + PX(HIGH + 1 - FOLDS * FOLD);
+    const int half = PX(ACROSS) / (2 * w.n);
+    for (int j = 0; w.through + j * PX(FABRIC_ROW) < length; j++) {
+        const uint32_t r = w.row - (uint32_t)j;
+        const int far = w.through + j * PX(FABRIC_ROW);
+        const int loud = p->row_loud ? p->row_loud[r % FABRIC_ROWS] : 0;
+        if (!loud) {
+            continue; /* nothing woven there yet */
+        }
+        jim_iso_begin(&s);
+        int open = 0;
+        for (int i = 0; i <= w.n; i++) { /* a stretch for each run of threads it passes over */
+            const int over = i < w.n && !lifted(p, r, i);
+            if (over && !open) {
+                jim_iso_move(&s, cloth_at(far, thread_across(p, i) - half));
+            } else if (!over && open) {
+                jim_iso_line(&s, cloth_at(far, thread_across(p, i - 1) + half));
+            }
+            open = over;
+        }
+        jim_iso_stroke(&s, LINE, GREEN, 96 + ((loud * 160) >> 8));
+    }
+}
+
+/* The pile: the cloth folded back and forth onto itself. A fold is laid while FOLD_ROWS rows are woven, and the pile
+ * sinks by a fold meanwhile, so it stays as high as it was. */
+static void pile(void)
+{
+    const int cycle = PX(FOLD_ROWS * FABRIC_ROW);
+    const uint32_t woven = w.row * (uint32_t)PX(FABRIC_ROW) + (uint32_t)w.through;
+    const int f = (int)(woven % (uint32_t)cycle), back = (int)((woven / (uint32_t)cycle) & 1u);
+    const int sunk = (PX(FOLD) * f) / cycle;
+    for (int k = 0; k <= FOLDS; k++) {
+        jim_iso_box fold = { PX(FALL), PX(2), k * PX(FOLD) - sunk, PX(PILE), PX(ACROSS - 4), PX(FOLD) };
+        if (k == 0) { /* the lowest: into the floor */
+            fold.z = 0;
+            fold.h = PX(FOLD) - sunk;
+        } else if (k == FOLDS) { /* the newest: laid out from one end, then the next from the other */
+            fold.lx = (PX(PILE) * f) / cycle;
+            fold.x = back ? PX(FALL + PILE) - fold.lx : PX(FALL);
+        }
+        if (fold.h < PX(1) / 2 || fold.lx < PX(1)) {
+            continue;
+        }
+        jim_iso_draw_box(&s, &fold, BLUE, 84, FINE, 256);
+        jim_iso_begin(&s); /* the weft along its near edge */
+        jim_iso_move(&s, jim_iso_at(&s, fold.x, fold.y + fold.ly, fold.z + fold.h / 2));
+        jim_iso_line(&s, jim_iso_at(&s, fold.x + fold.lx, fold.y + fold.ly, fold.z + fold.h / 2));
+        jim_iso_stroke(&s, FINE, GREEN, 200);
+    }
 }
 
 void fabric_draw_picture(const fabric_picture *p, const struct jim_canvas *canvas)
@@ -204,61 +254,72 @@ void fabric_draw_picture(const fabric_picture *p, const struct jim_canvas *canva
     if (art.y0 + art.height > ART_ROWS) {
         art.height = ART_ROWS - art.y0;
     }
-    const jim_canvas *c = &art;
-    /* the weave: more strings as it tightens */
-    w.n = 8 + ((p->tight * (MAX_WARP - 8)) >> 15);
-    w.m = 5 + ((p->tight * (MAX_WEFT - 5)) >> 15);
-    w.spacing = PX(BOTTOM - TOP) / w.m;
-    /* the position slides the green strings down: three spacings across the table */
-    w.slide = (int)(((p->frame_q16 * 3u / 7u) & 0xFFFFu) * (uint32_t)w.spacing >> 16);
-    const uint32_t rate = 97391u; /* 1 Hz a frame of the clock: 2^32 / 44100 */
-    for (int i = 0; i < w.n; i++) {
-        w.warp_amp[i] = swing(p, 1 + i);
-        w.warp_now[i] = p->clock * (rate * (uint32_t)(5 + (i % 5) * 2) / 2u) + (uint32_t)i * 0x2F000000u;
+    s.c = &art;
+    s.ox = PX(140);
+    s.oy = PX(43);
+    w.n = 6 + ((p->tight * (MAX_WARP - 6)) >> 15);
+    w.sag = ((32767 - p->tight) * PX(3)) >> 15;
+    w.glow = 60 + ((p->tight * 130) >> 15);
+    w.line = 140 + ((p->tight * 116) >> 15);
+    w.row = p->woven >> FABRIC_ROW_SHIFT;
+    w.through = (int)((p->woven >> 12) & (uint32_t)(PX(FABRIC_ROW) - 1));
+    w.open = sin_of((uint32_t)w.through * (0x80000000u / (uint32_t)PX(FABRIC_ROW))); /* shut as a row is beaten in */
+    const int width = LINE - (((LINE - FINE) * p->tight) >> 15); /* taut threads thinner */
+
+    /* the frame's far parts: three legs, the back beam, the far rail and the head's far post */
+    static const int16_t legs[4][2] = { { 0, -4 }, { FRONT + 2, -4 }, { 0, ACROSS }, { FRONT + 2, ACROSS } };
+    for (int k = 0; k < 3; k++) {
+        part(&(jim_iso_box){ PX(legs[k][0]), PX(legs[k][1]), 0, PX(4), PX(4), PX(HIGH - 4) });
     }
-    for (int j = 0; j < w.m + 2; j++) {
-        w.weft_amp[j] = swing(p, 2 + 3 * j);
-        w.weft_now[j] = p->clock * (rate * (uint32_t)(6 + (j % 4) * 2) / 2u) + (uint32_t)j * 0x4A000000u;
-    }
-    const int width = LINE - (((LINE - FINE) * p->tight) >> 15); /* taut strings thinner */
-    /* the bar (white) under the strings, brighter as it tightens */
-    jim_path bars;
-    jim_path_begin(&bars, words, (int)(sizeof words / sizeof words[0]));
-    jim_move(&bars, PX(3), PX(BOTTOM + 4));
-    jim_line_to(&bars, PX(317), PX(BOTTOM + 4));
-    const jim_style bar = style(WHITE, 26, 115 + ((p->tight * 141) >> 15));
-    jim_stroke(c, &bars, &bar);
-    /* the second ply (orange), beside each blue string, further off as the width opens */
+    part(&(jim_iso_box){ -PX(6), -PX(4), PX(HIGH - 6), PX(6), PX(ACROSS + 8), PX(7) });
+    part(&(jim_iso_box){ 0, -PX(4), PX(HIGH - 4), PX(FRONT), PX(4), PX(4) });
+    part(&(jim_iso_box){ PX(HEAD - 2), -PX(4), PX(HIGH), PX(4), PX(4), PX(HEAD_Z - HIGH) });
+
+    /* the threads on their way in: the second ply (orange) beside each, then the warp (blue), and the cords that
+     * lift them, down from the head */
     if (p->spread > 1638) {
-        const int off = PX(3) / 2 + ((PX(2) * p->width) >> 15);
-        const jim_style ply = style(ORANGE, FINE, 64 + ((p->spread * 192) >> 15));
-        stroke_strings(c, p, 1, off, &ply);
+        warp(p, PX(3) / 2 + ((PX(2) * p->width) >> 15), FINE, ORANGE, 64 + ((p->spread * 192) >> 15));
     }
-    const jim_style green = style(GREEN, width, 256), blue = style(BLUE, width, 256);
-    stroke_strings(c, p, 0, 0, &green);
-    stroke_strings(c, p, 1, 0, &blue);
-    /* where a green string passes over a blue one: a short stretch of it again, over a black halo */
-    jim_path over;
-    jim_path_begin(&over, words, (int)(sizeof words / sizeof words[0]));
-    int crossings = 0;
-    for (int j = 0; j < w.m + 2; j++) {
-        const int row = weft_row(j);
-        if (row < PX(TOP + 2) || row > PX(BOTTOM - 2)) {
-            continue;
-        }
+    /* the front beam and the last leg, then the cloth over the beam */
+    part(&(jim_iso_box){ PX(legs[3][0]), PX(legs[3][1]), 0, PX(4), PX(4), PX(HIGH - 4) });
+    part(&(jim_iso_box){ PX(FRONT), -PX(4), PX(HIGH - 6), PX(6), PX(ACROSS + 8), PX(7) });
+    cloth();
+    warp(p, 0, width, BLUE, 256);
+    rows(p);
+    jim_iso_begin(&s);
+    for (int i = 0; i < w.n; i++) {
+        jim_iso_move(&s, jim_iso_at(&s, PX(HEAD), thread_across(p, i), PX(HEAD_Z)));
+        jim_iso_line(&s, warp_point(p, i, (HEAD * (WARP_POINTS - 1)) / FELL, 0, 0, 0));
+    }
+    jim_iso_stroke(&s, 14, BLUE, 110);
+
+    /* the shuttle (green), across and back a row each way, the weft behind it */
+    const int went = (w.through * PX(ACROSS - 8)) / PX(FABRIC_ROW);
+    const int at = PX(4) + (w.row & 1u ? PX(ACROSS - 8) - went : went);
+    jim_iso_begin(&s);
+    jim_iso_move(&s, jim_iso_at(&s, PX(FELL), w.row & 1u ? PX(ACROSS) : 0, PX(HIGH) + PX(1)));
+    jim_iso_line(&s, jim_iso_at(&s, PX(FELL - 5), at, PX(HIGH) + PX(2)));
+    jim_iso_stroke(&s, FINE, GREEN, 256);
+    jim_iso_draw_box(&s, &(jim_iso_box){ PX(FELL - 7), at - PX(4), PX(HIGH) + PX(1), PX(4), PX(8), PX(2) }, GREEN, 170,
+                     FINE, 256);
+
+    /* the near rail; the head: its near post and the box across, the card on it */
+    part(&(jim_iso_box){ 0, PX(ACROSS), PX(HIGH - 4), PX(FRONT), PX(4), PX(4) });
+    part(&(jim_iso_box){ PX(HEAD - 2), PX(ACROSS), PX(HIGH), PX(4), PX(4), PX(HEAD_Z - HIGH) });
+    part(&(jim_iso_box){ PX(HEAD - 6), -PX(4), PX(HEAD_Z), PX(12), PX(ACROSS + 8), PX(7) });
+    jim_iso_begin(&s); /* the card: a hole for each thread this row lifts, and behind it the next row's */
+    for (int row = 0; row < 2; row++) {
         for (int i = 0; i < w.n; i++) {
-            if (!weft_over(p->table, i, j)) {
-                continue;
+            const int hole = row ? !weft_over(p->table < FABRIC_TABLES ? p->table : 0, i, (int)((w.row + 1u) & 31u))
+                                 : lifted(p, w.row, i);
+            if (hole) {
+                const jim_iso_pt dot = jim_iso_at(&s, PX(HEAD + 3 - 6 * row), thread_across(p, i), PX(HEAD_Z + 7));
+                jim_move(&s.path, dot.x - 4, dot.y);
+                jim_line_to(&s.path, dot.x + 4, dot.y);
             }
-            const int x = warp_at(p, i, weft_at(p, j, warp_at(p, i, row))); /* the crossing, as drawn */
-            jim_move(&over, x - PX(4), weft_at(p, j, x - PX(4)));
-            jim_line_to(&over, x + PX(4), weft_at(p, j, x + PX(4)));
-            crossings++;
         }
     }
-    if (crossings) {
-        const jim_style halo = style(JIM_BLACK, HALO, 256), again = style(GREEN, width, 256);
-        jim_stroke(c, &over, &halo);
-        jim_stroke(c, &over, &again);
-    }
+    jim_iso_stroke(&s, 30, BLUE, 256);
+
+    pile();
 }
