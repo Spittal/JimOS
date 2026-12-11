@@ -14924,3 +14924,5 @@ panel's 15 ms. **The device check owed (Platform lane):** install the module, ho
 read `display: frames` and `frames a second` from the log, and `stack: least free bytes`. If it is over: the fills
 whose edges a line already covers can go solid first (the neck, the nose), then the ears and hollows. Look at the
 greys on the panel too: his coat's darkest tone (0x222b38) against black (drawing.md, style 4).
+
+## E368: Toad: a frog after late Picasso (in progress, lane/iso)
