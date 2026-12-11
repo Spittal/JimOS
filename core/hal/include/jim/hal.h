@@ -128,6 +128,11 @@ int jim_hal_input_gain(int32_t half_db);
  * unit in L1), and its rate in counts a second: 0 where the platform has none (the core's CPU meters then read 0). */
 uint32_t jim_hal_cycles(void);
 uint32_t jim_hal_cycles_hz(void);
+/* E343: called by the core between two modules' process() (from the render and wherever else process() is called):
+ * the platform may serve here what can't wait for the render's end. The unit serves USB's start of frame when its
+ * interrupt waits behind a long render (the isochronous endpoints hold 2 ms). The core gives a default that does
+ * nothing (weak), so a platform without such work needn't define it. Must be cheap: it runs for every module. */
+void jim_hal_audio_between(void);
 /* Zeroes `bytes` at `p` (both multiples of 32 apart from p's alignment, which is 32): module state and big memory the
  * core gives a module. The platform does it its own way: on the unit, memory DMA, since the core's own writes to SDRAM
  * starve the panel's video (E40, E63). Main loop only; returns when done. */

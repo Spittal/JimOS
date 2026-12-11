@@ -122,6 +122,11 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* E343: the default between two modules' process(): nothing (jim/hal.h). The unit defines its own. */
+__attribute__((weak)) void jim_hal_audio_between(void)
+{
+}
+
 JIM_COLD int jim_os_module_privileged(const jim_module *m)
 {
     for (unsigned i = 0; i < mods.count; i++) {

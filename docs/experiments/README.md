@@ -13846,3 +13846,27 @@ refusal it was ("write refused, full: room KB N" or "write refused 3 s, room KB 
 
 To do on the unit: the Mac's sound heard from the unit, the feedback near 722,534 and nothing dropped; the owner's
 recording with the Mac monitoring, listened to; the next "storage full", read in the log.
+
+## E343: USB's start of frame served between modules inside the render (2026-12-10)
+
+**Measured (E342's image, the owner's set: bricks, chef, filter, the tape recording, the Mac monitoring):** the
+render took up to 721 per mille of its 2.9 ms (2.1 ms); the stream to the Mac had 302 underruns, the Mac's stream in
+60 shortfalls, all while playing and recording. The USB interrupt (IVG10) waits behind the render (IVG11, not nested:
+E183), and the isochronous endpoints hold two packets, 2 ms, so a render past about 2 ms starves them. E183 measured
+renders of 1.3 ms at most; the heavier engines since go past it.
+
+**Changed:** `jim_hal_audio_between()` (jim/hal.h), called by the core after every module's process()
+(`jim_module_call_process`, the one place it calls one); a weak default in the core does nothing. The unit's
+(usb.c) serves the start of frame there when the render is the level in service (IPEND, PRM rev 2.2 p4-42) and
+USB_INTRUSB's SOF bit is set (p26-107, reading doesn't clear it): the handler's body as the interrupt runs it. The
+longest USB waits is now one module's process, not a whole render. The main loop's FIFO reads run with interrupts off,
+so this never lands inside one (anomaly 05000483). The stack's worst case: 420 bytes free (margin 400).
+
+**On the unit (from RAM):** 30 s streaming both ways at the light set: no underrun, nothing dropped or short, the
+feedback 722,478-722,866 (44.1 a millisecond is 722,534), late 0. The owner, with the heavy set: still drops,
+"horrible"; shelved for now, the next step to measure where the remaining gaps are (the counters by time, the Mac's
+side).
+
+**A RAM run that didn't come back on USB (twice, E342's image and this one):** the image ran (11 minutes of log,
+starts of frame 7,360 a second, so the bus was live) but the Mac never configured it. Both times the upload took
+29-46 s; the runs that came back took 12-13 s. Not yet understood.

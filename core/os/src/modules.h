@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "jim/hal.h"
 #include "jim/isolate.h"
 #include "jim/modfile.h"
 #include "jim/module.h"
@@ -31,9 +32,11 @@ JIM_ENTRY void jim_module_call_process(const jim_module *m, void *state, const q
 {
     if (JIM_MODULE_ISOLATED(m)) {
         jim_isolated_process(m, state, in_l, in_r, out_l, out_r, frames);
+        jim_hal_audio_between(); /* E343 */
         return;
     }
     m->process(state, in_l, in_r, out_l, out_r, frames);
+    jim_hal_audio_between(); /* E343 */
 }
 JIM_ENTRY void jim_module_call_idle(const jim_module *m, void *state)
 {

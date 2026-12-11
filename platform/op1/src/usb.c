@@ -776,6 +776,23 @@ static void __attribute__((interrupt_handler)) usb_interrupt(void)
     usb_common();
 }
 
+/* E343: the start of frame served from inside the render, between two modules' process() (jim/hal.h). The render
+ * (IVG11) doesn't let the USB interrupt (IVG10) in (E183: nesting crashed), and with the owner's heavy set recording
+ * to the tape a render took 2.1 ms of its 2.9 (cpu 721 per mille), past the 2 ms the isochronous endpoints hold:
+ * underruns going out, shortfalls coming in, heard on the Mac as drops. Only in the render (IPEND's IVG11 bit, PRM
+ * rev 2.2 p4-42; nothing else in service above the main loop's level but it), and only with a start of frame waiting
+ * (USB_INTRUSB's SOF bit, p26-107: reading doesn't clear it). The handler's body as the interrupt runs it: the
+ * interrupt, still latched, finds nothing new when the render ends. The main loop's FIFO reads run with interrupts
+ * off, so this never lands inside one (anomaly 05000483), as the interrupt never does. */
+#define IPEND (*(volatile uint32_t *)0xFFE02108u)
+void jim_hal_audio_between(void); /* jim/hal.h's, which this library's include path doesn't reach */
+void jim_hal_audio_between(void)
+{
+    if (interrupt_on && (IPEND & 0x7FC0u) == 1u << 11 && (USB_INTRUSB & INTRUSB_SOF)) {
+        usb_common();
+    }
+}
+
 void jim_op1_usb_interrupt_start(void)
 {
     if (interrupt_on) {
