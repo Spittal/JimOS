@@ -13872,3 +13872,5 @@ starts of frame 7,360 a second, so the bus was live) but the Mac never configure
 29-46 s; the runs that came back took 12-13 s. Not yet understood.
 
 ## E344: twin, two pattern sequencers played from the keyboard (in progress, twin lane)
+
+## E345: volume, a utility effect: gain, pan, width (in progress, volume lane)
