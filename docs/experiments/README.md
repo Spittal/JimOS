@@ -13951,3 +13951,5 @@ shift + blue, which has a tap, still turns whole steps.
 ## E355: text entry, a UI kit component, first used to name a preset when it is saved (in progress, textentry lane)
 
 ## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (in progress, follower lane)
+
+## E357: the mixer's two FX sends: the master's send effects and the sends service (in progress, main lane)
