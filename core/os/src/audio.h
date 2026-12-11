@@ -71,6 +71,8 @@ void jim_audio_input(jim_input_state *out);
 /* E247: the master's level measured from now on, into the output service's state (services.c: a module was given it).
  * Main loop. */
 void jim_audio_meter_output(void);
+/* E356: the levels service's state measured each chunk from now on (a module was given it). Main loop. */
+void jim_audio_meter_levels(void);
 /* An input's TAKE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
 int jim_audio_take(int32_t *id);
 /* E272: the unit's motion as modules read it (the motion service's: services.c gives it by capability). */

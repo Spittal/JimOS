@@ -297,6 +297,30 @@ typedef struct jim_tracks_status {
     uint8_t reserved;
     q31 *track[JIM_TRACKS_MAX];
 } jim_tracks_status;
+/* The levels (capability "levels"; ADR 0020, E356): how loud the live sound and each of the tape's tracks were, read
+ * only. The core's audio path measures them once a chunk (at most 64 frames), from the first module given the service
+ * on: one peak a chunk each, nothing held, nothing smoothed (a follower, a meter, a gate does that itself, at its own
+ * speed).
+ *   chunks  counts the chunks measured: up by one each chunk (0: none yet)
+ *   live    the live sound: the channels summed (the synth, the drum, the input), before the tape; the larger channel's
+ *           peak, 0-32767 (full scale)
+ *   tracks  how many of `track` were measured this chunk: the multitrack's tracks while a mixer mixes them (the tracks
+ *           service's `lent`), else 0 (nothing of the tape is measured then: its tracks are summed inside it)
+ *   track   each track's peak as the mixer hears it (the tape's, at its own gain; a held mute scene's tracks fade to
+ *           0), 0-32767; 0 past `tracks`
+ * A chunk's levels are written after its sound is made: a modulator (which runs at a chunk's start) and any process()
+ * read the chunk before's, a chunk (1.5 ms) late. Read them anywhere: each field whole, two a chunk apart at worst.
+ * Not signalled: a page showing them says `animating`. */
+typedef struct jim_levels_status {
+    uint32_t chunks;
+    uint16_t live;
+    uint8_t tracks;
+    uint8_t reserved;
+    uint16_t track[JIM_TRACKS_MAX];
+} jim_levels_status;
+typedef struct jim_levels_service {
+    const jim_levels_status *state;
+} jim_levels_service;
 /* The song (E302; docs/plans/tape.md, "The six-minute tape: the design"): what a multitrack keeps on the storage, as
  * numbered chunks and one table, in a folder that is the core's. The multitrack's big memory (config.bulk) is then a
  * window on it: the core moves chunks between the two when asked, in the main loop, and the audio path only ever
@@ -1187,6 +1211,7 @@ typedef struct jim_module_config {
     const jim_expression_service *expression; /* its channel's expression ("expression"), or null */
     const jim_midi_service *midi;           /* USB MIDI: what arrives, and messages out ("midi"), or null */
     const jim_sends_service *sends;         /* the two send buses to the master's send effects ("sends"), or null */
+    const jim_levels_service *levels;       /* the live sound's and each tape track's level ("levels"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

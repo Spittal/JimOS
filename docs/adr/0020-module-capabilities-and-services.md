@@ -61,7 +61,7 @@ file dropped in `modules/`). Nothing on the unit is asked and nothing is kept ab
 
 | What a manifest declares | What the module gets |
 |---|---|
-| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`, `tracks`, `album`, `midi`; later `output-set`) | that service's table in its config; every other is null |
+| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`, `tracks`, `album`, `midi`, `levels`; later `output-set`) | that service's table in its config; every other is null |
 | `"privileged": true` | everything, in supervisor mode, outside isolation (ADR 0019) |
 
 - The core carries out every capability's requests, so none reaches hardware: S10's fence holds for any module that
@@ -118,6 +118,7 @@ platform.
 | `midi` | what arrived over USB MIDI, in a ring each reader follows: notes, controllers, program changes, pressure, bend, the clock; a count of frames to time them by; the channels taken and sent on | send a note, a controller, a program change, a bend, pressure, the clock | nothing (the core takes MIDI in for notes) | `midi` (E313) |
 | `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | `tracks` |
 | `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | `album` |
+| `levels` | a peak a chunk of the live sound (the channels summed, before the tape) and of each tape track as the tape plays it | none | nothing (a module reading the tracks' audio needed `tracks`, the tape's buffers) | `levels` (E356) |
 | `expression` | its channel's expression: a row of settings (the synth's envelope, play mode, glide, unison, bend range; the drum's dynamic envelope) and a change serial | set a setting | the shell's voice bank, sent as `JIM_EVENT_VOICE` | `expression` (section 3; E283) |
 
 - `jim_state` and the numbered actions go away as a module-facing thing: `transport` and `input` are their two
@@ -196,6 +197,12 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   states that mapping as a promise (jim/module.h's table; docs/modules.md). The core goes on playing the notes that
   arrive; the service delivers every message, those too. The clock is delivered and the transport doesn't follow it.
   Not built: choosing the channels (they are state: every channel taken, the keys on channel 1), system exclusive.
+- **`levels`** (E356) is read only and cheap: the audio path measures one peak a chunk of the live sound and of each
+  track the tape lends to the mixer, only once a module has been given the service, and publishes them after the
+  chunk. A modulator runs at a chunk's start, before the tape, so it reads the chunk before's: a chunk late, and the
+  same for every module wherever it runs. `tracks` was not the answer: it lends the buffers inside a process() call
+  only, a modulator has none, and a follower wants a level, not the samples. No level is held or smoothed: each
+  module follows at its own speed. The follower (`modules/follower`) is built on it.
 - **`system`** has JimOS's version, the ABI, free memory (shared fast and the largest big block) and, in the module's
   own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
   free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).

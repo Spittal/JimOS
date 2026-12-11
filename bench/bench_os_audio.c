@@ -6,6 +6,8 @@
  * input handed over each block (not monitored: only its level is measured, E246). The master's level is measured in
  * every case (E247): a module linked in, as these are, has every capability, the output service among them.
  * Last, the master module's place (E300): empty in every case before; then a page only, then one with a process().
+ * Then a tape of eight tracks lending them to a mixer (E356). The levels service is measured in every case: the live
+ * sound's peak, and with the tape and the mixer each track's (a module linked in has the capability "levels" too).
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
  * "What simulator cycle counts mean").
@@ -249,6 +251,68 @@ static const jim_module second_through = {
     .process = through_process,
 };
 
+/* E356: a multitrack of eight tracks that costs almost nothing (each track a constant, the live sound let through)
+ * and a mixer that adds track 1, so the tracks are lent and the levels service measures each of them. */
+static const jim_tracks_status *bench_tracks;
+static void tracks_init(void *state, const jim_module_config *config)
+{
+    (void)state;
+    bench_tracks = config->tracks ? config->tracks->state : 0;
+}
+
+static void tape_process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
+{
+    (void)state;
+    const uint32_t lent = bench_tracks ? bench_tracks->lent : 0u;
+    for (uint32_t t = 0; t < lent; t++) {
+        for (uint32_t n = 0; n < frames; n++) {
+            bench_tracks->track[t][n] = (q31)(t << 24);
+        }
+    }
+    for (uint32_t n = 0; n < frames; n++) {
+        left[n] = in_left[n];
+        right[n] = in_right[n];
+    }
+}
+
+static void mixer_process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
+                          uint32_t frames)
+{
+    (void)state;
+    const q31 *one = bench_tracks && bench_tracks->lent ? bench_tracks->track[0] : 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        left[n] = in_left[n] + (one ? one[n] : 0);
+        right[n] = in_right[n];
+    }
+}
+
+static const jim_module tape8 = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_TAPE,
+    .id = "org.jimos.bench.tape8",
+    .name = "tape8",
+    .state_size = 4,
+    .state_align = 4,
+    .tracks = 8,
+    .params = { { "a", 0 } },
+    .init = tracks_init,
+    .handle_event = dc_event,
+    .process = tape_process,
+};
+
+static const jim_module mixer8 = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_MIXER,
+    .id = "org.jimos.bench.mixer8",
+    .name = "mixer8",
+    .state_size = 4,
+    .state_align = 4,
+    .params = { { "a", 0 } },
+    .init = tracks_init,
+    .handle_event = dc_event,
+    .process = mixer_process,
+};
+
 /* `input`: the platform hands over a block of input first, as the unit does (E246: the core measures its level). */
 static uint32_t mean_block(int input)
 {
@@ -286,8 +350,8 @@ static void report(const char *label, uint32_t mean)
 int main(void)
 {
     static uint32_t synth_state, drum_state;
-    static _Alignas(32) uint8_t fast[1024];
-    jim_os_memory(fast, sizeof fast, 0, 0); /* for the input channel's effect below */
+    static _Alignas(32) uint8_t fast[16384];
+    jim_os_memory(fast, sizeof fast, 0, 0); /* the input channel's effect; the roles' shares, the tape's tracks */
     jim_os_set_module(JIM_SLOT_SYNTH, &dc, &synth_state, sizeof synth_state, 0, 0);
     report("one channel heard", mean_block(0));
     jim_os_set_module(JIM_SLOT_DRUM, &dc_drum, &drum_state, sizeof drum_state, 0, 0);
@@ -299,6 +363,10 @@ int main(void)
     report("the same, a master module that is a page only", mean_block(1));
     jim_os_put(JIM_UNIT_MASTER, 0, &second_through);
     report("the same, a master module with a process()", mean_block(1));
+    static uint64_t tape_state, mixer_state;
+    jim_os_set_module(JIM_SLOT_TAPE, &tape8, &tape_state, sizeof tape_state, 0, 0);
+    jim_os_set_module(JIM_SLOT_MIXER, &mixer8, &mixer_state, sizeof mixer_state, 0, 0);
+    report("the same, a tape of 8 tracks and a mixer (E356: 8 tracks' levels measured)", mean_block(1));
     return 0;
 }
 

@@ -60,6 +60,7 @@ add_subdirectory(modules/chef)    # the four-band saturator
 add_subdirectory(modules/halo)    # the lush reverb with a shimmer
 add_subdirectory(modules/volume)  # E345: the utility effect: gain, balance, width, polarity
 add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
+add_subdirectory(modules/follower) # E356: the follower, a modulator moved by a level (the levels service)
 add_subdirectory(modules/drumsynth)
 add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
 add_subdirectory(modules/drumsampler)
@@ -92,7 +93,7 @@ add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock
 set(JIM_DEFAULT_MODULES
     gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
-    input_mic input_line input_usb input_radio library lfo tape recorder safearea stack clock mixer metronome)
+    input_mic input_line input_usb input_radio library lfo follower tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

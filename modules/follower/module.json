@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "org.jimos.follower",
+  "version": "1.0.0",
+  "kind": "modulator",
+  "abi": 1,
+  "name": "follower",
+  "description": "An envelope follower: a modulator that moves any parameter by how loud the live sound or a tape track is, with attack, release, gain and amount.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "levels"
+  ]
+}

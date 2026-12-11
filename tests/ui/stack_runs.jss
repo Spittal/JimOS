@@ -27,7 +27,7 @@ expect ui stack.step == 0
 
 turn enc4 1                      # orange: the second page, its first row
 expect ui stack.page == runs
-expect ui list.rows == 44
+expect ui list.rows == 45
 expect ui list.selected == gears
 expect ui list.value == isolated
 turn enc4 14
@@ -43,7 +43,7 @@ expect screen golden/stack-runs.png
 turn enc4 60                     # the end
 expect ui list.selected == clock
 expect ui list.value == time-set
-turn enc4 -43
+turn enc4 -44
 expect ui list.selected == gears
 turn enc4 -1                     # back past the first row: the field
 expect no ui stack.page

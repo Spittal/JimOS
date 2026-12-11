@@ -14341,7 +14341,49 @@ shift + blue, which has a tap, still turns whole steps.
 
 ## E355: text entry, a UI kit component, first used to name a preset when it is saved (in progress, textentry lane)
 
-## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (in progress, follower lane)
+## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (2026-12-10)
+
+An envelope follower (`modules/follower`, `org.jimos.follower`, a modulator in the default set) on a new read-only
+service, **`levels`** (ADR 0020; capability bit 0x8000000, `config->levels` at the end of `jim_module_config`, ABI
+1 unchanged): `chunks`, `live` and `track[16]` with `tracks`, each one chunk's peak (0-32767, the larger channel's),
+nothing held or smoothed, so each module follows at its own speed.
+
+*Where the levels come from.* The core's audio path, in `jim_os_audio`, each chunk: the live sound is the channels'
+sum just before `multitrack()` (what the tape hears: synth, drum, the input while heard); each track is the buffer the
+tape lends the mixer (`tracks`' `lent`), right after it. With no mixer the tape sums its tracks inside itself and
+`tracks` reads 0 (the default has a mixer). The levels are written after the chunk is made; a modulator runs at the
+chunk's start (`modulate()`, before the channels and the tape), so it reads the chunk before's: 1.5 ms late, the same
+for every module. The `tracks` service didn't fit: it lends sample buffers inside `process()` only, a modulator has
+none, and a follower wants a level, not samples. Measured only from the first module given the service (as the
+output's peak, E247).
+
+*Cost* (bench_os_audio, a new case: a tape of 8 tracks lending them to a mixer; simulator cycles, a 128-frame block,
+compiled C in L1): with no module given the service, +25 cycles a block (one flag read a block, two tests a chunk);
+measured, +1069 a block (8.4 a frame) for the live sound alone and +4689 (36.6 a frame) with 8 tracks, about 3.7
+cycles a sample (a load, a max and a min; a two-at-a-time version and a software-pipelined one were slower). That is
+0.1 % and 0.4 % of the unit's 9070 cycles a frame. L1 code: 170 bytes (`peak_of` 44, `levels_of_tracks` 126, a loop
+kept by `#pragma GCC unroll 1`: unrolled it was 532).
+
+*The follower.* Blue: source, endless (live, track 1 .. the tape's last as measured; saved with the sound). Green:
+amount, -100 % through none to +100 % (the LFO's depth). Shift + blue: attack, 1 ms to 1 s; shift + green: release,
+10 ms to 5 s (exponential, the time constant); shift + white: gain, 0 to +24 dB before following. White and orange are
+the core's target and parameter. The envelope is a one-pole in Q31 moved once a call by 2^(-frames x rate)
+(`jim_curve_exp2_q16`), not per frame, so it costs tens of cycles a chunk and is the same however the frames are cut
+(within 4 steps of Q15). Its page: the kit's blocks under the last 2.2 s scrolling right to left, the level as faded
+blue columns and the envelope as a green line (faded with no amount) on a 48 dB scale, a dot where it is now.
+
+Tests: modules/follower/tests (attack and release time constants, amount and inversion, gain, sources and save/load,
+block-size invariance at 64/32/16, golden hash 3963661471, the blocks' words, no service); tests/test_services.c
+(given with the capability alone, the same table isolated, measuring asked); tests/test_graph.c's test_levels (the
+real core: live before the tape, each lent track, 0 when not lent, the chunk count); tests/ui/follower.jss (a note
+followed live; two notes recorded on track 1 and played back, followed from the track; goldens follower-live and
+follower-track looked at). The modulators list, the stack's picture and its rows count one module more (m5-mods-add,
+stack-foundation, stack-synths, stack-all regenerated and looked at; stack.jss, stack_runs.jss: 44 and 45).
+
+Open: a hand-scheduled peak (a load beside each compare, two cycles a sample) measured on the unit; measuring only
+while a module given the service is placed (it stays on once given, as the output's peak). Device check (the platform
+lane): on synth T4 add the follower, orange to gears' cutoff, play: the cutoff follows the keys; record a track,
+blue to track 1, play the tape: it follows the track. `jimos log` shows nothing new; the display line unchanged.
 
 ## E357: the mixer's two FX sends: the master's send effects and the sends service (2026-12-10)
 

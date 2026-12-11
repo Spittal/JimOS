@@ -136,6 +136,7 @@ static jim_input_state shared_input;
 static uint32_t input_level; /* the input channel's peak, held (level_of), Q31 */
 static uint32_t output_level; /* the master's, the same way, once a module may read it (output_metered) */
 static volatile uint8_t output_metered;
+static volatile uint8_t levels_metered; /* E356: the levels service's, once a module may read it */
 /* An input's TAKE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
 static volatile int32_t take_id;
 static volatile uint32_t take_count;
@@ -396,6 +397,11 @@ JIM_COLD void jim_audio_meter_output(void)
     output_metered = 1;
 }
 
+JIM_COLD void jim_audio_meter_levels(void)
+{
+    levels_metered = 1;
+}
+
 /* The input service's state as the reducer has it: each field whole, written between chunks, so process() reads fields
  * that hold still and agree. */
 static void publish_input(void)
@@ -405,6 +411,37 @@ static void publish_input(void)
     jim_service_input.monitor = work.input.monitor;
     jim_service_input.gain_half_db = work.input.gain_half_db;
     jim_service_input.gain_applied = work.input.gain_applied;
+}
+
+/* E356: the levels service's peak of `n` samples, 0-32767: the largest and the smallest, so a sample costs two
+ * compares (no absolute value); the smallest's complement, so -1.0 reads full scale and nothing overflows. */
+__attribute__((noinline)) static uint32_t peak_of(const q31 *x, uint32_t n)
+{
+    q31 hi = 0, lo = 0;
+    for (uint32_t i = 0; i < n; i++) { /* a load and two compares: three cycles a sample (E356) */
+        const q31 v = x[i];
+        hi = v > hi ? v : hi;
+        lo = v < lo ? v : lo;
+    }
+    lo = ~lo;
+    return (uint32_t)(hi > lo ? hi : lo) >> 16;
+}
+
+/* E356: each track's peak, the multitrack's as it gave them for the mixer (the tracks service's `lent`), and the
+ * chunk counted. What is no longer lent reads 0. */
+__attribute__((noinline)) static void levels_of_tracks(uint32_t n)
+{
+    const uint32_t lent = jim_service_tracks.lent, before = jim_service_levels.tracks;
+#pragma GCC unroll 1 /* a loop, not peeled sixteen times: L1 code is short */
+    for (uint32_t t = 0; t < lent; t++) {
+        jim_service_levels.track[t] = (uint16_t)peak_of(tracks[t], n);
+    }
+#pragma GCC unroll 1
+    for (uint32_t t = lent; t < before; t++) {
+        jim_service_levels.track[t] = 0;
+    }
+    jim_service_levels.tracks = (uint8_t)lent;
+    jim_service_levels.chunks = jim_service_levels.chunks + 1u;
 }
 
 /* E246: a level for a service's state: this chunk's peak (the larger channel's), held and falling by 1/128 a 64-frame
@@ -2723,6 +2760,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         tail = t + 1u;
     }
     static q31 tmp_left[CHUNK], tmp_right[CHUNK], input_left[CHUNK], input_right[CHUNK];
+    const int metered = levels_metered; /* E356: read once a block */
     uint32_t done = 0;
     while (done < frames) {
         const uint32_t n = frames - done < CHUNK ? frames - done : CHUNK;
@@ -2756,7 +2794,14 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
                 l[i] = r[i] = 0;
             }
         }
+        if (__builtin_expect(metered, 0)) { /* E356: the levels service's: the live sound, before the tape hears it */
+            const uint32_t a = peak_of(l, n), b = peak_of(r, n);
+            jim_service_levels.live = (uint16_t)(a > b ? a : b);
+        }
         multitrack(l, r, n);
+        if (__builtin_expect(metered, 0)) {
+            levels_of_tracks(n);
+        }
         if (__builtin_expect(sending, 0)) {
             sends_return(l, r, n); /* E357: the send effects' sound, before the master's */
         }

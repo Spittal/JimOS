@@ -800,6 +800,88 @@ static void test_mixer_recorder_clock(void)
     CHECK_EQ_I(block(), 300);
 }
 
+/* E356: the levels service, through the real core: the live sound's peak (the channels summed, before the tape) and each
+ * track's as the tape gives them to a mixer, once a chunk, read by a modulator (one a chunk late: it runs first). */
+static const jim_levels_status *seen_levels;
+static void levels_init(void *state, const jim_module_config *config)
+{
+    one_init(state, config);
+    seen_levels = config->levels ? config->levels->state : 0;
+}
+static void loud(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state, (void)il, (void)ir;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = i == 5u ? 0x40000000 : 0;   /* 16384 */
+        or_[i] = i == 9u ? -0x60000000 : 0; /* its complement 0x5FFFFFFF: 24575 */
+    }
+}
+static void loud_tape(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state;
+    const uint32_t count = seen_tracks ? seen_tracks->lent : 0u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (count) {
+            seen_tracks->track[0][i] = i == 3u ? 0x20000000 : 0; /* 8192 */
+            seen_tracks->track[1][i] = i == 1u ? INT32_MIN : 1;  /* full scale: 32767 */
+        }
+        ol[i] = il[i];
+        or_[i] = ir[i];
+    }
+}
+MODULE(loud_synth, JIM_MODULE_SYNTH, "test.loud", "loud", loud, 0);
+M5T(tape_loud, JIM_MODULE_TAPE, loud_tape, .tracks = 2);
+static q15 no_offset(void *state, uint32_t frames)
+{
+    (void)state, (void)frames;
+    return 0;
+}
+static const jim_module level_mod = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.level", .name = "level",
+    .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
+    .init = levels_init, .handle_event = one_event, .modulate = no_offset,
+};
+static void test_levels(void)
+{
+    static uint64_t big[2048];
+    jim_os_memory(big, sizeof big, 0, 0);
+    static uint64_t tape_state[4];
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &loud_synth, 0, 0, 0, 0, 0), 0);
+    seen_levels = 0;
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &level_mod), 0);
+    block();
+    CHECK(seen_levels != 0);
+    if (!seen_levels) {
+        return;
+    }
+    const uint32_t chunks = seen_levels->chunks;
+    block(); /* 256 frames: four chunks */
+    CHECK_EQ_I(seen_levels->chunks - chunks, 4);
+    CHECK_EQ_I(seen_levels->live, 24575); /* the larger channel's */
+    CHECK_EQ_I(seen_levels->tracks, 0);   /* no tape */
+    jim_os_set_module(JIM_SLOT_TAPE, &tape_loud, tape_state, sizeof tape_state, 0, 0);
+    block();
+    CHECK_EQ_I(seen_levels->tracks, 0); /* no mixer: the tape sums its tracks itself, unmeasured */
+    CHECK_EQ_I(seen_levels->track[0], 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, &mixer), 0);
+    block();
+    CHECK_EQ_I(seen_levels->tracks, 2);
+    CHECK_EQ_I(seen_levels->track[0], 8192);
+    CHECK_EQ_I(seen_levels->track[1], 32767);
+    CHECK_EQ_I(seen_levels->track[2], 0);
+    CHECK_EQ_I(seen_levels->live, 24575); /* before the tape: the mixer's sum isn't the live sound */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, 0), 0);
+    block();
+    CHECK_EQ_I(seen_levels->tracks, 0);
+    CHECK_EQ_I(seen_levels->track[1], 0); /* what isn't measured reads 0 */
+    jim_os_set_module(JIM_SLOT_TAPE, 0, 0, 0, 0, 0);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    block();
+    CHECK_EQ_I(seen_levels->live, 0); /* 7 of 2^31: below a 16-bit step */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    block();
+}
+
 /* ADR 0009: a modulator's offset onto its target's base, once a chunk; the target follows its place; notes retrigger. */
 static int retriggers;
 static q15 offset_of(void *state, uint32_t frames)
@@ -1475,6 +1557,7 @@ int main(void)
     RUN(test_modulation);
     RUN(test_absent);
     RUN(test_motion);
+    RUN(test_levels);
     RUN(test_input_gain);
     RUN(test_input_level_module);
 #if !defined(__bfin__) /* an isolated call without the platform's ops has its exchange only on the host (isolate.c) */

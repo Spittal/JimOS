@@ -290,10 +290,10 @@ defaults filled in.
 
 | | |
 |---|---|
-| What it is | It gives an offset the core adds to one parameter of another module (an LFO). |
+| What it is | It gives an offset the core adds to one parameter of another module (an LFO; the follower, an envelope follower). |
 | Its place and keys | A channel's or the master's modulators (T4; shift + T4: the list). Its parameters 2 and 3 are the core's: the target and its parameter. |
 | Settings of its own | none |
-| Capabilities it typically declares | `transport`, `motion` |
+| Capabilities it typically declares | `transport`, `motion`, `levels` |
 | What the core calls | `init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks. |
 
 **`tape`**
@@ -540,6 +540,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
+| `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
@@ -987,6 +988,27 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
 - Isolated or privileged it works the same. `modules/wheel` is the example to copy: a page that shows the mod wheel
   as it arrives and sends a controller and a note. In the simulator: `midi b0 01 40` is a message from outside,
   `expect midi out 90 3c 64` the next one sent.
+
+**`levels`**: how loud the live sound and each of the tape's tracks are (E356). Read only.
+
+```c
+s->levels = config->levels ? config->levels->state : 0;   /* in init */
+const uint32_t live = s->levels ? s->levels->live : 0;    /* anywhere, modulate() and process() included: 0-32767 */
+```
+
+- `live` is the live sound: the channels summed (the synth, the drum, the input while heard), before the tape hears
+  it. `track[t]` is track t + 1 as the mixer hears it (the tape's, at its own gain; a held mute scene's tracks
+  fade to 0), for t below `tracks`; past it, 0.
+- Each is one chunk's peak (at most 64 frames), the larger channel's, 0 to 32767 (full scale): nothing held, nothing
+  smoothed. Follow it, hold it or meter it at your own speed. `chunks` goes up by one a chunk.
+- `tracks` is the tape's track count while a mixer mixes them (the tracks service's `lent`: the usual case). With no
+  tape, or a tape and no mixer, it is 0: the tape then sums its tracks inside itself, where nothing is measured.
+- The core writes a chunk's levels after making its sound. A modulator runs at a chunk's start, so it reads the chunk
+  before's: 1.5 ms late, the same for every module.
+- The core measures from the first module given the service on: about 4 simulator cycles a sample, the live sound's
+  two channels and the tape's tracks (E356).
+- No change signal: a page showing a level says `animating`.
+- `modules/follower` is built on it: an envelope follower, a modulator moving its target by a level.
 
 **`expression`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
 section 3). The synth channel's is the envelope, the play mode, glide, unison and the bend range; the drum

@@ -60,6 +60,8 @@ jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAI
 /* E357: the send buses, read by the modules that send, a few times a chunk */
 jim_sends_status jim_service_sends MAIN_LOOP_DATA, jim_service_sends_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
+/* E356: written once a chunk by the audio path, read by a modulator a chunk: in the write-back page, as the tracks' */
+jim_levels_status jim_service_levels MAIN_LOOP_DATA;
 jim_expression_status jim_service_expression[2]; /* E283: the audio path's, published when a setting changes */
 jim_play_shapes jim_service_play_shapes MAIN_LOOP_DATA; /* E292: read when it changes: not in fast memory */
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
@@ -530,6 +532,7 @@ static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio
 static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
 static const jim_output_service output_table = { &jim_service_output };
+static const jim_levels_service levels_table = { &jim_service_levels }; /* E356 */
 /* E302: the song, the multitrack's alone: its chunks and table on the storage, moved to and from its own big memory
  * (song.c). A privileged multitrack's requests go straight to the song's queue; an isolated one's through its call's
  * queue of asks, where the core checks who asks (jim_services_ask). */
@@ -1098,6 +1101,11 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
      * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */
     config->midi = caps & JIM_MODFILE_CAP_MIDI ? &midi_table : 0;
     config->sends = caps & JIM_MODFILE_CAP_SENDS ? &sends_table : 0; /* E357 */
+    /* E356: the live sound's and the tracks' levels, measured from the first module given them (as the master's) */
+    config->levels = caps & JIM_MODFILE_CAP_LEVELS ? &levels_table : 0;
+    if (config->levels) {
+        jim_audio_meter_levels();
+    }
     if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
         motion_given[motion_count++] = m;
     }

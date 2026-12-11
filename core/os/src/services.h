@@ -44,6 +44,8 @@ extern jim_system_status jim_service_system;
 extern jim_tracks_status jim_service_tracks, jim_service_tracks_lent;
 /* E357: the send buses, the audio path's (audio.c); an isolated module's call sees its own copy (isolate.c) */
 extern jim_sends_status jim_service_sends, jim_service_sends_lent;
+/* The levels' (E356): the audio path's, written once a chunk while measured (audio.c's jim_audio_meter_levels). */
+extern jim_levels_status jim_service_levels;
 /* The album's (E285): the main loop's (audio.c's jim_audio_album). */
 extern jim_album_status jim_service_album;
 

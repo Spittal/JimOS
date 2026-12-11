@@ -207,6 +207,12 @@ void jim_audio_meter_output(void)
     meter_asked++;
 }
 
+static unsigned levels_asked;
+void jim_audio_meter_levels(void)
+{
+    levels_asked++;
+}
+
 int jim_hal_clock(jim_hal_datetime *out)
 {
     if (!hal_has_clock) {
@@ -1038,6 +1044,29 @@ static void output_only_with_the_capability(void)
     const jim_output_service *direct = c.output;
     jim_services_isolated(&hum, &c);
     CHECK(c.output == direct); /* read only: the same table isolated */
+}
+
+/* E356: the levels, read only: given with the capability alone, the same table isolated, and the audio path asked to
+ * measure them from the first module given them (audio.c; tests/test_graph.c's test_levels measures them). */
+static void levels_only_with_the_capability(void)
+{
+    fresh();
+    levels_asked = 0;
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_LEVELS;
+    jim_services_config(&hum, &c);
+    CHECK(c.levels == 0);
+    CHECK_EQ_I(levels_asked, 0); /* nobody may read them: the audio path doesn't measure them */
+    caps = JIM_MODFILE_CAP_LEVELS;
+    jim_services_config(&hum, &c);
+    CHECK(c.levels != 0);
+    CHECK(c.levels->state == &jim_service_levels);
+    CHECK_EQ_I(levels_asked, 1);
+    CHECK(c.output == 0 && c.tracks == 0 && c.midi == 0); /* nothing else came with it */
+    const jim_levels_service *direct = c.levels;
+    jim_services_isolated(&hum, &c);
+    CHECK(c.levels == direct); /* read only: the same table isolated */
+    CHECK_EQ_I(sizeof(jim_levels_status), 4u + 2u + 2u + 2u * JIM_TRACKS_MAX); /* the layout modules compile against */
 }
 
 static void output_follows_the_signals_and_the_platform(void)
@@ -2424,6 +2453,7 @@ int main(void)
     RUN(input_cable_follows_the_jacks);
     RUN(output_only_with_the_capability);
     RUN(output_follows_the_signals_and_the_platform);
+    RUN(levels_only_with_the_capability);
     RUN(storage_only_declared_and_with_a_storage);
     RUN(storage_privileged_waits_for_the_main_loop);
     RUN(storage_writes_are_not_rationed);
