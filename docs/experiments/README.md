@@ -14513,3 +14513,7 @@ lines are in os.c (its strings are in SDRAM): from live.c they took L1 bank B un
 
 **Open:** not tried on the unit.
 
+
+## E360: naming the album (in progress, album lane)
+
+## E361: the USB stutter, where the remaining gaps are (in progress, main)
