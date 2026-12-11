@@ -13929,3 +13929,5 @@ along. Off, nothing changes. Record `tape.loop_bars` ("none" while off). tape_fe
 golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).
 
 ## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (in progress, bendglide lane)
+
+## E353: the tape in stereo by pairs: two neighbouring tracks linked, recorded left and right (in progress, tapestereo lane)
