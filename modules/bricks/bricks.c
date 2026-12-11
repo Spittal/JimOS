@@ -1,7 +1,7 @@
 /*
  * Bricks: an FM synth (phase modulation). Four sine operators, put together in one of six stackings; an operator
- * resting on another modulates it, operators side by side are heard together (the picture: a hand building with toy
- * bricks, screen.c).
+ * resting on another modulates it, operators side by side are heard together (the picture: a hand building towers of
+ * toy bricks, screen.c).
  *
  *   stack      4 on 3 on 2 on 1: one carrier, a tower of modulators (bright, brassy, metallic)
  *   branch     2 and 3 side by side on 1, 4 on 3

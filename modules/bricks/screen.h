@@ -1,5 +1,5 @@
-/* Bricks' screen (docs/drawing.md): a hand building with toy bricks, seen side on. Private to the engine: bricks.c
- * fills a picture from its state and draws it. */
+/* Bricks' screen (docs/drawing.md): a hand building towers of toy bricks, seen from above at an angle (isometric).
+ * Private to the engine: bricks.c fills a picture from its state and draws it. */
 #ifndef BRICKS_SCREEN_H
 #define BRICKS_SCREEN_H
 
@@ -25,7 +25,7 @@ typedef struct bricks_picture {
     q15 feedback;               /* orange: the loop round the top brick */
     q15 detune;                 /* shift blue: the bricks pushed out of line */
     q15 sustain;                /* the modulators' level once they have decayed: their height at rest */
-    q15 amp;                    /* heard: the carriers' level, smoothed (0..Q15_MAX) */
+    q15 amp;                    /* heard: the carriers' level, smoothed (0..Q15_MAX): their bricks' height */
     q15 bright;                 /* heard: the modulators' envelope, smoothed: their bricks swell */
     int32_t loud;               /* heard, 0..256 (-54 dB .. -24 dB): the hand presses the top brick home */
     uint8_t word_part;          /* BRICKS_PART_*: the colour of `word` */

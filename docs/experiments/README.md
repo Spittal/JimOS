@@ -13922,7 +13922,40 @@ by the extra tower and row, each looked at.
 To do on the unit: a device check, from the Platform lane: add volume to the synth's effects, play, turn each control
 (no zipper or click heard; the picture moving with the sound), and the `display: frames` line for its page.
 
-## E346: Bricks redrawn as isometric towers (in progress, bricksart lane)
+## E346: Bricks redrawn as isometric towers (2026-12-10, bricksart lane)
+
+The owner: Bricks' picture as isometric 3D towers in the style of the stack page's field of towers, keeping the hand
+("I still like the hand"). Bricks stays full art (`draw()`, as drawing.md names it): it has no value rows to move to
+blocks; its words (mod decay, mod sustain while turned) are the only text, as before.
+
+- **The picture** (modules/bricks/screen.c): the four operators are toy bricks on a blue plate (the algorithm's), seen
+  from above at an angle (2:1 isometric: screen x = x - y, y = (x + y) / 2 - z). A brick resting on another modulates
+  it, bricks on the plate are heard, as before; a spanning brick (branch's 1, 3 into 1's 1, 1 into 3's 4) is a long
+  brick across its columns. Each brick is a box in its encoder's colour: its top and two front faces filled opaque in
+  faded tints (the top 0.375-0.78 of the colour as it sounds, the left 5/8 of that, the right 3/8: depth by tints,
+  drawing.md 4), its silhouette and front edges in one 1.4 px stroke as the stack's towers, and its studs (short round
+  pegs, octagons) on top: a modulator's one a harmonic, a small one for a fraction, a carrier's 2 x 2 a column. A brick
+  stands 5 px above the one under it, so the front studs show between them. The stack's towers are glass (sides
+  unfilled); here bricks stand in front of bricks, so the faces are filled (solid fills: their edges under the
+  outline). The projection is a fixed one, not the stack's turning perspective camera, so the box is a few lines of
+  its own (the faces that show are always the same three) and nothing moved into the UI kit.
+- **Motion follows the sound:** a carrier's height is its level (12 px silent, up to 20), a modulator's the depth
+  times its envelope (8 px, up to 18), and the faces light as they sound; the hand (unchanged) holds 4 by its top
+  right corner and presses it home as the sound gets louder; the feedback loop sits at 4's left corner.
+- **Don't draw what doesn't show** (drawing.md, speed 6): a stud is skipped when a brick drawn after it hides every
+  corner of the box round it (the line toward the eye, along (1, 1, 1), passes through the brick: what a box hides
+  is convex).
+
+**Cost** (bench_bricks, "bricks screen": a frame with eight notes, the stack, everything up, list and 8 strips;
+simulator cycles, compiled code): 0.86 M side on, 1.89 M for the first isometric version, 1.77 M with the hidden
+studs skipped (of it the list written 0.91 M; 8892 list words of 32768). Studs were 0.87 M of the 1.89 M, the hand
+0.22 M, the fills 0.52 M. Against Gears' 2.55 M and the stack's 2.32 M, both at 42 a second on the unit; at the unit's
+1.3-1.5x, about 6-7 ms of drawing, under drawing.md's 15 ms.
+
+Goldens (tests/ui/bricks.jss, each looked at): bricks-start, -pairs, -fan, -turned, -decay, -playing changed; new
+bricks-branch, -three and -parallel. **Device check** (Platform lane): `jimos do "press synth"` with bricks on the
+synth, play a chord; the `display: frames` line's drawing under about 15 ms, 42 frames a second, and `stack: least
+free bytes` over 400.
 
 ## E347: chord, a note effect adding up to six notes to each note played (2026-12-10)
 
