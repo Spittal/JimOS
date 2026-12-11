@@ -2186,6 +2186,24 @@ static JIM_COLD void loop_icon(const jim_canvas *c, int x, int y, int w, const c
     const int tw = jim_text_width(1, text);
     jim_text(c, x + (w - tw) / 2, top + 2, 1, text, colour);
 }
+/* The count-in's metronome in one-pixel lines, as the loop's icon (the owner, 2026-12-10: "the same stroke line width
+ * as the loop icon"): a body narrowing to its top, its base, and the pendulum from the base's middle out past its
+ * top right; ICON_W wide, ICON_H tall, (x, y) its top left. */
+static JIM_COLD void metronome_icon(const jim_canvas *c, int x, int y, jim_rgb565 colour)
+{
+    const int last = ICON_H - 2; /* the sides' last row, above the base */
+    jim_fill(c, x + 3, y, x + ICON_W - 3, y + 1, colour);              /* the top */
+    for (int r = 1; r <= last; r++) {
+        const int out = (r - 1) * 3 / (last - 1); /* 0 .. 3: the sides widen to the base */
+        jim_fill(c, x + 3 - out, y + r, x + 4 - out, y + r + 1, colour);
+        jim_fill(c, x + ICON_W - 4 + out, y + r, x + ICON_W - 3 + out, y + r + 1, colour);
+    }
+    jim_fill(c, x, y + ICON_H - 1, x + ICON_W, y + ICON_H, colour);    /* the base */
+    for (int r = 0; r <= last; r++) {                                   /* the pendulum, leaning right */
+        const int px = x + ICON_W / 2 + (last - r) * 4 / last;
+        jim_fill(c, px, y + r, px + 1, y + r + 1, colour);
+    }
+}
 static COLD void wind_icon(const jim_canvas *c, int x, int y, int dir, jim_rgb565 colour)
 {
     const int half = ICON_H / 2;
@@ -2592,6 +2610,8 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
                 loop_icon(c, ix + icon_x[i], row, loop_w, loop_text, colour);
             } else if (i == 0) {
                 rec_icon(c, ix + icon_x[i], row, colour);
+            } else if (i == 4) {
+                metronome_icon(c, ix + icon_x[i], row, colour);
             } else if (i == 2) {
                 jim_fill(c, ix + icon_x[i], row, ix + icon_x[i] + ICON_H, row + ICON_H, colour);
             } else {
