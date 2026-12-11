@@ -13918,3 +13918,12 @@ plan's phase 3). The strip: the level's tick and its number orange, the pan's ma
 side of the meter for the sends (blue left, green right), lit on the chosen track. Records `mixer.send1.N`,
 `mixer.send2.N`. Goldens: m5-mixer (the new colours and the sends, looked at); m5-mods-none (the T4 icon's rays,
 which burst every 512 ms, caught at another moment: the session's two extra turns moved its time).
+
+## E351: the loop's length in bars, inside its icon (2026-12-10)
+
+The owner: "show loop length below loop icon? inside loop icon? make loop icon a little wider to fit it inside"
+(chosen: bars, 2026-12-10). While the loop is on, its icon is drawn as a frame open at its top left with the arrow
+there and the length inside, to a tenth of a bar ("1", "3", "2.5"; the bar is the clock's, or the tape's default
+tempo's), the icon as wide as the number needs (at least its old 14 pixels); the count-in's and bounce's icons move
+along. Off, nothing changes. Record `tape.loop_bars` ("none" while off). tape_features checks 1 bar and 3; a new
+golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).

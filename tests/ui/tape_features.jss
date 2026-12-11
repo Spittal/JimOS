@@ -44,8 +44,11 @@ expect ui tape.time == 0:00.4
 press s3                          # 3: loop on, the bar the head is in
 expect ui tape.loop == on
 expect ui tape.loop_span == 0:00.0-0:02.0
+expect ui tape.loop_bars == 1                # E351: its length in bars, inside its icon
 turn enc2 2                       # green: the loop's end, a bar a detent, on the bar lines (the owner, 2026-12-04)
 expect ui tape.loop_span == 0:00.0-0:06.0
+expect ui tape.loop_bars == 3
+expect screen golden/tape-loop-bars.png
 down shift
 turn enc2 1                       # shift + green: its start
 up shift

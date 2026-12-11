@@ -1944,6 +1944,36 @@ static COLD void time_text(char *out, int max, uint32_t samples)
 #define ICON_H 14 /* the strip's icons, as tall as the time beside them (the owner, 2026-12-04) */
 #define ICON_W 10
 #define WIND_W (2 * (ICON_H / 2 + 1) - 1)
+
+/* E351: the loop's length in bars, to a tenth: "4", "2.5" (the bar the clock's, or JIM_TAPE_BPM's). */
+static JIM_COLD void loop_bars_text(const tape_state *s, char *out, int max)
+{
+    const uint32_t bar = bar_len(s), len = s->loop_end > s->loop_start ? s->loop_end - s->loop_start : 0u;
+    const uint32_t tenths = bar ? (len / 4u * 10u + bar / 8u) / (bar / 4u) : 0u; /* /4: no overflow at six minutes */
+    char n[12];
+    jim_decimal(out, (int32_t)(tenths / 10u));
+    if (tenths % 10u) {
+        jim_str_append(out, max, ".");
+        jim_decimal(n, (int32_t)(tenths % 10u));
+        jim_str_append(out, max, n);
+    }
+}
+
+/* E351: the loop's icon with its length inside: a frame open at its top left, an arrow there pointing back, the
+ * number in it; w wide, ICON_H tall, (x, y) its top left. */
+static JIM_COLD void loop_icon(const jim_canvas *c, int x, int y, int w, const char *text, jim_rgb565 colour)
+{
+    const int top = y + 3, bottom = y + ICON_H - 1;
+    jim_fill(c, x + 5, top, x + w, top + 1, colour);                /* the top, from past the arrow */
+    jim_fill(c, x, top + 2, x + 1, bottom, colour);                 /* the left */
+    jim_fill(c, x + w - 1, top, x + w, bottom, colour);             /* the right */
+    jim_fill(c, x + 1, bottom, x + w - 1, bottom + 1, colour);      /* the bottom */
+    jim_fill(c, x + 3, top - 2, x + 4, top + 3, colour);            /* the arrow's head, pointing left at the top */
+    jim_fill(c, x + 2, top - 1, x + 3, top + 2, colour);
+    jim_fill(c, x + 1, top, x + 2, top + 1, colour);
+    const int tw = jim_text_width(1, text);
+    jim_text(c, x + (w - tw) / 2, top + 2, 1, text, colour);
+}
 static COLD void wind_icon(const jim_canvas *c, int x, int y, int dir, jim_rgb565 colour)
 {
     const int half = ICON_H / 2;
@@ -2299,7 +2329,14 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         const int rec_x = WIND_W + 4, play_x = rec_x + ICON_H + 4, stop_x = play_x + ICON_W + 2;
         const int ff = stop_x + ICON_H + 4, modes = ff + WIND_W + 9;
         enum { LOOP_W = ICON_W + 4 }; /* the loop a little wider (the owner, 2026-12-04) */
-        const int icon_x[6] = { rec_x, play_x, stop_x, modes, modes + LOOP_W + 4 + 3, modes + LOOP_W + 4 + STEP + 9 };
+        /* E351 (the owner, 2026-12-10): the loop's length in bars inside its icon, the icon as wide as it needs */
+        char loop_text[12] = "";
+        if (s->loop_on) {
+            loop_bars_text(s, loop_text, sizeof loop_text);
+        }
+        const int loop_tw = loop_text[0] ? jim_text_width(1, loop_text) : 0;
+        const int loop_w = loop_tw + 8 > LOOP_W ? loop_tw + 8 : LOOP_W;
+        const int icon_x[6] = { rec_x, play_x, stop_x, modes, modes + loop_w + 4 + 3, modes + loop_w + 4 + STEP + 9 };
         wind_icon(c, ix, row, -1, s->wind < 0 ? JIM_UI_TEXT : ICON_OFF);
         wind_icon(c, ix + ff, row, 1, s->wind > 0 ? JIM_UI_TEXT : ICON_OFF);
         jim_ui_note("tape.wind", s->wind < 0 ? "rewind" : s->wind > 0 ? "fast forward" : "none", ix, row, 76, 13);
@@ -2308,7 +2345,9 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             if (i >= 3 && !icons[i].on) {
                 continue; /* the modes show only while on (the owner, 2026-12-04), each in its own place */
             }
-            if (i == 0) {
+            if (i == 3 && loop_text[0]) {
+                loop_icon(c, ix + icon_x[i], row, loop_w, loop_text, colour);
+            } else if (i == 0) {
                 rec_icon(c, ix + icon_x[i], row, colour);
             } else if (i == 2) {
                 jim_fill(c, ix + icon_x[i], row, ix + icon_x[i] + ICON_H, row + ICON_H, colour);
@@ -2317,7 +2356,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             }
         }
         if (s->loop_dub && s->loop_on) { /* recording goes on round the loop: a red dot on its icon */
-            jim_fill(c, ix + icon_x[3] + LOOP_W - 1, row + ICON_H - 3, ix + icon_x[3] + LOOP_W + 2, row + ICON_H,
+            jim_fill(c, ix + icon_x[3] + loop_w - 1, row + ICON_H - 3, ix + icon_x[3] + loop_w + 2, row + ICON_H,
                      JIM_RED);
         }
         if (s->transport == COUNTING) { /* the beat counted, 1 to the bar's last, by the count-in's icon */
@@ -2332,6 +2371,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_text(c, ix + icon_x[1] - 6, text_y, 1, "<", JIM_UI_TEXT);
         }
         jim_ui_note("tape.loop", s->loop_on ? "on" : s->loop_set ? "set" : "off", ix + icon_x[3], row, 10, 14);
+        jim_ui_note("tape.loop_bars", loop_text[0] ? loop_text : "none", ix + icon_x[3], row, loop_w, 14);
         jim_ui_note("tape.loop_rec", s->loop_dub ? "overdub" : "stops", ix + icon_x[3], row, 10, 14);
         jim_ui_note("tape.count_in", s->count_in ? "on" : "off", ix + icon_x[4], row, 10, 14);
         jim_ui_note("tape.bounce", s->bounce ? "on" : "off", ix + icon_x[5], row, 10, 14);
