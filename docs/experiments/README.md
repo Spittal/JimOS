@@ -14987,4 +14987,22 @@ free bytes`. If it is over: the patches under a brush line can go solid (`jim_fi
 throat), then the stretches can go uncut (one piece each, half the curves). Look at the dark tones on the panel too
 (the flank's 0x23261a against black; drawing.md, style 4).
 
-## E369: 0.1.7 (in progress, main)
+## E369: 0.1.7: the isometric synth screens; USB named plain "JimOS" (2026-12-11)
+
+`JIM017.OP1` (handed over as `JIMOS-0.1.7.OP1`; package sha256 c5230320…, 203,304 bytes; image sha256 c33d8c82…;
+gate passed), the `jimos-os-empty` image from 2dd817f2. Since 0.1.6: Hot Tub, Toad, Gears, Fabric, Moon and Sink
+isometric (E366), Hot Tub's cat (E367), Toad after late Picasso and a filled path off the canvas's right edge (E368),
+the USB device named plain "JimOS" with no version (a6b0e9fa: the computer keeps a MIDI device's first name). The
+status page's version expectations and `status-system.png` changed with the version (looked at). `scripts/check.sh`,
+`--device` and `jimos test` (99 of 99) pass.
+
+**On the unit:** the six modules installed (none refused), then 0.1.7 run from RAM: "JimOS 0.1.7 started", every
+module loaded, "live: setup restored", the start screen down at 1800 ms, late 0, stack least free 1340, USB longest
+wait 319-330 us. Three "less big memory than it asked" (as in E338, E365).
+
+**E366-E368's device check, Hot Tub (the owner's sound 2):** all four encoders turned up 30 and a three-note chord
+held 22 s. **Over the panel's budget:** `draw mean us` 20,466-27,889 (budget about 15,000), 21 frames a second,
+single frames to 59-67 ms (14 a second) as the chord started; audio late 0, stack least free 1340, hottub's audio
+cpu 103-172 per mille. Before the chord the same screen at rest drew nothing (frames 0: unchanged). Toad, Fabric,
+Gears, Sink and Moon not measured on the unit (that would change the owner's sounds' engines): still owed. Handed
+to the lane/iso session (E367's notes name what to make solid first).
