@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.volume",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 1,
+  "name": "volume",
+  "description": "A utility: gain from -inf to +12 dB, balance, stereo width from mono to wide, and a polarity switch.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

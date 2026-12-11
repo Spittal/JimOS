@@ -22,7 +22,7 @@ down shift
 press t3
 up shift
 press enc4
-turn enc4 10
+turn enc4 11
 expect ui right.selected == keep
 press enc4
 wait 200ms
@@ -46,7 +46,7 @@ down shift
 press t3
 up shift
 press enc4
-turn enc4 10
+turn enc4 11
 expect ui right.selected == keep
 press enc4
 wait 200ms
@@ -68,7 +68,7 @@ down shift
 press t3
 up shift
 press enc4
-turn enc4 10
+turn enc4 11
 press enc4
 wait 200ms
 expect ui block.enc4 == 42

@@ -58,6 +58,7 @@ add_subdirectory(modules/fwfft)   # the spectral effect (FWFFT)
 add_subdirectory(modules/moon)    # the tape echo (Moon)
 add_subdirectory(modules/chef)    # the four-band saturator
 add_subdirectory(modules/halo)    # the lush reverb with a shimmer
+add_subdirectory(modules/volume)  # E345: the utility effect: gain, balance, width, polarity
 add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
 add_subdirectory(modules/drumsynth)
 add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
@@ -87,7 +88,7 @@ add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock
 # effects, the note effects, the inputs, the rest). No module is linked into an image.
 set(JIM_DEFAULT_MODULES
     gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler playstyle drumstyle
-    drive eq delay reverb opto filter fwfft moon chef halo endless arp
+    drive eq delay reverb opto filter fwfft moon chef halo volume endless arp
     input_mic input_line input_usb input_radio library lfo tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names

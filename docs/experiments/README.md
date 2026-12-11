@@ -13873,7 +13873,54 @@ starts of frame 7,360 a second, so the bus was live) but the Mac never configure
 
 ## E344: twin, two pattern sequencers played from the keyboard (in progress, twin lane)
 
-## E345: volume, a utility effect: gain, pan, width (in progress, volume lane)
+## E345: volume, a utility effect: gain, balance, width, polarity (2026-12-10, volume lane)
+
+The owner: "Utility Effect for volume". `modules/volume` (org.jimos.volume 1.0.0, kind effect, isolated, no
+capabilities), from `jimos module new volume --kind effect`, in the default set after halo (the effects lists: turn
+10 from drive).
+
+**Controls.** Blue **gain**: on the page's grid of 0-100, 0 is -inf, 1 is -60 dB, 0.8 dB a step to 0 dB at 76 (where
+it starts), then 0.5 dB a step to +12 dB at 100 (finer where it is used most); shown "-inf", "-2.4db", "0db", "+12db".
+Green **balance**: linear, the far side falling to nothing; at the centre ("centre") both channels as they came.
+White **width**, mid/side: 0 % mono, 100 % as it came, 200 % the side doubled ("mono", "150%"). Shift + orange
+**invert**: off, left, right, both. Blue, green and white are listed on the effects list.
+
+**The path** (per frame, fixed point through jim/dsp/fixed.h, no 64-bit, no division): `s = (l >> 1) - (r >> 1)`,
+`l + k s`, `r - k s` with k = width - 1 (q31_mul_q31), then each channel times a signed factor (gain x balance x
+polarity, a quarter of the gain in Q31, doubled twice with saturation). The gain's factor is `jim_curve_exp2_q16` of
+hundredths of a dB x 6966 / 64 (log2 in Q16), computed when a parameter changes, not per sample. Each of the three
+factors glides 1/128 of the way a sample (2.9 ms) and snaps on when the step rounds to nothing, so a turn neither
+zippers nor clicks (a polarity flip passes through silence over those 3 ms). At exactly unity a factor isn't
+multiplied, in the gliding loop and the settled ones alike: as it starts, and whenever it is turned back, the sound
+passes bit for bit, and the output is the same in blocks of 1, 49 and 64.
+
+**Tests** (`modules/volume/tests/test_volume.c`, host and Blackfin): bit for bit at the defaults and after turning
+away and back, in place too; -4.8, -60, +6 and +12 dB within 0.2 % of 10^(dB/20); +12 dB on -6 dBFS clips, never
+wraps; -inf is silence; the balance at the right silences the left and passes the right exactly, at right 50 halves the
+left; mono within 1 LSB of the mid, 200 % within 4 LSB of l + s, r - s; each polarity; from -inf to +12 dB no sample
+steps more than 1/64 of the way and it arrives within 30 ms; no input is silence; the golden hash of every control
+moving twice, 0xcf8c2d92, equal in blocks of 1, 49 and 64.
+
+**Rendered** (two sines at -18.1 dBFS, 440 Hz left, 1 kHz right, a setting a second; `tools/audio_stats.py`): as it
+came -18.1/-18.1; mono rms -24.0 both, correlation 1.00; 70 (-4.8 dB) -22.9; +12 dB -6.1; right 100 the left silent,
+the right -18.1; 200 % peaks -12.0, correlation -0.60 (1.5 l - 0.5 r); both flipped -18.1; -inf silent. No clips.
+
+**Cost** (bench/bench_effect.c, the Blackfin simulator, an instruction-level estimate: a 32-frame stereo block in
+place): as it starts 28.2 cycles a frame (900 a block, 3 per mille of the audio budget); +7 dB, left 40, 160 %, right
+flipped 74.1 a frame (2371 a block, 8 per mille); the worst block, gliding, 4333 (135 a frame). mkjmod: 6576 bytes
+(code 4148), stack: process 36, handle_event 24, visual 912, show 140.
+
+**The page** (tests/ui/volume.jss, six goldens, each looked at): the UI kit's blocks under a picture: the stage, the
+stereo image on it in white as wide as the width (a dot at mono), a green ring where the balance stands, and a bar a
+channel on the image's ends, blue (orange when its polarity is flipped): the channel's gain faded behind (where a full
+scale input would reach, -60 to +12 dB, a faint line at full scale), the sound's level bright in front, followed over
+0.19 s so it moves with the sound and stops when the sound stops. Records `volume.left`, `volume.right`.
+Adding a module to the default set moved three sessions: module_storage (keep is one further down the effects
+list), stack and stack_runs (40 installed, 41 rows); their goldens (stack-foundation, -synths, -all, -runs) changed
+by the extra tower and row, each looked at.
+
+To do on the unit: a device check, from the Platform lane: add volume to the synth's effects, play, turn each control
+(no zipper or click heard; the picture moving with the sound), and the `display: frames` line for its page.
 
 ## E346: Bricks redrawn as isometric towers (in progress, bricksart lane)
 

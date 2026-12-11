@@ -19,6 +19,7 @@
 #include "jim/engines/halo.h"
 #include "jim/engines/input_mic.h"
 #include "jim/engines/input_radio.h"
+#include "jim/engines/volume.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -258,6 +259,16 @@ int main(void)
     };
     failed |= bench(&jim_engine_filter, "defaults", 0, 0);
     failed |= bench(&jim_engine_filter, "resonant, envelope, driven", sweeping, 4);
+    /* Volume (E345): as it starts the sound passes as it came; turned, the width and both gains; the worst counts the
+     * glide. */
+    static const jim_event leveled[] = {
+        { .type = JIM_EVENT_PARAM, .param = VOLUME_PARAM_GAIN, .value = 29490 },    /* 90: +7 dB */
+        { .type = JIM_EVENT_PARAM, .param = VOLUME_PARAM_BALANCE, .value = 9830 },  /* 30: left 40 */
+        { .type = JIM_EVENT_PARAM, .param = VOLUME_PARAM_WIDTH, .value = 26213 },   /* 80: 160 % */
+        { .type = JIM_EVENT_PARAM, .param = VOLUME_PARAM_INVERT, .value = 21844 },  /* the right flipped */
+    };
+    failed |= bench(&jim_engine_volume, "defaults", 0, 0);
+    failed |= bench(&jim_engine_volume, "+7 dB, left 40, 160 %, right flipped", leveled, 4);
     bench_modulator(&jim_engine_lfo, "sine", 0, 0);
     bench_modulator(&jim_engine_lfo, "random, 20 Hz", random_shape, 2);
     return failed;
