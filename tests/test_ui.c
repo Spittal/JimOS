@@ -94,56 +94,56 @@ static jim_input turn(jim_encoder e, int delta)
 static void test_text_entry(void)
 {
     jim_ui_text t;
-    jim_ui_text_begin(&t, "gears 01", 12);
-    CHECK(jim_str_equal(t.text, "gears 01") && t.cursor == 8 && t.length == 8 && t.choosing == -1);
+    jim_ui_text_begin(&t, "gears 01", 12); /* E363: put in capitals */
+    CHECK(jim_str_equal(t.text, "GEARS 01") && t.cursor == 8 && t.length == 8 && t.choosing == -1);
     jim_input e = turn(JIM_ENCODER_1, 1); /* at the end a turn adds a character: blue's first, 'A' */
     CHECK_EQ_I(jim_ui_text_input(&t, &e, 0), JIM_UI_TEXT_USED);
-    CHECK(jim_str_equal(t.text, "gears 01A") && t.cursor == 8 && t.choosing == JIM_ENCODER_1);
-    e = turn(JIM_ENCODER_1, -2); /* round the set: A, 9, 8 */
+    CHECK(jim_str_equal(t.text, "GEARS 01A") && t.cursor == 8 && t.choosing == JIM_ENCODER_1);
+    e = turn(JIM_ENCODER_1, -2); /* round the set: A, Z, Y */
     jim_ui_text_input(&t, &e, 0);
-    CHECK(jim_str_equal(t.text, "gears 018"));
+    CHECK(jim_str_equal(t.text, "GEARS 01Y"));
     e = key(JIM_KEY_RIGHT); /* commits and moves on */
     jim_ui_text_input(&t, &e, 0);
     CHECK(t.cursor == 9 && t.choosing == -1);
     jim_ui_text_input(&t, &e, 0); /* at the end: a space */
-    CHECK(jim_str_equal(t.text, "gears 018 ") && t.cursor == 10);
-    e = turn(JIM_ENCODER_2, 1); /* green: small letters */
+    CHECK(jim_str_equal(t.text, "GEARS 01Y ") && t.cursor == 10);
+    e = turn(JIM_ENCODER_2, 1); /* green: the digits */
     jim_ui_text_input(&t, &e, 0);
-    CHECK(jim_str_equal(t.text, "gears 018 a"));
-    e = turn(JIM_ENCODER_2, -1); /* past 'a' backwards: the set's last, '_' */
+    CHECK(jim_str_equal(t.text, "GEARS 01Y 0"));
+    e = turn(JIM_ENCODER_2, -1); /* past '0' backwards: the set's last, '_' */
     jim_ui_text_input(&t, &e, 0);
-    CHECK(jim_str_equal(t.text, "gears 018 _"));
+    CHECK(jim_str_equal(t.text, "GEARS 01Y _"));
     e = key(JIM_KEY_LEFT); /* delete with shift: the character being chosen */
     jim_ui_text_input(&t, &e, 1);
-    CHECK(jim_str_equal(t.text, "gears 018 ") && t.cursor == 10);
+    CHECK(jim_str_equal(t.text, "GEARS 01Y ") && t.cursor == 10);
     jim_ui_text_input(&t, &e, 1); /* then the one before the cursor */
-    CHECK(jim_str_equal(t.text, "gears 018") && t.cursor == 9);
+    CHECK(jim_str_equal(t.text, "GEARS 01Y") && t.cursor == 9);
     for (int i = 0; i < 9; i++) { /* left to the start, and no further */
         e = key(JIM_KEY_LEFT);
         jim_ui_text_input(&t, &e, 0);
     }
     CHECK_EQ_I(t.cursor, 0);
-    e = turn(JIM_ENCODER_1, 1); /* blue on 'g': its capital first */
+    e = turn(JIM_ENCODER_1, 1); /* blue on 'G': 'H' */
     jim_ui_text_input(&t, &e, 0);
-    CHECK(jim_str_equal(t.text, "Gears 018"));
-    e = turn(JIM_ENCODER_2, 2); /* green on 'G': 'g', then 'h' */
+    CHECK(jim_str_equal(t.text, "HEARS 01Y"));
+    e = turn(JIM_ENCODER_2, 2); /* green on a letter: its set from the start, '0' then '1' */
     jim_ui_text_input(&t, &e, 0);
-    CHECK(jim_str_equal(t.text, "hears 018"));
+    CHECK(jim_str_equal(t.text, "1EARS 01Y"));
     e = key(JIM_KEY_RIGHT); /* shift + right: a space in at the cursor */
     jim_ui_text_input(&t, &e, 1);
-    CHECK(jim_str_equal(t.text, " hears 018") && t.cursor == 0);
+    CHECK(jim_str_equal(t.text, " 1EARS 01Y") && t.cursor == 0);
     for (int i = 0; i < 5; i++) { /* full at 12: the rest refused */
         jim_ui_text_input(&t, &e, 1);
     }
     CHECK_EQ_I(t.length, 12);
-    CHECK(jim_str_equal(t.text, "   hears 018"));
+    CHECK(jim_str_equal(t.text, "   1EARS 01Y"));
     e = key(JIM_KEY_NOTE_0); /* the keyboard isn't the entry's */
     CHECK_EQ_I(jim_ui_text_input(&t, &e, 0), JIM_UI_TEXT_IGNORED);
     e = key(JIM_KEY_SHIFT);
     CHECK_EQ_I(jim_ui_text_input(&t, &e, 0), JIM_UI_TEXT_IGNORED);
     e = key(JIM_KEY_ENC4); /* done: trimmed */
     CHECK_EQ_I(jim_ui_text_input(&t, &e, 0), JIM_UI_TEXT_DONE);
-    CHECK(jim_str_equal(t.text, "hears 018") && t.length == 9);
+    CHECK(jim_str_equal(t.text, "1EARS 01Y") && t.length == 9);
     e = key(JIM_KEY_ENC1);
     CHECK_EQ_I(jim_ui_text_input(&t, &e, 0), JIM_UI_TEXT_CANCEL);
     jim_ui_text_begin(&t, "  ", 12); /* nothing but spaces: not done */
@@ -152,12 +152,12 @@ static void test_text_entry(void)
     CHECK_EQ_I(t.length, 0);
     jim_ui_text_begin(&t, "abcdefghijklmnopqrstuvwxyz", 40); /* cut to the most */
     CHECK_EQ_I(t.length, JIM_UI_TEXT_MAX);
-    CHECK(jim_glyph(JIM_GLYPH_LOWER('a')) != jim_glyph('a') && jim_glyph(JIM_GLYPH_LOWER('z')) != jim_glyph('z'));
+    CHECK(jim_glyph('a') == jim_glyph('A')); /* E363: no small letters in the font */
     jim_ui_begin();
     jim_ui_text_begin(&t, "Ab", 12);
     jim_ui_text_draw(&canvas, &t, "name");
     const jim_ui_item *text = jim_ui_find("text"), *cursor = jim_ui_find("text.cursor");
-    CHECK(text != 0 && jim_str_equal(text->value, "Ab"));
+    CHECK(text != 0 && jim_str_equal(text->value, "AB"));
     CHECK(cursor != 0 && jim_str_equal(cursor->value, "2"));
     CHECK(jim_ui_animated());
 }

@@ -1140,7 +1140,8 @@ void jim_ui_text_begin(jim_ui_text *t, const char *text, int max)
     t->max = (uint8_t)(max < 1 ? 1 : max > JIM_UI_TEXT_MAX ? JIM_UI_TEXT_MAX : max);
     int n = 0;
     for (; text && text[n] && n < t->max; n++) {
-        t->text[n] = text[n];
+        const char ch = text[n];
+        t->text[n] = ch >= 'a' && ch <= 'z' ? (char)(ch - 'a' + 'A') : ch; /* E363: capitals only */
     }
     t->text[n] = 0;
     t->length = t->cursor = (uint8_t)n;
@@ -1151,7 +1152,7 @@ void jim_ui_text_begin(jim_ui_text *t, const char *text, int max)
 /* Blue or green turned `delta` detents: the cursor's character moves through the encoder's set, round and round. */
 static void text_turn(jim_ui_text *t, jim_encoder encoder, int delta)
 {
-    const char *set = encoder == JIM_ENCODER_1 ? JIM_UI_TEXT_CAPITALS : JIM_UI_TEXT_SMALL;
+    const char *set = encoder == JIM_ENCODER_1 ? JIM_UI_TEXT_LETTERS : JIM_UI_TEXT_DIGITS;
     int n = 0, at;
     while (set[n]) {
         n++;
@@ -1159,12 +1160,8 @@ static void text_turn(jim_ui_text *t, jim_encoder encoder, int delta)
     if (t->cursor < t->length) {
         const char ch = t->text[t->cursor];
         at = set_index(set, ch);
-        if (at < 0) { /* the other case's letter: the first detent lands on it; anything else starts the set */
-            const char other = ch >= 'a' && ch <= 'z'   ? (char)(ch - 'a' + 'A')
-                               : ch >= 'A' && ch <= 'Z' ? (char)(ch - 'A' + 'a')
-                                                        : 0;
-            const int o = other ? set_index(set, other) : -1;
-            at = o >= 0 ? o - (delta > 0 ? 1 : -1) : delta > 0 ? -1 : n;
+        if (at < 0) { /* the other set's character: the set starts (at its first going up, its last going down) */
+            at = delta > 0 ? -1 : n;
         }
     } else {
         if (!text_insert(t, t->cursor, ' ')) {
@@ -1252,7 +1249,7 @@ void jim_ui_text_draw(const jim_canvas *c, const jim_ui_text *t, const char *tit
         const int x = left + i * advance;
         if (i < t->length) {
             const char ch = t->text[i];
-            const char glyph[2] = { ch >= 'a' && ch <= 'z' ? JIM_GLYPH_LOWER(ch) : ch, 0 };
+            const char glyph[2] = { ch, 0 };
             jim_text(c, x, top, scale, glyph, i == t->cursor && t->choosing >= 0 ? choosing : JIM_UI_TEXT);
         } else if (i < t->max) { /* room left: a dim mark */
             jim_fill(c, x, line, x + JIM_GLYPH_W * scale, line + 1, JIM_UI_LINE);
@@ -1274,9 +1271,9 @@ void jim_ui_text_draw(const jim_canvas *c, const jim_ui_text *t, const char *tit
 int jim_ui_text_hints(jim_ui_hint out[JIM_UI_TEXT_HINTS], const char *done)
 {
     int n = 0;
-    out[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 0, "capitals, digits", 0);
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 0, "letters", 0);
     out[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "cancel", 0);
-    out[n++] = jim_ui_enc_hint(JIM_ENCODER_2, 0, "small letters", 0);
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_2, 0, "digits, - and _", 0);
     out[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, done && done[0] ? done : "done", 0);
     out[n++] = jim_ui_key_hint(JIM_UI_KEY_LEFT, "move left", "delete");
     out[n++] = jim_ui_key_hint(JIM_UI_KEY_RIGHT, "next or space", "insert space");

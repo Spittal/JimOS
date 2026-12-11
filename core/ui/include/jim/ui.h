@@ -304,9 +304,9 @@ void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record);
  * preset as it is saved. The caller keeps a jim_ui_text, starts it with jim_ui_text_begin, gives it the keys while it
  * is shown (jim_ui_text_input) and draws it (jim_ui_text_draw); its help lines come from jim_ui_text_hints.
  *   - a flashing cursor on a character cell (the cell after the last when it is at the end);
- *   - blue turned: the cell's character scrolls through the capitals, then the digits (JIM_UI_TEXT_CAPITALS); green
- *     through the small letters, then '-' and '_' (JIM_UI_TEXT_SMALL). A letter of the other case is where the first
- *     detent lands (blue on 'k': 'K'); at the end, a turn adds a character (up to `max`);
+ *   - blue turned: the cell's character scrolls through the letters (JIM_UI_TEXT_LETTERS); green through the digits,
+ *     then '-' and '_' (JIM_UI_TEXT_DIGITS). Names are in capitals only (E363, the owner, 2026-12-11: nothing draws
+ *     small letters): the text given to begin is put in capitals. At the end, a turn adds a character (up to `max`);
  *   - left and right move the cursor; right also commits the character being chosen and moves on, and at the end makes
  *     a space;
  *   - shift + left deletes (the character being chosen, otherwise the one before the cursor), shift + right inserts a
@@ -315,8 +315,8 @@ void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record);
  *     a blue click goes back).
  * Everything else (the shift key itself, the musical keys, the mode keys) is left to the caller: JIM_UI_TEXT_IGNORED. */
 #define JIM_UI_TEXT_MAX 24
-#define JIM_UI_TEXT_CAPITALS "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-#define JIM_UI_TEXT_SMALL "abcdefghijklmnopqrstuvwxyz-_"
+#define JIM_UI_TEXT_LETTERS "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+#define JIM_UI_TEXT_DIGITS "0123456789-_"
 typedef struct jim_ui_text {
     char text[JIM_UI_TEXT_MAX + 1];
     uint8_t length, cursor, max;
@@ -328,8 +328,7 @@ enum { JIM_UI_TEXT_IGNORED, JIM_UI_TEXT_USED, JIM_UI_TEXT_DONE, JIM_UI_TEXT_CANC
 void jim_ui_text_begin(jim_ui_text *t, const char *text, int max);
 /* One event: JIM_UI_TEXT_IGNORED (not the entry's), _USED, _DONE (t->text is the name) or _CANCEL. */
 int jim_ui_text_input(jim_ui_text *t, const jim_input *event, int shift);
-/* The page above the bottom bar: `title` small at the top, the text large in the middle (small letters as small
- * letters, JIM_GLYPH_LOWER), the cursor under its cell, flashing (every 512 ms, lit after each key), in the colour of
+/* The page above the bottom bar: `title` small at the top, the text large in the middle, the cursor under its cell, flashing (every 512 ms, lit after each key), in the colour of
  * the encoder choosing (white when none); dim marks for the cells left. Records "text" (the text), "text.title",
  * "text.cursor" (the cell, from 0), "text.choosing" ("blue", "green" or "none") and "text.lit" ("yes" or "no"), and
  * keeps frames coming while it is shown (jim_ui_animated). */

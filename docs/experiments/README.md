@@ -14634,4 +14634,18 @@ configure it should log "connecting again" at 15 s.
 
 ## E362: the album's name the recorder's, and in the WAV (in progress, album2 lane)
 
-## E363: text entry in capitals only; the small letters gone (in progress, main)
+## E363: text entry in capitals only; the small letters gone (2026-12-11)
+
+The owner (2026-12-11): "get rid of small lettering across the board in the keyboard service. It kind of turns out
+that we don't render little letters anywhere, so who cares?" E355's entry was the only place small letters drew.
+
+**Changed:** the font's 26 small letters (E355's `lower`, in SDRAM) and `JIM_GLYPH_LOWER` are gone; 'a'-'z' draw as
+capitals everywhere, as before E355. The entry (`jim_ui_text`, core/ui): blue turns through the letters A-Z
+(`JIM_UI_TEXT_LETTERS`), green through the digits and '-', '_' (`JIM_UI_TEXT_DIGITS`); on the other set's character
+a turn starts its set. The text given to `jim_ui_text_begin` is put in capitals, so a preset's automatic name reads
+"GEARS 01" and a hand-edited album name "Side B" opens as "SIDE B". Help: "blue turn: letters", "green turn: digits,
+- and _". A preset's file is still named in small letters (the store's rule), its NAME chunk in capitals.
+
+**Tests:** test_ui's text entry rewritten for the two sets; text_entry.jss types "WARM PAD 2" (blue the letters,
+green the digit), presets_save.jss and album_name.jss expect capitals. Goldens text-entry, text-entry-help,
+album-name, album-name-help changed: looked at (the help's two lines, the green digit).

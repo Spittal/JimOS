@@ -26,42 +26,42 @@ expect ui hint.2 == orange click: save it
 expect ui hint.3 == saves the sound you opened with
 up help
 press enc4
-expect ui text == gears 01                    # the name asked for, the automatic one first
+expect ui text == GEARS 01                    # the name asked for, the automatic one first
 press enc4
-expect log saved gears 01
+expect log saved GEARS 01
 expect store sounds/synth/org.jimos.gears/gears 01.jsnd
-expect ui right.selected == gears 01          # highlighted, marked as the user's, and in play
+expect ui right.selected == GEARS 01          # highlighted, marked as the user's, and in play
 expect ui right.user == yes
-expect ui right.current == gears 01
+expect ui right.current == GEARS 01
 expect screen golden/presets-save-saved.png
 press enc4                                  # keep it: the edit is back
-expect ui bar.crumbs == synth / gears: gears 01
+expect ui bar.crumbs == synth / gears: GEARS 01
 expect ui encoder.enc1 == 43
 
 # Saving again: the next free number
 down shift
 press s1
 up shift
-expect ui right.selected == gears 01
+expect ui right.selected == GEARS 01
 turn enc4 1
 expect ui right.selected == save new preset
 press enc4
-expect ui text == gears 02
+expect ui text == GEARS 02
 press enc4
-expect log saved gears 02
+expect log saved GEARS 02
 expect store sounds/synth/org.jimos.gears/gears 02.jsnd
 expect ui right.rows == 4                   # init, two of the user's, save
 
 # Delete: shift + orange click, a pop-up; any other key keeps it
 turn enc4 -1
-expect ui right.selected == gears 01
+expect ui right.selected == GEARS 01
 down help
 expect ui hint.2 == orange click: keep it | shift: delete it
 up help
 down shift
 press enc4
 up shift
-expect ui confirm == delete gears 01?
+expect ui confirm == delete GEARS 01?
 expect screen golden/presets-save-confirm.png
 press c4                                    # any other key: kept
 expect no ui confirm
@@ -70,10 +70,10 @@ down shift
 press enc4
 up shift
 press enc4                                  # orange click: deleted
-expect log deleted gears 01
+expect log deleted GEARS 01
 expect no store sounds/synth/org.jimos.gears/gears 01.jsnd
 expect ui right.rows == 3
-expect ui right.selected == gears 02
+expect ui right.selected == GEARS 02
 
 # A factory preset can't be deleted: shift + orange click does nothing
 turn enc4 -2                                # init

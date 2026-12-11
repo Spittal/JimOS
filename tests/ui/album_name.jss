@@ -26,7 +26,7 @@ expect ui bar.crumbs == album / name
 expect ui bar.back == blue
 expect no ui recorder.state
 
-# Shift + left deletes it back to nothing, then "LIVE 1": blue for the capitals and digits, right to commit
+# Shift + left deletes it back to nothing, then "LIVE 1": blue for the letters, green for the digit, right to commit
 down shift
 press left
 press left
@@ -44,9 +44,9 @@ press right
 turn enc1 5                                 # E
 press right
 press right                                 # at the end: a space
-turn enc1 28                                # past Z: the digits, 1
+turn enc2 2                                 # green: the digits, 0 then 1
 expect ui text == LIVE 1
-expect ui text.choosing == blue
+expect ui text.choosing == green
 
 # While it shows: white and orange turns, the T keys and the number keys are the entry's (nothing recorded, nothing
 # moved); the keyboard still plays
@@ -115,5 +115,5 @@ press usb
 expect ui recorder.name == Side B
 press t4
 wait 100ms
-expect ui text == Side B                    # the entry starts from it
+expect ui text == SIDE B                    # the entry starts from it, in capitals (E363)
 press enc1
