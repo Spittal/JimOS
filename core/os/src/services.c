@@ -615,7 +615,36 @@ static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_len
 static const jim_tracks_service iso_multitrack_song_table = { &jim_service_tracks_lent, &jim_service_song,
                                                               iso_song_fetch, iso_song_keep, iso_song_commit,
                                                               iso_song_table, iso_tracks_link };
-static const jim_album_service album_table = { &jim_service_album };
+/* E360: the album's name, asked for: the shell opens its entry over the album's page (albumname.c) when it takes the
+ * ask (jim_services_album_name_asked). The core's own table asks at once; the isolated one leaves the ask in the
+ * call's queue (jim_services_ask). */
+static uint8_t album_name_asked MAIN_LOOP_DATA;
+
+JIM_COLD int jim_services_album_name_asked(void)
+{
+    const int asked = album_name_asked;
+    album_name_asked = 0;
+    return asked;
+}
+
+JIM_COLD static int album_name(const jim_album_service *a)
+{
+    (void)a;
+    if (jim_audio_in_path()) {
+        return -1;
+    }
+    album_name_asked = 1;
+    return 0;
+}
+
+JIM_COLD static int iso_album_name(const jim_album_service *a)
+{
+    (void)a;
+    return jim_isolate_ask(JIM_ASK_ALBUM_NAME, 0, 0, 0, 0) == JIM_ASKED ? 0 : -1;
+}
+
+static const jim_album_service album_table = { &jim_service_album, album_name };
+static const jim_album_service iso_album_table = { &jim_service_album, iso_album_name };
 
 static given_t *given_of(const jim_module *m);
 
@@ -799,6 +828,12 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         }
         if (curve ? jim_curve_ok(p) : jim_tuning_ok(p)) {
             (void)(curve ? jim_audio_play_curve(p) : jim_audio_play_tuning(p));
+        }
+        return;
+    }
+    if (ask->op == JIM_ASK_ALBUM_NAME) { /* E360: the album's name entry, for the recorder given the album */
+        if ((caps & JIM_MODFILE_CAP_ALBUM) && who->kind == JIM_MODULE_RECORDER) {
+            album_name_asked = 1;
         }
         return;
     }
@@ -1129,6 +1164,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->expression = config->expression ? &iso_expression_tables[config->expression->state->channel] : 0;
     config->midi = config->midi ? &iso_midi_table : 0;
     config->sends = config->sends ? &iso_sends_table : 0;
+    config->album = config->album ? &iso_album_table : 0; /* E360: its name asked through the call's queue */
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
                                              * function that reads the core's constants, nothing of another module's */

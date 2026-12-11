@@ -537,7 +537,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 | `config->expression` | `expression` | `serial`, `channel`, `count`, `setting[]`: your channel's expression | `jim_expression_set(style, setting, value)` |
 | `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer; `stereo`: the linked pairs | the multitrack's: `link` (its stereo pairs) and the song's |
-| `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
+| `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory; `name`: the album's name (E360) | `jim_album_name`: the core's entry to name the album |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
 | `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
@@ -796,7 +796,7 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
   answers come later, in order: `song->done` counts them and `song->result[n % JIM_SONG_RESULTS]` is request n's
   (the bytes, or -1). Never wait for one in `process()`: play silence until the chunk is there.
 
-**`album`**: a recorder's memory as a ring over a recording longer than it (E285). Read only.
+**`album`**: a recorder's memory as a ring over a recording longer than it (E285), and the album's name (E360).
 
 - The ring is your `bulk`: frame f lives at bulk frame f % (`bulk_bytes` / 4).
 - `state->saved` is how many frames the core has taken to the storage while you record: never record more than a
@@ -804,6 +804,10 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
   play silence and hold the playhead until the core brings them.
 - The core learns what you do from the contract: `bulk_recording`, `bulk_used`, `bulk_wanted`.
 - Null: no ring; the recording is what fits.
+- The album's name is the core's (E360), kept beside the recording (`album/name`): `state->name` is it, "" while it has
+  none. `jim_album_name(album)` from `idle()` or `background()` asks the core to name it: its text entry (the UI
+  kit's) opens over your page with the name in it, and takes the keys until an orange click keeps the name typed or a
+  blue click leaves it. The recorder asks on T4.
 
 A tape's and a recorder's big memory is their role's share (docs/memory.md). Isolated, it is lent to them in whole
 4 MB pages (E286): on the unit a tape has 24 MB (27 privileged) and a recorder's ring 4 MB (6 privileged).

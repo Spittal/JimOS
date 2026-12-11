@@ -261,6 +261,10 @@
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
     ],
+    "core/engine/include/jim/module.h name": [
+      "core/os/src/services.c:album_name",
+      "core/os/src/services.c:iso_album_name"
+    ],
     "modules/stack/stack.c capability": [
       "jim_os_capability_name"
     ]
@@ -310,6 +314,7 @@
     "core/engine/include/jim/module.h put": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h remove": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h set": "ADR 0020's time-set service (E278) and expression service (E283), both with a member `set` (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only posts the request to the reducer",
+    "core/engine/include/jim/module.h name": "ADR 0020's album service, the album's name (E360; the inline helper in jim/module.h): a privileged recorder's table or an isolated one's (services.c); each only notes the ask, the shell opens the entry in the main loop",
     "modules/stack/stack.c capability": "E271, E288: a capability bit's name, for a utility that lists what is installed (services.c gives it; the core's constants)"
   },
   "services": {
@@ -445,6 +450,10 @@
     ],
     "capability": [
       "jim_os_capability_name"
+    ],
+    "name": [
+      "core/os/src/services.c:album_name",
+      "core/os/src/services.c:iso_album_name"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

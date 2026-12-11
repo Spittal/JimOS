@@ -7,6 +7,7 @@
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "jim/path.h"
+#include "albumname.h" /* E360 */
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
@@ -1604,6 +1605,11 @@ static void draw_scene(const jim_canvas *c)
         jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
         return;
     }
+    if (jim_album_name_is_open() && os.over == OVER_ALBUM) { /* E360: the album's name, asked by its recorder */
+        jim_album_name_draw(c, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help,
+                            os.help_scroll);
+        return;
+    }
     if (os.over == OVER_STYLE && !mode_module(os.mode)) { /* E283: no expression here, or none installed */
         draw_no_style(c);
         return;
@@ -3025,6 +3031,13 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
+    if (jim_album_name_is_open() && os.over != OVER_ALBUM) {
+        jim_album_name_close(); /* E360: the album's page left: its name's entry with it */
+    }
+    if (jim_album_name_is_open() && !os.help && jim_album_name_input(event, os.shift)) { /* E360: the album's name */
+        os.dirty = 1;
+        return;
+    }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
@@ -3446,6 +3459,10 @@ void jim_os_tick(uint32_t now_ms)
     }
     jim_os_pass_mark("os");
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    if (jim_services_album_name_asked() && os.over == OVER_ALBUM && !os.settings) {
+        jim_album_name_open(); /* E360: the recorder asked (from its background(), just now) */
+        os.dirty = 1;
+    }
     { /* ADR 0017: the signals fed (the shared state, ADR 0012, and the platform's jacks), their effects run, and the
        * screen drawn again if any changed: a view follows what it reads, whoever changed it */
         jim_transport_status st;

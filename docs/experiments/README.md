@@ -14514,7 +14514,72 @@ lines are in os.c (its strings are in SDRAM): from live.c they took L1 bank B un
 **Open:** not tried on the unit.
 
 
-## E360: naming the album (in progress, album lane)
+## E360: naming the album (2026-12-11)
+
+The owner (2026-12-10): name the album. Not the tape (not yet). With E355's text entry (`jim_ui_text`), not another.
+
+**The keys.** On the album's page (COM), **T4** names it: the UI kit's text entry opens over the page with the name in
+it, "ALBUM" while it has none. Its keys are E355's: blue turned the capitals and digits, green the small letters,
+left/right the cursor, shift + left delete, shift + right insert a space. **An orange click keeps** the name typed, **a
+blue click leaves it as it was**, and a key that leaves the page (a mode key, tempo, mic, COM) leaves the entry too,
+nothing kept. While it shows the keyboard still plays and rec, play and stop still work. Every other key and turn is
+the entry's, so white and orange don't move the recorder's trim and level and T1 doesn't record. The name shows on the
+album's page under the overview, at the size of the head line. What went wrong ("full") moved to that line's right.
+The OP-1 has no album name (nothing in the guide v2.2's text copy), so the design is E355's convention, on the one T
+key the album left free. Help on the album's page shows "4: name".
+
+**Where the name lives: the core's, beside the recording.** `album/name`, a line of text (`LIVE 1\n`). The owner sees
+and edits it in disk mode, and `jimos backup` takes it with the recording. It is read when the recorder is put, at
+start and with the recording's state (audio.c's `album_read_state`), and written at once on the orange click. A name
+the owner edits by hand is read as far as its first character outside ASCII 32-126, cut to 16 (`JIM_ALBUM_NAME_MAX`)
+and trimmed. A new recording keeps the name: it is the album's, and recording over it is a new take of the same album.
+
+**Why the core runs the entry, not the recorder.** The module could have typed the name itself (it links the UI kit),
+but the entry needs the arrow keys. A module's `keys` are fixed in its descriptor, so the recorder would have taken
+left and right for good: no octave change and no bend on the album's page. So the recorder asks, and the core
+decides (principle 6), through the album service (ADR 0020). Appended at the ends of the structs, ABI 1 unchanged:
+- `jim_album_status.name[JIM_ALBUM_NAME_MAX + 1]`: the name, for its `draw()`.
+- `jim_album_service.name()`, helper `jim_album_name(album)`: asks for the entry, from `idle()` or `background()`.
+  The core's own table notes the ask, refused from the audio path. The isolated one leaves `JIM_ASK_ALBUM_NAME` in
+  the call's queue, carried out after the call only for a recorder that declared `album`. The shell
+  (`jim_os_tick`, after the modules' `background()`) opens the entry if the album's page still shows.
+
+The recorder (1.1.0) asks from its new `background()`, a press of T4 noted by `handle_event`, which runs on the audio
+path. The entry is `core/os/src/albumname.c` (browser.c's pattern: os.c routes input to it and draws it). Its code
+and constants are in SDRAM (op1.ld). `tools/stack_calls.json` has the new pointer. docs/modules.md's album service
+has the name. The core names no module: the album is the core's role (`JIM_UNIT_RECORDER`).
+
+**Tests.** `tests/ui/album_name.jss`, run with `./jimos test`:
+- T4 opens the entry with "ALBUM"; it is deleted and "LIVE 1" typed.
+- White and orange turns, T1 and a number key change nothing; the keyboard plays; help.
+- An orange click: logged "album: named LIVE 1", `album/name` in the store, the page shows it, nothing was recorded.
+- A blue click leaves the name as it was; a mode key leaves the entry, nothing kept.
+- The recorder put again (`module load`, as at start) reads `LIVE 1` back with the recording.
+- A file edited by hand (`Side B`) is read and starts the entry.
+
+Goldens `album-name.png`, `album-name-help.png` and `album-named.png`, looked at; no other golden changed.
+test_services' `album_name_is_the_recorders`:
+- given only to a recorder that declares `album`;
+- refused from the audio path, and from an isolated module with no call open;
+- isolated, taken only after the call;
+- a forged ask from a module that isn't a recorder, or didn't declare the album, does nothing.
+
+test_recorder's `test_t4_asks_for_the_name`: from `background()`, never the event, once a press. `./jimos test` 99 of 99,
+check.sh and check.sh --device pass.
+
+**Open.**
+- The recorder's page draws small letters as capitals (the font, E355's open item): "Side B" shows as SIDE B there.
+  The entry shows it as typed.
+- Whether a new recording should start unnamed, and whether the name should go into the WAV (an INFO chunk), is the
+  owner's call.
+- Not yet on the unit.
+
+**Device check** (the Platform lane; the screen, the keys and one store write, no new hardware write):
+1. `./jimos do "down usb; up usb; wait 300; down t4; up t4; wait 300"` then `./jimos screenshot e360.png`: "name the
+   album", ALBUM with a cursor flashing after it.
+2. `./jimos do "turn enc1 2; down enc4; up enc4"`: the log has `album: named ALBUMB`, the page shows ALBUMB under the
+   overview, and `./jimos ls album` lists `name` (7 bytes).
+3. Power off and on, COM: ALBUMB again.
 
 ## E361: the start of frame served between modules again; a run from RAM that isn't configured comes back (2026-12-11)
 

@@ -48,7 +48,7 @@ static _Alignas(32) uint8_t moving[STATE_MAX], moved[STATE_MAX], still[STATE_MAX
 static _Alignas(32) uint8_t bulk_moving[BULK], bulk_still[BULK];
 static _Alignas(32) uint8_t audio_scratch[1024], idle_scratch[16384];
 static jim_album_status album_moving, album_still;
-static const jim_album_service album_moving_service = { &album_moving }, album_still_service = { &album_still };
+static const jim_album_service album_moving_service = { &album_moving, 0 }, album_still_service = { &album_still, 0 };
 static jim_tracks_status lent; /* the tracks service's state (E285) */
 static const jim_tracks_service lent_service = { .state = &lent };
 static q31 in[BLOCK], left[BLOCK], right[BLOCK];

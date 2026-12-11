@@ -234,6 +234,38 @@ static void test_save_and_load(void)
     CHECK_EQ_I(run(2500, 0, BLOCK, recorded, 0), 0);
 }
 
+/* E360: T4 asks the album service to name the album, once, from background() (the main loop), never from the event
+ * itself; without the service T4 does nothing. */
+static unsigned asked;
+static int ask_name(const jim_album_service *a)
+{
+    (void)a;
+    asked++;
+    return 0;
+}
+
+static void test_t4_asks_for_the_name(void)
+{
+    static jim_album_status album;
+    static const jim_album_service service = { &album, ask_name };
+    start(sizeof memory);
+    key(JIM_MKEY_T4); /* no album service: nothing */
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 0);
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory,
+                                       .album = &service };
+    jim_engine_recorder.init(state, &config);
+    key(JIM_MKEY_T4);
+    CHECK_EQ_I(asked, 0); /* not from the event */
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 1);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 1); /* once a press */
+}
+
 int main(void)
 {
     test_print("test_recorder\n");
@@ -243,5 +275,6 @@ int main(void)
     RUN(test_trim_and_level);
     RUN(test_block_size_invariance);
     RUN(test_save_and_load);
+    RUN(test_t4_asks_for_the_name);
     return test_summary();
 }

@@ -400,19 +400,31 @@ static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
 
 /* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album
  * sides), the core moving the audio between it and storage. The ring is the recorder's big memory (config.bulk): frame
- * f lives at bulk frame f % (bulk_bytes / 4). Read only.
- *   saved        frames the core has taken to storage so far while recording: the recorder never records more than
+ * f lives at bulk frame f % (bulk_bytes / 4). Read only (the name is asked for, below).
+ *   saved       frames the core has taken to storage so far while recording: the recorder never records more than
  *                a ring past it (it stops instead: nothing unsaved is overwritten)
  *   first, end   the frames the ring holds now for playback, the core's to move (frames outside: silence, the
  *                playhead held until they come)
  * The core writes it in the main loop, process() reads it: each field whole. What the core needs to know of the
- * recorder is the contract's: bulk_recording, bulk_used, bulk_wanted. Null: no ring (the recording is what fits). */
+ * recorder is the contract's: bulk_recording, bulk_used, bulk_wanted. Null: no ring (the recording is what fits).
+ * E360: the album's name, the core's, kept beside the recording (album/name, a line of text the owner may edit):
+ *   name         the name, ended; "" while it has none. Written by the main loop, read by draw()
+ *   name()       asks the core to name the album: the core's text entry (the UI kit's) opens over the album's page with
+ *                the name in it; an orange click keeps the name typed, a blue click leaves it as it was. Ask from idle()
+ *                or background() while the album's page shows: 0 asked, -1 not. */
+#define JIM_ALBUM_NAME_MAX 16u
 typedef struct jim_album_status {
     volatile uint32_t saved, first, end;
+    char name[JIM_ALBUM_NAME_MAX + 1u]; /* E360 */
 } jim_album_status;
 typedef struct jim_album_service {
     const jim_album_status *state;
+    int (*name)(const struct jim_album_service *a); /* E360 */
 } jim_album_service;
+static inline int jim_album_name(const jim_album_service *a)
+{
+    return a && a->name ? a->name(a) : -1;
+}
 
 /* ---- services (ADR 0020, section 2): what a module uses from the OS, each a small table in its config, given only to
  * a module that declares its capability in module.json (null otherwise, and null on a platform without it). ---- */

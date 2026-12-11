@@ -9,6 +9,7 @@
  * copy follows when it drains the queue.
  */
 #include "audio.h"
+#include "albumname.h"
 #include "log.h"
 #include "services.h"
 #include "modules.h"
@@ -2877,7 +2878,7 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     const int32_t n = jim_store_read(JIM_ALBUM_DIR, ALBUM_STATE, 0, saved, sizeof saved);
     uint8_t h[44];
     const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h);
-    if (n == -2 || wav == -2) {
+    if (n == -2 || wav == -2 || jim_album_name_read()) { /* E360: its name too */
         return 1; /* the storage still mounting */
     }
     if (wav != (int32_t)sizeof h) {

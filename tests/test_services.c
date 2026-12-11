@@ -2064,6 +2064,56 @@ static void midi_reduced(void)
 }
 
 /* E357: the sends to a module that declares them; isolated, the buses its call's exchange holds (the lent copy). */
+/* E360: the album's name: given to a recorder that declares "album" (nothing else), asked from the main loop only;
+ * isolated, through the call's queue, and an ask from a module without the album, or not a recorder, is refused. */
+static void album_name_is_the_recorders(void)
+{
+    static const jim_module recorder = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_RECORDER,
+                                         .id = "com.example.recorder", .name = "recorder" };
+    fresh();
+    (void)jim_services_album_name_asked();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_ALBUM;
+    jim_services_config(&recorder, &c);
+    CHECK(c.album == 0);
+    CHECK_EQ_I(jim_album_name(c.album), -1); /* the helper takes a null table */
+    caps = JIM_MODFILE_CAP_ALBUM;
+    jim_services_config(&hum, &c);
+    CHECK(c.album == 0); /* not a recorder */
+    jim_services_config(&recorder, &c);
+    CHECK(c.album != 0 && c.album->state == &jim_service_album && c.album->name != 0);
+    in_audio_path = 1;
+    CHECK_EQ_I(jim_album_name(c.album), -1); /* not from the audio path */
+    CHECK_EQ_I(jim_services_album_name_asked(), 0);
+    in_audio_path = 0;
+    CHECK_EQ_I(jim_album_name(c.album), 0);
+    CHECK_EQ_I(jim_services_album_name_asked(), 1);
+    CHECK_EQ_I(jim_services_album_name_asked(), 0); /* taken once */
+
+    jim_services_isolated(&recorder, &c);
+    CHECK(c.album != 0 && c.album->state == &jim_service_album);
+    CHECK_EQ_I(jim_album_name(c.album), -1); /* no main-loop call open */
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_name(c.album), 0);
+    CHECK_EQ_I(jim_services_album_name_asked(), 0); /* not until the call has ended */
+    asks_carried(&recorder);
+    CHECK_EQ_I(jim_services_album_name_asked(), 1);
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_name(c.album), 0);
+    asks_carried(&hum); /* the same ask forged by a module that isn't a recorder */
+    CHECK_EQ_I(jim_services_album_name_asked(), 0);
+    caps = 0;
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_name(c.album), 0);
+    asks_carried(&recorder); /* by a recorder that didn't declare the album */
+    CHECK_EQ_I(jim_services_album_name_asked(), 0);
+    c.album = 0;
+    caps = JIM_MODFILE_CAP_ALBUM;
+    jim_services_isolated(&recorder, &c);
+    CHECK(c.album == 0); /* isolating gives nothing that wasn't given */
+    jim_services_forget(&recorder);
+}
+
 static void sends_only_with_the_capability(void)
 {
     jim_module_config c = { 0 };
@@ -2419,6 +2469,7 @@ int main(void)
 {
     RUN(midi_only_with_the_capability);
     RUN(sends_only_with_the_capability);
+    RUN(album_name_is_the_recorders);
     RUN(midi_every_kind_round_trips);
     RUN(midi_every_kind_round_trips_isolated);
     RUN(midi_in_loses_nothing);

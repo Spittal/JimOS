@@ -6,7 +6,9 @@
  * As the album: T1 records (over what was there), T2 plays, T3 stops; recording goes on whatever mode is on screen,
  * so record here, go to tape and play, come back and stop. Ours, where the guide is silent: blue and green move the
  * playhead (half a second and 10 ms a detent) when not recording, T3 again while stopped goes to the start, white
- * trims what is recorded, orange sets the playback's level.
+ * trims what is recorded, orange sets the playback's level. T4 names the album (E360): it asks the album service, and the
+ * core's text entry opens over this page with the name in it; the name is the core's, kept beside the recording, and
+ * shown here under the overview.
  *
  * The recording is in the module's bulk (the slow arena: SDRAM on the unit), interleaved stereo 16-bit frames,
  * rounded and saturated from Q31. Playback is added to the master after the capture point, so playing never records
@@ -45,6 +47,8 @@ typedef struct {
     const jim_album_status *window; /* M7: the ring over a long recording (the album service's state), or null: what
                                      * fits */
     uint32_t most;              /* the longest recording: a ring's JIM_RECORDER_MAX_FRAMES, else the memory */
+    const jim_album_service *album; /* E360: the album service (its name), or null */
+    uint32_t name_asked;        /* T4 pressed: the name asked for from background() (the main loop's) */
 } recorder_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -53,6 +57,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->buf = config && config->bulk ? config->bulk : 0;
     s->capacity = s->buf ? config->bulk_bytes / 4u : 0u;
     s->window = config && config->album ? config->album->state : 0;
+    s->album = config ? config->album : 0;
     s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
     s->per_column = s->most / COLUMNS + 1u;
     s->trim = s->level = Q15_MAX;
@@ -94,6 +99,8 @@ static void handle_event(void *state, const jim_event *e)
                 s->pos = 0; /* stop again: to the start */
             }
             s->mode = STOPPED;
+        } else if (e->param == JIM_MKEY_T4 && s->album) {
+            s->name_asked = 1; /* asked from the main loop (background) */
         }
     } else if (e->type == JIM_EVENT_TURN && s->mode != RECORDING) {
         const int32_t step = (int32_t)(e->param == P_POSITION ? COARSE : FINE) * e->value;
@@ -262,6 +269,16 @@ static JIM_COLD uint32_t bulk_recording(const void *state)
     return s->mode == RECORDING ? s->length * 4u : 0u;
 }
 
+/* E360: the album's name, asked for once T4 was pressed (the album service asks from the main loop only). */
+static JIM_COLD void background(void *state)
+{
+    recorder_state *s = state;
+    if (s->name_asked) {
+        s->name_asked = 0;
+        (void)jim_album_name(s->album);
+    }
+}
+
 /* M7: the frame it plays next, for the host to bring into the ring ahead of it. */
 static JIM_COLD uint32_t bulk_wanted(const void *state)
 {
@@ -362,11 +379,18 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         const int hx = x0 + (int)(s->pos / per_px);
         jim_fill(c, hx, oy - 2, hx + 1, oy + oh + 2, JIM_UI_TEXT);
     }
-    static const char *const says[] = { "", "full", "no memory" };
-    if (s->say) {
-        jim_text(c, x0, oy + oh + 8, 1, says[s->say], JIM_RED);
+    /* E360: the album's name under it (the core's: the album service's), what went wrong at the right */
+    const char *name = s->window ? s->window->name : "";
+    if (name[0]) {
+        jim_text(c, x0, oy + oh + 8, 2, name, JIM_UI_TEXT);
+        jim_ui_note("recorder.name", name, x0, oy + oh + 8, jim_text_width(2, name), 2 * JIM_GLYPH_H);
     }
-    jim_ui_note("recorder.say", s->say ? says[s->say] : "none", x0, oy + oh + 8, 40, JIM_GLYPH_H);
+    static const char *const says[] = { "", "full", "no memory" };
+    const int sx = x1 - jim_text_width(1, says[s->say]);
+    if (s->say) {
+        jim_text(c, sx, oy + oh + 8, 1, says[s->say], JIM_RED);
+    }
+    jim_ui_note("recorder.say", s->say ? says[s->say] : "none", sx, oy + oh + 8, 40, JIM_GLYPH_H);
 }
 
 static JIM_COLD int animating(const void *state)
@@ -379,6 +403,7 @@ static const jim_key_help key_help[] = {
     { JIM_MKEY_T1, "record", 0 },
     { JIM_MKEY_T2, "play", 0 },
     { JIM_MKEY_T3, "stop", 0 },
+    { JIM_MKEY_T4, "name", 0 },
     { 0, 0, 0 },
 };
 
@@ -390,7 +415,7 @@ const jim_module jim_engine_recorder = {
     .state_size = sizeof(recorder_state),
     .state_align = _Alignof(recorder_state),
     .bulk_size = JIM_RECORDER_BULK,
-    .keys = JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) | JIM_MKEY_BIT(JIM_MKEY_T4),
     .endless = (1u << P_POSITION) | (1u << P_FINE),
     .params = {
         { "position", 0 },
@@ -406,6 +431,7 @@ const jim_module jim_engine_recorder = {
     .process = process,
     .draw = draw,
     .animating = animating,
+    .background = background,
     .save = save,
     .load = load,
     .bulk_used = bulk_used,
