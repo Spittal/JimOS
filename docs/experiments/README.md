@@ -14785,3 +14785,5 @@ look at: refuse a run while the store has a stream open, as standby is refused.
 **The installed image is older than the modules on storage:** after that restart 0.1.5 refused belt, bricks,
 collage, fabric, gears, hottub, sampler, sine, sink and toad ("it calls something the core doesn't give modules"),
 and the sequencer page said none were installed. A power cycle comes up like that until a new package is installed.
+
+## E365: 0.1.6 (in progress, main)
