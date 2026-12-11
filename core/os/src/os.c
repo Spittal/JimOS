@@ -75,6 +75,10 @@ static struct {
     int mode;
     uint16_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
     uint8_t enc_held;                /* the encoders held down (bit per encoder): a turn then is a fine one */
+    uint16_t scene[JIM_OS_SCENES];   /* E358: the mute scenes, a mask of tape tracks each (0: none chosen) */
+    uint8_t scene_held;              /* the scene whose T key is held with shift (1-4), or 0 */
+    uint8_t scene_edited;            /* a number key pressed while held */
+    uint32_t scene_at;               /* ms: when its T key went down */
     int page[MODE_COUNT];           /* PAGE_SOURCE (T1), PAGE_EFFECTS (T3) or PAGE_MODS (T4) (ADR 0008) */
     int view;                       /* E100: VIEW_PAGE, or the page's list, the ones to add, the delete pop-up */
     uint8_t shown[STACKS][JIM_UNITS]; /* the effect T3 shows, the modulator T4 shows: the last one shown (0..) */
@@ -2872,6 +2876,106 @@ static void switch_mode(int mode)
     }
 }
 
+/* E358: what a scene lets be heard: its tracks, or every track while it has none. */
+static void scene_heard(void)
+{
+    const uint16_t mask = os.scene_held ? os.scene[os.scene_held - 1u] : 0u;
+    jim_audio_heard_tracks(mask ? mask : 0xFFFFu);
+}
+
+/* E358: the scene held, in the bottom bar: "scene 2: 1 4 6", or "scene 2: all" while it has no tracks. */
+static void scene_notice(void)
+{
+    const unsigned k = os.scene_held - 1u;
+    char n[4];
+    jim_str_copy(os.notice, sizeof os.notice, "scene ");
+    jim_decimal(n, (int32_t)os.scene_held);
+    jim_str_append(os.notice, sizeof os.notice, n);
+    jim_str_append(os.notice, sizeof os.notice, ":");
+    for (unsigned t = 0; t < 16u; t++) {
+        if ((os.scene[k] >> t) & 1u) {
+            jim_decimal(n, (int32_t)t + 1);
+            jim_str_append(os.notice, sizeof os.notice, " ");
+            jim_str_append(os.notice, sizeof os.notice, n);
+        }
+    }
+    if (!os.scene[k]) {
+        jim_str_append(os.notice, sizeof os.notice, " all");
+    }
+    os.notice_until = os.now_ms + 1500u;
+}
+
+/* E358, mute scenes (the owner, 2026-12-10): in mixer mode, shift and a T key held (T1-T4: scenes 1-4) plays only that
+ * scene's tape tracks until the T key is let go; the number keys 1-8 meanwhile add tracks 1-8 to it (again: take them
+ * out). A quick tap (let go within SCENE_TAP_MS, no number key) is still shift + that T key: its list. 1 if `key` was
+ * the scenes'. */
+#define SCENE_TAP_MS 250u
+static int pages_key(jim_key key, int down);
+static int stack_key(jim_key key, int down);
+static int scene_key(jim_key key, int down)
+{
+    if (os.settings || os.help) {
+        return 0;
+    }
+    const unsigned t = key >= JIM_KEY_T1 && key <= JIM_KEY_T4 ? (unsigned)(key - JIM_KEY_T1) + 1u : 0u;
+    if (!os.scene_held) {
+        if (!t || !down || !os.shift || os.mode != MODE_MASTER) {
+            return 0;
+        }
+        os.scene_held = (uint8_t)t;
+        os.scene_at = os.now_ms;
+        os.scene_edited = 0;
+        scene_heard();
+        if (os.scene[t - 1u]) {
+            scene_notice();
+        }
+        return 1;
+    }
+    if (t == os.scene_held && !down) {
+        const int tap = !os.scene_edited && os.now_ms - os.scene_at < SCENE_TAP_MS;
+        os.scene_held = 0;
+        scene_heard();
+        if (tap) { /* the key as it was: shift + T, down and up, through the T keys' own handlers (as below) */
+            const int shift = os.shift;
+            os.shift = 1;
+            for (int d = 1; d >= 0; d--) {
+                if (!pages_key(key, d)) {
+                    (void)stack_key(key, d);
+                }
+            }
+            os.shift = shift;
+        }
+        return 1;
+    }
+    if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8) {
+        if (down) {
+            os.scene[os.scene_held - 1u] ^= (uint16_t)(1u << (key - JIM_KEY_S1));
+            os.scene_edited = 1;
+            scene_heard();
+            scene_notice();
+        }
+        return 1;
+    }
+    if (t && t != os.scene_held) {
+        return 1; /* another T key while one is held: nothing */
+    }
+    return 0;
+}
+
+void jim_os_scenes(uint16_t out[JIM_OS_SCENES])
+{
+    for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
+        out[k] = os.scene[k];
+    }
+}
+
+void jim_os_set_scenes(const uint16_t in[JIM_OS_SCENES])
+{
+    for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
+        os.scene[k] = in[k];
+    }
+}
+
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
     if (os.standby) {
@@ -2981,6 +3085,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(line, sizeof line, name);
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
+    if (scene_key(key, down)) { /* E358: the mute scenes, shift + a held T key in mixer mode */
+        os.dirty = 1;
+        return;
+    }
     const jim_module *shown = os.settings || os.help ? 0 : mode_module(os.mode);
     if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && !os.settings &&
         !(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {

@@ -11,6 +11,10 @@
 #define JIM_OS_VALUE_MAX 1000
 #define JIM_OS_VALUE_STEP 10
 
+/* E358: the tape tracks heard (bit t: track t + 1), the rest faded out before the mixer reads them: a mute scene held.
+ * 0xFFFF: all. Main loop. */
+void jim_audio_heard_tracks(uint16_t mask);
+
 /* 1 while the audio path runs (jim_os_audio): a service's request from there is queued, not carried out (log.c). */
 int jim_audio_in_path(void);
 

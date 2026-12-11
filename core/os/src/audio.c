@@ -2644,6 +2644,46 @@ static void sends_return(q31 *l, q31 *r, uint32_t n)
     }
 }
 
+/* E358: the tracks a mute scene lets be heard (the main loop's), and how far each track is cut now (Q15: 0 heard in
+ * full, Q15_MAX silent), moving in 64 frames so a scene starts and ends without a click. */
+static volatile uint16_t heard_tracks = 0xFFFFu;
+static int32_t track_cut[JIM_TRACKS_MAX] L1_BANK_A;
+static uint8_t tracks_cut; /* some track is cut, or on its way back */
+
+JIM_COLD void jim_audio_heard_tracks(uint16_t mask)
+{
+    heard_tracks = mask;
+}
+
+/* The scene on the tracks the multitrack wrote, before the mixer reads them: a track out of it faded to silence. */
+static void scene_tracks(uint32_t count, uint32_t n)
+{
+    const uint16_t heard = heard_tracks;
+    int any = 0;
+    for (uint32_t t = 0; t < count; t++) {
+        const int32_t target = (heard >> t) & 1u ? 0 : Q15_MAX;
+        int32_t cut = track_cut[t];
+        if (cut == target && cut == 0) {
+            continue; /* heard: untouched */
+        }
+        q31 *x = tracks[t];
+        if (cut == target) { /* silent */
+            for (uint32_t i = 0; i < n; i++) {
+                x[i] = 0;
+            }
+            any = 1;
+            continue;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            cut = target > cut ? (cut + 512 < target ? cut + 512 : target) : (cut - 512 > target ? cut - 512 : target);
+            x[i] = q31_mul_q15(x[i], (q15)(Q15_MAX - cut));
+        }
+        track_cut[t] = cut;
+        any = 1;
+    }
+    tracks_cut = (uint8_t)any;
+}
+
 /* The multitrack hears the live sum in `l`/`r`; with a mixer, it gives its tracks and the mixer mixes them in (E285:
  * through the tracks service's state, `lent` for this chunk; both in their plain process()). */
 static void multitrack(q31 *l, q31 *r, uint32_t n)
@@ -2662,6 +2702,9 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
         jim_module_call_multitrack(tape->module, tape->state, l, r, n, tracks, count); /* the live it lets through */
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
+        if (__builtin_expect(heard_tracks != 0xFFFFu || tracks_cut, 0)) {
+            scene_tracks(count, n); /* E358: a mute scene held, or one fading out */
+        }
         jim_module_call_process(mixer->module, mixer->state, l, r, l, r, n);
         cycles_now[JIM_UNIT_MIXER][0] += jim_hal_cycles() - t1;
     } else {

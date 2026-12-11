@@ -56,6 +56,11 @@ void jim_os_splash(int on);
  * mode put back as it was saved (an unknown one ignored). */
 int jim_os_mode_now(void);
 void jim_os_restore_mode(int mode);
+/* E358: the four mute scenes (each a mask of tape tracks, bit t track t + 1; 0: none chosen), for the setup kept
+ * across restarts: read, and put back. */
+#define JIM_OS_SCENES 4u
+void jim_os_scenes(uint16_t out[JIM_OS_SCENES]);
+void jim_os_set_scenes(const uint16_t in[JIM_OS_SCENES]);
 
 /*
  * Sound (E48). The platform chooses the instrument and gives its state memory (state_size bytes, aligned as

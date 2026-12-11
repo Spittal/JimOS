@@ -8,6 +8,8 @@
  *       modulators (jim_sound_capture_chain)
  *   'O' u8 channel, u8 sound, u8 user, u8 id length, the engine's id, u8 name length, the preset's name: where a sound
  *       came from (the browser's dot)
+ *   'S' four u16, little-endian: the mute scenes (E358), each a mask of tape tracks. After 'W': an older JimOS stops
+ *       there, having read the rest.
  *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). Last, so an
  *       older JimOS, which stops at it, has read everything else. A mode change alone isn't saved (a write at each
  *       press of a mode key); it goes with the next save, and the power switch's.
@@ -158,6 +160,9 @@ JIM_COLD static uint32_t signature(void)
             h = mix(h, &user, sizeof user);
         }
     }
+    uint16_t scenes[JIM_OS_SCENES]; /* E358: the mute scenes, with the origins */
+    jim_os_scenes(scenes);
+    h = mix(h, scenes, sizeof scenes);
     part[PART_ORIGINS] = h;
     char line[48];
     jim_str_copy(line, sizeof line, "changed:");
@@ -296,6 +301,16 @@ JIM_COLD static int32_t make(void)
     }
     file[at++] = 'W'; /* the mode on screen: last (the format above) */
     file[at++] = (uint8_t)jim_os_mode_now();
+    if (LIVE_MAX - at < 4u + 2u * JIM_OS_SCENES + 1u) {
+        return -1;
+    }
+    uint16_t scenes[JIM_OS_SCENES];
+    jim_os_scenes(scenes);
+    file[at++] = 'S'; /* E358: after 'W', which an older JimOS stops at */
+    for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
+        file[at++] = (uint8_t)scenes[k];
+        file[at++] = (uint8_t)(scenes[k] >> 8);
+    }
     put32(file + at, jim_sound_crc32(file, at));
     return (int32_t)(at + 4u);
 }
@@ -357,7 +372,14 @@ JIM_COLD static void restore(uint32_t bytes)
     const uint32_t end = bytes - 4u;
     uint32_t at = 5;
     while (at < end) {
-        if (file[at] == 'W' && end - at >= 2u) {
+        if (file[at] == 'S' && end - at >= 1u + 2u * JIM_OS_SCENES) { /* E358: the mute scenes */
+            uint16_t scenes[JIM_OS_SCENES];
+            for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
+                scenes[k] = (uint16_t)(file[at + 1u + 2u * k] | file[at + 2u + 2u * k] << 8);
+            }
+            jim_os_set_scenes(scenes);
+            at += 1u + 2u * JIM_OS_SCENES;
+        } else if (file[at] == 'W' && end - at >= 2u) {
             live.saved_mode = file[at + 1u];
             jim_os_restore_mode(file[at + 1u]);
             at += 2u;
