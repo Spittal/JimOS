@@ -14787,3 +14787,5 @@ collage, fabric, gears, hottub, sampler, sine, sink and toad ("it calls somethin
 and the sequencer page said none were installed. A power cycle comes up like that until a new package is installed.
 
 ## E365: 0.1.6 (in progress, main)
+
+## E366: six screens isometric, as Bricks and the stack (in progress, lane/iso)
