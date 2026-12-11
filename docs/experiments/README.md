@@ -15067,3 +15067,7 @@ his brush line tapering more evenly than E368's.
 should fall to about 13,000-18,000 by these figures, at the edge of 42 a second. Toad (the first time on the unit):
 about 18,000-25,000 expected, 21 a second, far from the 90,000 to 120,000 E368's frame would have taken by the same sum. If Toad should
 run at 42: the brush's pieces are the most of it (fewer points a stroke; the rings at 10 points, not 15).
+
+## E371: Hot Tub: the cat breathes at rest (in progress, lane/iso)
+
+## E372: Toad: a road-crossing arcade game, isometric (in progress, lane/iso)
