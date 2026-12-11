@@ -14786,6 +14786,32 @@ look at: refuse a run while the store has a stream open, as standby is refused.
 collage, fabric, gears, hottub, sampler, sine, sink and toad ("it calls something the core doesn't give modules"),
 and the sequencer page said none were installed. A power cycle comes up like that until a new package is installed.
 
-## E365: 0.1.6 (in progress, main)
+## E365: 0.1.6: USB served between modules, the album named, capitals only; the milestone checks (2026-12-11)
+
+`JIM016.OP1` (handed over as `JIMOS-0.1.6.OP1`; package sha256 e9cb26d3…, 203,112 bytes; image sha256 bebd719b…;
+gate passed), the `jimos-os-empty` image from 6c17031c. Since 0.1.5 (E339-E364): the UI kit's pages (E339-E341), the
+computer's sound out of the unit and USB served between modules (E342, E343, E361), twin, volume, bricks in 3D,
+chord, key (E344-E348), the voice-steal fade (E349), the mixer's keys and FX sends (E350, E357), loop bars (E351),
+bend glide (E352), the tape's stereo pairs (E353), fine adjust (E354), text entry in capitals (E355, E363), the
+follower (E356), mute scenes (E358), M1/M2 (E359), the album's name in the recorder and its WAV (E360, E362), the
+recorder's overview zoomed to fit (E364), the run-from-RAM safety net and standby refusal (E361). The status page's
+version expectations and `status-system.png` changed with the version (looked at).
+
+**The milestone checks** (E361 added a restart path): `check.sh --device --full` passed. The four safety nets from
+RAM each brought the unit back into the installed 0.1.5 by itself and were reported by the next start: hangtest
+("no clean restart: hung"), nmitest (two NMIs at 10 s, then reported as a hang, as since E95), crashtest
+("misaligned data access" at 00071D1A, 5 s in), stalltest ("the audio stopped for 2 s", 7 s in). bursttest: all 20
+"burst on" lines `amgctl 01F2` and `ppi 00080800`; then a restart (`op1_usb.py --reboot`).
+
+**The unit's modules:** the default set (46) installed fresh into 0.1.6 running from RAM, none refused, each old copy
+kept in `build/modules/backup/`. (0.1.5, the installed image, refuses ten of them: a power cycle before 0.1.6 is
+installed comes up without belt, bricks, collage, fabric, gears, hottub, sampler, sine, sink and toad.)
+
+**Run from RAM** on them: "JimOS 0.1.6 started", no module refused, "live: setup restored", the start screen down at
+1815 ms, late 0, stack least free 1340, cpu 541-648 per mille (the owner's set); c4 held 3 s: peak 2F38CD7B, late 0;
+USB longest wait 319 us. Three "less big memory than it asked" (as in E338). One "store: nand: a read by the core,
+page mode state -2": a page-mode read failed once and the session read by the core (safe, slower); this run was sent
+straight after the 46 installs, likely with the storage still busy (E364: the loader doesn't quiet the NAND
+controller). Not seen on a start through TE-BOOT.
 
 ## E366: six screens isometric, as Bricks and the stack (in progress, lane/iso)
