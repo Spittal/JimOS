@@ -15095,6 +15095,31 @@ edges. If it shimmers, the lift can go in whole quarter pixels (four steps a pix
 
 ## E373: The core's performance: the method, the workload and the baseline (in progress, perf lane)
 
+The owner, 2026-12-11: "absolutely comprehensive performance auditing and tweaking of the core systems ... we are
+not testing modules here ... audio and screen performance, but things like USB are also important". The order: measure,
+audit, then change, the largest measured gain first.
+
+**The method.** Every change in this lane has a number before and after from the same two sources:
+
+- **The simulator's cycle benchmark** (`bench/`, run by `scripts/check.sh --device`): instruction-level, no cache
+  or SDRAM model (docs/architecture.md), deterministic, so it ranks changes exactly. `./jimos perf sim --only core`
+  prints the core's benchmarks as one run; **`bench/baseline/core-sim.json` is that run at 92b85afa** (269 figures:
+  the core's audio path 6015 cycles a 128-frame block with one channel heard to 18,844 with a tape and a mixer; the
+  synth page's frame 452,044; a 100 px stroke 17,861 whole and 25,181 through a list in eight strips; the old tile
+  kernels' blend 17.27 and line 35.52 cycles a pixel).
+- **The unit's own report**, the lines a jimos-os image logs every 10 s (os_main.c's `report`: each module's share of
+  the audio time, the render's mean and worst, late blocks, data-cache misses, the frame's parts, the frame's wall
+  time, the longest main-loop pass by stage, the stack's least room, USB's starts of frame and streams).
+  `./jimos perf capture RUN.json` follows the log and keeps them as a run (it reads the log; it sends the unit
+  nothing); `./jimos perf diff BEFORE.json AFTER.json` puts two runs side by side and marks what moved 1 % or more.
+
+A run is JSON (`tools/perf.py`): each figure's mean, least, most and count over the reports read; counters that only
+grow (late blocks, cache misses) as their growth.
+
+**Still to do here:** the baseline on the unit (it was not on USB when this was written): `jimos-os-load`, the
+heaviest setup, and the installed image at rest and playing; the workload as a `jimos do` script; cycle stamps for
+the stages the report does not split yet (the audits say where).
+
 ## E374: reserved (perf lane)
 
 ## E375: reserved (perf lane)

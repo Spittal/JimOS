@@ -66,6 +66,7 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos module new hum [--kind KIND] [DIR]   # a working module of any type but tape, mixer, recorder, in its own folder (docs/modules.md, "Your first module"); build, test, push DIR
 ./jimos module push DIR --target sim   # into the folder jimos sim, ui, screenshot and record watch (remove ID --target sim); jimos test never sees it
 ./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
+./jimos perf capture run.json   # the unit's 10 s report lines as a run (reads the log only); perf sim: the cycle benchmark's; perf diff A B (E373)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~11 s warm: safety, layering, tables, host build + tests, Blackfin build (before every commit)

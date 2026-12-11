@@ -44,6 +44,12 @@ usage:
                                            S5's developer commands): down NAME, up NAME, tap NAME [MS],
                                            turn ENC N, wait MS (names as op1emu's: c4, f3#, synth, enc1)
 
+  jimos perf read LOG.txt | capture RUN.json [--for SECONDS] | sim | diff BEFORE.json AFTER.json
+                                           the core's performance as numbers to compare (E373; tools/perf.py,
+                                           `jimos perf --help`): the unit's 10 s report lines (read from its
+                                           log; nothing is sent to it) or the simulator's cycle benchmark, as a
+                                           run; diff: two runs side by side
+
   jimos clock [--target device|emu|sim] [--port N]
                                            the unit's date and time (E278, vendor request 16; reads only), the
                                            computer's, and how far apart they are (read as the unit's second
@@ -896,13 +902,15 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm, "clock": clock}
-    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", "sdk", *image_verbs):
+    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", "sdk", "perf", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
         return tool("device_lock").main(["jimos device"] + args)
     if verb == "module":
         return tool("jimos_module").main(args)
+    if verb == "perf":
+        return tool("perf").main(args)
     if verb == "sdk":
         return tool("jimos_sdk").main(args)
     if verb in image_verbs:

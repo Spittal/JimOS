@@ -1,0 +1,1620 @@
+{
+ "label": "the core's benchmarks at 92b85afa",
+ "metrics": {
+  "fft: complex fft 1024 | cycles": {
+   "max": 316901.0,
+   "mean": 316901.0,
+   "min": 316901.0,
+   "n": 1
+  },
+  "fft: complex ifft 1024 | cycles": {
+   "max": 302564.0,
+   "mean": 302564.0,
+   "min": 302564.0,
+   "n": 1
+  },
+  "fft: dB of every bin 1024 | cycles": {
+   "max": 128442.0,
+   "mean": 128442.0,
+   "min": 128442.0,
+   "n": 1
+  },
+  "fft: dB of every bin 2048 | cycles": {
+   "max": 258533.0,
+   "mean": 258533.0,
+   "min": 258533.0,
+   "n": 1
+  },
+  "fft: dB of every bin 512 | cycles": {
+   "max": 63950.0,
+   "mean": 63950.0,
+   "min": 63950.0,
+   "n": 1
+  },
+  "fft: hann window 1024 | cycles": {
+   "max": 39480.0,
+   "mean": 39480.0,
+   "min": 39480.0,
+   "n": 1
+  },
+  "fft: hann window 2048 | cycles": {
+   "max": 78904.0,
+   "mean": 78904.0,
+   "min": 78904.0,
+   "n": 1
+  },
+  "fft: hann window 512 | cycles": {
+   "max": 19768.0,
+   "mean": 19768.0,
+   "min": 19768.0,
+   "n": 1
+  },
+  "fft: real fft 1024 | cycles": {
+   "max": 182447.0,
+   "mean": 182447.0,
+   "min": 182447.0,
+   "n": 1
+  },
+  "fft: real fft 2048 | cycles": {
+   "max": 388081.0,
+   "mean": 388081.0,
+   "min": 388081.0,
+   "n": 1
+  },
+  "fft: real fft 512 | cycles": {
+   "max": 85581.0,
+   "mean": 85581.0,
+   "min": 85581.0,
+   "n": 1
+  },
+  "gfx: blend": {
+   "max": 17.27,
+   "mean": 17.27,
+   "min": 17.27,
+   "n": 1
+  },
+  "gfx: copy": {
+   "max": 1.08,
+   "mean": 1.08,
+   "min": 1.08,
+   "n": 1
+  },
+  "gfx: fill": {
+   "max": 0.55,
+   "mean": 0.55,
+   "min": 0.55,
+   "n": 1
+  },
+  "gfx: full redraw model": {
+   "max": 459231.0,
+   "mean": 459231.0,
+   "min": 459231.0,
+   "n": 1
+  },
+  "gfx: line": {
+   "max": 35.52,
+   "mean": 35.52,
+   "min": 35.52,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | defaults | block mean": {
+   "max": 5184.0,
+   "mean": 5184.0,
+   "min": 5184.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | defaults | cycles/frame": {
+   "max": 81.0,
+   "mean": 81.0,
+   "min": 81.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | defaults | worst": {
+   "max": 5184.0,
+   "mean": 5184.0,
+   "min": 5184.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | gains moving | block mean": {
+   "max": 8427.0,
+   "mean": 8427.0,
+   "min": 8427.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | gains moving | cycles/frame": {
+   "max": 131.7,
+   "mean": 131.7,
+   "min": 131.7,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | gains moving | worst": {
+   "max": 10715.0,
+   "mean": 10715.0,
+   "min": 10715.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | levels and pans set | block mean": {
+   "max": 8428.0,
+   "mean": 8428.0,
+   "min": 8428.0,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | levels and pans set | cycles/frame": {
+   "max": 131.7,
+   "mean": 131.7,
+   "min": 131.7,
+   "n": 1
+  },
+  "mixer: mixer 8 tracks | levels and pans set | worst": {
+   "max": 10714.0,
+   "mean": 10714.0,
+   "min": 10714.0,
+   "n": 1
+  },
+  "os_audio: core audio | one channel heard | block mean": {
+   "max": 6015.0,
+   "mean": 6015.0,
+   "min": 6015.0,
+   "n": 1
+  },
+  "os_audio: core audio | one channel heard | cycles/frame": {
+   "max": 47.0,
+   "mean": 47.0,
+   "min": 47.0,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a master module that is a page only | block mean": {
+   "max": 11337.0,
+   "mean": 11337.0,
+   "min": 11337.0,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a master module that is a page only | cycles/frame": {
+   "max": 88.6,
+   "mean": 88.6,
+   "min": 88.6,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a master module with a process() | block mean": {
+   "max": 12211.0,
+   "mean": 12211.0,
+   "min": 12211.0,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a master module with a process() | cycles/frame": {
+   "max": 95.4,
+   "mean": 95.4,
+   "min": 95.4,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a tape of 8 tracks and a mixer (E356: 8 tracks' levels measured) | block mean": {
+   "max": 18844.0,
+   "mean": 18844.0,
+   "min": 18844.0,
+   "n": 1
+  },
+  "os_audio: core audio | the same, a tape of 8 tracks and a mixer (E356: 8 tracks' levels measured) | cycles/frame": {
+   "max": 147.3,
+   "mean": 147.3,
+   "min": 147.3,
+   "n": 1
+  },
+  "os_audio: core audio | the same, an effect on the silent input channel | block mean": {
+   "max": 11297.0,
+   "mean": 11297.0,
+   "min": 11297.0,
+   "n": 1
+  },
+  "os_audio: core audio | the same, an effect on the silent input channel | cycles/frame": {
+   "max": 88.3,
+   "mean": 88.3,
+   "min": 88.3,
+   "n": 1
+  },
+  "os_audio: core audio | two channels heard | block mean": {
+   "max": 7742.0,
+   "mean": 7742.0,
+   "min": 7742.0,
+   "n": 1
+  },
+  "os_audio: core audio | two channels heard | cycles/frame": {
+   "max": 60.5,
+   "mean": 60.5,
+   "min": 60.5,
+   "n": 1
+  },
+  "os_audio: core audio | two channels heard, the platform's input (its level measured, not heard) | block mean": {
+   "max": 9117.0,
+   "mean": 9117.0,
+   "min": 9117.0,
+   "n": 1
+  },
+  "os_audio: core audio | two channels heard, the platform's input (its level measured, not heard) | cycles/frame": {
+   "max": 71.3,
+   "mean": 71.3,
+   "min": 71.3,
+   "n": 1
+  },
+  "os_draw: os draw | synth page, at rest | frame mean cycles": {
+   "max": 452044.0,
+   "mean": 452044.0,
+   "min": 452044.0,
+   "n": 1
+  },
+  "os_draw: os draw | synth page, at rest | strips": {
+   "max": 65103.0,
+   "mean": 65103.0,
+   "min": 65103.0,
+   "n": 1
+  },
+  "os_draw: os draw | synth page, eight keys held | frame mean cycles": {
+   "max": 452044.0,
+   "mean": 452044.0,
+   "min": 452044.0,
+   "n": 1
+  },
+  "os_draw: os draw | synth page, eight keys held | strips": {
+   "max": 23484.0,
+   "mean": 23484.0,
+   "min": 23484.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | a frame played": {
+   "max": 395437.0,
+   "mean": 395437.0,
+   "min": 395437.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | a frame played #2": {
+   "max": 415106.0,
+   "mean": 415106.0,
+   "min": 415106.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | bytes": {
+   "max": 858.0,
+   "mean": 858.0,
+   "min": 858.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | calls": {
+   "max": 54.0,
+   "mean": 54.0,
+   "min": 54.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | eight strips": {
+   "max": 988755.0,
+   "mean": 988755.0,
+   "min": 988755.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | frames not played": {
+   "max": 5.0,
+   "mean": 5.0,
+   "min": 5.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | indexed": {
+   "max": 8189.0,
+   "mean": 8189.0,
+   "min": 8189.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | list": {
+   "max": 395368.0,
+   "mean": 395368.0,
+   "min": 395368.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | list over strips, per cent": {
+   "max": 39.0,
+   "mean": 39.0,
+   "min": 39.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | not played": {
+   "max": 7.0,
+   "mean": 7.0,
+   "min": 7.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | of": {
+   "max": 8.0,
+   "mean": 8.0,
+   "min": 8.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | of #2": {
+   "max": 48.0,
+   "mean": 48.0,
+   "min": 48.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | of it indexed and compared": {
+   "max": 16775.0,
+   "mean": 16775.0,
+   "min": 16775.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | strips kept": {
+   "max": 152125.0,
+   "mean": 152125.0,
+   "min": 152125.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | two lists": {
+   "max": 136491.0,
+   "mean": 136491.0,
+   "min": 136491.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | whole": {
+   "max": 295595.0,
+   "mean": 295595.0,
+   "min": 295595.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | written": {
+   "max": 95651.0,
+   "mean": 95651.0,
+   "min": 95651.0,
+   "n": 1
+  },
+  "os_frame: os frame | drum synth, two keys held | written and compared": {
+   "max": 99002.0,
+   "mean": 99002.0,
+   "min": 99002.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | a frame played": {
+   "max": 1330601.0,
+   "mean": 1330601.0,
+   "min": 1330601.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | a frame played #2": {
+   "max": 1181728.0,
+   "mean": 1181728.0,
+   "min": 1181728.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | bytes": {
+   "max": 9860.0,
+   "mean": 9860.0,
+   "min": 9860.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | calls": {
+   "max": 336.0,
+   "mean": 336.0,
+   "min": 336.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | eight strips": {
+   "max": 3133747.0,
+   "mean": 3133747.0,
+   "min": 3133747.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | indexed": {
+   "max": 41579.0,
+   "mean": 41579.0,
+   "min": 41579.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | list": {
+   "max": 1333004.0,
+   "mean": 1333004.0,
+   "min": 1333004.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | list over strips, per cent": {
+   "max": 42.0,
+   "mean": 42.0,
+   "min": 42.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | of": {
+   "max": 8.0,
+   "mean": 8.0,
+   "min": 8.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | of #2": {
+   "max": 64.0,
+   "mean": 64.0,
+   "min": 64.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | of it indexed and compared": {
+   "max": 47666.0,
+   "mean": 47666.0,
+   "min": 47666.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | strips kept": {
+   "max": 908596.0,
+   "mean": 908596.0,
+   "min": 908596.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | strips kept #2": {
+   "max": 16.0,
+   "mean": 16.0,
+   "min": 16.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | two lists": {
+   "max": 982994.0,
+   "mean": 982994.0,
+   "min": 982994.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | whole": {
+   "max": 1085662.0,
+   "mean": 1085662.0,
+   "min": 1085662.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | written": {
+   "max": 601555.0,
+   "mean": 601555.0,
+   "min": 601555.0,
+   "n": 1
+  },
+  "os_frame: os frame | fwfft, a chord (moving) | written and compared": {
+   "max": 618556.0,
+   "mean": 618556.0,
+   "min": 618556.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | a frame played": {
+   "max": 427389.0,
+   "mean": 427389.0,
+   "min": 427389.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | a frame played #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | bytes": {
+   "max": 4704.0,
+   "mean": 4704.0,
+   "min": 4704.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | calls": {
+   "max": 328.0,
+   "mean": 328.0,
+   "min": 328.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | eight strips": {
+   "max": 1117216.0,
+   "mean": 1117216.0,
+   "min": 1117216.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | list": {
+   "max": 427315.0,
+   "mean": 427315.0,
+   "min": 427315.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | list over strips, per cent": {
+   "max": 38.0,
+   "mean": 38.0,
+   "min": 38.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | not played": {
+   "max": 3.0,
+   "mean": 3.0,
+   "min": 3.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | of": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | of #2": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | strips kept": {
+   "max": 171557.0,
+   "mean": 171557.0,
+   "min": 171557.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | two lists": {
+   "max": 235489.0,
+   "mean": 235489.0,
+   "min": 235489.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | whole": {
+   "max": 259657.0,
+   "mean": 259657.0,
+   "min": 259657.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | written": {
+   "max": 150109.0,
+   "mean": 150109.0,
+   "min": 150109.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, at rest | written and compared": {
+   "max": 166158.0,
+   "mean": 166158.0,
+   "min": 166158.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | a frame played": {
+   "max": 427389.0,
+   "mean": 427389.0,
+   "min": 427389.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | a frame played #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | bytes": {
+   "max": 4704.0,
+   "mean": 4704.0,
+   "min": 4704.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | calls": {
+   "max": 328.0,
+   "mean": 328.0,
+   "min": 328.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | eight strips": {
+   "max": 1117216.0,
+   "mean": 1117216.0,
+   "min": 1117216.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | list": {
+   "max": 427315.0,
+   "mean": 427315.0,
+   "min": 427315.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | list over strips, per cent": {
+   "max": 38.0,
+   "mean": 38.0,
+   "min": 38.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | not played": {
+   "max": 3.0,
+   "mean": 3.0,
+   "min": 3.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | of": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | of #2": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | strips kept": {
+   "max": 172122.0,
+   "mean": 172122.0,
+   "min": 172122.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | two lists": {
+   "max": 235489.0,
+   "mean": 235489.0,
+   "min": 235489.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | whole": {
+   "max": 259657.0,
+   "mean": 259657.0,
+   "min": 259657.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | written": {
+   "max": 150109.0,
+   "mean": 150109.0,
+   "min": 150109.0,
+   "n": 1
+  },
+  "os_frame: os frame | gears, eight keys held (turning) | written and compared": {
+   "max": 166158.0,
+   "mean": 166158.0,
+   "min": 166158.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | a frame played": {
+   "max": 247427.0,
+   "mean": 247427.0,
+   "min": 247427.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | a frame played #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | bytes": {
+   "max": 722.0,
+   "mean": 722.0,
+   "min": 722.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | calls": {
+   "max": 48.0,
+   "mean": 48.0,
+   "min": 48.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | eight strips": {
+   "max": 722256.0,
+   "mean": 722256.0,
+   "min": 722256.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | list": {
+   "max": 247353.0,
+   "mean": 247353.0,
+   "min": 247353.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | list over strips, per cent": {
+   "max": 34.0,
+   "mean": 34.0,
+   "min": 34.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | not played": {
+   "max": 3.0,
+   "mean": 3.0,
+   "min": 3.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | of": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | of #2": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | strips kept": {
+   "max": 80909.0,
+   "mean": 80909.0,
+   "min": 80909.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | two lists": {
+   "max": 122513.0,
+   "mean": 122513.0,
+   "min": 122513.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | whole": {
+   "max": 200445.0,
+   "mean": 200445.0,
+   "min": 200445.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | written": {
+   "max": 77536.0,
+   "mean": 77536.0,
+   "min": 77536.0,
+   "n": 1
+  },
+  "os_frame: os frame | mixer | written and compared": {
+   "max": 80029.0,
+   "mean": 80029.0,
+   "min": 80029.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | a frame played": {
+   "max": 428310.0,
+   "mean": 428310.0,
+   "min": 428310.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | a frame played #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | bytes": {
+   "max": 4718.0,
+   "mean": 4718.0,
+   "min": 4718.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | calls": {
+   "max": 329.0,
+   "mean": 329.0,
+   "min": 329.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | eight strips": {
+   "max": 1121014.0,
+   "mean": 1121014.0,
+   "min": 1121014.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | frames not played": {
+   "max": 8.0,
+   "mean": 8.0,
+   "min": 8.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | list": {
+   "max": 428236.0,
+   "mean": 428236.0,
+   "min": 428236.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | list over strips, per cent": {
+   "max": 38.0,
+   "mean": 38.0,
+   "min": 38.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | not played": {
+   "max": 7.0,
+   "mean": 7.0,
+   "min": 7.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | of": {
+   "max": 8.0,
+   "mean": 8.0,
+   "min": 8.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | of #2": {
+   "max": 64.0,
+   "mean": 64.0,
+   "min": 64.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | strips kept": {
+   "max": 172122.0,
+   "mean": 172122.0,
+   "min": 172122.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | two lists": {
+   "max": 204115.0,
+   "mean": 204115.0,
+   "min": 204115.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | whole": {
+   "max": 260235.0,
+   "mean": 260235.0,
+   "min": 260235.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | written": {
+   "max": 150610.0,
+   "mean": 150610.0,
+   "min": 150610.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, a take, stopped | written and compared": {
+   "max": 169388.0,
+   "mean": 169388.0,
+   "min": 169388.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | a frame played": {
+   "max": 428318.0,
+   "mean": 428318.0,
+   "min": 428318.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | a frame played #2": {
+   "max": 507640.0,
+   "mean": 507640.0,
+   "min": 507640.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | bytes": {
+   "max": 4718.0,
+   "mean": 4718.0,
+   "min": 4718.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | calls": {
+   "max": 329.0,
+   "mean": 329.0,
+   "min": 329.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | eight strips": {
+   "max": 1121078.0,
+   "mean": 1121078.0,
+   "min": 1121078.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | frames not played": {
+   "max": 7.0,
+   "mean": 7.0,
+   "min": 7.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | indexed": {
+   "max": 41263.0,
+   "mean": 41263.0,
+   "min": 41263.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | list": {
+   "max": 428244.0,
+   "mean": 428244.0,
+   "min": 428244.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | list over strips, per cent": {
+   "max": 38.0,
+   "mean": 38.0,
+   "min": 38.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | not played": {
+   "max": 7.0,
+   "mean": 7.0,
+   "min": 7.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | of": {
+   "max": 8.0,
+   "mean": 8.0,
+   "min": 8.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | of #2": {
+   "max": 64.0,
+   "mean": 64.0,
+   "min": 64.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | of it indexed and compared": {
+   "max": 78986.0,
+   "mean": 78986.0,
+   "min": 78986.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | strips kept": {
+   "max": 213782.0,
+   "mean": 213782.0,
+   "min": 213782.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | two lists": {
+   "max": 204123.0,
+   "mean": 204123.0,
+   "min": 204123.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | whole": {
+   "max": 260243.0,
+   "mean": 260243.0,
+   "min": 260243.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | written": {
+   "max": 150618.0,
+   "mean": 150618.0,
+   "min": 150618.0,
+   "n": 1
+  },
+  "os_frame: os frame | tape, rolling | written and compared": {
+   "max": 169396.0,
+   "mean": 169396.0,
+   "min": 169396.0,
+   "n": 1
+  },
+  "path: path | circle r 12, 1.5 px | eight strips via a list": {
+   "max": 61720.0,
+   "mean": 61720.0,
+   "min": 61720.0,
+   "n": 1
+  },
+  "path: path | circle r 12, 1.5 px | whole": {
+   "max": 52851.0,
+   "mean": 52851.0,
+   "min": 52851.0,
+   "n": 1
+  },
+  "path: path | disc r 12, filled | eight strips via a list": {
+   "max": 84233.0,
+   "mean": 84233.0,
+   "min": 84233.0,
+   "n": 1
+  },
+  "path: path | disc r 12, filled | whole": {
+   "max": 65044.0,
+   "mean": 65044.0,
+   "min": 65044.0,
+   "n": 1
+  },
+  "path: path | dot r 2, filled | eight strips via a list": {
+   "max": 15582.0,
+   "mean": 15582.0,
+   "min": 15582.0,
+   "n": 1
+  },
+  "path: path | dot r 2, filled | whole": {
+   "max": 14033.0,
+   "mean": 14033.0,
+   "min": 14033.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, 1.5 px, round joins | eight strips via a list": {
+   "max": 291269.0,
+   "mean": 291269.0,
+   "min": 291269.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, 1.5 px, round joins | whole": {
+   "max": 257936.0,
+   "mean": 257936.0,
+   "min": 257936.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, filled | eight strips via a list": {
+   "max": 688203.0,
+   "mean": 688203.0,
+   "min": 688203.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, filled | whole": {
+   "max": 598952.0,
+   "mean": 598952.0,
+   "min": 598952.0,
+   "n": 1
+  },
+  "path: path | stroke 100 px, 1.5 px | eight strips via a list": {
+   "max": 25181.0,
+   "mean": 25181.0,
+   "min": 25181.0,
+   "n": 1
+  },
+  "path: path | stroke 100 px, 1.5 px | whole": {
+   "max": 17861.0,
+   "mean": 17861.0,
+   "min": 17861.0,
+   "n": 1
+  },
+  "recorder: recorder | playing | block mean": {
+   "max": 3621.0,
+   "mean": 3621.0,
+   "min": 3621.0,
+   "n": 1
+  },
+  "recorder: recorder | playing | cycles/frame": {
+   "max": 56.6,
+   "mean": 56.6,
+   "min": 56.6,
+   "n": 1
+  },
+  "recorder: recorder | playing | worst": {
+   "max": 3622.0,
+   "mean": 3622.0,
+   "min": 3622.0,
+   "n": 1
+  },
+  "recorder: recorder | recording | block mean": {
+   "max": 5939.0,
+   "mean": 5939.0,
+   "min": 5939.0,
+   "n": 1
+  },
+  "recorder: recorder | recording | cycles/frame": {
+   "max": 92.8,
+   "mean": 92.8,
+   "min": 92.8,
+   "n": 1
+  },
+  "recorder: recorder | recording | worst": {
+   "max": 5967.0,
+   "mean": 5967.0,
+   "min": 5967.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | counting in, clicking | block mean": {
+   "max": 6806.0,
+   "mean": 6806.0,
+   "min": 6806.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | counting in, clicking | cycles/frame": {
+   "max": 106.4,
+   "mean": 106.4,
+   "min": 106.4,
+   "n": 1
+  },
+  "tape: tape 8 tracks | counting in, clicking | worst": {
+   "max": 66128.0,
+   "mean": 66128.0,
+   "min": 66128.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing | block mean": {
+   "max": 58909.0,
+   "mean": 58909.0,
+   "min": 58909.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing | cycles/frame": {
+   "max": 920.5,
+   "mean": 920.5,
+   "min": 920.5,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing | worst": {
+   "max": 58909.0,
+   "mean": 58909.0,
+   "min": 58909.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, four stereo pairs | block mean": {
+   "max": 77138.0,
+   "mean": 77138.0,
+   "min": 77138.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, four stereo pairs | cycles/frame": {
+   "max": 1205.3,
+   "mean": 1205.3,
+   "min": 1205.3,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, four stereo pairs | worst": {
+   "max": 77138.0,
+   "mean": 77138.0,
+   "min": 77138.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, its tracks lent | block mean": {
+   "max": 67944.0,
+   "mean": 67944.0,
+   "min": 67944.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, its tracks lent | cycles/frame": {
+   "max": 1061.7,
+   "mean": 1061.7,
+   "min": 1061.7,
+   "n": 1
+  },
+  "tape: tape 8 tracks | playing, its tracks lent | worst": {
+   "max": 67944.0,
+   "mean": 67944.0,
+   "min": 67944.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | block mean": {
+   "max": 119286.0,
+   "mean": 119286.0,
+   "min": 119286.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | cycles/frame": {
+   "max": 1863.9,
+   "mean": 1863.9,
+   "min": 1863.9,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | worst": {
+   "max": 122203.0,
+   "mean": 122203.0,
+   "min": 122203.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording | block mean": {
+   "max": 86621.0,
+   "mean": 86621.0,
+   "min": 86621.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording | cycles/frame": {
+   "max": 1353.5,
+   "mean": 1353.5,
+   "min": 1353.5,
+   "n": 1
+  },
+  "tape: tape 8 tracks | recording | worst": {
+   "max": 89464.0,
+   "mean": 89464.0,
+   "min": 89464.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | running down after stop | block mean": {
+   "max": 58838.0,
+   "mean": 58838.0,
+   "min": 58838.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | running down after stop | cycles/frame": {
+   "max": 919.4,
+   "mean": 919.4,
+   "min": 919.4,
+   "n": 1
+  },
+  "tape: tape 8 tracks | running down after stop | worst": {
+   "max": 58954.0,
+   "mean": 58954.0,
+   "min": 58954.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped | block mean": {
+   "max": 6019.0,
+   "mean": 6019.0,
+   "min": 6019.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped | cycles/frame": {
+   "max": 94.1,
+   "mean": 94.1,
+   "min": 94.1,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped | worst": {
+   "max": 60384.0,
+   "mean": 60384.0,
+   "min": 60384.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped, its tracks lent | block mean": {
+   "max": 7624.0,
+   "mean": 7624.0,
+   "min": 7624.0,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped, its tracks lent | cycles/frame": {
+   "max": 119.2,
+   "mean": 119.2,
+   "min": 119.2,
+   "n": 1
+  },
+  "tape: tape 8 tracks | stopped, its tracks lent | worst": {
+   "max": 69544.0,
+   "mean": 69544.0,
+   "min": 69544.0,
+   "n": 1
+  },
+  "time: time | arp notes(), 1/32T at 300 BPM | chunk mean": {
+   "max": 265.0,
+   "mean": 265.0,
+   "min": 265.0,
+   "n": 1
+  },
+  "time: time | arp notes(), 1/32T at 300 BPM | worst": {
+   "max": 541.0,
+   "mean": 541.0,
+   "min": 541.0,
+   "n": 1
+  },
+  "time: time | chord, six added: a note on and off a chunk | chunk mean": {
+   "max": 3669.0,
+   "mean": 3669.0,
+   "min": 3669.0,
+   "n": 1
+  },
+  "time: time | chord, six added: a note on and off a chunk | worst": {
+   "max": 3670.0,
+   "mean": 3670.0,
+   "min": 3670.0,
+   "n": 1
+  },
+  "time: time | clock publish + advance | chunk mean": {
+   "max": 169.0,
+   "mean": 169.0,
+   "min": 169.0,
+   "n": 1
+  },
+  "time: time | clock publish + advance | worst": {
+   "max": 173.0,
+   "mean": 173.0,
+   "min": 173.0,
+   "n": 1
+  },
+  "time: time | endless notes(), 1/32T at 300 BPM | chunk mean": {
+   "max": 305.0,
+   "mean": 305.0,
+   "min": 305.0,
+   "n": 1
+  },
+  "time: time | endless notes(), 1/32T at 300 BPM | worst": {
+   "max": 827.0,
+   "mean": 827.0,
+   "min": 827.0,
+   "n": 1
+  },
+  "time: time | key: a note on and off a chunk | chunk mean": {
+   "max": 638.0,
+   "mean": 638.0,
+   "min": 638.0,
+   "n": 1
+  },
+  "time: time | key: a note on and off a chunk | worst": {
+   "max": 721.0,
+   "mean": 721.0,
+   "min": 721.0,
+   "n": 1
+  },
+  "time: time | metronome process, clicking at 300 BPM | chunk mean": {
+   "max": 1955.0,
+   "mean": 1955.0,
+   "min": 1955.0,
+   "n": 1
+  },
+  "time: time | metronome process, clicking at 300 BPM | worst": {
+   "max": 5126.0,
+   "mean": 5126.0,
+   "min": 5126.0,
+   "n": 1
+  },
+  "time: time | twin notes(), both sequencers, 1/32T at 300 BPM | chunk mean": {
+   "max": 430.0,
+   "mean": 430.0,
+   "min": 430.0,
+   "n": 1
+  },
+  "time: time | twin notes(), both sequencers, 1/32T at 300 BPM | worst": {
+   "max": 1567.0,
+   "mean": 1567.0,
+   "min": 1567.0,
+   "n": 1
+  },
+  "voice: a 32-bit division, for comparison": {
+   "max": 191.0,
+   "mean": 191.0,
+   "min": 191.0,
+   "n": 1
+  },
+  "voice: jim_blep_norm_for": {
+   "max": 296.0,
+   "mean": 296.0,
+   "min": 296.0,
+   "n": 1
+  },
+  "voice: jim_pitch_increment": {
+   "max": 34.0,
+   "mean": 34.0,
+   "min": 34.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, a paced curve at 1/4 speed, attack": {
+   "max": 186.0,
+   "mean": 186.0,
+   "min": 186.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, a paced curve at 4x speed, attack": {
+   "max": 379.0,
+   "mean": 379.0,
+   "min": 379.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, a paced curve, held": {
+   "max": 93.0,
+   "mean": 93.0,
+   "min": 93.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, every note's bend and pressure on their way": {
+   "max": 488.0,
+   "mean": 488.0,
+   "min": 488.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, gliding (a voice, a tick)": {
+   "max": 225.0,
+   "mean": 225.0,
+   "min": 225.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, steady (a voice, a tick)": {
+   "max": 93.0,
+   "mean": 93.0,
+   "min": 93.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, steady, an expressive engine, nothing expressed": {
+   "max": 93.0,
+   "mean": 93.0,
+   "min": 93.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, the channel's bend on its way, the bend glide at 1/4": {
+   "max": 161.0,
+   "mean": 161.0,
+   "min": 161.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, the channel's bend on its way, the bend glide at 320 ms": {
+   "max": 180.0,
+   "mean": 180.0,
+   "min": 180.0,
+   "n": 1
+  },
+  "voice: jim_voice_tick, the channel's bend on its way, the bend glide's default": {
+   "max": 199.0,
+   "mean": 199.0,
+   "min": 199.0,
+   "n": 1
+  },
+  "voice: jim_voices_express (a note's bend or pressure)": {
+   "max": 1002.0,
+   "mean": 1002.0,
+   "min": 1002.0,
+   "n": 1
+  },
+  "voice: jim_voices_note_on, poly, stealing": {
+   "max": 1295.0,
+   "mean": 1295.0,
+   "min": 1295.0,
+   "n": 1
+  },
+  "voice: jim_voices_note_on, tuned": {
+   "max": 1877.0,
+   "mean": 1877.0,
+   "min": 1877.0,
+   "n": 1
+  },
+  "voice: jim_voices_note_on, velocity and key tracking on level and times": {
+   "max": 1661.0,
+   "mean": 1661.0,
+   "min": 1661.0,
+   "n": 1
+  },
+  "voice: jim_voices_note_on_id and its starting pressure, stealing expressed voices": {
+   "max": 2420.0,
+   "mean": 2420.0,
+   "min": 2420.0,
+   "n": 1
+  },
+  "voice: jim_voices_note_on_id, poly, stealing, an expressive engine, nothing expressed": {
+   "max": 1357.0,
+   "mean": 1357.0,
+   "min": 1357.0,
+   "n": 1
+  },
+  "voice: jim_voices_set and jim_voices_tempo, the bend glide synced": {
+   "max": 2152.0,
+   "mean": 2152.0,
+   "min": 2152.0,
+   "n": 1
+  }
+ },
+ "source": "simulator cycles, the core's benchmarks"
+}
