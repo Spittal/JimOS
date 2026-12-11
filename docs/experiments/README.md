@@ -15007,6 +15007,11 @@ cpu 103-172 per mille. Before the chord the same screen at rest drew nothing (fr
 Gears, Sink and Moon not measured on the unit (that would change the owner's sounds' engines): still owed. Handed
 to the lane/iso session (E367's notes name what to make solid first).
 
+**After E370, on the unit** (hottub and toad from a6e3520e installed into the running 0.1.7; the same sound, the
+encoders still up, a three-note chord held 25 s): Hot Tub's `draw mean us` 15,113-15,191, **42 frames a second
+held** (frame wall mean 16.2 ms, max 17.8), one 38 ms frame as the chord started; late 0, stack least free 1340.
+Toad on the unit is still owed.
+
 ## E370: Hot Tub and Toad: the frames made cheaper (2026-12-11)
 
 E369 measured Hot Tub on the unit: `draw mean us` 20,466-27,889 against about 15,000, so 21 frames a second. Toad
