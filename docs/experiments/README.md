@@ -14631,3 +14631,7 @@ recording, read `longest wait us` (expect well under 2,000), `audio out: ... und
 shortfalls (expect none), and listen; `starts of frame a second` should come near 8,000 (high speed: E343's image
 logged about 5,300, most of them merged behind the render). The safety net: a run from RAM whose computer doesn't
 configure it should log "connecting again" at 15 s.
+
+## E362: the album's name the recorder's, and in the WAV (in progress, album2 lane)
+
+## E363: text entry in capitals only; the small letters gone (in progress, main)
