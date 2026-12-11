@@ -13953,3 +13953,5 @@ shift + blue, which has a tap, still turns whole steps.
 ## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (in progress, follower lane)
 
 ## E357: the mixer's two FX sends: the master's send effects and the sends service (in progress, main lane)
+
+## E358: mute scenes: shift + a held T key in mixer mode plays only that scene's tracks (in progress, main lane)
