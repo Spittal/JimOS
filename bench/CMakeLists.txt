@@ -62,6 +62,12 @@ jim_add_sim_executable(bench_os_audio bench_os_audio.c ${PROJECT_SOURCE_DIR}/tes
 target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
+# The same with every module isolated behind ops that call directly (E374): the core's glue around an isolated call.
+jim_add_sim_executable(bench_os_audio_isolated bench_os_audio.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
+target_compile_definitions(bench_os_audio_isolated PRIVATE BENCH_ISOLATED=1)
+target_link_libraries(bench_os_audio_isolated PRIVATE jim_os)
+add_test(NAME bench_os_audio_isolated COMMAND bench_os_audio_isolated)
+set_tests_properties(bench_os_audio_isolated PROPERTIES LABELS bench)
 
 # The shell's frame drawn in strips as on the unit (E151); see bench_os_draw.c.
 jim_add_sim_executable(bench_os_draw bench_os_draw.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)

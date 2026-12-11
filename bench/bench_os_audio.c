@@ -13,6 +13,7 @@
  * "What simulator cycle counts mean").
  */
 #include "jim/hal.h"
+#include "jim/isolate.h"
 #include "jim/os.h"
 #include "jim/platform/sim.h"
 
@@ -313,6 +314,10 @@ static const jim_module mixer8 = {
     .process = mixer_process,
 };
 
+#if defined(BENCH_ISOLATED)
+static int in_render; /* the exchange asked for is the audio path's */
+#endif
+
 /* `input`: the platform hands over a block of input first, as the unit does (E246: the core measures its level). */
 static uint32_t mean_block(int input)
 {
@@ -322,6 +327,9 @@ static uint32_t mean_block(int input)
         in_left[n] = (q31)(n * 0x00400000u) - 0x10000000; /* both signs, rising: the peak moves every frame */
         in_right[n] = -in_left[n];
     }
+#if defined(BENCH_ISOLATED)
+    in_render = 1;
+#endif
     for (uint32_t b = 0; b < BLOCKS; b++) {
         const uint32_t start = jim_cycles();
         if (input) {
@@ -330,13 +338,20 @@ static uint32_t mean_block(int input)
         jim_os_audio(left, right, BLOCK);
         total += jim_cycles() - start;
     }
+#if defined(BENCH_ISOLATED)
+    in_render = 0;
+#endif
     return (uint32_t)(total / BLOCKS);
 }
 
 static void report(const char *label, uint32_t mean)
 {
     const uint32_t tenths = (mean * 10u + BLOCK - 1u) / BLOCK; /* per stereo frame, rounded up */
+#if defined(BENCH_ISOLATED)
+    jim_sim_puts("core audio, isolated | ");
+#else
     jim_sim_puts("core audio | ");
+#endif
     jim_sim_puts(label);
     jim_sim_puts(" | block mean ");
     jim_sim_put_u32(mean);
@@ -347,11 +362,116 @@ static void report(const char *label, uint32_t mean)
     jim_sim_puts("\n");
 }
 
+#if defined(BENCH_ISOLATED)
+/* E374: bench_os_audio_isolated: the same cases with every module isolated, as all are on the unit (ADR 0019). The
+ * platform's part (the change to user mode and back: about 800 cycles a call on the unit, E253) is not here: `call`
+ * calls the function directly, so what is added to the cases above is the core's own glue around an isolated call
+ * (finding the module, the exchange, the copies in and out). 24 other modules are opened first, so the ones measured
+ * are found at places 24 and up, as a module in the middle of the unit's set is. */
+static uint32_t iso_call(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
+                         uint32_t flags, jim_isolate_end *end)
+{
+    typedef uint32_t (*six)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t a[6] = { 0 };
+    (void)domain;
+    (void)budget;
+    (void)flags;
+    for (uint32_t i = 0; i < nargs && i < 6u; i++) {
+        a[i] = args[i];
+    }
+    end->ret = ((six)(uintptr_t)fn)(a[0], a[1], a[2], a[3], a[4], a[5]);
+    end->elapsed = end->gates = end->levels = end->context = 0;
+    return end->status = JIM_ISOLATE_RETURNED;
+}
+
+static void *iso_open(void)
+{
+    static uint32_t domains;
+    return (void *)(uintptr_t)(0x100u + domains++);
+}
+
+static void iso_close(void *domain)
+{
+    (void)domain;
+}
+
+static void *iso_take(void *domain, uint32_t bytes, uint32_t flags, uint32_t *got)
+{
+    static _Alignas(4096) uint8_t pool[64u * 4096u];
+    static uint32_t used;
+    const uint32_t want = (bytes + 4095u) & ~4095u;
+    (void)domain;
+    (void)flags;
+    if (used + want > sizeof pool) {
+        return 0;
+    }
+    used += want;
+    *got = want;
+    return pool + used - want;
+}
+
+static void iso_give(void *domain, void *page)
+{
+    (void)domain;
+    (void)page;
+}
+
+static void iso_wipe(void *domain, void *p, uint32_t bytes)
+{
+    (void)domain;
+    jim_hal_clear(p, bytes);
+}
+
+static void *iso_exchange(void *domain, uint32_t *bytes, int *audio)
+{
+    static _Alignas(32) uint8_t exchange[2][4096];
+    (void)domain;
+    *audio = in_render;
+    *bytes = in_render ? 2848u : 4096u; /* the unit's: the audio path's is a page less its 1248-byte stack (E331) */
+    return exchange[in_render ? 0 : 1];
+}
+
+static int iso_readable(const void *p, uint32_t bytes)
+{
+    (void)p;
+    (void)bytes;
+    return 1;
+}
+
+static const jim_isolation_ops iso_ops = {
+    .call = iso_call,
+    .open = iso_open,
+    .close = iso_close,
+    .take = iso_take,
+    .give = iso_give,
+    .wipe = iso_wipe,
+    .exchange = iso_exchange,
+    .readable = iso_readable,
+};
+
+static void isolate_all(void)
+{
+    static jim_module others[24];
+    const jim_module *const mine[] = { &dc, &dc_drum, &through, &second_page, &second_through, &tape8, &mixer8 };
+    jim_os_isolation(&iso_ops);
+    for (unsigned i = 0; i < 24u; i++) {
+        others[i] = dc;
+        jim_isolate_open(&others[i], 0, 0, 0);
+    }
+    for (unsigned i = 0; i < sizeof mine / sizeof mine[0]; i++) {
+        jim_isolate_open(mine[i], 0, 0, 0);
+    }
+}
+#endif
+
 int main(void)
 {
     static uint32_t synth_state, drum_state;
     static _Alignas(32) uint8_t fast[16384];
     jim_os_memory(fast, sizeof fast, 0, 0); /* the input channel's effect; the roles' shares, the tape's tracks */
+#if defined(BENCH_ISOLATED)
+    isolate_all();
+#endif
     jim_os_set_module(JIM_SLOT_SYNTH, &dc, &synth_state, sizeof synth_state, 0, 0);
     report("one channel heard", mean_block(0));
     jim_os_set_module(JIM_SLOT_DRUM, &dc_drum, &drum_state, sizeof drum_state, 0, 0);

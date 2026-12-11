@@ -1,5 +1,5 @@
 {
- "label": "the core's benchmarks at 92b85afa",
+ "label": "the core's benchmarks after E374",
  "metrics": {
   "fft: complex fft 1024 | cycles": {
    "max": 316901.0,
@@ -233,6 +233,90 @@
    "max": 71.3,
    "mean": 71.3,
    "min": 71.3,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | one channel heard | block mean": {
+   "max": 5495.0,
+   "mean": 5495.0,
+   "min": 5495.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | one channel heard | cycles/frame": {
+   "max": 43.0,
+   "mean": 43.0,
+   "min": 43.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a master module that is a page only | block mean": {
+   "max": 16364.0,
+   "mean": 16364.0,
+   "min": 16364.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a master module that is a page only | cycles/frame": {
+   "max": 127.9,
+   "mean": 127.9,
+   "min": 127.9,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a master module with a process() | block mean": {
+   "max": 20816.0,
+   "mean": 20816.0,
+   "min": 20816.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a master module with a process() | cycles/frame": {
+   "max": 162.7,
+   "mean": 162.7,
+   "min": 162.7,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a tape of 8 tracks and a mixer (E356: 8 tracks' levels measured) | block mean": {
+   "max": 25300.0,
+   "mean": 25300.0,
+   "min": 25300.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, a tape of 8 tracks and a mixer (E356: 8 tracks' levels measured) | cycles/frame": {
+   "max": 197.7,
+   "mean": 197.7,
+   "min": 197.7,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, an effect on the silent input channel | block mean": {
+   "max": 16333.0,
+   "mean": 16333.0,
+   "min": 16333.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | the same, an effect on the silent input channel | cycles/frame": {
+   "max": 127.7,
+   "mean": 127.7,
+   "min": 127.7,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | two channels heard | block mean": {
+   "max": 9186.0,
+   "mean": 9186.0,
+   "min": 9186.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | two channels heard | cycles/frame": {
+   "max": 71.8,
+   "mean": 71.8,
+   "min": 71.8,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | two channels heard, the platform's input (its level measured, not heard) | block mean": {
+   "max": 10561.0,
+   "mean": 10561.0,
+   "min": 10561.0,
+   "n": 1
+  },
+  "os_audio_isolated: core audio, isolated | two channels heard, the platform's input (its level measured, not heard) | cycles/frame": {
+   "max": 82.6,
+   "mean": 82.6,
+   "min": 82.6,
    "n": 1
   },
   "os_draw: os draw | synth page, at rest | frame mean cycles": {

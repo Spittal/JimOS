@@ -100,10 +100,22 @@ int jim_isolate_active(void)
 }
 
 
+/* E374: where a module was last found, by its descriptor's address: every isolated call looks its module up (twice:
+ * JIM_MODULE_ISOLATED, then the call), and the search through by_module cost about 16 cycles a place passed. A guess
+ * only: by_module says whether it is right, so a stale or shared entry costs the search and nothing else, and the
+ * audio path's write between the main loop's read and its check is harmless (a byte, checked before it is used). */
+static volatile uint8_t found_at[64];
+
 static rec_t *find(const jim_module *m)
 {
+    const unsigned h = (unsigned)(((uintptr_t)m >> 5) ^ ((uintptr_t)m >> 11)) & 63u;
+    const unsigned guess = found_at[h];
+    if (guess < JIM_ISOLATED_MAX && by_module[guess] == m && m) {
+        return &recs[guess];
+    }
     for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
         if (by_module[i] == m && m) {
+            found_at[h] = (uint8_t)i;
             return &recs[i];
         }
     }
@@ -378,7 +390,8 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
     for (unsigned b = 0; r && r->sends && jim_service_sends.lent && b < 2u * JIM_SENDS; b++) {
         buses += bus[b] != 0;
     }
-    const uint32_t room = (x.bytes - AFTER_QUEUE) / ((2u + buses) * sizeof(q31));
+    /* E374: without buses (all but a send effect) the division is a shift, not libgcc's routine every call */
+    const uint32_t room = buses ? (x.bytes - AFTER_QUEUE) / ((2u + buses) * sizeof(q31)) : (x.bytes - AFTER_QUEUE) >> 3;
     q31 *xl = (q31 *)(x.base + AFTER_QUEUE);
     for (uint32_t done = 0; done < frames;) {
         const uint32_t n = frames - done < room ? frames - done : room;

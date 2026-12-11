@@ -15120,7 +15120,39 @@ grow (late blocks, cache misses) as their growth.
 heaviest setup, and the installed image at rest and playing; the workload as a `jimos do` script; cycle stamps for
 the stages the report does not split yet (the audits say where).
 
-## E374: reserved (perf lane)
+## E374: An isolated call finds its module at once; the glue measured in the simulator (2026-12-11, perf lane)
+
+**Found by the audit (E373), twice over** (the audio path's reader and the services' reader, separately): every
+isolated call looked its module up by a search through `by_module` (48 places, volatile, in SDRAM), and did it twice:
+`JIM_MODULE_ISOLATED` (`jim_isolate_is`), then `find()` again inside the call. About 16 cycles a place passed for
+the first and 5 for the second (the disassembly: eight instructions and a taken branch a place). E224 and E253 measured
+one isolated module, at place 0, so the search never showed; with the 39 that ship a placed module is 20 places in on
+average. And `jim_isolated_process` divided (libgcc's `__udivsi3`) on every call to find how many frames the exchange
+holds.
+
+**A benchmark that sees it: `bench_os_audio_isolated`.** `bench_os_audio`'s cases with every module isolated behind
+ops that call the function directly (the platform's change to user mode, about 800 cycles a call on the unit by E253,
+is not in it), 24 other modules opened first. What it adds to `bench_os_audio`'s figures is the core's own glue: the
+lookup, the exchange, the copies in and out.
+
+**Changed (`core/os/src/isolate.c`):** `find()` first tries where that module was last found (`found_at`, 64 bytes
+indexed by the descriptor's address; `by_module` says whether the guess is right, so a stale or shared entry costs the
+search and nothing else); the division is a shift when the call has no send buses.
+
+| Case, simulator cycles a 128-frame block | not isolated | isolated, before | isolated, after |
+|---|---|---|---|
+| one channel heard | 6015 | 6795 | 5495 |
+| two channels heard | 7742 | 11,828 | 9186 |
+| two, and the platform's input | 9117 | 13,203 | 10,561 |
+| the same, an effect on the silent input channel | 11,297 | 20,369 | 16,333 |
+| the same, a master module with a process() | 12,211 | 26,316 | 20,816 |
+| the same, a tape of 8 tracks and a mixer | 18,844 | 32,304 | 25,300 |
+
+**Result: the last case 7004 cycles a block less (22 %), with six modules called twice a block: about 580 cycles a
+call.** The glue left is 6456 cycles a block there, about 540 a call (the copies through the exchange, the request
+queue's set-up). On the unit a full set makes about 30 isolated calls a block (the audit's count), so about 17,000
+cycles a block, 1.5 % of the audio time, should go; **to be measured there** (`cpu: per mille`, the same set before
+and after: the unit was not on USB). Every audio hash and golden is unchanged (`scripts/check.sh --device` passes).
 
 ## E375: reserved (perf lane)
 

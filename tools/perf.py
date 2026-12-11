@@ -43,7 +43,7 @@ GROWING = ("audio.rendered", "audio.late", "audio.dmiss", "usb.MIDI", "usb.queue
 # what is better larger (everything else is a cost)
 LARGER = re.compile(r"(frames a second|idle per mille|least free|starts of frame|strips kept|display\.frames$|"
                     r"display\.same|kB/s|rendered)")
-CORE_BENCHES = ("bench_os_audio", "bench_os_draw", "bench_os_frame", "bench_gfx", "bench_path", "bench_voice",
+CORE_BENCHES = ("bench_os_audio", "bench_os_audio_isolated", "bench_os_draw", "bench_os_frame", "bench_gfx", "bench_path", "bench_voice",
                 "bench_time", "bench_mixer", "bench_tape", "bench_recorder", "bench_fft")
 
 
