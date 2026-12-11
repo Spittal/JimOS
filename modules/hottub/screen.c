@@ -124,7 +124,7 @@ static void fill(jim_rgb565 colour)
 /* Stretches of the smooth curve through `p` (jim/spline.h), on this screen's one path. */
 static void spline(const pt *p, int n, int loop, int from, int count, int move)
 {
-    jim_spline(&path, p, n, loop, from, count, move);
+    jim_spline_lines(&path, p, n, loop, from, count, move);
 }
 
 static void closed(const pt *p, int n)
@@ -271,7 +271,7 @@ static void steam(const hottub_picture *p, const pt *at, int n, int alpha)
 {
     const int loud = p->loud > 256 ? 256 : p->loud < 0 ? 0 : (int)p->loud;
     const int many = loud < 6 ? 0 : (loud * n + 255) >> 8;
-    const int stepping = P(3);
+    const int stepping = P(5); /* a piece every 5 px up a wisp: its wave is 30 px long or more */
     for (int part = 0; part < 2 && many; part++) {
         begin();
         for (int w = 0; w < many; w++) {
@@ -439,7 +439,11 @@ static void cat(const hottub_picture *p)
     spline(head, HEAD_N, 1, JAW, HEAD_N - JAW + CROWN - 1, 1);
     spline(turn, COUNT(turn), 0, 0, COUNT(turn) - 1, 0);
     jim_close(&path);
-    fill(SIDE);
+    solid(SIDE); /* plain (E370: a third of a shaded fill): its outside is under the edge's line, and where the face
+                  * turns a thin line in its own tone shades it */
+    begin();
+    run(turn, COUNT(turn));
+    stroke(SIDE, 19, 256);
     /* Inside the ears, dark; the hair across the near one; the far one's fold. */
     begin();
     closed(in_ear_near, COUNT(in_ear_near));

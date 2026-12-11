@@ -1,5 +1,5 @@
 /*
- * Sink's and Hot Tub's screens in the Blackfin simulator, measured as bench_gears_screen.c measures Gears' (the
+ * Sink's, Hot Tub's and Toad's screens in the Blackfin simulator, measured as bench_gears_screen.c measures Gears' (the
  * yardstick): every part showing and moving (eight notes sounding, each encoder well up), draw() written down as a
  * list, then played into 20-row strips of the 320 x 160 screen. Cycles a frame, the mean of a few.
  *
@@ -8,6 +8,8 @@
  */
 #include "jim/engines/hottub.h"
 #include "jim/engines/sink.h"
+#include "jim/engines/toad.h"
+#include "jim/expression_host.h"
 #include "jim/gfx.h"
 #include "jim/platform/sim.h"
 
@@ -29,7 +31,10 @@ static void measure(const jim_module *m, const q15 *values)
     for (unsigned i = 0; i < sizeof bulk / sizeof bulk[0]; i++) {
         bulk[i] = 0;
     }
-    const jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = sizeof bulk };
+    static jim_expression_host style; /* the synth channel's expression, as the core keeps it (Toad reads it) */
+    jim_expression_host_init(&style, 0);
+    const jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = sizeof bulk,
+                                       .expression = &style.service };
     m->init(state, &config);
     for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {
         const jim_event e = { .type = JIM_EVENT_PARAM, .param = p, .value = values[p] };
@@ -44,7 +49,9 @@ static void measure(const jim_module *m, const q15 *values)
         for (int i = 0; i < 16; i++) {
             m->process(state, 0, 0, left, right, 64);
         }
-        m->idle(state);
+        if (m->idle) {
+            m->idle(state);
+        }
         const uint32_t t0 = jim_cycles();
         jim_list list;
         const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], W, H);
@@ -74,8 +81,10 @@ static void measure(const jim_module *m, const q15 *values)
 int main(void)
 {
     static const q15 sink_values[JIM_PARAM_COUNT] = { 26000, 26000, 30000, 30000, 26000, 8000, 8000, 0 };
+    static const q15 toad_values[JIM_PARAM_COUNT] = { 16000, 30000, 32767, 32767, 9000, 6000, 0, 18000 };
     static const q15 hottub_values[JIM_PARAM_COUNT] = { 32767, 30000, 32767, 32767, 9000, 6000, 0, 18000 };
     measure(&jim_engine_sink, sink_values);
     measure(&jim_engine_hottub, hottub_values);
+    measure(&jim_engine_toad, toad_values);
     return 0;
 }

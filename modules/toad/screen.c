@@ -16,9 +16,9 @@
  *
  * Drawn in three passes: the colour (patches, stripes, the mouth's inside, the eyes' discs), then the brush, then
  * what lies on the brush (the blue line, pupils, the lights in the eyes, the dabs). A brush stroke is a smooth curve
- * through a few points (jim/spline.h) cut into pieces, each drawn at its own width: thin where the brush lands,
- * fat in the middle, thinner where it lifts. All the black is one colour, so the pieces are gathered by width into
- * a few paths and each path is stroked once.
+ * through a few points (jim/spline.h) cut into pieces, each at its own width: thin where the brush lands, fat in the
+ * middle, thinner where it lifts. Every piece is drawn with strokes no wider than 2.5 px (the fast path), a wide one
+ * as two or three side by side; all the black is one colour, so they are gathered into three paths.
  */
 #include "screen.h"
 
@@ -29,6 +29,7 @@
 
 #define P(v) ((int)((v) * JIM_SUB))
 #define ART_ROWS 136 /* the art's rows; the bottom bar is below */
+#define THIN P(2.5) /* the widest stroke on the fast path (docs/drawing.md, speed 5) */
 #define DEG(d) ((uint32_t)(d) * 11930465u) /* degrees as a turn of 2^32, clockwise from the right */
 
 #define INK JIM_RGB(0x07, 0x08, 0x0a)
@@ -86,9 +87,20 @@ static void stroke(jim_rgb565 colour, int width, int alpha)
     stroke_path(&path, colour, width, alpha);
 }
 
+/* A small shape, its edge shaded. */
 static void fill(jim_rgb565 colour)
 {
     jim_fill_path(cv, &path, colour, 256);
+}
+
+/* A great patch of colour, filled plain: a third of a shaded fill's cost (docs/drawing.md, speed 5; E370). Most of
+ * its edge is under the brush or off the screen. */
+static void patch(const pt *p, int n, jim_rgb565 colour)
+{
+    jim_path_begin(&path, words, COUNT(words));
+    jim_spline(&path, p, n, 1, 0, n, 1);
+    jim_close(&path);
+    jim_fill_path_solid(cv, &path, colour);
 }
 
 /* The colour `t` (Q15) of the way from one to another. */
@@ -131,11 +143,11 @@ static void disc(jim_path *to, int cx, int cy, int rx, int ry)
     jim_close(to);
 }
 
-/* ---- The brush. Its black is gathered by width: five widths, a path each, stroked when full and at the end. ---- */
+/* ---- The brush. Its black is gathered by width: three widths, a path each, stroked when full and at the end. ---- */
 
-#define WIDTHS 5
-static const int16_t ink_width[WIDTHS] = { P(1.1), P(1.7), P(2.4), P(3.2), P(4.2) }; /* a piece's nearest */
-static const int16_t ink_drawn[WIDTHS] = { P(1.4), P(2.1), P(3), P(4), P(5.4) };   /* and what it is drawn at: a loaded brush */
+#define WIDTHS 3
+
+static const int16_t ink_width[WIDTHS] = { P(1.3), P(1.9), THIN };
 static int16_t ink_words[WIDTHS][512];
 static jim_path ink[WIDTHS];
 
@@ -150,13 +162,13 @@ static void ink_flush(void)
 {
     for (int k = 0; k < WIDTHS; k++) {
         if (ink[k].used) {
-            stroke_path(&ink[k], INK, ink_drawn[k], 256);
+            stroke_path(&ink[k], INK, ink_width[k], 256);
             jim_path_begin(&ink[k], ink_words[k], COUNT(ink_words[k]));
         }
     }
 }
 
-/* The path for a piece `width` wide, with room for `need` more words. */
+/* The path for a piece `width` wide (the nearest of the three), with room for `need` more words. */
 static jim_path *ink_for(int width, int need)
 {
     int k = 0;
@@ -164,10 +176,36 @@ static jim_path *ink_for(int width, int need)
         k++;
     }
     if (ink[k].used + need > ink[k].max) {
-        stroke_path(&ink[k], INK, ink_drawn[k], 256);
+        stroke_path(&ink[k], INK, ink_width[k], 256);
         jim_path_begin(&ink[k], ink_words[k], COUNT(ink_words[k]));
     }
     return &ink[k];
+}
+
+/* A piece of the brush `width` wide, a line from x[0], x[1] to x[2], x[3]. Up to THIN it is
+ * one stroke. Wider, it is two or three THIN strokes side by side, moved off the piece along its chord's normal: a
+ * wide stroke goes through the filler, strip after strip, at many times the cost (E370), and this way a piece's
+ * width is whatever it is, not the nearest of a few. */
+static void piece(int width, const int *x)
+{
+    const int copies = width <= P(3.1) ? 1 : width > P(5) ? 3 : 2; /* a little over THIN: still one */
+    int nx = 0, ny = 0;
+    if (copies > 1) {
+        const int dx = x[2] - x[0], dy = x[3] - x[1];
+        const int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+        const int len = ax > ay ? ax + (ay * 3) / 8 : ay + (ax * 3) / 8; /* near enough: within 7 % */
+        const int off = (width - THIN) / 2;
+        if (len > 0) {
+            nx = (-dy * off) / len;
+            ny = (dx * off) / len;
+        }
+    }
+    for (int c = 0; c < copies; c++) {
+        const int ox = c == 0 ? nx : c == 1 ? -nx : 0, oy = c == 0 ? ny : c == 1 ? -ny : 0;
+        jim_path *to = ink_for(width, 6);
+        jim_move(to, x[0] + ox, x[1] + oy);
+        jim_line_to(to, x[2] + ox, x[3] + oy);
+    }
 }
 
 /* The width of piece `j` of `m` along a stroke `width` wide: it lands at `land`/256 of that and is full a quarter of
@@ -180,33 +218,27 @@ static int piece_width(int width, int j, int m, int land, int lift)
 }
 
 /* A stroke of the brush through `p`: smooth (each stretch of the curve in two pieces) or straight from point to
- * point. */
+ * point. The brush is loaded: a quarter wider than it is called. */
 static void brush(const pt *p, int n, int width, int smooth, int land, int lift)
 {
+    width += width / 4;
     if (!smooth) {
         for (int k = 0; k < n - 1; k++) {
-            jim_path *to = ink_for(piece_width(width, k, n - 1, land, lift), 6);
-            jim_move(to, p[k].x, p[k].y);
-            jim_line_to(to, p[k + 1].x, p[k + 1].y);
+            const int x[4] = { p[k].x, p[k].y, p[k + 1].x, p[k + 1].y };
+            piece(piece_width(width, k, n - 1, land, lift), x);
         }
         return;
     }
     const int m = 2 * (n - 1);
     for (int k = 0; k < n - 1; k++) {
         const pt a = p[k > 0 ? k - 1 : 0], b = p[k], c = p[k + 1], d = p[k + 2 < n ? k + 2 : n - 1];
-        const int x1 = b.x + (c.x - a.x) / 6, y1 = b.y + (c.y - a.y) / 6; /* the stretch as a Bezier (jim/spline.h) */
-        const int x2 = c.x - (d.x - b.x) / 6, y2 = c.y - (d.y - b.y) / 6;
-        /* cut in two at its middle */
-        const int ax = (b.x + x1) / 2, ay = (b.y + y1) / 2, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-        const int dx = (x2 + c.x) / 2, dy = (y2 + c.y) / 2;
-        const int bx = (ax + mx) / 2, by = (ay + my) / 2, ex = (mx + dx) / 2, ey = (my + dy) / 2;
-        const int hx = (bx + ex) / 2, hy = (by + ey) / 2;
-        jim_path *to = ink_for(piece_width(width, 2 * k, m, land, lift), 11);
-        jim_move(to, b.x, b.y);
-        jim_curve_to(to, ax, ay, bx, by, hx, hy);
-        to = ink_for(piece_width(width, 2 * k + 1, m, land, lift), 11);
-        jim_move(to, hx, hy);
-        jim_curve_to(to, ex, ey, dx, dy, c.x, c.y);
+        /* The stretch's middle, as a Bezier's (jim/spline.h): (b + 3 c1 + 3 c2 + c) / 8. Two straight pieces a
+         * stretch are round enough at this size, and a third of the work of its curve (E370). */
+        const int hx = (b.x + c.x) / 2 + ((c.x - a.x) - (d.x - b.x)) / 16;
+        const int hy = (b.y + c.y) / 2 + ((c.y - a.y) - (d.y - b.y)) / 16;
+        const int first[4] = { b.x, b.y, hx, hy }, second[4] = { hx, hy, c.x, c.y };
+        piece(piece_width(width, 2 * k, m, land, lift), first);
+        piece(piece_width(width, 2 * k + 1, m, land, lift), second);
     }
 }
 
@@ -311,47 +343,32 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
     const int gx = P(GREAT_X), gy = P(GREAT_Y);
 
     /* ---- The colour: loose patches that do not keep to the drawing. ---- */
-    begin();
-    closed(back, COUNT(back));
-    fill(LEAF);
-    begin();
-    closed(shoulder, COUNT(shoulder));
-    fill(RUST);
-    begin();
-    closed(flank, COUNT(flank));
-    fill(DARK);
-    begin();
-    closed(far_half, COUNT(far_half));
-    fill(OLIVE);
+    patch(back, COUNT(back), LEAF);
+    patch(shoulder, COUNT(shoulder), RUST);
+    patch(flank, COUNT(flank), DARK);
+    patch(far_half, COUNT(far_half), OLIVE);
     pt near[10];
     for (int k = 0; k < 10; k++) {
         near[k].x = (int16_t)(near_half[k].x + (shift * near_moves[k]) / 2);
         near[k].y = near_half[k].y;
     }
-    begin();
-    closed(near, 10);
-    fill(mix(0x98, 0x94, 0x6a, 0x2f, 0x9a, 0x6c, (murk * 4) / 5)); /* pale, greener with the murk */
-    begin();
-    closed(throat, COUNT(throat));
-    fill(SAND);
-    begin();
-    closed(near_dome, COUNT(near_dome));
-    fill(OCHRE);
+    patch(near, 10, mix(0x98, 0x94, 0x6a, 0x2f, 0x9a, 0x6c, (murk * 4) / 5)); /* pale, greener with the murk */
+    patch(throat, COUNT(throat), SAND);
+    patch(near_dome, COUNT(near_dome), OCHRE);
     pt dome[8];
     for (int k = 0; k < 8; k++) {
         const uint32_t a = (uint32_t)k * DEG(45);
         dome[k].x = (int16_t)(gx + ((((r * 287) >> 8) * cos_of(a)) >> 15) + eye_wander[k].x);
         dome[k].y = (int16_t)(gy + ((((r * 287) >> 8) * sin_of(a)) >> 15) + eye_wander[k].y);
     }
-    begin();
-    closed(dome, 8);
-    fill(LEAF);
+    patch(dome, 8, LEAF);
     begin(); /* the wall, what little shows: scribbled */
     lines(scribble, COUNT(scribble));
     stroke(WALL, P(1.6), 256);
 
     /* The throat's stripes (orange), a sailor's jersey: fatter and further apart as it is blown. */
-    begin();
+    begin(); /* wider than THIN at its thinnest: a thin stroke shows its pieces on a bright colour. Straight pieces,
+              * two a stretch as the brush's: a quarter of the curve's pieces through the filler (E370). */
     for (int y = P(106) + ((P(2) * size) >> 15); y < P(150); y += P(7.5) + ((P(7) * size) >> 15)) {
         const int sag = P(5) + ((P(7) * size) >> 15), out = (P(6) * size) >> 15;
         const pt stripe[5] = { { (int16_t)(P(36) - out), (int16_t)(y - P(2)) },
@@ -359,7 +376,13 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
                                { (int16_t)P(128), (int16_t)(y + sag) },
                                { (int16_t)P(178), (int16_t)(y + (sag * 6) / 10) },
                                { (int16_t)(P(228) + out), (int16_t)(y - P(3)) } };
-        run(stripe, 5);
+        jim_move(&path, stripe[0].x, stripe[0].y);
+        for (int k = 0; k < 4; k++) {
+            const pt a = stripe[k > 0 ? k - 1 : 0], b = stripe[k], c = stripe[k + 1], d = stripe[k + 2 < 5 ? k + 2 : 4];
+            jim_line_to(&path, (b.x + c.x) / 2 + ((c.x - a.x) - (d.x - b.x)) / 16,
+                        (b.y + c.y) / 2 + ((c.y - a.y) - (d.y - b.y)) / 16);
+            jim_line_to(&path, c.x, c.y);
+        }
     }
     stroke(ORANGE, P(2.6) + ((P(2.6) * size) >> 15), 256);
 
@@ -399,9 +422,9 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
     }
 
     /* The eyes' discs: the great one's ring (white as the buzz comes up) and its copper; the one on his back. */
-    begin();
+    begin(); /* its edge is under the inner ring: plain */
     disc(&path, gx, gy + P(1), (r * 7) / 10, (r * 7) / 10);
-    fill(mix(0x98, 0x94, 0x6a, 0xee, 0xee, 0xee, 6553 + (buzz * 4) / 5));
+    jim_fill_path_solid(cv, &path, mix(0x98, 0x94, 0x6a, 0xee, 0xee, 0xee, 6553 + (buzz * 4) / 5));
     begin();
     disc(&path, gx + P(1), gy + P(2), (r * 46) / 100, (r * 46) / 100);
     fill(COPPER);
@@ -428,10 +451,10 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
                             { (int16_t)(P(125) + shift), (int16_t)P(68) },
                             { (int16_t)(P(122) + lips + shift), (int16_t)P(77) },
                             { (int16_t)mx, (int16_t)P(86) } };
-    brush(profile, 6, P(6.4), 0, 160, 205);
+    brush(profile, 6, P(4.6), 0, 160, 205);
     /* His nostrils, loops, one each side of it; his eardrum, a spiral. */
-    disc(ink_for(P(1.5), 40), P(113) + nose / 2 + shift, P(63), P(2.6), P(2.6));
-    disc(ink_for(P(1.5), 40), P(140) + (nose * 3) / 5 + (shift * 4) / 5, P(62), P(3), P(2.1));
+    disc(ink_for(P(1.9), 40), P(113) + nose / 2 + shift, P(63), P(2.6), P(2.6));
+    disc(ink_for(P(1.9), 40), P(140) + (nose * 3) / 5 + (shift * 4) / 5, P(62), P(3), P(2.1));
     pt spiral[15];
     for (int k = 0; k < 15; k++) {
         const uint32_t a = (uint32_t)k * 512676529u; /* 0.75 of a radian a step */
@@ -491,11 +514,13 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
         disc(&path, P(49), P(72.6), P(4), P(4));
     }
     fill(INK);
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 4; k++) { /* 4 px of colour down each finger: two strokes of THIN */
         begin();
-        jim_move(&path, P(290), P(114) + k * P(6.5));
-        jim_line_to(&path, finger_tip[k].x + P(2), finger_tip[k].y);
-        stroke(k & 1 ? OLIVE : LEAF, P(4), 256);
+        for (int c = -1; c <= 1; c += 2) {
+            jim_move(&path, P(290), P(114) + k * P(6.5) + c * P(0.75));
+            jim_line_to(&path, finger_tip[k].x + P(2), finger_tip[k].y + c * P(0.75));
+        }
+        stroke(k & 1 ? OLIVE : LEAF, THIN, 256);
     }
     begin(); /* the profile's blue (the vowel shapes it) */
     lines(profile, 6);

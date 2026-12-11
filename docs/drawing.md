@@ -87,13 +87,17 @@ and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, unti
    nothing; dropping one extra outline per gear saved more. Every circle or outline traced costs its whole piece count:
    trace a shape only as often as it really needs (Gears traced each gear's ring four times: walls, an edge line, the
    black top, the rim; three now, without the edge line).
-4. **Use as few segments as still look round:** about 16 for a small circle, 28-32 for a large one, 6 points a gear
+4. **A curve costs several straight pieces.** A spline through points a few pixels to some tens apart looks the same as
+   two straight pieces a stretch (`jim_spline_lines`, `jim/spline.h`): Hot Tub's frame fell by 30 % on that alone (E370).
+   **Use as few segments as still look round:** about 16 for a small circle, 28-32 for a large one, 6 points a gear
    tooth (at 4 the teeth turned to zigzags). Look at it at 3x and on the unit, then stop adding.
 5. **Strokes up to 2.5 px wide take the fast path** (each segment blended straight onto the pixels as runs, E170,
    E174). Filled paths cost several times more per area: use a fill only to hide what is behind something (Gears' black
    gear tops, about 4 of its 26 ms before the simplification). Where a stroke covers the fill's edge (a top under its
    rim), fill it with `jim_fill_path_solid`: opaque, the pixels whose centres are inside, no edge shading, and about a
-   third of the cost (E180). Wider strokes go through the filler too. Plain rectangles (`jim_fill`) are cheap:
+   third of the cost (E180). Wider strokes go through the filler too. A wide line of many pieces is far cheaper as two or
+   three strokes of 2.5 px side by side (Toad's brush: 12.9 million simulator cycles to 3.5, E370); a wide path over
+   the whole screen is walked again in every strip. Plain rectangles (`jim_fill`) are cheap:
    backgrounds, bars, blocks; one rectangle for many equal columns beats a column each (Gears' walls, E180).
 6. **Don't draw what doesn't show:** a part hidden behind another, off the screen, or below an opacity of a few
    percent. (Which strip a shape falls in is the core's business: it skips them there.)

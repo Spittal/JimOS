@@ -122,7 +122,7 @@ set_tests_properties(bench_sink_hottub PROPERTIES LABELS bench)
 
 # Sink's and Hot Tub's screens, every part showing; see bench_sink_hottub_screen.c.
 jim_add_sim_executable(bench_sink_hottub_screen bench_sink_hottub_screen.c)
-target_link_libraries(bench_sink_hottub_screen PRIVATE jim_engine_sink jim_engine_hottub jim_gfx gcc)
+target_link_libraries(bench_sink_hottub_screen PRIVATE jim_engine_sink jim_engine_hottub jim_engine_toad jim_gfx gcc)
 add_test(NAME bench_sink_hottub_screen COMMAND bench_sink_hottub_screen)
 set_tests_properties(bench_sink_hottub_screen PROPERTIES LABELS bench)
 # Bricks (FM): every stacking with 4 and 8 voices beside Gears' held4 and held8, and its screen; see bench_bricks.c.

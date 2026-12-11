@@ -15007,4 +15007,58 @@ cpu 103-172 per mille. Before the chord the same screen at rest drew nothing (fr
 Gears, Sink and Moon not measured on the unit (that would change the owner's sounds' engines): still owed. Handed
 to the lane/iso session (E367's notes name what to make solid first).
 
-## E370: Hot Tub and Toad: the frames made cheaper (in progress, lane/iso)
+## E370: Hot Tub and Toad: the frames made cheaper (2026-12-11)
+
+E369 measured Hot Tub on the unit: `draw mean us` 20,466-27,889 against about 15,000, so 21 frames a second. Toad
+was not measured there. This entry is simulator only (lane/iso, without the unit): **the device check is owed
+again**, below.
+
+**A yardstick first.** `bench/bench_sink_hottub_screen.c` now measures Toad too (every control up, eight notes),
+beside Sink and Hot Tub: a frame written as a list and played into 8 strips, cycles in the Blackfin simulator (an
+instruction-level estimate, no cache or SDRAM model). Hot Tub's 4,338,707 cycles are the frame the unit drew in
+20.5-27.9 ms, so about 2.3 to 3.2 million would be 15 ms there. **Toad as E368 shipped it: 19,069,169**, 4.4 times
+Hot Tub. (The bench had called a null `idle`: Toad has none. In the simulator that runs into the start code again and
+the program loops without a word; it now tests for it.)
+
+| a frame, simulator cycles | before | after | list words |
+|---|---|---|---|
+| Hot Tub | 4,338,707 | **2,796,800** (64 %) | 13,630 to 10,648 |
+| Toad | 19,069,169 | **3,890,325** (20 %) | 9,131 to 10,545 |
+| Sink (untouched) | 1,484,224 | 1,484,224 | 6,716 |
+
+**What Toad's went on, and what was done** (each measured by leaving a part out):
+- **The brush, 12.9 of the 19.1 million.** Its black was five paths, one a width, each over the whole screen and up
+  to 5.4 px wide. A stroke over 2.5 px goes through the filler (drawing.md, speed 5), and a path is walked again in
+  every strip its box touches: all 250 curves, eight times. Now **every piece is drawn with strokes of 2.5 px or
+  less** (the fast path, written once as runs): one stroke up to 3.1 px, wider as two or three side by side, moved
+  off the piece along its chord's normal. A piece's width is then whatever it is, not the nearest of five. 9.6
+  million in all.
+- **The eight great patches plain** (`jim_fill_path_solid`, no shaded edge; most of their edges are under the
+  brush or off the screen): 5.9 million with every fill plain; the patches then cost about 1.0 of it. A thin line
+  of its own colour round every patch, to shade it, overflowed the 32,768-word list.
+- **Curves as straight pieces.** A thin stroke's curve is cut into several runs; two straight pieces a stretch (the
+  point and the stretch's middle) look the same at this size: 4.1 million. The small shapes (pupils, dots, the
+  tongue, the lights) looked stepped when plain and got their shaded edges back: 4.7.
+- **The throat's stripes as straight pieces** too (0.7 million as curves through the filler), still one wide stroke:
+  as thin strokes side by side they showed every piece on the bright orange.
+- The great eye's disc plain (its edge is under the inner ring); one stroke, not two, for a piece up to 3.1 px.
+At 4.7 million, before those last two: the brush 1.9, the patches 0.75, the small shaded fills 0.8, the stripes 0.7.
+
+**Hot Tub's:** its strokes were all thin already, but 2.1 of its 4.3 million, in about 1,070 runs; its shaded fills 1.2.
+- **Its splines as straight pieces** (`jim_spline_lines`, new in `jim/spline.h`: two a stretch): 3.02 million. The
+  cat's tables are dense (37 points round his head); the picture is the same to the eye, compared at 3x.
+- The side of his head plain, with a thin line in its tone where the face turns: 2.92. Every other shaded fill plain
+  would save 0.18 more and step their edges: left.
+- The steam's wisps a piece every 5 px, not 3 (their wave is 30 px or longer): 2.80.
+
+**The pictures:** `./jimos test` 99 of 99 after the seven goldens of toad.jss and hottub.jss were regenerated and
+looked at beside the old ones: the cat unchanged to the eye; the frog's patches a little harder at their edges,
+his brush line tapering more evenly than E368's.
+
+**Checked:** `scripts/check.sh` and `scripts/check.sh --device` pass. Beside them in the same run: Gears' frame
+2,561,359 cycles, the stack page 2,319,604, Bricks 1,769,056. Hot Tub is now near Gears; Toad is half as much again.
+
+**The device check owed (Platform lane), as E369's:** Hot Tub with every control up and a chord held: `draw mean us`
+should fall to about 13,000-18,000 by these figures, at the edge of 42 a second. Toad (the first time on the unit):
+about 18,000-25,000 expected, 21 a second, far from the 90,000 to 120,000 E368's frame would have taken by the same sum. If Toad should
+run at 42: the brush's pieces are the most of it (fewer points a stroke; the rings at 10 points, not 15).
