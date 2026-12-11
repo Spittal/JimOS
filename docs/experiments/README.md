@@ -14986,3 +14986,5 @@ hold a chord with every control up, read `display: frames` and `frames a second`
 free bytes`. If it is over: the patches under a brush line can go solid (`jim_fill_path_solid`: the far half, the
 throat), then the stretches can go uncut (one piece each, half the curves). Look at the dark tones on the panel too
 (the flank's 0x23261a against black; drawing.md, style 4).
+
+## E369: 0.1.7 (in progress, main)
