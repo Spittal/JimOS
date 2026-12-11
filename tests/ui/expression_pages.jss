@@ -120,12 +120,30 @@ turn enc2 -1
 expect ui voice.pressure == off
 turn enc2 1
 expect ui voice.pressure == level
+expect ui voice.bend_glide == 11 ms              # E352: the bend glide, at its default the bend as it always was
 expect screen golden/expression-per-note.png
-down help                                        # help: its two controls, and back
+down help                                        # help: its three controls, and back
 expect ui hint.0 == blue turn: note bend
 expect ui hint.1 == blue click: tuning
 expect ui hint.2 == green turn: pressure
+expect ui hint.3 == white turn: bend glide
+expect ui hint.4 == white click: tempo sync
 up help
+turn enc3 28                                     # free: a step of its grid a detent, 1 ms .. 2 s
+expect ui voice.bend_glide == 95 ms
+turn enc3 -60
+expect ui voice.bend_glide == off                # at once
+turn enc3 60
+press enc3                                       # white's click: synced, as the LFO's speed (1/16 to start)
+expect ui voice.page == per-note
+expect ui voice.bend_glide == 1/16
+turn enc3 2
+expect ui voice.bend_glide == 1/4
+expect screen golden/expression-bend-synced.png
+press enc3                                       # free again, where it was
+expect ui voice.bend_glide == 95 ms
+turn enc3 -28
+expect ui voice.bend_glide == 11 ms
 down shift                                       # no second row: a turn does nothing
 turn enc3 5
 up shift

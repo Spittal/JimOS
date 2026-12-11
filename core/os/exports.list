@@ -70,6 +70,7 @@ jim_voices_set
 jim_voices_set_curve
 jim_voices_set_tuning
 jim_voices_stop
+jim_voices_tempo
 jim_voices_tick
 
 [jim/dsp/pitch.h] pitch: semitones and cents into a playback rate, a note's increment

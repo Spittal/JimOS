@@ -994,7 +994,7 @@ drum and a drum expression. Any other type gets null.
 `state->count`. `state->serial` changes whenever a setting does, and is never 0. `state->channel` is 0 for the synth
 channel, 1 for the drum's.
 
-The synth channel's settings (`count` 18; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
+The synth channel's settings (`count` 19; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
 are the expression module's own: the core keeps them and saves them with the sound, and plays nothing by them (the
 envelope it plays is the curve the module supplies, below). JimOS's page uses them for its four knobs:
 
@@ -1018,10 +1018,14 @@ envelope it plays is the curve the module supplies, below). JimOS's page uses th
 | 15 | voices | 32767 (8) | 1 to 8, at `(n - 1) * 32767 / 7`: the voices poly uses (the oldest is taken for one more) and unison stacks (up to its four) |
 | 16 | note bend range | 16383 (48 semitones) | 0 to 96 semitones, rounded to whole ones: the range of a note's own bend (per-note expression, below) |
 | 17 | pressure | 32767 (level) | one of two: 0 off, 32767 level: what a note's pressure does to its level |
+| 18 | bend glide | 5242 (11.2 ms) | how long a bend takes to arrive (the channel's and a note's own), a time constant, in two halves as the LFO's speed is free or synced (E352). 0 to 16383 free: 0 at once, otherwise 1 ms to 2 s, exponential in the value (`JIM_VOICE_BEND_FREE(n)`: the grid of 101 over the half). 16384 to 32767 synced to the tempo: one of six at `16384 + i * 16383 / 5`, 1/32, 1/16, 1/8, 1/4, 1/2 note, a bar (`JIM_VOICE_BEND_SYNCED(i)`). The default is the bend as it always was, 1/16 of the distance a 32-frame tick |
 
 - A curve's speed (settings 12 and 14) is one of 49 steps an eighth of an octave apart, from 1/16 to 4 times; the
   steps of the curve are the same ones, taken more or less often.
 - Every default plays as JimOS did before the setting was there (E293).
+- A synced setting follows the tempo the state carries beside the row (`state->frames_per_tick_q16`,
+  `state->beats_per_bar`: the clock's, kept current while the bend glide is synced; E352). `JIM_EXPRESSION_FOLLOW`
+  hands it to the voices: an instrument does nothing more.
 
 The drum channel's settings (`count` 4; `jim/dsp/drum_env.h`'s `jim_drum_env_setting`):
 
@@ -1096,7 +1100,8 @@ case JIM_EVENT_EXPRESSION:
 ```
 
 - **The bend** is added to the voice's pitch, beside the channel's bend: `increment` and `moved` say so, as for any
-  pitch change. Its range is the expression's setting 16.
+  pitch change. Its range is the expression's setting 16, and it arrives in the bend glide's time (setting 18), as
+  the channel's bend does.
 - **The pressure** is in the voice's `velocity`, the factor you already multiply your level by: a quarter of the
   level at no pressure, all of it at full (12 dB), when setting 17 is `level`. A note that never had a pressure keeps
   its level. Nothing to add to `process()`.

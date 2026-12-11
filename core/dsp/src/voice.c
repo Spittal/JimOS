@@ -22,11 +22,14 @@ JIM_SLOW_RODATA const q15 jim_voice_initial[JIM_VOICE_SETTINGS] = {
     [JIM_VOICE_COUNT] = Q15_MAX,
     [JIM_VOICE_NOTE_BEND_RANGE] = JIM_VOICE_CENTRE, /* 48 semitones: MPE's default */
     [JIM_VOICE_PRESSURE] = Q15_MAX,                 /* to the level */
+    [JIM_VOICE_BEND_GLIDE] = JIM_VOICE_INITIAL_BEND_GLIDE, /* E352: 1/16 a tick, as ever */
 };
 
 #define NOTE_PITCH(n) ((int32_t)(n) << JIM_VOICE_PITCH_SHIFT)
 #define SNAP (1 << (JIM_VOICE_PITCH_SHIFT - 8)) /* 1/256 semitone */
 #define FULL (127 * 258)                         /* a voice's velocity at 127 */
+#define JIM_PPQN_VOICE 96u                       /* clock ticks a beat (jim/module.h's JIM_PPQN) */
+#define JIM_VOICE_TEMPO_120 15052800u            /* frames a clock tick at 120 BPM, Q16: 44100 x 60 / 120 / 96 */
 
 /* A choice of n at i * Q15_MAX / (n - 1): the nearest. */
 static uint32_t choice(int32_t v, uint32_t n)
@@ -68,7 +71,7 @@ static void place_unison(const jim_voices *vs, jim_voice *v)
     const int32_t spread = JIM_VOICE_SET(vs, JIM_VOICE_DETUNE);
     /* x / 3 as a multiply: 21846 / 65536 = 1/3 + 2^-17, exact enough and the same everywhere; on magnitudes, so the
      * left and right voices mirror each other exactly */
-    const int32_t offset = (vs->detune * magnitude * 21846) >> 16;
+    const int32_t offset = (spread * magnitude * 21846) >> 16; /* Q15 of 50 cents is Q16 of a semitone */
     const int32_t pan = (Q15_MAX * magnitude * 21846 >> 16) * spread >> 15;
     v->offset = thirds < 0 ? -offset : offset;
     v->pan = (q15)(thirds < 0 ? -pan : pan);
@@ -243,6 +246,49 @@ VOICE_COLD uint32_t jim_voices_stop(jim_voices *vs)
     return news_mask(vs);
 }
 
+/* E352: the bend glide's division, synced: a choice of JIM_VOICE_BEND_DIVISIONS over its half. */
+static VOICE_COLD uint32_t division_of(uint32_t v)
+{
+    return ((v - (uint32_t)JIM_VOICE_BEND_SYNC) * (JIM_VOICE_BEND_DIVISIONS - 1u) + 8191u) / 16383u;
+}
+
+/* E352: the bend glide's division (synced) in clock ticks. */
+static VOICE_COLD uint32_t division_ticks(unsigned division, unsigned bar)
+{
+    return division + 1u < JIM_VOICE_BEND_DIVISIONS ? (JIM_PPQN_VOICE / 8u) << division : JIM_PPQN_VOICE * bar;
+}
+
+/* E352: the share of a distance a tick for a time constant of `ticks_q8` control ticks (Q8): 1 - e^(-x), x = 1 / ticks,
+ * as x - x^2/2 + x^3/6 (x is at most 1/4 here: below 4 ticks, 2.9 ms, the bend is at once; the series is then within
+ * 2^-11 of it, and at a synced division's 30 ticks or more within 2^-21). x by one 32-bit division. */
+static VOICE_COLD q31 share_of(uint32_t ticks_q8)
+{
+    if (ticks_q8 < 4u * 256u) {
+        return Q31_MAX;
+    }
+    ticks_q8 = ticks_q8 < (1u << 24) ? ticks_q8 : (1u << 24) - 1u; /* 47 s at most */
+    const q31 x = (q31)((0xFFFFFFFFu / ticks_q8) << 7); /* 2^39 / ticks_q8, within 2^-8 of it at 47 s, 2^-12 at 2 s */
+    const q31 x2 = q31_mul_q31(x, x), x3 = q31_mul_q31(x2, x);
+    return x - (x2 >> 1) + x3 / 6;
+}
+
+/* E352: the bend glide from setting 18; synced, at the tempo given (frames a clock tick, Q16: 0, 120 BPM; beats a
+ * bar: 0, four). */
+JIM_INLINE void set_bend_glide(jim_voices *vs, uint32_t tick, unsigned bar)
+{
+    const q15 v = JIM_VOICE_SET(vs, JIM_VOICE_BEND_GLIDE);
+    if (v == JIM_VOICE_INITIAL_BEND_GLIDE) {
+        vs->bend_glide = JIM_VOICE_BEND_CLASSIC; /* exactly as JimOS always bent */
+    } else if (v <= 0) {
+        vs->bend_glide = Q31_MAX; /* at once */
+    } else if (v < JIM_VOICE_BEND_SYNC) {
+        vs->bend_glide = jim_curve_knob_interp(jim_voice_bend_glide_table, (q15)(v * 2));
+    } else { /* a control tick is JIM_VOICE_TICK frames: (tick >> 8) / JIM_VOICE_TICK is Q8 control ticks */
+        const uint32_t ticks = division_ticks(division_of((uint32_t)v), bar ? bar : 4u);
+        vs->bend_glide = share_of(ticks * ((tick ? tick : JIM_VOICE_TEMPO_120) >> 13));
+    }
+}
+
 JIM_INLINE void set_glide(jim_voices *vs) /* inline: a setting's change is on init's stack, which is counted */
 {
     const q15 v = JIM_VOICE_SET(vs, JIM_VOICE_GLIDE);
@@ -263,9 +309,9 @@ JIM_INLINE void set_mode(jim_voices *vs, uint8_t mode)
     }
 }
 
-JIM_INLINE void set_detune(jim_voices *vs, int32_t v)
+/* The detune is the setting itself (E352: no copy of it, to keep the bank's size), read by place_unison. */
+JIM_INLINE void set_detune(jim_voices *vs)
 {
-    vs->detune = v; /* Q15 of 50 cents is Q16 of a semitone */
     for (unsigned i = 0; i < JIM_VOICES; i++) {
         if (vs->voice[i].unison) {
             place_unison(vs, &vs->voice[i]);
@@ -300,9 +346,9 @@ JIM_INLINE void set_one(jim_voices *vs, unsigned setting, q15 value)
     switch (setting) {
     case JIM_VOICE_MODE: set_mode(vs, (uint8_t)choice(v, JIM_VOICE_MODES)); break;
     case JIM_VOICE_GLIDE: set_glide(vs); break;
-    case JIM_VOICE_DETUNE: set_detune(vs, v); break;
+    case JIM_VOICE_DETUNE: set_detune(vs); break;
     case JIM_VOICE_BEND_RANGE:
-        vs->bend_range = ((v * 24 + Q15_MAX / 2) / Q15_MAX) << JIM_VOICE_PITCH_SHIFT;
+        vs->bend_range = (uint8_t)((v * 24 + Q15_MAX / 2) / Q15_MAX);
         break;
     case JIM_VOICE_PRIORITY: vs->priority = (uint8_t)choice(v, JIM_VOICE_PRIORITIES); break;
     case JIM_VOICE_GLIDE_WHEN: vs->glide_legato = (uint8_t)choice(v, 2u); break;
@@ -322,6 +368,7 @@ JIM_INLINE void set_one(jim_voices *vs, unsigned setting, q15 value)
     case JIM_VOICE_COUNT: set_count(vs, (uint8_t)(choice(v, JIM_VOICES) + 1u)); break;
     case JIM_VOICE_NOTE_BEND_RANGE: /* read when a note is expressed (jim_voices_express) */
     case JIM_VOICE_PRESSURE: break;
+    case JIM_VOICE_BEND_GLIDE: set_bend_glide(vs, 0u, 0u); break;
     default: break;
     }
 }
@@ -378,11 +425,31 @@ VOICE_COLD uint32_t jim_voices_follow(jim_voices *vs, const q15 *settings, unsig
     return changed ? news_mask(vs) : 0u;
 }
 
+VOICE_COLD void jim_voices_tempo(jim_voices *vs, uint32_t frames_per_tick_q16, unsigned beats_per_bar)
+{
+    if (JIM_VOICE_SET(vs, JIM_VOICE_BEND_GLIDE) >= JIM_VOICE_BEND_SYNC) {
+        set_bend_glide(vs, frames_per_tick_q16, beats_per_bar < 255u ? beats_per_bar : 255u);
+    }
+}
+
+/* E352: a bend's step this tick towards `d` away (|d| at least 16), its share `share` other than the classic 1/16: at
+ * once, or rounded to the unit from d << 8 (the product's three LSB of error a 256th of a unit; |d| is under 2^22: two
+ * bends of 24 semitones apart), so a long time keeps its length; at least one unit. Off the steady state: a bend on
+ * its way at another time than the default's. */
+static __attribute__((noinline)) int32_t bend_step(int32_t d, q31 share)
+{
+    if (share == Q31_MAX) {
+        return d;
+    }
+    const int32_t step = (q31_mul_q31(d * 256, share) + 128) >> 8;
+    return step ? step : d > 0 ? 1 : -1;
+}
+
 void jim_voices_bend(jim_voices *vs, q15 position)
 {
     const int32_t p = position < -Q15_MAX ? -Q15_MAX : position;
-    /* p * range: |p| < 2^15, range >> 8 <= 24 * 256, so the product fits; >> 15 then << 8 */
-    vs->bend_target = (p * (vs->bend_range >> 8)) >> 7;
+    /* p * range: |p| < 2^15, range in 1/256 semitone <= 24 * 256, so the product fits; >> 15 then << 8 */
+    vs->bend_target = (p * ((int32_t)vs->bend_range << 8)) >> 7;
 }
 
 static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck, uint8_t id)
@@ -676,7 +743,11 @@ static VOICE_COLD __attribute__((noinline)) void express_tick(jim_voices *vs)
         }
         const int32_t d = n->bend_to - n->bend;
         if (d) {
-            const int32_t step = d >= 16 || d <= -16 ? d >> 4 : d > 0 ? 1 : -1;
+            /* E352: the bend glide's share (the classic 1/16: d >> 4), one unit a tick within 16 of it */
+            const int32_t step = vs->bend_glide == Q31_MAX ? d
+                                 : d < 16 && d > -16      ? (d > 0 ? 1 : -1)
+                                 : vs->bend_glide == JIM_VOICE_BEND_CLASSIC ? d >> 4
+                                                                            : bend_step(d, vs->bend_glide);
             n->bend = (int16_t)(n->bend + step);
             v->offset += step * 256; /* jim_voice_tick sees the pitch moved and makes the increment */
         }
@@ -712,7 +783,11 @@ uint32_t jim_voices_tick(jim_voices *vs)
 {
     jim_curve_play_tick(&vs->curve);
     const int32_t d = vs->bend_target - vs->bend;
-    vs->bend = d > -16 && d < 16 ? vs->bend_target : vs->bend + (d >> 4);
+    if (d > -16 && d < 16) {
+        vs->bend = vs->bend_target;
+    } else { /* E352: the bend glide's share; the default's 1/16 as it always was */
+        vs->bend += vs->bend_glide == JIM_VOICE_BEND_CLASSIC ? d >> 4 : bend_step(d, vs->bend_glide);
+    }
     if (vs->expressed) { /* E314 */
         express_tick(vs);
     }
@@ -762,6 +837,13 @@ VOICE_COLD uint32_t jim_voice_shown(unsigned setting, q15 value)
     case JIM_VOICE_COUNT: return choice((int32_t)v, JIM_VOICES) + 1u;
     case JIM_VOICE_NOTE_BEND_RANGE: return (v * 96u + Q15_MAX / 2) / Q15_MAX;
     case JIM_VOICE_PRESSURE: return choice((int32_t)v, JIM_VOICE_PRESSURES);
+    case JIM_VOICE_BEND_GLIDE: /* E352 */
+        if (v >= (uint32_t)JIM_VOICE_BEND_SYNC) {
+            return JIM_VOICE_SHOWN_SYNCED | division_of(v);
+        }
+        return value == JIM_VOICE_INITIAL_BEND_GLIDE ? 11243u /* 1/16 a tick: 32 / 44100 / -ln(15/16) */
+               : v ? jim_curve_knob_us(1000u, 718654u, (q15)(v * 2u))                /* 1 ms x 2000 */
+                   : 0u;
     default: return 0;
     }
 }

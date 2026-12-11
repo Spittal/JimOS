@@ -304,7 +304,9 @@ static void test_pages(void)
     CHECK(jim_str_equal(drawn("voice.page"), "per-note"));
     CHECK(jim_str_equal(recorded("voice.note_bend"), "48 st"));
     CHECK(jim_str_equal(recorded("voice.pressure"), "level"));
-    CHECK(jim_engine_playstyle.controls(state)->params[2].name == 0); /* white and orange unused */
+    CHECK(jim_str_equal(jim_engine_playstyle.controls(state)->params[2].name, "bend glide")); /* E352 */
+    CHECK(jim_engine_playstyle.controls(state)->params[3].name == 0); /* orange unused */
+    CHECK(jim_str_equal(recorded("voice.bend_glide"), "11 ms")); /* the default: 1/16 a tick, as ever */
     send(JIM_EVENT_TURN, 0, 0, -36); /* a semitone a detent */
     CHECK_EQ_I(style.state.setting[JIM_VOICE_NOTE_BEND_RANGE], 12 * Q15_MAX / 96);
     send(JIM_EVENT_TURN, 0, 0, 100); /* to its end: 96 */
@@ -316,11 +318,41 @@ static void test_pages(void)
     send(JIM_EVENT_TURN, 0, 1, 3);
     CHECK_EQ_I(style.state.setting[JIM_VOICE_PRESSURE], Q15_MAX);
     const uint32_t serial = style.state.serial;
-    send(JIM_EVENT_TURN, 0, 2, 1); /* an unused control: nothing asked */
+    send(JIM_EVENT_TURN, 0, 3, 1); /* an unused control: nothing asked */
     shift(1);
     send(JIM_EVENT_TURN, 0, 4, 1);
     shift(0);
     CHECK_EQ_I(style.state.serial, serial);
+    /* E352: the bend glide, free (a step of the grid a detent) and, with white's click, synced (a division a
+     * detent), each half remembered as the LFO's speed keeps its rate and its division */
+    send(JIM_EVENT_TURN, 0, 2, -40);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], 0);
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "off"));
+    send(JIM_EVENT_TURN, 0, 2, 60);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_BEND_FREE(60));
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "95 ms"));
+    send(JIM_EVENT_TURN, 0, 2, 100); /* the free half's end, never into the synced one */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_BEND_FREE(100));
+    send(JIM_EVENT_TURN, 0, 2, -40);
+    send(JIM_EVENT_TAP, 0, 2, 0); /* synced: 1/16 to start */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_BEND_SYNCED(1));
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "1/16"));
+    CHECK(jim_str_equal(drawn("voice.page"), "per-note")); /* white's click doesn't change the page */
+    send(JIM_EVENT_TURN, 0, 2, 2);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_BEND_SYNCED(3));
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "1/4"));
+    send(JIM_EVENT_TURN, 0, 2, 9);
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "1 bar"));
+    send(JIM_EVENT_TURN, 0, 2, -9);
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "1/32"));
+    send(JIM_EVENT_TAP, 0, 2, 0); /* free again: where it was */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_BEND_FREE(60));
+    send(JIM_EVENT_TAP, 0, 2, 0); /* and synced: where that was */
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "1/32"));
+    send(JIM_EVENT_TAP, 0, 2, 0);
+    send(JIM_EVENT_TURN, 0, 2, -28); /* back to the default exactly */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_BEND_GLIDE], JIM_VOICE_INITIAL_BEND_GLIDE);
+    CHECK(jim_str_equal(drawn("voice.bend_glide"), "11 ms"));
     send(JIM_EVENT_TAP, 0, 3, 0); /* the last page */
     CHECK(jim_str_equal(drawn("voice.page"), "per-note"));
     send(JIM_EVENT_TAP, 0, 0, 0);

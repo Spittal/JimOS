@@ -826,6 +826,11 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  *     16 note bend  default 16383   the range of a note's own bend (JIM_EVENT_EXPRESSION): 0 .. 96 semitones,
  *                                   rounded to whole ones (the default: 48, MPE's)
  *     17 pressure   default 32767   a choice of two: 0 off, 32767 level: what a note's pressure does to its level
+ *     18 bend glide default 5242    E352: how long a bend (the channel's, a note's own) takes to arrive, as the
+ *                                   LFO's speed: 0..16383 free, 0 at once, otherwise a time constant of 1 ms .. 2 s
+ *                                   exponential in the value; 16384..32767 synced to the tempo, a choice of six at
+ *                                   16384 + i * 16383 / 5: 1/32, 1/16, 1/8, 1/4, 1/2 note, a bar. The default is the
+ *                                   bend as it always was: 1/16 of the distance a 32-frame tick (11.2 ms)
  *   The synth channel's curve (`curve`, jim/dsp/curve.h's jim_curve): the envelope every voice plays: level over time
  *     while the key is held, where it waits, level over time after the release. Default: the classic four-stage
  *     curve (jim_curve_classic) at the four defaults above.
@@ -838,6 +843,9 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  *     2 release     default 32767   the level at the hit's end
  *     3 region      default 16383   where the plateau sits: it starts at value x 2/3 of the hit and lasts a third
  *
+ *   The tempo a synced setting follows (`frames_per_tick_q16`, `beats_per_bar`: the transport's clock's, as heard;
+ *   E352): published with the synth channel's settings, and kept current (the serial moved on) while setting 18 is
+ *   synced; JIM_EXPRESSION_FOLLOW hands it to the voices.
  * The defaults and the values the pages step through are on a grid of 101 (n * Q15_MAX / 100, rounded down), as every
  * parameter's; the state takes any value in range. Settings are only ever added at the end of a channel's row
  * (`count` grows, up to JIM_EXPRESSION_MAX): a module reads the ones it knows and never minds a larger count.
@@ -869,7 +877,7 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
 typedef struct jim_curve jim_curve;   /* jim/dsp/curve.h */
 typedef struct jim_tuning jim_tuning; /* jim/dsp/voice.h */
 #define JIM_EXPRESSION_MAX 20u           /* settings a channel's expression can ever have (E314: 16 until then) */
-#define JIM_EXPRESSION_SYNTH_SETTINGS 18u /* the synth channel's today (E293: eight more; E314: two more) */
+#define JIM_EXPRESSION_SYNTH_SETTINGS 19u /* the synth channel's today (E293: eight more; E314: two more; E352: one) */
 #define JIM_EXPRESSION_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
 #define JIM_EXPRESSION_OWN 4u            /* the synth channel's first settings: the expression module's own */
 typedef struct jim_expression_status {
@@ -880,6 +888,10 @@ typedef struct jim_expression_status {
     uint16_t shapes;          /* changes with every change of the curve or the tuning; never 0 */
     const jim_curve *curve;   /* the synth channel's envelope; null for the drum channel */
     const jim_tuning *tuning; /* the synth channel's tuning; null for the drum channel */
+    /* E352, added at the end: the tempo for a synced setting (the bend glide), the clock's; 0 none (taken as 120 BPM
+     * and 4 beats) */
+    uint32_t frames_per_tick_q16;
+    uint8_t beats_per_bar;
 } jim_expression_status;
 typedef struct jim_expression_service {
     const jim_expression_status *state;
@@ -900,10 +912,11 @@ static inline int jim_expression_set_tuning(const jim_expression_service *style,
     return style && tuning ? style->set_tuning(style, tuning) : -1;
 }
 /* An expression's state followed by an instrument's voices (jim/dsp/voice.h): its shapes if they changed, then its
- * settings. The value is jim_voices_follow's: the voices with news. */
+ * settings, then (E352) a synced bend glide at its tempo. The value is jim_voices_follow's: the voices with news. */
 #define JIM_EXPRESSION_FOLLOW(vs, st)                                                                                  \
     (jim_voices_shapes((vs), (st)->curve, (st)->tuning, (st)->shapes),                                                 \
-     jim_voices_follow((vs), (st)->setting, (st)->count))
+     jim_voices_tempo_follow((vs), jim_voices_follow((vs), (st)->setting, (st)->count), (st)->frames_per_tick_q16,       \
+                             (st)->beats_per_bar))
 /* An instrument's view of its channel's expression, in its state: jim_expression_open at init (with config.expression,
  * which may be null: then nothing ever changes and the instrument plays its own defaults), jim_expression_changed at
  * the start of handle_event() and process(). */

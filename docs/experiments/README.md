@@ -14180,7 +14180,59 @@ tempo's), the icon as wide as the number needs (at least its old 14 pixels); the
 along. Off, nothing changes. Record `tape.loop_bars` ("none" while off). tape_features checks 1 bar and 3; a new
 golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).
 
-## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (in progress, bendglide lane)
+## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (2026-12-10)
+
+The owner: "Pitch bend should be customizable almost exactly like LFO speed, but not Hz: ms or sync with beat
+amounts." Until now a bend (the channel's, JIM_EVENT_BEND, and a note's own, E314) was approached by 1/16 of the
+distance a 32-frame control tick: a time constant of 11.2 ms, fixed.
+
+**Built:** a nineteenth setting of the synth channel's expression, 18, the bend glide (core/dsp voice.h, module.h,
+docs/modules.md): the time constant of every bend's approach, in two halves as the LFO's speed is free or synced.
+0..16383 free: 0 at once, otherwise 1 ms to 2 s, exponential in the value (a generated table, `jim_voice_bend_glide_table`,
+as glide's: 1 - e^(-1/T) a tick). 16384..32767 synced: one of six, 1/32, 1/16, 1/8, 1/4, 1/2 note or a bar, a time
+constant of that length at the tempo (its share 1 - e^(-x), x = 1/T, worked out as x - x^2/2 + x^3/6 when the setting
+or the tempo changes; 32-bit only). The default, 5242 (the free half's grid step 32), plays exactly as before: the
+share is then exactly 1/16 and the step `d >> 4` as it was (11.2 ms; the curve there would give 11.4). A note's own bend
+follows the same share. Any other share is rounded to the unit from `d << 8`, so a long time keeps its length (within
+0.3 % of the time measured, test_voice).
+
+**The tempo** reaches the voices through the expression service, no instrument needs the clock: two fields appended
+at the end of `jim_expression_status` (`frames_per_tick_q16`, `beats_per_bar`, the clock's as heard), published with
+the synth channel's row; while the bend glide is synced the core moves the serial on whenever the clock's tick length
+changes by more than 0.1 % or its bar does (core/os/src/audio.c), so a wavering clock doesn't churn the voices.
+`JIM_EXPRESSION_FOLLOW` now ends with `jim_voices_tempo_follow` (inline: one compare with the setting free), which
+calls the new export `jim_voices_tempo`. The bank keeps no tempo: `jim_voices` stays 600 bytes on the host (it had to:
+hottub's state sits at the synth's fast share, 1792), its new share and setting paid for by dropping two copies:
+`detune` (the setting itself) and `bend_range` (now a byte, in semitones). ABI stays 1: the status grew at its end, the
+row's capacity (20) was not reached; a sound keeps the setting in its VOI3 chunk (three settings now), and a sound from
+before loads with the default.
+
+**The page** (modules/playstyle, the per-note page, the guide's T2 row): white, "bend glide": free, a step of the
+grid of 101 over its half a detent ("off", "1.1 ms" .. "11 ms" .. "2 s"); synced, a division a detent ("1/32" ..
+"1 bar"); white's click, "tempo sync", between them, each half remembered as the LFO keeps its rate and division
+(1/16 the first time). Its picture over white: a bend stepped up and the pitch following it, slower the longer the
+time, a vertical step at once; synced, the division's marks behind it as the LFO's beats. Help: "white turn: bend
+glide", "white click: tempo sync".
+
+**Tests:** test_voice: `test_bend_glide_default` (the channel's and a note's bend against the old rules written out
+again, every tick over 4000 ticks of random bends), `test_bend_glide_times` (ticks to 1 - 1/e at six free values within
+2 % or a tick of the time shown, at once in one tick, the default 16 ticks; each division at 120 BPM within 1 %; 60
+BPM in 3/4 through the follow path: 1/16 in 341..348 ticks, a bar of three beats within 0.1 % of its share; a tempo
+change while free does nothing), `test_bend_glide_note`; test_playstyle (turns, the clicks, the words);
+test_sound_format (VOI3 of three). UI: tests/ui/expression_pages.jss, golden expression-per-note.png (the new white
+block and picture) and the new expression-bend-synced.png (1/4, the marks), both looked at. status-system.png: the
+free fast memory shown 2.9 KB -> 2.8 KB, the voice page's state 8 bytes larger (160 -> 168: its two remembered values).
+No audio golden changed.
+
+**Simulator cycles** (an instruction-level estimate; bench_voice, origin/main -> this): jim_voice_tick steady 93 -> 93;
+the channel's bend on its way (a voice, a tick, with 1/8 of jim_voices_tick) 188 -> 199 at the default, 180 at 320 ms,
+161 synced at 1/4 (the old step in this tree measures 198: the step itself is a cycle, the rest the bank's layout);
+every note's bend and pressure on their way 459 -> 488; the setting synced and a tempo change 2152 a pair (off the
+audio path's steady state: on a change only).
+
+**Device check** (for the platform lane): with a synth and a MIDI keyboard's wheel, or shift + left/right on the unit:
+T2, the per-note page (orange twice); white to "off": the bend jumps; to "2 s": it slides; white click: "1/16", the
+slide follows the tempo (change the BPM: it follows).
 
 ## E353: the tape in stereo by pairs: two neighbouring tracks linked, recorded left and right (2026-12-10)
 

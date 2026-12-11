@@ -501,6 +501,10 @@ JIM_COLD static __attribute__((noinline)) void publish_style(void)
         for (unsigned i = 0; i < JIM_EXPRESSION_MAX; i++) {
             out->setting[i] = work.style[c][i];
         }
+        if (c == 0) { /* E352: the tempo a synced setting follows (the clock's at the last chunk) */
+            out->frames_per_tick_q16 = jim_service_transport.clock.frames_per_tick_q16;
+            out->beats_per_bar = jim_service_transport.clock.beats_per_bar;
+        }
         if (c == 0 && (work.style_changed & JIM_STYLE_CHANGED_SHAPES)) { /* E292: its curve or tuning changed */
             const uint16_t shapes = (uint16_t)(out->shapes + 1u);
             out->curve = work.shapes ? &work.shapes->curve : 0;
@@ -542,6 +546,14 @@ static void reduce_and_publish(void)
         safe_value = work.safe_value;
         __asm__ volatile("" ::: "memory");
         safe_count = safe_count + 1u;
+    }
+    if (work.style[0][JIM_VOICE_BEND_GLIDE] >= JIM_VOICE_BEND_SYNC) { /* E352: synced: the tempo kept current */
+        const uint32_t now = jim_service_transport.clock.frames_per_tick_q16;
+        const uint32_t was = jim_service_expression[0].frames_per_tick_q16;
+        const uint32_t moved = now > was ? now - was : was - now;
+        if (moved > (now >> 10) || jim_service_transport.clock.beats_per_bar != jim_service_expression[0].beats_per_bar) {
+            work.style_changed |= 1u; /* a change of more than 0.1 %: a clock that wavers doesn't churn the voices */
+        }
     }
     if (work.style_changed) { /* E283: an expression's setting changed */
         publish_style();

@@ -451,6 +451,14 @@ static void test_voice_bank(void)
     CHECK_EQ_I(b.voice[15], 30003);
     CHECK_EQ_I(b.voice[16], 1234);
     CHECK_EQ_I(b.voice[17], 32767);
+    a.voice_count = 19; /* E352: the bend glide, synced to 1/4: VOI3 of three */
+    a.voice[18] = 26213;
+    const int32_t fourth = encoded();
+    CHECK_EQ_I(fourth, third); /* two bytes more in the chunk, inside its padding */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)fourth), JIM_SOUND_OK);
+    CHECK_EQ_I(b.voice_count, 19);
+    CHECK_EQ_I(b.voice[17], 32767);
+    CHECK_EQ_I(b.voice[18], 26213);
     a.voice_count = JIM_EXPRESSION_MAX + 1; /* more than an expression can have: not written */
     CHECK(encoded() < 0);
     a.voice_count = 0;

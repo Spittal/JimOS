@@ -93,3 +93,12 @@ Left:
 - On the unit, with an MPE controller: not tried (docs/experiments, E314's checks).
 
 The unit's own keys can't send any of it: it is for a MIDI keyboard.
+
+## The bend glide (E352)
+
+The owner, 2026-12-10: "Pitch bend should be customizable almost exactly like LFO speed, but not Hz: ms or sync with
+beat amounts." Built as setting 18, the bend glide: how long a bend (the channel's, and a note's own) takes to
+arrive, a time constant. Free, 0 (at once) or 1 ms to 2 s; synced, 1/32, 1/16, 1/8, 1/4, 1/2 note or a bar of the
+tempo. The default is the bend as it always was (1/16 of the distance a tick, 11.2 ms). The page's per-note row sets
+it on white, white's click between free and synced as the LFO's green click is. The tempo comes with the expression's
+state (the clock's, published beside the row while the setting is synced), so no instrument needs the clock.

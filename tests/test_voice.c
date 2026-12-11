@@ -1351,6 +1351,155 @@ static void test_express_plain_is_plain(void)
     }
 }
 
+/* ---- the bend glide (E352) ---- */
+
+/* At its default the bend is what it always was: the channel's 1/16 of the distance a tick, landing within 16; a
+ * note's own 1/16 too, one unit a tick within 16. Both written out again here, checked every tick over random bends. */
+static void test_bend_glide_default(void)
+{
+    expressive e;
+    expressive_init(&e);
+    jim_voices *vs = &e.vs;
+    CHECK_EQ_I(JIM_VOICE_SET(vs, JIM_VOICE_BEND_GLIDE), JIM_VOICE_INITIAL_BEND_GLIDE);
+    CHECK_EQ_I(vs->bend_glide, 1 << 27);
+    jim_voices_note_on_id(vs, 60, 100, 1);
+    int32_t bend = 0, note = 0, note_to = 0;
+    uint32_t r = 12345u;
+    for (int t = 0; t < 4000; t++) {
+        if (t % 37 == 0) {
+            r = r * 1664525u + 1013904223u;
+            const q15 to = (q15)((int32_t)((r >> 8) & 0xFFFFu) - 32768);
+            jim_voices_bend(vs, to);
+            jim_voices_express(vs, 1, 60, JIM_VOICE_EXPRESS_BEND, (q15)-to);
+            const int32_t p = -to < -Q15_MAX ? -Q15_MAX : -to;
+            note_to = (p * 48) >> 7;
+        }
+        const int32_t d = vs->bend_target - bend;
+        bend = d > -16 && d < 16 ? vs->bend_target : bend + (d >> 4);
+        const int32_t n = note_to - note;
+        note += n >= 16 || n <= -16 ? n >> 4 : n > 0 ? 1 : n < 0 ? -1 : 0;
+        jim_voices_tick(vs);
+        CHECK_EQ_I(vs->bend, bend);
+        CHECK_EQ_I(e.x.note[0].bend, note);
+    }
+}
+
+/* Ticks until a bend of two semitones is 1 - 1/e of the way (a time constant), from a bend glide of `value`. */
+static int32_t ticks_to_constant(jim_voices *vs, q15 value)
+{
+    jim_voices_set(vs, JIM_VOICE_BEND_GLIDE, value);
+    jim_voices_bend(vs, 0);
+    vs->bend = 0;
+    jim_voices_bend(vs, Q15_MAX);
+    const int32_t goal = ((vs->bend_target >> 8) * 41427) >> 8; /* 1 - 1/e = 0.63212 */
+    int32_t t = 0;
+    while (vs->bend < goal && t < 200000) {
+        jim_voices_tick(vs);
+        t++;
+    }
+    return t;
+}
+
+/* Free: each time on the knob takes that long (a time constant, within 2 % or a tick), 0 is at once; synced: the
+ * division at the tempo given, 120 BPM without one; the words a page shows. */
+static void test_bend_glide_times(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    jim_voices_note_on(&vs, 60, 100);
+    static const int grid[] = { 1, 10, 25, 50, 75, 100 };
+    for (unsigned i = 0; i < sizeof grid / sizeof grid[0]; i++) {
+        const q15 v = JIM_VOICE_BEND_FREE(grid[i]);
+        const uint32_t us = jim_voice_shown(JIM_VOICE_BEND_GLIDE, v);
+        const int32_t want = (int32_t)(((us + 50u) / 100u * 11025u + 40000u) / 80000u); /* 1378.125 ticks a second */
+        const int32_t got = ticks_to_constant(&vs, v);
+        const int32_t slack = want / 50 > 1 ? want / 50 : 1;
+        if (!(got >= want - slack && got <= want + slack)) {
+            test_print("  free ");
+            test_print_int(grid[i]);
+            test_print(": ");
+            test_print_int(got);
+            test_print(" ticks, want ");
+            test_print_int(want);
+            test_print("\n");
+        }
+        CHECK(got >= want - slack && got <= want + slack);
+    }
+    CHECK_EQ_I(jim_voice_shown(JIM_VOICE_BEND_GLIDE, JIM_VOICE_BEND_FREE(0)), 0);
+    const uint32_t longest = jim_voice_shown(JIM_VOICE_BEND_GLIDE, JIM_VOICE_BEND_FREE(100));
+    CHECK(longest > 1980000u && longest <= 2000000u); /* 2 s, the knob's last step a hair short of it */
+    CHECK_EQ_I(jim_voice_shown(JIM_VOICE_BEND_GLIDE, JIM_VOICE_INITIAL_BEND_GLIDE), 11243u);
+    CHECK_EQ_I(ticks_to_constant(&vs, JIM_VOICE_INITIAL_BEND_GLIDE), 16); /* 1/16 a tick: 15.5 ticks */
+    CHECK_EQ_I(ticks_to_constant(&vs, 0), 1); /* at once */
+    CHECK_EQ_I(vs.bend, vs.bend_target);
+    /* synced: 120 BPM with no tempo; 1/16 is 125 ms, 172.3 ticks; a bar 2 s */
+    static const uint32_t division_us[JIM_VOICE_BEND_DIVISIONS] = { 62500, 125000, 250000, 500000, 1000000,
+                                                                    2000000 };
+    for (unsigned d = 0; d < JIM_VOICE_BEND_DIVISIONS; d++) {
+        const q15 v = JIM_VOICE_BEND_SYNCED(d);
+        CHECK_EQ_I(jim_voice_shown(JIM_VOICE_BEND_GLIDE, v), JIM_VOICE_SHOWN_SYNCED | d);
+        const int32_t want = (int32_t)((division_us[d] / 100u * 11025u + 40000u) / 80000u);
+        const int32_t got = ticks_to_constant(&vs, v);
+        CHECK(got >= want - want / 100 - 1 && got <= want + want / 100 + 1);
+    }
+    /* 60 BPM, three beats a bar: twice as long, and a bar three beats; followed as the expression's row is (the
+     * settings, then the tempo) */
+    q15 row[JIM_VOICE_SETTINGS];
+    for (unsigned i = 0; i < JIM_VOICE_SETTINGS; i++) {
+        row[i] = jim_voice_initial[i];
+    }
+    row[JIM_VOICE_BEND_GLIDE] = JIM_VOICE_BEND_SYNCED(1);
+    (void)jim_voices_tempo_follow(&vs, jim_voices_follow(&vs, row, JIM_VOICE_SETTINGS), 2u * 15052800u, 3u);
+    const q31 slow = vs.bend_glide;
+    jim_voices_bend(&vs, 0);
+    vs.bend = 0;
+    jim_voices_bend(&vs, Q15_MAX);
+    int32_t sixteenth = 0;
+    while (vs.bend < (((vs.bend_target >> 8) * 41427) >> 8)) {
+        jim_voices_tick(&vs);
+        sixteenth++;
+    }
+    CHECK(sixteenth >= 341 && sixteenth <= 348); /* 250 ms: 344.5 ticks */
+    CHECK_EQ_I(vs.bend_glide, slow);
+    row[JIM_VOICE_BEND_GLIDE] = JIM_VOICE_BEND_SYNCED(5);
+    jim_voices_tempo_follow(&vs, jim_voices_follow(&vs, row, JIM_VOICE_SETTINGS), 2u * 15052800u, 3u);
+    CHECK(vs.bend_glide >= 518850 && vs.bend_glide <= 519870); /* 3 s, 4134.4 ticks: 1 - e^(-1/4134.4) of 2^31 is 519359; within 0.1 % */
+    /* a tempo's change while synced takes effect at once; free, it changes nothing */
+    jim_voices_tempo(&vs, 15052800u, 4u);
+    CHECK(ticks_to_constant(&vs, JIM_VOICE_BEND_SYNCED(5)) <= 2756 + 28);
+    jim_voices_set(&vs, JIM_VOICE_BEND_GLIDE, JIM_VOICE_BEND_FREE(50));
+    const q31 free = vs.bend_glide;
+    jim_voices_tempo(&vs, 4u * 15052800u, 7u);
+    CHECK_EQ_I(vs.bend_glide, free);
+    CHECK_EQ_I(jim_voices_tempo_follow(&vs, 5u, 4u * 15052800u, 7u), 5); /* its news passed on */
+    CHECK_EQ_I(vs.bend_glide, free);
+}
+
+/* A note's own bend follows the bend glide too: at once, and slower at a longer time. */
+static void test_bend_glide_note(void)
+{
+    expressive e;
+    expressive_init(&e);
+    jim_voices_set(&e.vs, JIM_VOICE_BEND_GLIDE, 0);
+    jim_voices_note_on_id(&e.vs, 60, 100, 1);
+    jim_voices_express(&e.vs, 1, 60, JIM_VOICE_EXPRESS_BEND, 8192);
+    jim_voices_tick(&e.vs);
+    CHECK_EQ_I(e.x.note[0].bend, e.x.note[0].bend_to);
+    CHECK_EQ_I(e.vs.voice[0].offset, e.x.note[0].bend * 256);
+    jim_voices_set(&e.vs, JIM_VOICE_BEND_GLIDE, JIM_VOICE_BEND_FREE(60)); /* about 95 ms: 131 ticks */
+    jim_voices_express(&e.vs, 1, 60, JIM_VOICE_EXPRESS_BEND, 0);
+    const int32_t from = e.x.note[0].bend;
+    for (int t = 0; t < 40; t++) {
+        jim_voices_tick(&e.vs);
+    }
+    CHECK(e.x.note[0].bend > 0 && e.x.note[0].bend < from); /* on its way, not there */
+    for (int t = 0; t < 5000; t++) {
+        jim_voices_tick(&e.vs);
+    }
+    CHECK_EQ_I(e.x.note[0].bend, 0);
+    CHECK_EQ_I(e.vs.voice[0].offset, 0);
+}
+
 int main(void)
 {
     test_print("test_voice\n");
@@ -1381,5 +1530,8 @@ int main(void)
     RUN(test_express_pressure);
     RUN(test_express_modes);
     RUN(test_express_plain_is_plain);
+    RUN(test_bend_glide_default);
+    RUN(test_bend_glide_times);
+    RUN(test_bend_glide_note);
     return test_summary();
 }

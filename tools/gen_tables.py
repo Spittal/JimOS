@@ -96,6 +96,7 @@ TICKS_PER_SECOND = SAMPLE_RATE / 32
 ATTACK_MIN_S, ATTACK_RATIO = 0.001, 10000.0   # 1 ms .. 10 s
 FALL_MIN_S, FALL_RATIO = 0.005, 2000.0        # decay, release: 5 ms .. 10 s to -60 dB
 GLIDE_MIN_S, GLIDE_RATIO = 0.005, 400.0       # glide's time constant: 5 ms .. 2 s
+BEND_MIN_S, BEND_RATIO = 0.001, 2000.0        # E352: the bend glide's time constant: 1 ms .. 2 s
 
 
 def knob_time(i: int, minimum: float, ratio: float) -> float:
@@ -117,6 +118,12 @@ def voice_fall() -> list[int]:
 def voice_glide() -> list[int]:
     """Glide: the share of the distance to the target covered a tick, Q31, for the knob's time constant."""
     return [round((1.0 - math.exp(-1.0 / (knob_time(i, GLIDE_MIN_S, GLIDE_RATIO) * TICKS_PER_SECOND))) * 2**31)
+            for i in range(VOICE_POINTS)]
+
+
+def voice_bend_glide() -> list[int]:
+    """E352: the bend glide, as glide: the share of the distance covered a tick, Q31, for the knob's time constant."""
+    return [round((1.0 - math.exp(-1.0 / (knob_time(i, BEND_MIN_S, BEND_RATIO) * TICKS_PER_SECOND))) * 2**31)
             for i in range(VOICE_POINTS)]
 
 
@@ -210,6 +217,11 @@ JIM_SLOW_RODATA const int32_t jim_voice_glide_table[JIM_VOICE_POINTS] = {{
 /* Glide at a constant rate, an octave in {GLIDE_MIN_S * 1000:g} ms to {GLIDE_MIN_S * GLIDE_RATIO:g} s: the step a tick, a semitone 65536. */
 JIM_SLOW_RODATA const int32_t jim_voice_glide_rate_table[JIM_VOICE_POINTS] = {{
 {rows(voice_glide_rate(), 6, "{:10d}")}
+}};
+
+/* E352: the bend glide, time constant {BEND_MIN_S * 1000:g} ms to {BEND_MIN_S * BEND_RATIO:g} s: the Q31 share of a bend's distance a tick. */
+JIM_SLOW_RODATA const int32_t jim_voice_bend_glide_table[JIM_VOICE_POINTS] = {{
+{rows(voice_bend_glide(), 6, "{:10d}")}
 }};
 """
 

@@ -7,7 +7,9 @@
  *              tracking of the level and of the times
  *   tuning     a note, its cents, the reference (A), a scale; with shift: fine cents, fine A, the scale's root
  *   per-note   a note's own bend range and what its pressure does (E314, E325: per-note expression, from an MPE
- *              controller or a keyboard with poly aftertouch); nothing with shift
+ *              controller or a keyboard with poly aftertouch); the bend glide (E352: how long every bend takes to
+ *              arrive, the channel's and a note's own), free or, with white's click, synced to the tempo as the
+ *              LFO's speed is; nothing with shift
  *
  * An orange click goes to the next page, a blue click back (the kit's rule for clicks); the page is the first again
  * whenever it is opened.
@@ -74,6 +76,8 @@ typedef struct page {
     uint8_t scale;   /* the scale the tuning is, or SCALE_CUSTOM */
     uint8_t root;    /* and its root */
     uint16_t shapes; /* the state's shapes when the tuning was last taken from it */
+    q15 bend_free;   /* E352: the bend glide's last free value and synced one here, for white's click between them */
+    q15 bend_synced;
     uint32_t seen;   /* the expression's serial when the curve was last compared */
     jim_curve curve; /* the curve asked for: in the page's own memory, where the core reads it */
     jim_tuning tuning; /* the tuning shown, and asked for */
@@ -88,8 +92,8 @@ static const uint8_t setting_of[PAGES][ROW] = {
     { JIM_VOICE_COUNT, JIM_VOICE_PRIORITY, JIM_VOICE_GLIDE_WHEN, JIM_VOICE_GLIDE_KIND, JIM_VOICE_VELOCITY,
       JIM_VOICE_VELOCITY_TIME, JIM_VOICE_KEY_LEVEL, JIM_VOICE_KEY_TIME },
     { TUNE_NOTE, TUNE_CENTS, TUNE_A, TUNE_SCALE, TUNE_NONE, TUNE_FINE, TUNE_A_FINE, TUNE_ROOT },
-    { JIM_VOICE_NOTE_BEND_RANGE, JIM_VOICE_PRESSURE, NO_SETTING, NO_SETTING, NO_SETTING, NO_SETTING, NO_SETTING,
-      NO_SETTING },
+    { JIM_VOICE_NOTE_BEND_RANGE, JIM_VOICE_PRESSURE, JIM_VOICE_BEND_GLIDE, NO_SETTING, NO_SETTING, NO_SETTING,
+      NO_SETTING, NO_SETTING },
 };
 
 static const jim_param_info page_params[PAGES][JIM_PARAM_COUNT] = {
@@ -99,14 +103,15 @@ static const jim_param_info page_params[PAGES][JIM_PARAM_COUNT] = {
       { "velocity", 0 }, { "vel times", 0 }, { "key level", 0 }, { "key times", 0 } },
     { { "note", 0 }, { "cents", 0 }, { "a", 0 }, { "scale", 0 },
       { 0, 0 }, { "fine cents", 0 }, { "fine a", 0 }, { "root", 0 } },
-    { { "note bend", 0 }, { "pressure", 0 } }, /* the rest unused (ADR 0020, section 4) */
+    { { "note bend", 0 }, { "pressure", 0 }, { "bend glide", 0 } }, /* the rest unused (ADR 0020, section 4) */
 };
 static const char *const page_taps[PAGES][JIM_TAP_COUNT] = {
     { 0, 0, 0, "notes", 0, 0, 0, 0 },
     { "envelope", 0, 0, "tuning", 0, 0, 0, 0 },
     { "notes", 0, 0, "per-note", 0, 0, 0, 0 },
-    { "tuning", 0, 0, 0, 0, 0, 0, 0 },
+    { "tuning", 0, "tempo sync", 0, 0, 0, 0, 0 },
 };
+#define TAP_SYNC 2u /* white's click on the per-note page: the bend glide free or synced (E352) */
 static const char *const page_help[JIM_HELP_LINES] = { "shift + left, right: bend", 0, 0, 0 };
 static const jim_controls page_controls[PAGES] = {
     { page_params[PAGE_ENVELOPE], page_taps[PAGE_ENVELOPE], 0xFFu, page_help, 0 },
@@ -136,6 +141,22 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     p->shapes = 0;
     p->seen = 0;
     p->tuning = (jim_tuning){ { 0 }, 0, 0 };
+    p->bend_free = JIM_VOICE_INITIAL_BEND_GLIDE;
+    p->bend_synced = JIM_VOICE_BEND_SYNCED(1); /* 1/16 */
+}
+
+/* E352: the bend glide turned `delta` detents: free, a step of the grid of 101 over its half; synced, a division. */
+static JIM_COLD q15 turned_bend(q15 now, int delta)
+{
+    if (now >= JIM_VOICE_BEND_SYNC) {
+        const int last = (int)JIM_VOICE_BEND_DIVISIONS - 1;
+        int i = (int)(((now - JIM_VOICE_BEND_SYNC) * last + 8191) / 16383) + delta;
+        i = i < 0 ? 0 : i > last ? last : i;
+        return JIM_VOICE_BEND_SYNCED(i);
+    }
+    int i = (int)(((now < 0 ? 0 : now) * 100 + 8191) / 16383) + delta;
+    i = i < 0 ? 0 : i > 100 ? 100 : i;
+    return JIM_VOICE_BEND_FREE(i);
 }
 
 /* How many steps a setting's travel has: a choice's, or the grid's. */
@@ -156,6 +177,9 @@ static JIM_COLD int steps_of(unsigned setting)
 /* A setting turned `delta` detents from `now`: a choice one a detent, the others one step of the grid. */
 static JIM_COLD q15 turned(unsigned setting, q15 now, int delta)
 {
+    if (setting == JIM_VOICE_BEND_GLIDE) {
+        return turned_bend(now, delta);
+    }
     const int32_t v = now < 0 ? 0 : now;
     const int steps = steps_of(setting);
     int i = (int)((v * steps + Q15_MAX / 2) / Q15_MAX) + delta;
@@ -266,6 +290,33 @@ static JIM_COLD void turn_tuning(page *p, unsigned control, int delta)
     }
 }
 
+/* A setting asked for, counted from the last ask until the state shows it. */
+static JIM_COLD void ask(page *p, unsigned setting, q15 from, q15 to, uint32_t serial)
+{
+    if (to != from && jim_expression_set(p->style, setting, to) == 0) {
+        p->asked_at = serial;
+        p->asked_setting = (uint8_t)setting;
+        p->asked_value = to;
+        p->reshape |= setting < JIM_EXPRESSION_OWN;
+    }
+}
+
+/* The setting now: the one asked for until the state shows it, else the state's. */
+static JIM_COLD q15 now_of(const page *p, unsigned setting, uint32_t serial)
+{
+    return p->asked_at == serial && p->asked_setting == setting ? p->asked_value : p->style->state->setting[setting];
+}
+
+/* E352: the bend glide's value remembered in its half (white's click goes back to it). */
+static JIM_COLD void remember_bend(page *p, q15 v)
+{
+    if (v >= JIM_VOICE_BEND_SYNC) {
+        p->bend_synced = v;
+    } else {
+        p->bend_free = v;
+    }
+}
+
 static JIM_COLD void handle_event(void *state, const jim_event *event)
 {
     page *p = state;
@@ -278,6 +329,12 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
             p->at++;
         } else if (event->param == 0u && p->at > 0u) { /* a blue click: back */
             p->at--;
+        } else if (event->param == TAP_SYNC && p->at == PAGE_PER_NOTE && p->style &&
+                   JIM_VOICE_BEND_GLIDE < p->style->state->count) { /* white's click: free or synced, as the LFO's */
+            const uint32_t serial = p->style->state->serial;
+            const q15 from = now_of(p, JIM_VOICE_BEND_GLIDE, serial);
+            remember_bend(p, from);
+            ask(p, JIM_VOICE_BEND_GLIDE, from, from >= JIM_VOICE_BEND_SYNC ? p->bend_free : p->bend_synced, serial);
         }
     } else if (event->type == JIM_EVENT_TURN && p->style && event->param < ROW && p->at < PAGES) {
         const unsigned setting = setting_of[p->at][event->param];
@@ -290,14 +347,12 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
             return;
         }
         const uint32_t serial = s->serial;
-        const q15 from = p->asked_at == serial && p->asked_setting == setting ? p->asked_value : s->setting[setting];
+        const q15 from = now_of(p, setting, serial);
         const q15 to = turned(setting, from, event->value);
-        if (to != from && jim_expression_set(p->style, setting, to) == 0) {
-            p->asked_at = serial;
-            p->asked_setting = (uint8_t)setting;
-            p->asked_value = to;
-            p->reshape |= setting < JIM_EXPRESSION_OWN;
+        if (setting == JIM_VOICE_BEND_GLIDE) {
+            remember_bend(p, to);
         }
+        ask(p, setting, from, to, serial);
     }
 }
 
@@ -442,6 +497,18 @@ static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
     case JIM_VOICE_GLIDE_WHEN: jim_str_copy(out, max, shown ? "legato" : "always"); break;
     case JIM_VOICE_GLIDE_KIND: jim_str_copy(out, max, shown ? "rate" : "time"); break;
     case JIM_VOICE_PRESSURE: jim_str_copy(out, max, shown ? "level" : "off"); break;
+    case JIM_VOICE_BEND_GLIDE: /* E352: "off" (at once), "11 ms", "1/16", "1 bar" */
+        if (shown & JIM_VOICE_SHOWN_SYNCED) {
+            static const char *const divisions[JIM_VOICE_BEND_DIVISIONS] = { "1/32", "1/16", "1/8", "1/4", "1/2",
+                                                                              "1 bar" };
+            const uint32_t d = shown & ~JIM_VOICE_SHOWN_SYNCED;
+            jim_str_copy(out, max, divisions[d < JIM_VOICE_BEND_DIVISIONS ? d : 0]);
+        } else if (shown) {
+            format_time(shown, out, max);
+        } else {
+            jim_str_copy(out, max, "off");
+        }
+        break;
     case JIM_VOICE_VELOCITY_TIME:
     case JIM_VOICE_KEY_LEVEL:
     case JIM_VOICE_KEY_TIME: { /* centred: 1000 is none */
@@ -638,9 +705,38 @@ static JIM_COLD void draw_tuning(const jim_canvas *c, const page *p, int x0, int
     }
 }
 
+/* E352: over white, the bend glide: a bend stepped up (dim) and the pitch following it (white), slower the longer the
+ * time; at once a step. Synced, the division marked along the line (dim), the time constant one mark. */
+static JIM_COLD void draw_bend_glide(const jim_canvas *c, q15 value, int x, int w, int y0, int y1)
+{
+    const jim_rgb565 white = jim_ui_encoder_colour(JIM_ENCODER_3);
+    const uint32_t shown = jim_voice_shown(JIM_VOICE_BEND_GLIDE, value);
+    const int synced = (shown & JIM_VOICE_SHOWN_SYNCED) != 0;
+    const int start = 8; /* the bend's moment */
+    int tau;            /* the time constant in pixels */
+    if (synced) {
+        tau = 4 + (int)(shown & ~JIM_VOICE_SHOWN_SYNCED) * 4; /* 1/32 .. a bar */
+        for (int m = x + start + tau; m < x + w - 1; m += tau) {
+            jim_fill(c, m, y0 + 4, m + 1, y1 + 2, JIM_UI_LINE); /* behind the path, as the LFO's beats */
+        }
+    } else {
+        tau = shown ? 1 + (int)(((int32_t)(value < 0 ? 0 : value) * 30) / 16383) : 0;
+    }
+    jim_fill(c, x, y1 + 2, x + w, y1 + 3, JIM_UI_LINE);
+    jim_fill(c, x + start, y0, x + w, y0 + 1, JIM_UI_DIM); /* where the bend goes */
+    int last = -1, level = 0;
+    for (int i = 0; i < w - 1; i++) {
+        if (i >= start) {
+            level = tau ? 32767 - ((32767 - level) * (tau - 1)) / tau : 32767;
+        }
+        plot(c, x + i, level, y0, y1, &last, white);
+    }
+}
+
 /* The per-note page: over blue a note's own bend, a held note's pitch bent up and down as far as the range goes
  * (the whole height: 96 semitones; the dim marks are each octave), and over green its pressure, the level from no
- * pressure (left) to full (right): a quarter of it rising to all of it, or flat with pressure off. */
+ * pressure (left) to full (right): a quarter of it rising to all of it, or flat with pressure off; over white the
+ * bend glide. */
 static JIM_COLD void draw_per_note(const jim_canvas *c, const q15 *v, int x0, int cell, int y0, int y1)
 {
     const int mid = (y0 + y1) / 2, half = (y1 - y0) / 2;
@@ -656,6 +752,7 @@ static JIM_COLD void draw_per_note(const jim_canvas *c, const q15 *v, int x0, in
     const int level = jim_voice_shown(JIM_VOICE_PRESSURE, v[JIM_VOICE_PRESSURE]) ? JIM_VOICE_TOUCH_FLOOR : 32767;
     const int w = 56;
     graph(c, x0 + cell + (cell - w) / 2, w, y0 + 8, y1 - 8, level, 32767, jim_ui_encoder_colour(JIM_ENCODER_2));
+    draw_bend_glide(c, v[JIM_VOICE_BEND_GLIDE], x0 + 2 * cell + (cell - w) / 2, w, y0 + 8, y1 - 8);
 }
 
 /* The settings as the state has them, each one 16-bit load: always a whole value. */
@@ -682,6 +779,9 @@ static JIM_COLD int gauge_of(const page *p, unsigned setting, q15 value)
         }
     }
     const int32_t v = value < 0 ? 0 : value;
+    if (setting == JIM_VOICE_BEND_GLIDE) { /* E352: each half its own travel */
+        return v >= JIM_VOICE_BEND_SYNC ? (int)((v - JIM_VOICE_BEND_SYNC) * 1000 / 16383) : (int)(v * 1000 / 16383);
+    }
     return (int)(v * 1000 / Q15_MAX);
 }
 

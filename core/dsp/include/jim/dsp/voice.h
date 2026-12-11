@@ -32,9 +32,16 @@
  *  16 note bend      the range of a note's own bend (per-note expression, below): 0 .. 96 semitones, rounded to
  *                    whole ones
  *  17 pressure       a choice: off, level: what a note's pressure does to its level (`touch`, below)
+ *  18 bend glide     E352: how long a bend takes to arrive (the channel's and a note's own), in two halves, as the
+ *                    LFO's speed is free or synced: below JIM_VOICE_BEND_SYNC a time, 0 at once, otherwise a time
+ *                    constant of 1 ms .. 2 s exponential in the value (the knob's travel twice the half's); from
+ *                    JIM_VOICE_BEND_SYNC on synced to the tempo, a choice of JIM_VOICE_BEND_DIVISIONS over the rest of
+ *                    the travel: a time constant of 1/32, 1/16, 1/8, 1/4, 1/2 note or a bar (jim_voices_tempo).
+ *                    JIM_VOICE_INITIAL_BEND_GLIDE is JimOS's bend as it always was: 1/16 of the distance a tick
+ *                    exactly (a time constant of 11.2 ms; the time curve there gives 11.4)
  * Their defaults (jim_voice_initial) play as JimOS did before these were settings: 8..10 the first choice, velocity
  * Q15_MAX, 12..14 the centre, eight voices; a note's bend 48 semitones (MPE's default) and pressure to the level,
- * neither of which does anything until a note is expressed.
+ * neither of which does anything until a note is expressed; the bend glide 1/16 a tick.
  * Times come from generated tables (tools/gen_tables.py): 129 points over the knob (jim_curve_knob_interp).
  *
  * Play modes:
@@ -53,8 +60,9 @@
  *           half level (with fewer voices allowed: three at -1, 0, +1; two at -1, +1; one alone, as mono).
  * Glide: per tick, pitch moves (target - pitch) * k towards its target (kind time; at least
  * JIM_VOICE_GLIDE_MIN_STEP) or by a fixed step (kind rate), and lands on it within 1/256 semitone. Bend: the position
- * (JIM_EVENT_BEND) times the range, approached by 1/16 of the distance a tick (a time constant of about 11 ms) so a
- * stepped bend doesn't zip.
+ * (JIM_EVENT_BEND) times the range, approached by a share of the distance a tick (`bend_glide`: setting 18; by
+ * default 1/16, a time constant of about 11 ms, so a stepped bend doesn't zip), at least 1/65536 semitone a tick, and
+ * landing on it within 16 of those; at once with the setting at 0.
  *
  * Velocity and key tracking are worked out once a note, when it starts: the voice's `velocity` (what the engine
  * multiplies its level by) and its curve's speed (jim/dsp/curve.h). With the settings at their defaults `velocity`
@@ -70,7 +78,7 @@
  * 0: none), so the same pitch can sound twice and each be ended and addressed alone. A voice keeps its
  * note's id, and three things of its own that jim_voices_express sets (JIM_EVENT_EXPRESSION):
  *   bend      a pitch bend for this note alone, times the note bend range (setting 16), added to the channel's
- *             bend, approached as that is (1/16 of the distance a tick)
+ *             bend, approached as that is (the bend glide, setting 18: by default 1/16 of the distance a tick)
  *   pressure  as it arrives, kept as MIDI's 0..127 (`pressure`); and `touch`, the level factor it asks for, smoothed
  *             the same way: with the pressure setting at `level`, a quarter of the level unpressed up to all of it
  *             at full pressure (12 dB); Q15_MAX (no change) with the setting off, and for a note that was never
@@ -126,6 +134,7 @@ typedef enum jim_voice_setting {
     JIM_VOICE_COUNT,
     JIM_VOICE_NOTE_BEND_RANGE, /* E314: per-note expression */
     JIM_VOICE_PRESSURE,
+    JIM_VOICE_BEND_GLIDE, /* E352 */
     JIM_VOICE_SETTINGS
 } jim_voice_setting;
 #define JIM_VOICE_OWN 4u /* the first settings, the expression module's own */
@@ -172,6 +181,14 @@ typedef enum jim_voice_priority {
 #define JIM_VOICE_INITIAL_GLIDE 0
 #define JIM_VOICE_INITIAL_DETUNE JIM_VOICE_BAR(30)
 #define JIM_VOICE_INITIAL_BEND_RANGE JIM_VOICE_BAR(8)
+/* The bend glide (setting 18, E352): the free half below JIM_VOICE_BEND_SYNC, on a page's grid of 101 over it
+ * (JIM_VOICE_BEND_FREE(n)); the synced half from it, one of the divisions at JIM_VOICE_BEND_SYNCED(i). */
+#define JIM_VOICE_BEND_SYNC ((q15)16384)
+#define JIM_VOICE_BEND_FREE(n) ((q15)((n) * 16383 / 100))
+#define JIM_VOICE_BEND_DIVISIONS 6u /* 1/32, 1/16, 1/8, 1/4, 1/2, a bar */
+#define JIM_VOICE_BEND_SYNCED(i) ((q15)(JIM_VOICE_BEND_SYNC + (i) * 16383 / (JIM_VOICE_BEND_DIVISIONS - 1u)))
+#define JIM_VOICE_INITIAL_BEND_GLIDE JIM_VOICE_BEND_FREE(32) /* 5242: 1/16 a tick, as JimOS always bent */
+#define JIM_VOICE_BEND_CLASSIC ((q31)1 << 27)                /* that share: 1/16 */
 extern const q15 jim_voice_initial[JIM_VOICE_SETTINGS];
 
 /* A channel's tuning: tenths of a cent, each -JIM_TUNING_MAX..JIM_TUNING_MAX. */
@@ -233,12 +250,12 @@ typedef struct jim_voices {
     /* The expression, decoded. */
     jim_curve_play curve;
     q31 glide;           /* 0: off; kind time: the share of the distance a tick; kind rate: Q16 semitones a tick */
-    int32_t detune;      /* Q16 semitones at the outer unison voices */
-    int32_t bend_range;  /* Q16 semitones at full bend */
     const jim_tuning *tuning; /* read when a note starts, if `tuned` */
     /* Play state. */
     int32_t bend;        /* Q16 semitones now */
     int32_t bend_target;
+    q31 bend_glide;      /* E352: the share of a bend's distance a tick (JIM_VOICE_BEND_CLASSIC by default; Q31_MAX: at
+                          * once) */
     int32_t last_pitch;  /* the last note played, Q16; -1 before any */
     uint32_t next_age;
     q15 setting[JIM_VOICE_SETTINGS - JIM_VOICE_OWN]; /* from JIM_VOICE_MODE on (JIM_VOICE_SET) */
@@ -247,6 +264,7 @@ typedef struct jim_voices {
     uint8_t priority;    /* jim_voice_priority */
     uint8_t glide_legato, glide_rate;
     uint8_t count;       /* voices poly uses, 1..JIM_VOICES */
+    uint8_t bend_range;  /* semitones at full bend, 0..24 (E352: a byte, to keep the bank's size) */
     uint8_t tuned;       /* `tuning` isn't equal temperament */
     uint8_t shaped;      /* velocity or key tracking isn't at its default */
     uint8_t depth;
@@ -266,9 +284,9 @@ void jim_voices_init(jim_voices *vs);
 
 /* The return values below are a mask (bit i: voice i) of the voices with news to take. */
 
-/* The expression as the expression service's state has it, in two calls (jim/module.h's JIM_EXPRESSION_FOLLOW(vs,
- * state) makes both; two, one after the other, so that neither is deep: an instrument follows from process(), whose
- * stack is counted). jim_voices_follow: `count` settings, each one that differs from the bank's set (jim_voices_set);
+/* The expression as the expression service's state has it, in calls one after the other (jim/module.h's
+ * JIM_EXPRESSION_FOLLOW(vs, state) makes them, with E352's jim_voices_tempo_follow after), so that none is deep: an
+ * instrument follows from process(), whose stack is counted). jim_voices_follow: `count` settings, each one that differs from the bank's set (jim_voices_set);
  * returns the voices changed, as jim_voices_set does. jim_voices_shapes: when `shapes` (the state's serial for them)
  * isn't the one last followed, the curve and the tuning (jim_voices_set_curve, jim_voices_set_tuning; either may be
  * null: kept as it is). */
@@ -310,6 +328,20 @@ uint32_t jim_voices_note_off_id(jim_voices *vs, uint8_t note, uint8_t id);
  * JIM_VOICE_EXPRESS_START: the event's `param`), for the voices sounding the note with this id (the event's
  * `velocity`); with id 0, the note of this number, or every note (JIM_NOTE_ANY). */
 void jim_voices_express(jim_voices *vs, uint8_t id, uint8_t note, unsigned what, q15 value);
+/* E352: a synced bend glide (setting 18) at this tempo: the clock's frames a tick (Q16; 0: none, taken as 120 BPM)
+ * and beats a bar (0: taken as 4). Nothing with the bend glide free. The bank keeps no tempo (an instrument's state
+ * has a budget): a synced setting set alone (jim_voices_set, jim_voices_follow) is at 120 BPM until this follows it.
+ * jim_voices_tempo_follow, after jim_voices_follow (JIM_EXPRESSION_FOLLOW makes both, with the expression service's
+ * tempo): inline, one compare with the bend glide free; returns `news`, jim_voices_follow's. */
+void jim_voices_tempo(jim_voices *vs, uint32_t frames_per_tick_q16, unsigned beats_per_bar);
+static inline uint32_t jim_voices_tempo_follow(jim_voices *vs, uint32_t news, uint32_t frames_per_tick_q16,
+                                               unsigned beats_per_bar)
+{
+    if (JIM_VOICE_SET(vs, JIM_VOICE_BEND_GLIDE) >= JIM_VOICE_BEND_SYNC) {
+        jim_voices_tempo(vs, frames_per_tick_q16, beats_per_bar);
+    }
+    return news;
+}
 /* JIM_EVENT_BEND: -Q15_MAX..Q15_MAX of the bend range. */
 void jim_voices_bend(jim_voices *vs, q15 position);
 /* JIM_EVENT_STOP: every voice released, the held notes forgotten. */
@@ -354,7 +386,9 @@ static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
 /* Off the audio path, for an expression page (modules/playstyle): what a value means. Glide in microseconds (0: off),
  * detune in 1/10 cent, bend range in semitones, the choices as their index (the mode as jim_voice_mode), velocity in
  * 1/1000, the centred ones in 1/1000 of their travel plus 1000 (0..2000; 1000: none), voices as their number, a
- * note's bend range in semitones, pressure as its choice. */
+ * note's bend range in semitones, pressure as its choice, the bend glide in microseconds (0: at once) or, synced,
+ * JIM_VOICE_SHOWN_SYNCED plus its division (0: 1/32 .. 5: a bar). */
+#define JIM_VOICE_SHOWN_SYNCED 0x80000000u
 uint32_t jim_voice_shown(unsigned setting, q15 value);
 
 #endif

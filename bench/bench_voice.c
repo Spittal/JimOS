@@ -165,5 +165,28 @@ int main(void)
         sink += jim_voice_take(&vs, i % JIM_VOICES);
     }
     report("jim_voices_note_on_id and its starting pressure, stealing expressed voices", jim_cycles() - start, CALLS);
+
+    /* E352: the channel's bend on its way, at the bend glide's default (1/16, as ever), at 500 ms, and synced; and the
+     * setting's change, synced (its share worked out at the tempo) */
+    static const q15 glides[3] = { JIM_VOICE_INITIAL_BEND_GLIDE, JIM_VOICE_BEND_FREE(76), JIM_VOICE_BEND_SYNCED(3) };
+    static const char *const bending[3] = { "jim_voice_tick, the channel's bend on its way, the bend glide's default",
+                                            "jim_voice_tick, the channel's bend on its way, the bend glide at 320 ms",
+                                            "jim_voice_tick, the channel's bend on its way, the bend glide at 1/4" };
+    for (unsigned g = 0; g < 3u; g++) {
+        held(&vs, 0);
+        jim_voices_set(&vs, JIM_VOICE_BEND_GLIDE, glides[g]);
+        start = jim_cycles();
+        for (uint32_t r = 0; r < CALLS / 8u; r++) {
+            jim_voices_bend(&vs, (q15)(r & 1u ? 20000 : -20000));
+            sink += tick_all(&vs, 8);
+        }
+        report(bending[g], jim_cycles() - start, CALLS * JIM_VOICES);
+    }
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        sink += jim_voices_set(&vs, JIM_VOICE_BEND_GLIDE, JIM_VOICE_BEND_SYNCED(i % JIM_VOICE_BEND_DIVISIONS));
+        jim_voices_tempo(&vs, 15052800u + i, 4u);
+    }
+    report("jim_voices_set and jim_voices_tempo, the bend glide synced", jim_cycles() - start, CALLS);
     return 0;
 }

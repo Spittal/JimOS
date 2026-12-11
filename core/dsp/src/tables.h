@@ -35,5 +35,6 @@ extern const int32_t jim_curve_line_table[JIM_VOICE_POINTS];
 extern const int32_t jim_curve_fall_table[JIM_VOICE_POINTS];
 extern const int32_t jim_voice_glide_table[JIM_VOICE_POINTS];
 extern const int32_t jim_voice_glide_rate_table[JIM_VOICE_POINTS];
+extern const int32_t jim_voice_bend_glide_table[JIM_VOICE_POINTS]; /* E352 */
 
 #endif
