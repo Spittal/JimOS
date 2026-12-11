@@ -536,7 +536,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 | `config->expression` | `expression` | `serial`, `channel`, `count`, `setting[]`: your channel's expression | `jim_expression_set(style, setting, value)` |
-| `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer | none |
+| `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer; `stereo`: the linked pairs | the multitrack's: `link` (its stereo pairs) and the song's |
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 
@@ -779,6 +779,10 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
 - **A multitrack** (a tape) writes track t < `lent` into `track[t]` and the live sound it lets through into its
   outputs; with `lent` 0 it sums its tracks into its outputs itself.
 - **A mixer** reads them with its input (the live sound) and writes the mix; with `lent` 0 it passes its input.
+- **Stereo pairs** (E353): bit p of `stereo` says tracks 2p and 2p + 1 are linked, 2p the left and 2p + 1 the right.
+  Each is still a mono track; a mixer pans the pair hard left and right. The multitrack says which with
+  `jim_tracks_link(config->tracks, bits)` (from `handle_event` or `background`; an isolated one's is taken after the
+  call, so ask again while `stereo` differs); for any other module `link` is null. 0 when no multitrack is placed.
 - Any other module with the capability may read them in `process()`. Only the multitrack writes them.
 - The buffers are lent for the call: they hold this block and nothing after it. In the main loop read `count` only.
 - A tape and a mixer use their plain `process()`, as every type does.

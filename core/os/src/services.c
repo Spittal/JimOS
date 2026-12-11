@@ -574,15 +574,39 @@ JIM_COLD static int iso_song_table(const jim_tracks_service *t, uint32_t at, uin
     return t->song && jim_isolate_ask(JIM_ASK_SONG_TABLE, 0, (void *)(uintptr_t)at, 0, max) == JIM_ASKED ? 0 : -1;
 }
 
-/* Four tables: who only reads the tracks, and the multitrack (which writes them) where there is no storage; the
+/* E353: the multitrack's stereo pairs into the state everyone reads (a byte: one store), and the isolated multitrack's
+ * own copy (jim_service_tracks_lent), so it sees its word taken. */
+static void tracks_stereo(uint32_t stereo)
+{
+    jim_service_tracks.stereo = jim_service_tracks_lent.stereo = (uint8_t)stereo;
+}
+
+JIM_COLD static int tracks_link(const jim_tracks_service *t, uint32_t stereo)
+{
+    (void)t;
+    if (stereo > 0xFFu) {
+        return -1;
+    }
+    tracks_stereo(stereo);
+    return 0;
+}
+
+JIM_COLD static int iso_tracks_link(const jim_tracks_service *t, uint32_t stereo)
+{
+    (void)t;
+    return stereo <= 0xFFu && jim_isolate_ask(JIM_ASK_TRACKS_LINK, 0, 0, stereo, 0) == JIM_ASKED ? 0 : -1;
+}
+
+/* Five tables: who only reads the tracks; the multitrack (which writes them) where there is no storage; the
  * multitrack with the song; and the multitrack isolated, the same two. */
-static const jim_tracks_service tracks_table = { &jim_service_tracks, 0, 0, 0, 0, 0 };
+static const jim_tracks_service tracks_table = { &jim_service_tracks, 0, 0, 0, 0, 0, 0 };
+static const jim_tracks_service multitrack_table = { &jim_service_tracks, 0, 0, 0, 0, 0, tracks_link };
 static const jim_tracks_service multitrack_song_table = { &jim_service_tracks, &jim_service_song, song_fetch, song_keep,
-                                                          song_commit, song_table };
-static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent, 0, 0, 0, 0, 0 };
+                                                          song_commit, song_table, tracks_link };
+static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent, 0, 0, 0, 0, 0, iso_tracks_link };
 static const jim_tracks_service iso_multitrack_song_table = { &jim_service_tracks_lent, &jim_service_song,
                                                               iso_song_fetch, iso_song_keep, iso_song_commit,
-                                                              iso_song_table };
+                                                              iso_song_table, iso_tracks_link };
 static const jim_album_service album_table = { &jim_service_album };
 
 static given_t *given_of(const jim_module *m);
@@ -767,6 +791,12 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         }
         if (curve ? jim_curve_ok(p) : jim_tuning_ok(p)) {
             (void)(curve ? jim_audio_play_curve(p) : jim_audio_play_tuning(p));
+        }
+        return;
+    }
+    if (ask->op == JIM_ASK_TRACKS_LINK) { /* E353: the multitrack's stereo pairs */
+        if ((caps & JIM_MODFILE_CAP_TRACKS) && who->kind == JIM_MODULE_TAPE && ask->a <= 0xFFu) {
+            tracks_stereo(ask->a);
         }
         return;
     }
@@ -1055,7 +1085,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     /* E285: the multitrack's tracks, to whoever declares them (the multitrack writes them, the others read); the
      * album's ring to a recorder (its big memory is the ring: audio.c) */
     config->tracks = !(caps & JIM_MODFILE_CAP_TRACKS) ? 0
-                     : m->kind == JIM_MODULE_TAPE && has_storage() ? &multitrack_song_table : &tracks_table;
+                     : m->kind != JIM_MODULE_TAPE ? &tracks_table
+                     : has_storage()               ? &multitrack_song_table
+                                                   : &multitrack_table;
     config->album = (caps & JIM_MODFILE_CAP_ALBUM) && m->kind == JIM_MODULE_RECORDER ? &album_table : 0;
     /* E313: USB MIDI: what arrives and messages out. Every platform has the ring (the simulator's `midi` command
      * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */

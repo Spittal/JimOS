@@ -86,6 +86,7 @@ enum {
     JIM_ASK_SONG_KEEP,        /* p: at; a: the chunk; b: bytes */
     JIM_ASK_SONG_COMMIT,      /* p: at; a: used_at; b: bytes */
     JIM_ASK_SONG_TABLE,       /* p: at; b: max */
+    JIM_ASK_TRACKS_LINK,      /* E353: the tracks service's stereo pairs. a: the bits */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

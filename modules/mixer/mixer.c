@@ -8,6 +8,13 @@
  * green its sends to the master's two send effects, 0-99 (kept and saved; heard once the sends are built). The multitrack declares how many tracks it
  * has (the tracks service's `count`). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
+ * E353: a stereo pair (the tracks service's `stereo`, the multitrack's word: tracks 2p and 2p + 1 linked) plays hard
+ * left and right, its first track the left at the track's level and its second the right, so a pair recorded from the
+ * live sound plays back as it was heard. Orange on either moves both levels together (to the chosen one's, turned);
+ * white is the pair's balance, -50..+50 (kept as its left track's pan: the right's own pan waits for the pair to be
+ * unlinked), the far side falling linearly to nothing at either end, the near side at its level. The sends stay each
+ * track's.
+ *
  * The arithmetic. A track arrives as Q31 holding a 16-bit sample shifted up by 16 (the tape: its sample times its own
  * gain, Q12, shifted up by 4). The tracks are summed into an accumulator for each side in units of 2^-12 of a 16-bit
  * sample. At level 99 and the centre the gain is exactly one and a track adds x >> 4, no multiply: a mix left at its
@@ -45,11 +52,35 @@ typedef struct {
     int16_t target[TRACKS_MAX][2]; /* gains, left and right, Q14, where the controls are */
     int16_t gain[TRACKS_MAX][2];  /* gains now, moving to the target */
     q31 peak[TRACKS_MAX];         /* each track's level for its meter (the screen's only) */
+    uint8_t stereo;               /* E353: the pairs the gains were aimed for (the tracks service's `stereo`, as last seen
+                                   * by process(): it re-aims when that changes) */
 } mixer_state;
+
+/* E353: whether track t is half of a stereo pair (as process() last saw them). */
+static int paired(const mixer_state *s, unsigned t)
+{
+    return t < 16u && ((s->stereo >> (t >> 1)) & 1u);
+}
+
+/* A pair's balance's gain for one side, Q14: unity at the centre and on the side turned towards, else falling
+ * linearly to 0 at the far end (16384 / 50 is 327.68: 328, clamped). */
+static int32_t balance_gain(int balance, unsigned right)
+{
+    const int away = right ? -balance : balance; /* how far the balance is turned away from this side */
+    const int32_t g = UNITY - (away > 0 ? away * 328 : 0);
+    return g < 0 ? 0 : g;
+}
 
 static void aim(mixer_state *s, unsigned t)
 {
     const int16_t *pan = mixer_pan_gain[s->pan[t] + MIXER_PAN_MAX];
+    int16_t pair[2]; /* E353: a pair's track on its own side only, at the pair's balance */
+    if (paired(s, t)) {
+        const unsigned right = t & 1u;
+        pair[right] = (int16_t)balance_gain(s->pan[t & ~1u], right);
+        pair[!right] = 0;
+        pan = pair;
+    }
     for (unsigned side = 0; side < 2u; side++) {
         s->target[t][side] = s->level[t] == LEVEL_TOP ? pan[side]
                                                       : (int16_t)((q31_mul_q15(mixer_level_gain[s->level[t]], pan[side]) + 0x8000) >> 16);
@@ -61,6 +92,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     mixer_state *s = state;
     s->tracks = config && config->tracks ? config->tracks->state : 0;
     s->selected = 0;
+    s->stereo = s->tracks ? s->tracks->stereo : 0u;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         s->level[t] = LEVEL_TOP;
         s->pan[t] = 0;
@@ -115,15 +147,18 @@ static void handle_event(void *state, const jim_event *e)
         s->send[e->param][t] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
         return;
     }
+    /* E353: a stereo pair's two together: both levels, and its balance (the left track's pan) */
+    const unsigned t0 = paired(s, t) ? t & ~1u : t, t1 = paired(s, t) ? t0 + 1u : t;
     if (e->param == 3u) { /* orange: the level */
         const int32_t v = (int32_t)s->level[t] + detents;
-        s->level[t] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
+        s->level[t0] = s->level[t1] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
         s->level_shown = JIM_SAMPLE_RATE; /* its number by its meter, a second */
     } else { /* white: the pan */
-        const int32_t v = (int32_t)s->pan[t] + detents;
-        s->pan[t] = (int8_t)(v < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : v > MIXER_PAN_MAX ? MIXER_PAN_MAX : v);
+        const int32_t v = (int32_t)s->pan[t0] + detents;
+        s->pan[t0] = (int8_t)(v < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : v > MIXER_PAN_MAX ? MIXER_PAN_MAX : v);
     }
-    aim(s, t);
+    aim(s, t0);
+    aim(s, t1);
 }
 
 JIM_INLINE int32_t toward(int32_t now, int32_t target)
@@ -229,6 +264,12 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
         }
         return;
     }
+    if (s->tracks->stereo != s->stereo) { /* E353: pairs linked or unlinked: every gain aimed again (and ramped) */
+        s->stereo = s->tracks->stereo;
+        for (unsigned t = 0; t < TRACKS_MAX; t++) {
+            aim(s, t);
+        }
+    }
     q31 *const *tracks = s->tracks->track;
     for (uint32_t at = 0; at < frames; at += CHUNK) {
         const uint32_t n = frames - at < CHUNK ? frames - at : CHUNK;
@@ -257,9 +298,20 @@ static const jim_param_info track_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
     TRACK_PARAMS(7), TRACK_PARAMS(8), TRACK_PARAMS(9), TRACK_PARAMS(10), TRACK_PARAMS(11), TRACK_PARAMS(12),
     TRACK_PARAMS(13), TRACK_PARAMS(14), TRACK_PARAMS(15), TRACK_PARAMS(16),
 };
+/* E353: a stereo pair's, named for both its tracks; white its balance */
+#define PAIR_PARAMS(a, b, c)                                                                                           \
+    { { "send 1, " #a, 0 }, { "send 2, " #a, 0 }, { "balance " #b "-" #c, 0 }, { "level " #b "-" #c, 0 }, { 0, 0 },     \
+      { 0, 0 }, { 0, 0 }, { 0, 0 } }
+static const jim_param_info pair_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
+    PAIR_PARAMS(1, 1, 2), PAIR_PARAMS(2, 1, 2), PAIR_PARAMS(3, 3, 4), PAIR_PARAMS(4, 3, 4), PAIR_PARAMS(5, 5, 6),
+    PAIR_PARAMS(6, 5, 6), PAIR_PARAMS(7, 7, 8), PAIR_PARAMS(8, 7, 8), PAIR_PARAMS(9, 9, 10), PAIR_PARAMS(10, 9, 10),
+    PAIR_PARAMS(11, 11, 12), PAIR_PARAMS(12, 11, 12), PAIR_PARAMS(13, 13, 14), PAIR_PARAMS(14, 13, 14),
+    PAIR_PARAMS(15, 15, 16), PAIR_PARAMS(16, 15, 16),
+};
 static const char *const no_taps[JIM_TAP_COUNT] = { 0 };
 static const char *const help_lines[JIM_HELP_LINES] = { "levels 0-99, 99 is unity", "pan: constant power",
-                                                        "sends: to the master's send effects", 0 };
+                                                        "sends: to the master's send effects",
+                                                        "a stereo pair: white is its balance" };
 static const jim_key_help key_help[] = {
     { JIM_MKEY_S1, "track 1", 0 }, { JIM_MKEY_S2, "track 2", 0 }, { JIM_MKEY_S3, "track 3", 0 },
     { JIM_MKEY_S4, "track 4", 0 }, { JIM_MKEY_S5, "track 5", 0 }, { JIM_MKEY_S6, "track 6", 0 },
@@ -274,11 +326,19 @@ static const jim_controls track_controls[TRACKS_MAX] = {
     TRACK_CONTROLS(12), TRACK_CONTROLS(13), TRACK_CONTROLS(14), TRACK_CONTROLS(15),
 #undef TRACK_CONTROLS
 };
+static const jim_controls pair_controls[TRACKS_MAX] = {
+#define PAIR_CONTROLS(t) { pair_params[t], no_taps, 0xFFu, help_lines, key_help }
+    PAIR_CONTROLS(0), PAIR_CONTROLS(1), PAIR_CONTROLS(2), PAIR_CONTROLS(3), PAIR_CONTROLS(4), PAIR_CONTROLS(5),
+    PAIR_CONTROLS(6), PAIR_CONTROLS(7), PAIR_CONTROLS(8), PAIR_CONTROLS(9), PAIR_CONTROLS(10), PAIR_CONTROLS(11),
+    PAIR_CONTROLS(12), PAIR_CONTROLS(13), PAIR_CONTROLS(14), PAIR_CONTROLS(15),
+#undef PAIR_CONTROLS
+};
 
 static JIM_COLD const jim_controls *controls(const void *state)
 {
     const mixer_state *s = state;
-    return &track_controls[s->selected < TRACKS_MAX ? s->selected : 0u];
+    const unsigned t = s->selected < TRACKS_MAX ? s->selected : 0u;
+    return paired(s, t) ? &pair_controls[t] : &track_controls[t];
 }
 
 /* What it keeps: the levels, the pans, the track chosen (where the bank was); from version 2 (E350) the sends after
@@ -366,13 +426,24 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int meter_w = w / 4 < 4 ? 4 : w / 4 > 8 ? 8 : w / 4;
     const int bar_top = top + JIM_GLYPH_H + 5, pan_y = bottom - 3, bar_bottom = pan_y - 6;
     const int mh = bar_bottom - bar_top;
+    /* E353: a stereo pair is one strip in two: both lit when either is chosen, joined under their numbers, one
+     * balance line across both */
+    const unsigned sel = s->selected, sel0 = paired(s, sel) ? sel & ~1u : sel, sel1 = paired(s, sel) ? sel0 + 1u : sel;
     for (unsigned t = 0; t < shown; t++) {
         const int cx = x0 + (int)t * w + w / 2;
-        const int chosen = t == s->selected;
+        const int chosen = t >= sel0 && t <= sel1, pair = paired(s, t) && (t | 1u) < shown;
         jim_decimal(n, (int32_t)t + 1);
         jim_text(c, cx - (jim_text_width(1, n) - 1) / 2, top, 1, n, chosen ? JIM_ORANGE : JIM_UI_TEXT);
-        if (chosen) { /* the chosen strip, faintly lit */
-            jim_fill(c, cx - w / 2 + 1, bar_top - 2, cx + w / 2 - 1, pan_y + 4, JIM_RGB(28, 28, 28));
+        if (chosen) { /* the chosen strip, faintly lit (a pair's two as one) */
+            const int lx = cx - w / 2 + 1 - (t == sel1 && sel1 > sel0 ? 2 : 0);
+            jim_fill(c, lx, bar_top - 2, cx + w / 2 - 1, pan_y + 4, JIM_RGB(28, 28, 28));
+        }
+        if (pair && !(t & 1u)) { /* the pair joined: a bracket under its numbers, from one strip's middle to the next's */
+            const int jy = top + JIM_GLYPH_H + 1;
+            const jim_rgb565 jc = chosen ? JIM_ORANGE : JIM_UI_TEXT;
+            jim_fill(c, cx, jy, cx + w + 1, jy + 1, jc);
+            jim_fill(c, cx, jy - 1, cx + 1, jy, jc);
+            jim_fill(c, cx + w, jy - 1, cx + w + 1, jy, jc);
         }
         /* the meter: the track after its level (its peak, half scale, x the level's gain), on the dB scale */
         const int mx0 = cx - meter_w / 2, mx1 = mx0 + meter_w;
@@ -392,7 +463,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
                 jim_fill(c, sx, bar_bottom - sh, sx + 2, bar_bottom, chosen ? (k ? green : blue) : JIM_UI_DIM);
             }
         }
-        if (chosen && s->level_shown) { /* turned: its level by the tick, on black */
+        if (chosen && s->level_shown && t == sel1) { /* turned: its level by the tick, on black (a pair's: once) */
             jim_decimal(n, s->level[t]);
             const int nw = jim_text_width(1, n), nx = mx1 + 4;
             int ny = ty - JIM_GLYPH_H / 2;
@@ -400,11 +471,20 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_fill(c, nx - 1, ny - 1, nx + nw + 1, ny + JIM_GLYPH_H + 1, JIM_BLACK);
             jim_text(c, nx, ny, 1, n, orange);
         }
-        /* the pan: a line with a mark on it */
+        /* the pan: a line with a mark on it; a pair's balance one line under both strips (drawn at the first) */
         const int px0 = cx - w / 2 + 3, px1 = cx + w / 2 - 3;
-        jim_fill(c, px0, pan_y, px1, pan_y + 1, JIM_UI_LINE);
-        const int mark = cx + (px1 - px0) / 2 * s->pan[t] / MIXER_PAN_MAX;
-        jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? white : JIM_UI_DIM);
+        if (!pair) {
+            jim_fill(c, px0, pan_y, px1, pan_y + 1, JIM_UI_LINE);
+            const int mark = cx + (px1 - px0) / 2 * s->pan[t] / MIXER_PAN_MAX;
+            jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? white : JIM_UI_DIM);
+        } else if (t & 1u) { /* at the second, after both strips' backgrounds */
+            const int bx0 = px0 - w, bc = cx - w / 2, mark = bc + (px1 - bx0) / 2 * s->pan[t - 1u] / MIXER_PAN_MAX;
+            const jim_rgb565 lr = chosen ? JIM_UI_TEXT : JIM_UI_DIM;
+            jim_fill(c, bx0, pan_y, px1, pan_y + 1, JIM_UI_LINE);
+            jim_text(c, bx0, pan_y - JIM_GLYPH_H - 2, 1, "l", lr);
+            jim_text(c, px1 - jim_text_width(1, "r") + 1, pan_y - JIM_GLYPH_H - 2, 1, "r", lr);
+            jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? white : JIM_UI_DIM);
+        }
         /* for the sessions */
         char name[24];
         jim_str_copy(name, sizeof name, "mixer.level.");
@@ -414,8 +494,14 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_ui_note(name, line, mx0, bar_top, meter_w, mh);
         jim_str_copy(name, sizeof name, "mixer.pan.");
         jim_str_append(name, sizeof name, n);
-        pan_text(line, sizeof line, s->pan[t]);
+        pan_text(line, sizeof line, pair ? (t & 1u ? MIXER_PAN_MAX : -MIXER_PAN_MAX) : s->pan[t]); /* a pair's: hard */
         jim_ui_note(name, line, px0, pan_y - 2, px1 - px0, 5);
+        if (pair) { /* E353: the pair's balance, under each of its tracks */
+            jim_str_copy(name, sizeof name, "mixer.balance.");
+            jim_str_append(name, sizeof name, n);
+            pan_text(line, sizeof line, s->pan[t & ~1u]);
+            jim_ui_note(name, line, px0, pan_y - 2, px1 - px0, 5);
+        }
         for (unsigned k = 0; k < 2u; k++) {
             jim_str_copy(name, sizeof name, k ? "mixer.send2." : "mixer.send1.");
             jim_str_append(name, sizeof name, n);
@@ -424,6 +510,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     jim_ui_note("mixer.level_shown", s->level_shown ? "yes" : "no", x0, top, 1, 1);
+    jim_decimal(n, s->stereo);
+    jim_ui_note("mixer.stereo", n, x0, top, 1, 1); /* E353: the pairs, the tracks service's bits */
 }
 
 static JIM_COLD int animating(const void *state)
@@ -450,7 +538,8 @@ const jim_module jim_engine_mixer = {
             JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT),
     .endless = 0xFFu, /* it keeps its own values: more than eight of them */
     .params = TRACK_PARAMS(1),
-    .help = { "levels 0-99, 99 is unity", "pan: constant power", "sends: to the master's send effects", 0 },
+    .help = { "levels 0-99, 99 is unity", "pan: constant power", "sends: to the master's send effects",
+              "a stereo pair: white is its balance" },
     .key_help = key_help,
     .state_version = JIM_MIXER_STATE_SAVE,
     .init = init,

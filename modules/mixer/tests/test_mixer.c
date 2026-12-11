@@ -44,6 +44,7 @@ static void start(uint8_t count)
     config.tracks = &lent_service; /* the tracks service (E285): the multitrack's count, the buffers lent a call */
     lent.count = count;
     lent.lent = 0;
+    lent.stereo = 0;
     jim_engine_mixer.init(state, &config);
     for (unsigned t = 0; t < MAX_TRACKS; t++) {
         tracks[t] = track_data[t];
@@ -428,6 +429,93 @@ static void test_choosing(void)
     CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "none"));
 }
 
+/* E353: what the mixer shows for `name`, drawn now. */
+static const char *shown(const char *name)
+{
+    static const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
+    jim_ui_set_safe((jim_rect){ 0, 0, 317, 147 });
+    jim_ui_begin();
+    jim_engine_mixer.draw(state, &c);
+    const jim_ui_item *it = jim_ui_find(name);
+    return it ? it->value : "";
+}
+
+/* One frame of tracks 1 and 2 (16-bit a and b, as the tape gives them at full motion), the rest silent, no live. */
+static void mix_pair(int32_t a, int32_t b)
+{
+    for (uint32_t t = 0; t < 8u; t++) {
+        track_data[t][0] = t == 0 ? (q31)((uint32_t)a << 16) : t == 1 ? (q31)((uint32_t)b << 16) : 0;
+    }
+    live_l[0] = live_r[0] = 0;
+    mix(8, 1);
+}
+
+/* A stereo pair (the tracks service's `stereo`, the tape's word): its first track hard left and its second hard
+ * right, each at unity; orange on either moves both levels; white is the pair's balance; unlinked, as they were. */
+static void test_stereo_pairs(void)
+{
+    start(8);
+    turn(PAN, -20); /* track 1's own pan, before the pair */
+    lent.stereo = 1; /* tracks 1-2 linked: process() aims again */
+    settle(8);
+    mix_pair(1000, -3000);
+    CHECK_EQ_I(out_l[0] >> 16, 1000);
+    CHECK_EQ_I(out_r[0] >> 16, -1799); /* the balance left 20 of 50: the right x (1 - 20 / 50), linear */
+    CHECK(jim_str_equal(shown("mixer.pan.1"), "l50"));
+    CHECK(jim_str_equal(shown("mixer.pan.2"), "r50"));
+    CHECK(jim_str_equal(shown("mixer.balance.2"), "l20")); /* track 1's pan, now the pair's balance */
+    CHECK(jim_str_equal(shown("mixer.stereo"), "1"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[LEVEL].name, "level 1-2"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[PAN].name, "balance 1-2"));
+    turn(PAN, 20); /* the balance to the centre */
+    settle(8);
+    mix_pair(1000, -3000);
+    CHECK_EQ_I(out_l[0] >> 16, 1000);
+    CHECK_EQ_I(out_r[0] >> 16, -3000);
+    choose(1);  /* track 2 */
+    turn(LEVEL, -9); /* both to 90 */
+    CHECK(jim_str_equal(shown("mixer.level.1"), "90"));
+    CHECK(jim_str_equal(shown("mixer.level.2"), "90"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[LEVEL].name, "level 1-2"));
+    settle(8);
+    mix_pair(8000, 8000);
+    const int32_t at90 = out_l[0] >> 16;
+    CHECK_EQ_I(out_r[0] >> 16, at90); /* the same gain both sides */
+    CHECK(at90 < 8000 && at90 > 4000);
+    choose(0);
+    turn(LEVEL, 4); /* from track 1: both to 94 */
+    CHECK(jim_str_equal(shown("mixer.level.2"), "94"));
+    turn(LEVEL, 5);
+    turn(PAN, 25); /* the balance right: the left side falls, the right stays */
+    settle(8);
+    mix_pair(8000, 8000);
+    CHECK_EQ_I(out_r[0] >> 16, 8000);
+    CHECK(out_l[0] >> 16 > 3980 && out_l[0] >> 16 < 4010); /* linear: half at the halfway */
+    CHECK(jim_str_equal(shown("mixer.balance.1"), "r25"));
+    turn(PAN, 50); /* to the end: the left side silent */
+    settle(8);
+    mix_pair(8000, 8000);
+    CHECK_EQ_I(out_l[0] >> 16, 0);
+    CHECK_EQ_I(out_r[0] >> 16, 8000);
+    /* 3-4 not linked: still in the middle */
+    track_data[2][0] = (q31)(500u << 16);
+    lent.stereo = 1;
+    live_l[0] = live_r[0] = 0;
+    track_data[0][0] = track_data[1][0] = 0;
+    mix(8, 1);
+    CHECK_EQ_I(out_l[0] >> 16, 500);
+    CHECK_EQ_I(out_r[0] >> 16, 500);
+    /* unlinked: each track's own pan again (track 1's is what the balance left: r50) */
+    lent.stereo = 0;
+    settle(8);
+    mix_pair(1000, 1000);
+    CHECK_EQ_I(out_l[0] >> 16, 1000); /* track 2 centred, at unity; track 1 hard right */
+    CHECK(out_r[0] >> 16 > 1000 + 1000);
+    CHECK(jim_str_equal(shown("mixer.pan.2"), "c"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[PAN].name, "pan 1"));
+    lent.stereo = 0;
+}
+
 /* In place: the live sound in the output buffers. */
 static void test_in_place(void)
 {
@@ -510,6 +598,7 @@ int main(void)
     RUN(test_in_place);
     RUN(test_save_and_load);
     RUN(test_sends_saved);
+    RUN(test_stereo_pairs);
     RUN(test_block_size_invariance_and_golden);
     return test_summary();
 }

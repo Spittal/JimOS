@@ -285,12 +285,16 @@ typedef struct jim_motion {
  * may read the tracks in its process(): what the multitrack wrote for this chunk if it runs after it (the master's
  * effects, the recorder), the chunk before's otherwise. A track is written by the multitrack alone: an isolated
  * module that isn't it can't.
- * In the main loop (draw) read `count` only. Keep `config->tracks->state` in your state at init. */
+ *   stereo  E353: bit p set: tracks 2p and 2p + 1 are a stereo pair, 2p its left and 2p + 1 its right (a mixer pans
+ *           them hard left and right); each is still a mono track. The multitrack's word: it asks for it with
+ *           jim_tracks_link (below), and the core keeps it here for everyone; 0 when no multitrack is placed
+ * In the main loop (draw) read `count` and `stereo` only. Keep `config->tracks->state` in your state at init. */
 #define JIM_TRACKS_MAX 16u
 typedef struct jim_tracks_status {
     uint8_t count;
     uint8_t lent;
-    uint8_t reserved[2];
+    volatile uint8_t stereo; /* E353: was reserved (0) */
+    uint8_t reserved;
     q31 *track[JIM_TRACKS_MAX];
 } jim_tracks_status;
 /* The song (E302; docs/plans/tape.md, "The six-minute tape: the design"): what a multitrack keeps on the storage, as
@@ -320,7 +324,12 @@ typedef struct jim_tracks_status {
  *           n >> 3) is removed
  *   table   the table read back, at most `max` bytes
  * So a song on the storage is always whole: a table is written after the chunks it names and before the ones it
- * dropped are removed. */
+ * dropped are removed.
+ * E353, after them (appended: the table's earlier fields keep their places): the multitrack's alone, null for every
+ * other module, with or without a song:
+ *   link    which neighbouring tracks are stereo pairs (the state's `stereo`, bit p: tracks 2p and 2p + 1). Taken
+ *           at once, or for an isolated multitrack asked from the main loop (handle_event, background) and taken
+ *           after the call: ask again while the state's `stereo` isn't yet what you asked. */
 #define JIM_SONG_RESULTS 8u
 #define JIM_SONG_CHUNKS 32768u
 #define JIM_SONG_CHUNK_MAX (256u * 1024u)
@@ -340,6 +349,7 @@ typedef struct jim_tracks_service {
     int (*keep)(const struct jim_tracks_service *tracks, uint32_t chunk, uint32_t at, uint32_t bytes);
     int (*commit)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t bytes, uint32_t used_at);
     int (*table)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t max);
+    int (*link)(const struct jim_tracks_service *tracks, uint32_t stereo); /* E353 */
 } jim_tracks_service;
 /* The song's requests: -1 where there is no song (another module's table, a platform without storage). */
 static inline int jim_tracks_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
@@ -357,6 +367,11 @@ static inline int jim_tracks_commit(const jim_tracks_service *t, uint32_t at, ui
 static inline int jim_tracks_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
 {
     return t && t->table ? t->table(t, at, max) : -1;
+}
+/* E353: the stereo pairs (the state's `stereo`): -1 where it isn't the multitrack's table. */
+static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
+{
+    return t && t->link ? t->link(t, stereo) : -1;
 }
 
 /* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album

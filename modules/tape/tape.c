@@ -116,15 +116,18 @@ struct window;
 
 typedef struct seg {
     uint32_t start, len; /* tape samples */
-    int32_t base;        /* the pool index of tape sample p: base + p, or base - p if rev */
+    int32_t base;        /* the pool index of tape sample p: base + p, or base - p if rev (wide: 2p) */
     uint16_t take;
-    uint8_t rev, pad;
+    /* wide (E353): one side of a stereo pair's recording, the two interleaved in the pool (left, right, left...): tape
+     * sample p is every other pool sample, base + 2p. 0 in every table written before it (the byte was padding) */
+    uint8_t rev, wide;
 } seg;
 
 typedef struct cursor { /* what a track holds over [lo, hi): one segment's samples in one slot, or silence */
     uint32_t lo, hi;
     int32_t base;                /* the index from `pool` of tape sample p: base + p, or base - p if rev */
-    uint8_t rev, silent, missing, pad; /* missing: silent because its chunk isn't in the window (E303) */
+    uint8_t rev, silent, missing, shift; /* missing: silent because its chunk isn't in the window (E303); shift: the
+                                          * segment's `wide` (E353): tape sample p is base + (p << shift) */
 } cursor;
 
 typedef struct table_file { /* E303: the tables as the storage has them (the unit's bytes: little-endian) */
@@ -228,7 +231,17 @@ typedef struct tape_state {
     volatile uint32_t gen;
     /* the main loop's words to the audio path, taken when the window's count moves: `apply`: the table read from the
      * storage is ready; `halt`: the song went away (a computer has the files): stop. `loading`: no table yet */
-    uint8_t loading, apply, halt, pad2;
+    uint8_t loading, apply, halt;
+    /* E353: the stereo pairs, bit p: tracks 2p + 1 and 2p + 2 (counted from 1) linked, the first left and the second
+     * right; recording onto either records the live sound's two sides, and the edits act on both (tape.md) */
+    uint8_t stereo;
+    /* `rec_wide`: the open recording is a pair's, interleaved; `held`: the track keys held (T1-T4), so a key pressed
+     * while its neighbour is held links them; `slide_take2`: the pair's second track's take a slide moves; the pair a
+     * link changed and how long its pop-up shows; `any_wide`: a wide segment may be on the tape (set when one is
+     * placed, cleared when the tape is empty), else playback reads every track the plain way */
+    uint8_t rec_wide, held, link_pair, any_wide;
+    uint16_t slide_take2, pad4;
+    uint32_t link_flash;
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -425,6 +438,32 @@ static uint32_t seg_end(const seg *g)
     return g->start + g->len;
 }
 
+/* E353: whether track t is half of a linked stereo pair. */
+static int linked(const tape_state *s, unsigned t)
+{
+    return (s->stereo >> (t >> 1)) & 1u;
+}
+
+/* The tracks an edit of the selected track acts on, [*first, *last]: it, or both of its linked pair. */
+static void edit_tracks(const tape_state *s, unsigned *first, unsigned *last)
+{
+    const unsigned t = s->track < TRACKS ? s->track : 0u;
+    *first = linked(s, t) ? t & ~1u : t;
+    *last = linked(s, t) ? *first + 1u : t;
+}
+
+/* The lowest pool index of segment g's samples under the tape's [a, b) (inside it), and how many pool samples the
+ * stretch spans from there (wide: every other one, E353). */
+static uint32_t seg_pool_lo(const seg *g, uint32_t a, uint32_t b)
+{
+    return (uint32_t)(g->rev ? g->base - (int32_t)((b - 1u) << g->wide) : g->base + (int32_t)(a << g->wide));
+}
+
+static uint32_t seg_pool_span(const seg *g, uint32_t a, uint32_t b)
+{
+    return ((b - a - 1u) << g->wide) + 1u;
+}
+
 static void invalidate(tape_state *s, unsigned t)
 {
     s->cur[t].lo = s->cur[t].hi = 0;
@@ -439,6 +478,9 @@ static void update_end(tape_state *s)
         }
     }
     s->end = end;
+    if (!end) {
+        s->any_wide = 0; /* an empty tape: no wide segment */
+    }
 }
 
 static void seg_insert(tape_state *s, unsigned t, unsigned at, const seg *g)
@@ -464,7 +506,7 @@ static void seg_remove(tape_state *s, unsigned t, unsigned at)
  * keeps base. */
 static void seg_move(seg *g, uint32_t start)
 {
-    const int32_t delta = (int32_t)start - (int32_t)g->start;
+    const int32_t delta = ((int32_t)start - (int32_t)g->start) * (g->wide ? 2 : 1);
     g->base += g->rev ? delta : -delta;
     g->start = start;
 }
@@ -612,6 +654,7 @@ static int place(tape_state *s, unsigned t, seg g, int merge)
     if (carve(s, t, a, b)) {
         return -1;
     }
+    s->any_wide |= g.wide;
     if (!merge) {
         split_around(s, t, a, b);
     }
@@ -633,16 +676,22 @@ static void seek(tape_state *s, unsigned t, uint32_t p)
             if (g->start <= p) {
                 /* E303: the part of the segment whose samples are in p's chunk of the pool: in one slot of the
                  * window, or not here. `pa`: the tape sample of the chunk's first (reversed: its last) */
-                const uint32_t q = (uint32_t)(g->rev ? g->base - (int32_t)p : g->base + (int32_t)p);
+                /* E353: a wide segment's sample p is pool sample base + 2p, so a chunk holds half as many of them,
+                 * from the first whose index is in it (rounded up) */
+                const unsigned w = g->wide;
+                const uint32_t q = (uint32_t)(g->rev ? g->base - (int32_t)(p << w) : g->base + (int32_t)(p << w));
                 const uint32_t first = q & ~(CHUNK - 1u);
                 /* (reversed: from the chunk's last index, q | 0xFFFF: no constant a module's check takes for an
                  * address in the processor's registers, as -65535 in a pointer register is) */
-                const int32_t pa = g->rev ? g->base - (int32_t)(q | (CHUNK - 1u)) : (int32_t)first - g->base;
+                const int32_t pa = (g->rev ? g->base - (int32_t)(q | (CHUNK - 1u)) + (int32_t)w
+                                           : (int32_t)first - g->base + (int32_t)w) >> w;
                 const uint32_t slot = q < s->pool_max ? s->slot_of[q >> CHUNK_SHIFT] : NO_SLOT;
+                const int32_t in_chunk = (int32_t)(CHUNK >> w);
                 c->lo = pa > (int32_t)g->start ? (uint32_t)pa : g->start;
-                c->hi = (uint32_t)(pa + (int32_t)CHUNK) < seg_end(g) ? (uint32_t)(pa + (int32_t)CHUNK) : seg_end(g);
+                c->hi = (uint32_t)(pa + in_chunk) < seg_end(g) ? (uint32_t)(pa + in_chunk) : seg_end(g);
                 c->base = (int32_t)((uint32_t)g->base + slot * SLOT_SAMPLES - first);
                 c->rev = g->rev;
+                c->shift = (uint8_t)w;
                 c->silent = c->missing = slot >= SLOT_COMING;
                 return;
             }
@@ -687,8 +736,20 @@ JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
     if (p - c->lo >= c->hi - c->lo) {
         seek(s, t, p);
     }
-    const uint32_t at = (uint32_t)(c->rev ? c->base - (int32_t)p : c->base + (int32_t)p);
+    const int32_t d = (int32_t)(p << c->shift);
+    const uint32_t at = (uint32_t)(c->rev ? c->base - d : c->base + d);
     return c->silent || at >= s->pool_len ? 0 : s->pool[at]; /* never outside the pool, whatever the table says */
+}
+
+/* The same where no segment is wide (`any_wide` clear): every cursor's shift is 0 (E353: the plain playback's). */
+JIM_INLINE int32_t sample_plain(tape_state *s, unsigned t, uint32_t p)
+{
+    const cursor *c = &s->cur[t];
+    if (p - c->lo >= c->hi - c->lo) {
+        seek(s, t, p);
+    }
+    const uint32_t at = (uint32_t)(c->rev ? c->base - (int32_t)p : c->base + (int32_t)p);
+    return c->silent || at >= s->pool_len ? 0 : s->pool[at];
 }
 
 /* ---- recording ---- */
@@ -699,6 +760,12 @@ JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
  * tape turned round, a pass of a loop overdub): the input goes on into the next segment, unfaded. The old audio is
  * read where the recording lies (the table doesn't hold it yet): each sample becomes old + (written - old) x k / FADE,
  * k counted from 0 at the last sample written. */
+/* The first track recorded onto: the selected one, or the left of its pair while the recording is a pair's (E353). */
+static unsigned rec_track(const tape_state *s)
+{
+    return s->rec_wide ? s->track & ~1u : s->track;
+}
+
 static void rec_close(tape_state *s, int ending)
 {
     if (ending) {
@@ -708,21 +775,29 @@ static void rec_close(tape_state *s, int ending)
         return;
     }
     s->rec_open = 0;
+    /* E353: a pair's recording is the two sides interleaved, left on even pool samples, right on odd: a segment on
+     * each track, every other sample (`wide`) */
+    const unsigned w = s->rec_wide, t0 = rec_track(s);
     const uint32_t n = (s->rec_rev ? s->rec_start - s->rec_last : s->rec_last - s->rec_start) + 1u;
     for (uint32_t k = 0; ending && k < n && k < FADE; k++) {
         const uint32_t p = s->rec_rev ? s->rec_last + k : s->rec_last - k;
-        int16_t *w = pool_at(s, s->rec_pool + (s->rec_rev ? s->rec_start - p : p - s->rec_start));
-        const int32_t old = sample(s, s->track, p);
-        if (w) { /* (its slot is still here: the main loop keeps a chunk only once nothing will write it again) */
-            *w = (int16_t)(old + (((*w - old) * (int32_t)k) >> FADE_SHIFT)); /* between old and *w: no overflow */
+        for (unsigned side = 0; side <= w; side++) {
+            int16_t *at = pool_at(s, s->rec_pool + ((s->rec_rev ? s->rec_start - p : p - s->rec_start) << w) + side);
+            const int32_t old = sample(s, t0 + side, p);
+            if (at) { /* (its slot is still here: the main loop keeps a chunk only once nothing will write it again) */
+                *at = (int16_t)(old + (((*at - old) * (int32_t)k) >> FADE_SHIFT)); /* between old and *at: no overflow */
+            }
         }
     }
     seg g = { s->rec_rev ? s->rec_last : s->rec_start, n,
-              s->rec_rev ? (int32_t)(s->rec_pool + s->rec_start) : (int32_t)s->rec_pool - (int32_t)s->rec_start, 0, s->rec_rev,
-              0 };
-    s->pool_used = s->rec_pool + n;
-    if (place(s, s->track, g, 1)) {
-        s->warn = WARN_TAKES; /* the table is full: this recording is lost */
+              s->rec_rev ? (int32_t)(s->rec_pool + (s->rec_start << w)) : (int32_t)s->rec_pool - (int32_t)(s->rec_start << w),
+              0, s->rec_rev, (uint8_t)w };
+    s->pool_used = s->rec_pool + (n << w);
+    for (unsigned side = 0; side <= w; side++) {
+        if (place(s, t0 + side, g, 1)) {
+            s->warn = WARN_TAKES; /* the table is full: this recording is lost */
+        }
+        g.base++; /* the right: the odd samples */
     }
 }
 
@@ -734,28 +809,45 @@ static void rec_commit(tape_state *s)
 /* Writes the input at tape sample p (old audio + x) into the open recording. 0; -1 when the pool is full; -2 when
  * the window hasn't what it takes (E303): no slot for the pool's next chunk, or the old sound under the head isn't
  * here, and nothing is ever recorded over sound that wasn't heard. */
-static int rec_write(tape_state *s, uint32_t p, int32_t x)
+/* A sample written at pool index q of the recording's slot, and its peak. */
+JIM_INLINE void rec_put(tape_state *s, uint32_t q, int32_t v)
 {
-    const uint32_t q = s->rec_pool + (s->rec_rev ? s->rec_start - p : p - s->rec_start);
-    if (q >= s->pool_max) {
-        return -1;
-    }
-    if (q - s->rec_lo >= CHUNK && rec_seek(s, q)) {
-        return -2;
-    }
-    const int32_t v = sample(s, s->track, p) + x;
-    if (s->cur[s->track].missing) {
-        return -2;
-    }
     const int16_t w = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     s->pool[q + s->rec_at] = w;
-    if (q >= s->pool_top) {
-        s->pool_top = q + 1u;
-    }
     uint8_t *peak = &s->rec_peaks[(q & (CHUNK - 1u)) >> PEAK_SHIFT]; /* the pool is only ever appended to: peaks only grow */
     const uint32_t m = (uint32_t)(w < 0 ? -w : w) >> 7;
     if (m > *peak) {
         *peak = (uint8_t)(m > 255u ? 255u : m);
+    }
+}
+
+/* Writes the input at tape sample p (old audio + x; a pair's recording: + xr on its right, E353) into the open
+ * recording. 0; -1 when the pool is full; -2 when the window hasn't what it takes (E303): no slot for the pool's next
+ * chunk, or the old sound under the head isn't here, and nothing is ever recorded over sound that wasn't heard. */
+static int rec_write(tape_state *s, uint32_t p, int32_t x, int32_t xr)
+{
+    const unsigned w = s->rec_wide, t0 = rec_track(s);
+    const uint32_t q = s->rec_pool + ((s->rec_rev ? s->rec_start - p : p - s->rec_start) << w);
+    if (q + w >= s->pool_max) {
+        return -1;
+    }
+    if (q - s->rec_lo >= CHUNK && rec_seek(s, q)) { /* (a pair's two samples share a chunk: q is even) */
+        return -2;
+    }
+    const int32_t v = sample(s, t0, p) + x;
+    if (s->cur[t0].missing) {
+        return -2;
+    }
+    if (w) {
+        const int32_t vr = sample(s, t0 + 1u, p) + xr;
+        if (s->cur[t0 + 1u].missing) {
+            return -2;
+        }
+        rec_put(s, q + 1u, vr);
+    }
+    rec_put(s, q, v);
+    if (q + w >= s->pool_top) {
+        s->pool_top = q + w + 1u;
     }
     if (s->rec_rev ? p < s->rec_last : p > s->rec_last) {
         s->rec_last = p;
@@ -765,24 +857,32 @@ static int rec_write(tape_state *s, uint32_t p, int32_t x)
 
 /* Recording, the head moving from `from` to `to` (`rev`: backwards): the input goes to the sample under the head
  * and every sample the head crosses before reaching `to`, which the next frame writes. */
-static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t x)
+/* `wide`: onto the selected track's linked pair, x its left and xr its right (E353). */
+static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t x, int32_t xr, unsigned wide)
 {
-    if (s->rec_open && rev != s->rec_rev) {
+    if (s->rec_open && (rev != s->rec_rev || wide != s->rec_wide)) {
         rec_close(s, 0); /* the tape turned round: a new segment the other way, the input going on */
     }
     if (!s->rec_open) {
-        if (s->count[s->track] + 2u > SEGS) {
+        const unsigned t0 = wide ? s->track & ~1u : s->track;
+        if (s->count[t0] + 2u > SEGS || (wide && s->count[t0 + 1u] + 2u > SEGS)) {
             s->warn = WARN_TAKES;
             return;
         }
-        if (s->pool_used >= s->pool_max) {
+        const uint32_t at = (s->pool_used + wide) & ~wide; /* a pair's from an even index: both sides in one chunk */
+        if (at >= s->pool_max) {
             s->warn = WARN_FULL;
             return;
         }
         /* E303: the recording starts once the window has its first slot and the sound under the head (a moment after
          * a jump; until then nothing is written and the warning says why) */
-        (void)sample(s, s->track, (uint32_t)from);
-        if (s->loading || s->cur[s->track].missing || rec_seek(s, s->pool_used)) {
+        (void)sample(s, t0, (uint32_t)from);
+        int missing = s->cur[t0].missing;
+        if (wide) {
+            (void)sample(s, t0 + 1u, (uint32_t)from);
+            missing |= s->cur[t0 + 1u].missing;
+        }
+        if (s->loading || missing || rec_seek(s, at)) {
             s->warn = WARN_SLOW;
             return;
         }
@@ -790,20 +890,22 @@ static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t 
             s->warn = WARN_NONE;
         }
         s->rec_open = 1;
+        s->rec_wide = (uint8_t)wide;
         s->rec_rev = (uint8_t)rev;
         s->rec_start = (uint32_t)from;
         s->rec_last = (uint32_t)from;
-        s->rec_pool = s->pool_used;
+        s->rec_pool = at;
     }
     /* E191: the input fades in over the recording's first FADE frames, so a sound already playing (a held
      * note, the line in) doesn't start the take with a step: the pop the owner heard */
     if (s->rec_fade < FADE) {
         x = (x * (int32_t)s->rec_fade) >> FADE_SHIFT;
+        xr = (xr * (int32_t)s->rec_fade) >> FADE_SHIFT;
         s->rec_fade++;
     }
     int32_t p = from; /* the sample under the head, then those crossed before `to` (signed: `to` may be -1) */
     for (int n = 0; n < FILL_MAX; n++) {
-        const int refused = rec_write(s, (uint32_t)p, x);
+        const int refused = rec_write(s, (uint32_t)p, x, xr);
         if (refused) {
             rec_commit(s);
             s->transport = s->transport == ARMED ? STOPPED : PLAYING;
@@ -853,14 +955,20 @@ static void jump(tape_state *s, uint32_t p)
 
 
 /* Lift: the take under the head, or looping the region between the loop points; with shift (`all`) on all eight
- * tracks, which shift held lights (the owner, 2026-12-04); drop puts each back on its own track. */
+ * tracks, which shift held lights (the owner, 2026-12-04); drop puts each back on its own track. A linked pair's
+ * (E353): both of its tracks, dropped back onto a pair. `clip_multi`: 0 one track, 1 all, 2 a pair. */
+#define CLIP_PAIR 2u
 static void lift(tape_state *s, int all)
 {
-    unsigned first_t = all ? 0u : s->track, last_t = all ? TRACKS - 1u : s->track;
+    unsigned first_t, last_t;
+    edit_tracks(s, &first_t, &last_t);
+    first_t = all ? 0u : first_t;
+    last_t = all ? TRACKS - 1u : last_t;
+    const uint8_t multi = all ? 1u : last_t > first_t ? CLIP_PAIR : 0u;
     s->table_gen++;
     if (s->loop_on && s->loop_end > s->loop_start) { /* looping: the region between the loop points */
         s->clip_count = 0;
-        s->clip_multi = (uint8_t)all;
+        s->clip_multi = multi;
         s->clip_len = s->loop_end - s->loop_start;
         for (unsigned t = first_t; t <= last_t; t++) {
             for (unsigned i = 0; i < s->count[t]; i++) {
@@ -897,7 +1005,7 @@ static void lift(tape_state *s, int all)
         return; /* nothing under the head: the clipboard keeps what it has */
     }
     s->clip_count = 0;
-    s->clip_multi = (uint8_t)all;
+    s->clip_multi = multi;
     s->clip_len = end - origin;
     for (unsigned t = first_t; t <= last_t; t++) {
         unsigned f, l;
@@ -926,8 +1034,17 @@ static void drop(tape_state *s)
     }
     stop_recording(s);
     uint16_t takes[TRACKS] = { 0 };
+    unsigned e0, e1;
+    edit_tracks(s, &e0, &e1);
     for (unsigned i = 0; i < s->clip_count; i++) {
-        const unsigned t = s->clip_multi ? s->clip_track[i] % TRACKS : s->track;
+        /* all tracks' back onto each; a pair's onto the selected track's pair (E353); one track's onto the selected
+         * track, or both of its linked pair */
+        unsigned t0 = e0, t1 = e1;
+        if (s->clip_multi == 1u) {
+            t0 = t1 = s->clip_track[i] % TRACKS;
+        } else if (s->clip_multi == CLIP_PAIR) {
+            t0 = t1 = ((s->track & ~1u) + s->clip_track[i]) % TRACKS;
+        }
         seg g = s->clip[i];
         const uint32_t at = s->pos + g.start;
         if (at >= TAPE_LEN) {
@@ -937,12 +1054,14 @@ static void drop(tape_state *s)
         if (seg_end(&g) > TAPE_LEN) {
             g.len = TAPE_LEN - g.start;
         }
-        if (!takes[t]) {
-            takes[t] = s->next_take++;
-        }
-        g.take = takes[t];
-        if (place(s, t, g, 0)) {
-            s->warn = WARN_TAKES;
+        for (unsigned t = t0; t <= t1; t++) {
+            if (!takes[t]) {
+                takes[t] = s->next_take++;
+            }
+            g.take = takes[t];
+            if (place(s, t, g, 0)) {
+                s->warn = WARN_TAKES;
+            }
         }
     }
     s->pos = clamp_pos((int32_t)(s->pos + s->clip_len)); /* the tape moves to the end of what was dropped */
@@ -952,9 +1071,8 @@ static void drop(tape_state *s)
     }
 }
 
-static void split(tape_state *s)
+static void split_track(tape_state *s, unsigned t)
 {
-    const unsigned t = s->track;
     const uint16_t take = take_at(s, t, s->pos);
     if (!take) {
         return;
@@ -976,6 +1094,16 @@ static void split(tape_state *s)
     }
     relabel(s, t, take, s->next_take++, s->pos);
     invalidate(s, t);
+}
+
+/* Split, join: the selected track's take, or both of its linked pair's (E353). */
+static void split(tape_state *s)
+{
+    unsigned e0, e1;
+    edit_tracks(s, &e0, &e1);
+    for (unsigned t = e0; t <= e1; t++) {
+        split_track(s, t);
+    }
 }
 
 /* E303: the window changed under the audio path (the main loop's count moved): every cursor is found again, and
@@ -1002,10 +1130,12 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
         s->clip_count = f->clip_count;
         s->clip_multi = f->clip_multi;
         s->clip_len = f->clip_len;
+        s->any_wide = 0;
         for (unsigned t = 0; t < TRACKS; t++) {
             s->count[t] = f->count[t];
             for (unsigned i = 0; i < SEGS; i++) {
                 s->segs[t][i] = f->segs[t][i];
+                s->any_wide |= i < f->count[t] ? f->segs[t][i].wide : 0u;
             }
         }
         for (unsigned i = 0; i < CLIP; i++) {
@@ -1024,9 +1154,8 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
 }
 
 /* Shift + split: the take under the head joins the nearer of its neighbours. */
-static void join(tape_state *s)
+static void join_track(tape_state *s, unsigned t)
 {
-    const unsigned t = s->track;
     const uint16_t take = take_at(s, t, s->pos);
     unsigned f, l;
     if (!take || !take_range(s, t, take, &f, &l)) {
@@ -1040,41 +1169,81 @@ static void join(tape_state *s)
     relabel(s, t, before <= after ? s->segs[t][f - 1u].take : s->segs[t][l + 1u].take, take, 0);
 }
 
-/* Shift + blue: the take moves along the tape, stopping where it would touch another. */
+static void join(tape_state *s)
+{
+    unsigned e0, e1;
+    edit_tracks(s, &e0, &e1);
+    for (unsigned t = e0; t <= e1; t++) {
+        join_track(s, t);
+    }
+}
+
+/* Shift + blue: the take moves along the tape, stopping where it would touch another; a linked pair's two together,
+ * as far as both can go (E353). */
 static void slide(tape_state *s, int detents)
 {
-    const unsigned t = s->track;
-    uint16_t take = s->slide_take;
-    unsigned f, l;
-    if (!take || !take_range(s, t, take, &f, &l)) {
-        take = take_at(s, t, s->pos);
-        if (!take || !take_range(s, t, take, &f, &l)) {
-            return;
-        }
-        s->slide_take = take;
-    }
-    const int32_t lo = f > 0 ? (int32_t)seg_end(&s->segs[t][f - 1u]) : 0;
-    const int32_t hi = l + 1u < s->count[t] ? (int32_t)s->segs[t][l + 1u].start : (int32_t)TAPE_LEN;
-    const int32_t start = (int32_t)s->segs[t][f].start, end = (int32_t)seg_end(&s->segs[t][l]);
+    unsigned e0, e1, f[2] = { 0, 0 }, l[2] = { 0, 0 }, have = 0;
+    edit_tracks(s, &e0, &e1);
     int32_t d = detents * (int32_t)SLIDE_STEP;
-    d = start + d < lo ? lo - start : end + d > hi ? hi - end : d;
-    for (unsigned i = f; i <= l; i++) {
-        seg_move(&s->segs[t][i], (uint32_t)((int32_t)s->segs[t][i].start + d));
+    for (unsigned k = 0; k <= e1 - e0; k++) {
+        const unsigned t = e0 + k;
+        uint16_t *kept = k ? &s->slide_take2 : &s->slide_take;
+        uint16_t take = *kept;
+        if (!take || !take_range(s, t, take, &f[k], &l[k])) {
+            take = take_at(s, t, s->pos);
+            if (!take || !take_range(s, t, take, &f[k], &l[k])) {
+                continue;
+            }
+            *kept = take;
+        }
+        have |= 1u << k;
+        /* each clamp moves d towards 0, inside the room each track has (which holds 0): it stays in the last's */
+        const int32_t lo = f[k] > 0 ? (int32_t)seg_end(&s->segs[t][f[k] - 1u]) : 0;
+        const int32_t hi = l[k] + 1u < s->count[t] ? (int32_t)s->segs[t][l[k] + 1u].start : (int32_t)TAPE_LEN;
+        const int32_t start = (int32_t)s->segs[t][f[k]].start, end = (int32_t)seg_end(&s->segs[t][l[k]]);
+        d = start + d < lo ? lo - start : end + d > hi ? hi - end : d;
+    }
+    if (!have) {
+        return;
+    }
+    for (unsigned k = 0; k <= e1 - e0; k++) {
+        const unsigned t = e0 + k;
+        if (!(have & (1u << k))) {
+            continue;
+        }
+        for (unsigned i = f[k]; i <= l[k]; i++) {
+            seg_move(&s->segs[t][i], (uint32_t)((int32_t)s->segs[t][i].start + d));
+        }
+        invalidate(s, t);
     }
     s->table_gen++;
-    invalidate(s, t);
     update_end(s);
 }
 
+/* A track emptied; a linked pair's both (E353). */
 static void erase(tape_state *s, unsigned t)
 {
-    if (s->rec_open && t == s->track) {
+    const unsigned t0 = linked(s, t) ? t & ~1u : t, t1 = linked(s, t) ? t0 + 1u : t;
+    if (s->rec_open && (s->track >= t0 && s->track <= t1)) {
         stop_recording(s);
     }
-    s->count[t] = 0;
+    for (t = t0; t <= t1; t++) {
+        s->count[t] = 0;
+        invalidate(s, t);
+    }
     s->table_gen++;
-    invalidate(s, t);
     update_end(s);
+}
+
+/* E353: tracks 2p + 1 and 2p + 2 linked as a stereo pair, or no longer: what is recorded from now (an open recording
+ * ends here and goes on as the new one), what the edits act on, and the tracks service's word, so a mixer pans them. */
+static void link_toggle(tape_state *s, unsigned p)
+{
+    stop_recording(s);
+    s->stereo ^= (uint8_t)(1u << p);
+    s->link_pair = (uint8_t)p;
+    s->link_flash = RATE + RATE / 4u; /* the pop-up a second, then a quarter's frames drawn without it (animating) */
+    (void)jim_tracks_link(s->svc, s->stereo);
 }
 
 static void loop_set(tape_state *s, uint32_t start, uint32_t end, uint32_t step)
@@ -1183,7 +1352,7 @@ static void key(tape_state *s, const jim_event *e)
         return;
     }
     if (down) {
-        s->slide_take = 0;
+        s->slide_take = s->slide_take2 = 0;
         s->warn = WARN_NONE;
     }
     switch (e->param) {
@@ -1292,16 +1461,25 @@ static void key(tape_state *s, const jim_event *e)
         }
         break;
     }
-    case JIM_MKEY_T1: case JIM_MKEY_T2: case JIM_MKEY_T3: case JIM_MKEY_T4:
+    case JIM_MKEY_T1: case JIM_MKEY_T2: case JIM_MKEY_T3: case JIM_MKEY_T4: {
+        const unsigned k = (unsigned)(e->param - JIM_MKEY_T1);
         if (down) {
             /* T1-T4 tracks 1-4, with shift 5-8 (the owner, 2026-12-01; again 2026-12-04, the latch gone) */
-            const unsigned t = (unsigned)(e->param - JIM_MKEY_T1) + (shift ? 4u : 0u);
-            if (t != s->track) {
+            const unsigned t = k + (shift ? 4u : 0u);
+            if (s->held & (1u << (k ^ 1u))) {
+                /* E353: pressed while its neighbour is held (T1 and T2, T3 and T4; with shift 5-8): the two linked as a
+                 * stereo pair, or no longer; the track chosen stays the first held */
+                link_toggle(s, t >> 1);
+            } else if (t != s->track) {
                 stop_recording(s);
                 s->track = (uint8_t)t;
             }
+            s->held |= (uint8_t)(1u << k);
+        } else {
+            s->held &= (uint8_t)~(1u << k);
         }
         break;
+    }
     case JIM_MKEY_LIFT:
         if (down) {
             stop_recording(s);
@@ -1348,6 +1526,7 @@ static void handle_event(void *state, const jim_event *e)
     if (e->type == JIM_EVENT_SHOWN) {
         s->shown = e->value != 0;
         s->shift = 0; /* shift's lanes lit only on its page */
+        s->held = 0;  /* a track key let go on another page: not held here */
     } else if (e->type == JIM_EVENT_KEY) {
         key(s, e);
     } else if (e->type == JIM_EVENT_TURN) {
@@ -1520,6 +1699,15 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     }
     const int rec = recording(s);
     const unsigned rt = s->track;
+    /* E353: the stereo pairs. Recording onto a linked pair: its left (r0) and right (r1; TRACKS: no second). Without
+     * a mixer the tape pans the pairs itself, as a mixer does (each pair's left only left, its right only right); with
+     * a bounce onto a pair each side hears its own. */
+    const unsigned wide = (s->stereo >> (rt >> 1)) & 1u;
+    const unsigned r0 = wide ? rt & ~1u : rt, r1 = wide ? r0 + 1u : TRACKS;
+    const unsigned pairs = s->stereo;
+    const int sides = pairs && (!tracks || s->bounce);
+    /* no pair, no wide take and no bounce: each track read and summed the plain way, as before pairs (E353) */
+    const int plain = !pairs && !s->any_wide && !s->bounce;
     const uint32_t chop = s->trick == TRICK_CHOP ? step_len(s) : 1u; /* chop: a 16th of the tempo */
     /* A tape head's signal follows the tape's speed: full from a quarter of normal speed, fading to nothing as the
      * tape stops (so a stopped tape is silent, not a held sample, and stopping doesn't click). Moved towards its
@@ -1544,7 +1732,7 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
         if (s->bounce) {
             for (unsigned t = 0; t < TRACKS; t++) {
                 const int32_t a = sample(s, t, s->pos), b = sample(s, t, s->pos + 1u);
-                others += t == rt ? 0 : a + (((b - a) * (int32_t)(s->frac >> 1)) >> 15);
+                others += t == r0 || t == r1 ? 0 : a + (((b - a) * (int32_t)(s->frac >> 1)) >> 15);
             }
         }
         /* E305: nothing of the state is read inside the loop (the stores to the tracks could alias it, so the
@@ -1581,22 +1769,40 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
         /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
         const int voiced = s->trick != TRICK_NONE;
         const uint32_t hp = voiced ? s->vpos : s->pos, hf = voiced ? s->vfrac : s->frac;
-        int32_t sum = 0, own = 0;
-        for (unsigned t = 0; t < TRACKS; t++) {
-            const int32_t a = sample(s, t, hp), b = sample(s, t, hp + 1u);
+        int32_t sum = 0, own = 0, own2 = 0, only_l = 0, only_r = 0;
+        for (unsigned t = 0; plain && t < TRACKS; t++) { /* (own: only with a bounce) */
+            const int32_t a = sample_plain(s, t, hp), b = sample_plain(s, t, hp + 1u);
             const int32_t v = a + (((b - a) * (int32_t)(hf >> 1)) >> 15);
             sum += v;
-            if (t == rt) {
-                own = v;
-            }
             if (tracks && t < count) {
-                tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
+                tracks[t][i] = (q31)((uint32_t)(v * gain) << 4);
+            }
+        }
+        if (!plain) { /* each track kept, so the recorded ones and the pairs' sides are found after */
+            int32_t vals[TRACKS + 1u];
+            for (unsigned t = 0; t < TRACKS; t++) {
+                const int32_t a = sample(s, t, hp), b = sample(s, t, hp + 1u);
+                const int32_t v = a + (((b - a) * (int32_t)(hf >> 1)) >> 15);
+                sum += v;
+                vals[t] = v;
+                if (tracks && t < count) {
+                    tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
+                }
+            }
+            vals[TRACKS] = 0; /* r1 when no pair is recorded */
+            own = vals[r0];
+            own2 = vals[r1];
+            for (unsigned p = 0; sides && p < TRACKS / 2u; p++) {
+                if ((pairs >> p) & 1u) {
+                    only_l += vals[2u * p];
+                    only_r += vals[2u * p + 1u];
+                }
             }
         }
         if ((i & 3u) == 0) { /* the meter, every 4th frame (as the mixer's): what would be recorded, the live sound and
                               * with a bounce the other tracks (the owner, 2026-12-04) */
             const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
-            const int32_t x = (int32_t)sat16(s->bounce ? mono + sum - own : mono) * level >> 14, ax = x < 0 ? -x : x;
+            const int32_t x = (int32_t)sat16(s->bounce ? mono + sum - own - own2 : mono) * level >> 14, ax = x < 0 ? -x : x;
             meter = ax > meter ? ax : meter;
         }
         /* the live sound let through: on its page at the record level (the preview), else in full */
@@ -1610,9 +1816,10 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
                 out_right[i] = s->shown ? (q31)sat16(lr) << 16 : r;
             }
         } else {
-            const int32_t tape = (sum * gain) >> 12; /* x the motion; at its top, unity */
+            const int32_t tape = ((sum - only_r) * gain) >> 12; /* x the motion; at its top, unity */
+            const int32_t tape_r = pairs ? ((sum - only_l) * gain) >> 12 : tape; /* E353: the pairs' rights, right */
             out_left[i] = (q31)sat16(ll + tape) << 16;
-            out_right[i] = (q31)sat16(lr + tape) << 16;
+            out_right[i] = (q31)sat16(lr + tape_r) << 16;
         }
         /* the voice moves on */
         if (voiced) {
@@ -1641,13 +1848,17 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
             }
         }
         if (rec && velocity != 0 && recording(s)) {
-            /* the input, plus with a bounce what the tape plays but this track, at every sample crossed */
-            int32_t x = ((l >> 1) + (r >> 1)) >> 16;
+            /* the input, plus with a bounce what the tape plays but this track, at every sample crossed; onto a linked
+             * pair (E353) the input's left into its left and right into its right, each with the bounce's own side */
+            int32_t x = wide ? l >> 16 : ((l >> 1) + (r >> 1)) >> 16, xr = 0;
             if (s->bounce) {
-                x += sum - own;
+                x += wide ? sum - only_r - own : sum - own;
             }
-            x = (int32_t)sat16(x) * (((int32_t)rec_level + 1) >> 1) >> 14; /* the level at its top is unity */
-            rec_moved(s, (int32_t)from, rec_to, velocity < 0, x);
+            x = (int32_t)sat16(x) * level >> 14; /* the level at its top is unity */
+            if (wide) {
+                xr = (int32_t)sat16(s->bounce ? (r >> 16) + sum - only_l - own2 : r >> 16) * level >> 14;
+            }
+            rec_moved(s, (int32_t)from, rec_to, velocity < 0, x, xr, wide);
         }
         if (wrap) {
             const uint32_t len = s->loop_end - s->loop_start;
@@ -1885,6 +2096,7 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
     s->flash = s->flash > frames ? s->flash - frames : 0u;
     s->snap_flash = s->snap_flash > frames ? s->snap_flash - frames : 0u;
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
+    s->link_flash = s->link_flash > frames ? s->link_flash - frames : 0u;
 }
 
 /* The tracks service (E285): while a mixer mixes the tracks (`lent`), each track on its own into the buffers lent for
@@ -2058,7 +2270,7 @@ static COLD unsigned pool_peak(const tape_state *s, uint32_t lo, uint32_t hi)
 /* The waveform of the tape [start, end) whose sample p is pool[base + p] (pool[base - p] reversed), in lane row y, the
  * columns [sx0, sx1): a line up and down from the lane's middle, the peak's dB on the meter's scale (-48 to 0). */
 static COLD void waveform(const jim_canvas *c, const tape_state *s, uint32_t start, uint32_t end, int32_t base, int rev,
-                          int sx0, int sx1, int y, uint32_t head, int mid, int32_t per_px, jim_rgb565 colour)
+                          unsigned wide, int sx0, int sx1, int y, uint32_t head, int mid, int32_t per_px, jim_rgb565 colour)
 {
     const int half = LANE_H / 2;
     for (int x = sx0; x < sx1; x++) {
@@ -2068,8 +2280,9 @@ static COLD void waveform(const jim_canvas *c, const tape_state *s, uint32_t sta
         if (b < a) {
             continue;
         }
-        const uint32_t pa = (uint32_t)(rev ? base - (int32_t)b : base + (int32_t)a);
-        const uint32_t pb = (uint32_t)(rev ? base - (int32_t)a : base + (int32_t)b);
+        /* (a pair's side, E353: every other pool sample, and the peaks are both sides': its pair's loudest) */
+        const uint32_t pa = (uint32_t)(rev ? base - (int32_t)(b << wide) : base + (int32_t)(a << wide));
+        const uint32_t pb = (uint32_t)(rev ? base - (int32_t)(a << wide) : base + (int32_t)(b << wide));
         const int h = jim_ui_meter_db((int32_t)pool_peak(s, pa, pb) << 7, half);
         jim_fill(c, x, y + half - h, x + 1, y + half + h + 1, colour);
     }
@@ -2196,12 +2409,15 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     /* the lanes and their takes */
+    unsigned e0, e1;
+    edit_tracks(s, &e0, &e1);
+    const unsigned r0 = s->rec_open ? rec_track(s) : TRACKS, r1 = s->rec_open ? r0 + s->rec_wide : TRACKS;
     for (unsigned t = 0; t < TRACKS; t++) {
         const int y = y0 + (int)t * (LANE_H + LANE_GAP);
         if (tx1 > tx0) {
             jim_fill(c, tx0, y + LANE_H / 2, tx1, y + LANE_H / 2 + 1, JIM_UI_LINE);
         }
-        const uint16_t under = t == s->track ? take_at(s, t, s->pos) : 0;
+        const uint16_t under = t >= e0 && t <= e1 ? take_at(s, t, s->pos) : 0;
         const unsigned count = s->count[t] < SEGS ? s->count[t] : SEGS;
         for (unsigned i = 0; i < count; i++) {
             const seg *g = &s->segs[t][i];
@@ -2213,7 +2429,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             sx1 = sx1 > x1 ? x1 : sx1;
             const jim_rgb565 colour = jim_ui_track_colour(t);
             jim_fill(c, sx0, y, sx1, y + LANE_H, dark(colour));
-            waveform(c, s, g->start, seg_end(g), g->base, g->rev, sx0, sx1, y, head, mid, per_px, colour);
+            waveform(c, s, g->start, seg_end(g), g->base, g->rev, g->wide, sx0, sx1, y, head, mid, per_px, colour);
             if (under && g->take == under && sx1 > sx0) { /* the take under the head: outlined */
                 jim_fill(c, sx0, y, sx1, y + 1, JIM_UI_TEXT);
                 jim_fill(c, sx0, y + LANE_H - 1, sx1, y + LANE_H, JIM_UI_TEXT);
@@ -2227,24 +2443,51 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
                 }
             }
         }
-        if (t == s->track && s->rec_open) { /* what is being recorded */
+        if (t >= r0 && t <= r1) { /* what is being recorded (a pair's on both of its lanes) */
             const uint32_t ra = s->rec_rev ? s->rec_last : s->rec_start, rb = s->rec_rev ? s->rec_start : s->rec_last;
             int rx0 = x_of(ra, head, mid, per_px), rx1 = x_of(rb, head, mid, per_px) + 1;
             rx0 = rx0 < x0 ? x0 : rx0;
             rx1 = rx1 > x1 ? x1 : rx1;
             if (rx1 > rx0) {
+                const uint32_t w = s->rec_wide, from = s->rec_start << w;
                 jim_fill(c, rx0, y, rx1, y + LANE_H, dark(JIM_RED));
-                const int32_t base = s->rec_rev ? (int32_t)(s->rec_pool + s->rec_start) : (int32_t)s->rec_pool - (int32_t)s->rec_start;
-                waveform(c, s, ra, rb + 1u, base, s->rec_rev, rx0, rx1, y, head, mid, per_px, JIM_RED);
+                const int32_t base = (s->rec_rev ? (int32_t)(s->rec_pool + from) : (int32_t)s->rec_pool - (int32_t)from) +
+                                     (int32_t)(t - r0);
+                waveform(c, s, ra, rb + 1u, base, s->rec_rev, w, rx0, rx1, y, head, mid, per_px, JIM_RED);
             }
         }
-        /* the track's number: the selected one orange (red recording), the others white; shift held, all orange (shift +
-         * lift takes them all) */
+        /* the track's number: the selected one orange (red recording; a linked pair's both), the others white; shift
+         * held, all orange (shift + lift takes them all) */
         jim_decimal(n, (int32_t)t + 1);
         jim_text(c, a.x0 + 2, y + (LANE_H - JIM_GLYPH_H) / 2, 1, n,
-                 t == s->track && recording(s)       ? JIM_RED
-                 : t == s->track || s->shift         ? JIM_ORANGE
-                                                     : JIM_UI_TEXT);
+                 t >= e0 && t <= e1 && recording(s) ? JIM_RED
+                 : (t >= e0 && t <= e1) || s->shift ? JIM_ORANGE
+                                                    : JIM_UI_TEXT);
+        /* E353: a linked pair, joined: a bracket between its numbers and its lanes, from the first lane's middle to
+         * the second's (orange while it is the pair chosen) */
+        if ((t & 1u) && linked(s, t)) {
+            const int bx = x0 - 2, ya = y - LANE_GAP - LANE_H / 2, yb = y + LANE_H / 2 + 1;
+            const jim_rgb565 bc = t - 1u == e0 ? JIM_ORANGE : JIM_UI_TEXT;
+            jim_fill(c, bx, ya, bx + 1, yb, bc);
+            jim_fill(c, bx, ya, bx + 2, ya + 1, bc);
+            jim_fill(c, bx, yb - 1, bx + 2, yb, bc);
+        }
+    }
+    {
+        char pairs[24] = "";
+        for (unsigned p = 0; p < TRACKS / 2u; p++) {
+            if ((s->stereo >> p) & 1u) {
+                if (pairs[0]) {
+                    jim_str_append(pairs, sizeof pairs, " ");
+                }
+                jim_decimal(n, (int32_t)(2u * p + 1u));
+                jim_str_append(pairs, sizeof pairs, n);
+                jim_str_append(pairs, sizeof pairs, "-");
+                jim_decimal(n, (int32_t)(2u * p + 2u));
+                jim_str_append(pairs, sizeof pairs, n);
+            }
+        }
+        jim_ui_note("tape.stereo", pairs[0] ? pairs : "none", a.x0, y0, LANE_X, lanes_end - y0);
     }
     /* the tape's ends, bright; where the last take ends, dashed */
     if (start_x >= x0 && start_x < x1) {
@@ -2448,6 +2691,18 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_str_append(line, sizeof line, n);
         jim_ui_note("tape.loop_span", line, x0, y0, 1, 1);
     }
+    /* E353: a pair linked or not, big for a moment */
+    if (s->link_flash > RATE / 4u && !s->flash) {
+        char tracks[16];
+        jim_str_copy(tracks, sizeof tracks, "tracks ");
+        jim_decimal(n, (int32_t)(2u * s->link_pair + 1u));
+        jim_str_append(tracks, sizeof tracks, n);
+        jim_str_append(tracks, sizeof tracks, "-");
+        jim_decimal(n, (int32_t)(2u * s->link_pair + 2u));
+        jim_str_append(tracks, sizeof tracks, n);
+        const jim_ui_popup link = { tracks, (s->stereo >> s->link_pair) & 1u ? "stereo" : "mono", 0, 0, 0, 0 };
+        jim_ui_big(c, &link, "tape.popup");
+    }
     /* the zoom, big for a moment as it changes (the shell's pop-up: the octave's) */
     if (s->flash) {
         const jim_ui_popup zoom = { "zoom", n, 0, 0, 0, 0 };
@@ -2463,7 +2718,7 @@ static JIM_COLD int animating(const void *state)
     const tape_state *s = state;
     return s->loading || s->transport == PLAYING || s->transport == RECORDING || s->transport == COUNTING || s->push != 0 || s->coast != 0 ||
            s->wind != 0 || s->flash != 0 || s->level_shown != 0 || s->snap_flash != 0 ||
-           s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
+           s->trick != TRICK_NONE || s->meter != 0 || s->link_flash != 0; /* the meter moving */
 }
 
 static const jim_key_help key_help[] = {
@@ -2491,8 +2746,8 @@ static const jim_key_help key_help[] = {
 /* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, record level,
  * track, direction, count-in, the loop and what its end does to a recording, the zoom. Not what is on the tape. A
  * multitrack's load may be given the live state between process() calls (jim/module.h): it sets plain fields only. */
-#define SETTINGS_VERSION 1u
-#define SETTINGS_BYTES 24u
+#define SETTINGS_VERSION 2u /* E353: 2 adds the stereo pairs; 1 still loads, with none */
+#define SETTINGS_BYTES 25u
 
 static JIM_COLD void put_u32(uint8_t *o, uint32_t v)
 {
@@ -2524,6 +2779,7 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     o[15] = s->loop_dub;
     put_u32(o + 16, s->loop_start);
     put_u32(o + 20, s->loop_end);
+    o[24] = s->stereo;
     return SETTINGS_BYTES;
 }
 
@@ -2531,7 +2787,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     tape_state *s = state;
     const uint8_t *b = in;
-    if (version != SETTINGS_VERSION || bytes < SETTINGS_BYTES) {
+    if ((version != SETTINGS_VERSION || bytes < SETTINGS_BYTES) && (version != 1u || bytes < 24u)) {
         return -1;
     }
     const int32_t speed = (int32_t)get_u32(b);
@@ -2545,6 +2801,8 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     s->zoom = b[14] && b[14] <= ZOOMS ? (uint8_t)(b[14] - 1u) : ZOOM_START;
     s->loop_dub = b[15] & 1u;
     s->inertia = b[10] < INERTIAS ? b[10] : INERTIA_START;
+    s->stereo = version == SETTINGS_VERSION ? (uint8_t)(b[24] & ((1u << (TRACKS / 2u)) - 1u)) : 0u; /* the core told
+                                                                                                * at background() */
     if (start < end && end <= TAPE_LEN) {
         s->loop_start = start;
         s->loop_end = end;
@@ -2608,11 +2866,12 @@ static JIM_COLD void want_span(tape_state *s, uint32_t a, uint32_t b, uint32_t c
             if (oa >= ob || ob - oa > AHEAD + BEHIND) {
                 continue;
             }
-            /* the pool's samples under [oa, ob): qa the lowest, n of them */
-            const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(ob - 1u) : g->base + (int32_t)oa), n = ob - oa;
+            /* the pool's samples under [oa, ob): qa the lowest, n of them (a wide segment's every other one: into and
+             * upto in the pool, halved on the tape) */
+            const uint32_t qa = seg_pool_lo(g, oa, ob), n = seg_pool_span(g, oa, ob), w = g->wide;
             for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + n - 1u) >> CHUNK_SHIFT; k++) {
-                const uint32_t first = k << CHUNK_SHIFT, into = first > qa ? first - qa : 0u;
-                const uint32_t upto = first + CHUNK - 1u - qa < n - 1u ? first + CHUNK - 1u - qa : n - 1u;
+                const uint32_t first = k << CHUNK_SHIFT, into = (first > qa ? first - qa : 0u) >> w;
+                const uint32_t upto = (first + CHUNK - 1u - qa < n - 1u ? first + CHUNK - 1u - qa : n - 1u) >> w;
                 const uint32_t lo = g->rev ? ob - 1u - upto : oa + into, hi = g->rev ? ob - 1u - into : oa + upto;
                 want_chunk(s, k, cost + ((from_b ? b - 1u - hi : lo - a) >> 14) + (t != s->track));
             }
@@ -2691,8 +2950,11 @@ static JIM_COLD void ask_sent(tape_state *s, int answer, unsigned op, uint32_t s
  * on the tape and in the pool, in order. */
 static JIM_COLD int seg_ok(const seg *g, uint32_t pool_used)
 {
-    const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(g->start + g->len - 1u) : g->base + (int32_t)g->start);
-    return g->len && g->len <= TAPE_LEN && g->start <= TAPE_LEN - g->len && qa <= pool_used && g->len <= pool_used - qa;
+    if (!g->len || g->len > TAPE_LEN || g->start > TAPE_LEN - g->len || g->wide > 1u) {
+        return 0;
+    }
+    const uint32_t qa = seg_pool_lo(g, g->start, seg_end(g));
+    return qa <= pool_used && seg_pool_span(g, g->start, seg_end(g)) <= pool_used - qa;
 }
 
 static JIM_COLD int table_ok(const tape_state *s, const table_file *f, int32_t bytes)
@@ -2883,8 +3145,8 @@ static JIM_COLD int ask_keep(tape_state *s, int closed)
 
 static JIM_COLD void used_mark(uint8_t *used, const seg *g)
 {
-    const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(g->start + g->len - 1u) : g->base + (int32_t)g->start);
-    for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + g->len - 1u) >> CHUNK_SHIFT && k < JIM_SONG_CHUNKS; k++) {
+    const uint32_t qa = seg_pool_lo(g, g->start, seg_end(g)), n = seg_pool_span(g, g->start, seg_end(g));
+    for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + n - 1u) >> CHUNK_SHIFT && k < JIM_SONG_CHUNKS; k++) {
         used[k >> 3] |= (uint8_t)(1u << (k & 7u));
     }
 }
@@ -2940,6 +3202,9 @@ static JIM_COLD void background(void *state)
 {
     tape_state *s = state;
     window *w = s->win;
+    if (s->tracks && s->tracks->stereo != s->stereo) { /* E353: the stereo pairs, till the core has them (a load) */
+        (void)jim_tracks_link(s->svc, s->stereo);
+    }
     if (!w || !w->song) {
         return;
     }
@@ -2979,7 +3244,8 @@ static JIM_COLD void background(void *state)
     }
     const uint32_t top = s->pool_top; /* read before rec_open: closed after it, everything below is final */
     const int closed = !s->rec_open;
-    w->final = closed ? top : top > FADE ? top - FADE : 0u;
+    const uint32_t fade = FADE << s->rec_wide; /* E353: a pair's last FADE frames are twice the pool samples */
+    w->final = closed ? top : top > fade ? top - fade : 0u;
     wants(s, top);
     if (w->pending) {
         return;
@@ -3009,7 +3275,8 @@ static JIM_COLD void background(void *state)
             { "loop start", 0 }, { "speed jump", 16384 }, { "zoom", 0 },                                               \
     }
 #define TAPE_TAPS { 0, "count in", 0, "bounce", 0, "loop overdub", 0, 0 }
-#define TAPE_HELP { "playing: hold rec to record", "loop's end ends a recording", 0, 0 }
+#define TAPE_HELP { "playing: hold rec to record", "loop's end ends a recording", \
+                    "hold a track key, press its pair's:", "a stereo pair (1-2, 3-4, 5-6, 7-8)" }
 
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,

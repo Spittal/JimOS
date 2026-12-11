@@ -14093,7 +14093,94 @@ golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).
 
 ## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (in progress, bendglide lane)
 
-## E353: the tape in stereo by pairs: two neighbouring tracks linked, recorded left and right (in progress, tapestereo lane)
+## E353: the tape in stereo by pairs: two neighbouring tracks linked, recorded left and right (2026-12-10)
+
+The owner (decided, tape.md: "Eight mono tracks stay. Stereo is two tracks linked and panned hard left and right"):
+a stereo toggle for each pair of neighbouring tracks, 1-2, 3-4, 5-6, 7-8. Built in the simulator; no unit used.
+
+**The gesture.** Hold a track key and press its neighbour's: T1 + T2 links tracks 1-2, T3 + T4 3-4, with shift 5-6 and
+7-8; the same again unlinks them. The first key held keeps its track chosen. A pop-up, "tracks 1-2 / stereo" (or
+"mono"), for a second. The guide (v2.2) has no stereo tracks; its tape uses chords of two keys (rec + play, stop +
+left/right), the two keys are the two tracks, and nothing used the chord before. Help's notes: "hold a track key,
+press its pair's: / a stereo pair (1-2, 3-4, 5-6, 7-8)". A track key let go on another page isn't held here (the
+held keys are cleared when the page is shown or hidden).
+
+**The tape** (modules/tape/tape.c).
+- Recording onto either track of a linked pair records the live sound's left into the odd track and its right into
+  the even one (a mono track still records the sum); with a bounce each side gets the tape's own side but the pair.
+  Linking or unlinking during a recording ends the segment there and goes on as the new kind.
+- In the pool a pair's recording is its two sides interleaved (left on even samples, right on odd), from the one
+  append point as always, so the window, the chunks, the keeps and the storage format are unchanged. Each track gets
+  its own segment, `wide`: tape sample p is pool sample base + 2p. `wide` is the byte that was the segment's padding,
+  0 in every table written before (old songs load as they were; `table_ok` refuses a value above 1). Everything that
+  turns a segment into pool samples follows it: the cursors (a chunk holds half as many of a wide segment's
+  samples), the fades, a slide, the window's wants, the chunks a table uses, the lanes' peaks (a chunk's peaks are
+  both sides': both lanes draw the louder). The main loop's `final` keeps the last 2 x 128 pool samples of an open
+  pair's recording back, where its fade-out may still write.
+- The edits act on both tracks: lift (`clip_multi` 2, a pair's clip, dropped back onto the chosen track's pair), drop
+  (a mono take dropped onto a linked pair goes on both), split, join, slide (both as far as both can go), erase.
+- Alone (no mixer) the tape plays a pair hard left and right itself, as the mixer does.
+- The screen: a bracket between the pair's numbers and its lanes (orange while it is the pair chosen), both numbers
+  orange (red recording), the recording drawn on both lanes. Recorded: `tape.stereo` ("1-2 7-8", "none").
+- Settings version 2 (25 bytes: the pairs' bits after version 1's 24); version 1 still loads, with no pairs.
+
+**The tracks service** (core; ABI 1, appended as E302's song was). `jim_tracks_status.stereo`, the byte that was
+`reserved[0]`: bit p, tracks 2p and 2p + 1 a pair. The multitrack's table gets `link` at its end
+(`jim_tracks_link(tracks, bits)`): set at once for a privileged tape, an ask (`JIM_ASK_TRACKS_LINK`, taken after the
+call from the main loop; only from a module of kind tape with the capability) for an isolated one, which also sets
+the isolated tape's copy. Every other module's table has `link` null. 0 when no multitrack is placed. The tape asks
+when a pair changes and, from `background()`, whenever the state isn't what it holds (after a load). New table:
+`multitrack_table` (the tape without storage), so the read-only table stays read only. `tools/stack_calls.json`:
+`link`'s two targets.
+
+**The mixer** (modules/mixer/mixer.c). A pair plays hard left and right at unity each side (its odd track left, its
+even right), so a pair recorded from the live sound plays back as it was heard; the gains are aimed again, and ramp,
+when `stereo` changes (process() sees it). Orange on either track moves both levels to the turned one's value.
+**White is the pair's balance**, chosen over disabling it: kept in the odd track's pan (which it takes back when
+unlinked; the even track's own pan waits), the far side falling linearly (x 328/16384 a step, no division) to
+nothing at either end, the near side at its level. The two strips lit together, joined by a bracket under their
+numbers, one balance line across both with "l" and "r" at its ends; the controls named "level 1-2", "balance 1-2".
+Recorded: `mixer.balance.N`, `mixer.stereo`; a pair's `mixer.pan.N` is "l50"/"r50". The sends stay each track's.
+Its save is unchanged.
+
+**Tests.** test_tape: a pair records left and right from distinct sides (the right the left's negative), recorded
+onto the second track, played alone (the outputs) and lent (tracks 1 and 2), unlinked then a mono track records the
+sum (silence); reversed; overdub adds per side; every edit on both (7-8 with shift); saved and loaded (version 2,
+version 1, the core told at `background`); a song: twelve seconds of a pair (24 s of pool through a nine-second
+memory), every sample of both sides right, and again after a restart. test_mixer: a pair hard left and right, the
+balance from the odd track's pan, both levels from either, the balance linear and silent at the end, 3-4 still
+centred, unlinked back to the tracks' own pans. tape.jss's help expectations (21 lines now). A session,
+tape_stereo.jss, through the shell and the core (the tracks service's `link` to the mixer): link, record, both takes, 7-8
+with shift, the mixer's pans, levels and balance, unlink. Goldens looked at (zoomed): tape-stereo-linked (the
+pop-up), tape-stereo-recording (both lanes red, the bracket), tape-stereo (both pairs' brackets), mixer-stereo (1-2
+lit as one, its bracket, its balance line with l and r; 7-8 joined, dim). Golden hashes unchanged (the tape's, the
+mixer's 0x18961c15).
+
+**Cycles** (bench_tape, a 64-frame block, Blackfin simulator: an instruction-level estimate; compiled code). The first
+version read every track through a cursor that shifts by its segment's `wide`, and kept the recorded tracks' and the
+pairs' sums in the track loop: playing cost 22 % more with no pair at all (62,484 to 76,594). Now the track loop
+has two forms, chosen a block: the plain one (no pair linked, no wide segment on the tape, `any_wide`, and no
+bounce), which no longer looks for the recorded track either (only a bounce needs it), and the full one, which keeps
+the tracks' values and finds the recorded ones and the pairs' sides after.
+
+| | before (E351) | after |
+|---|---|---|
+| stopped | 6,065 | 6,019 |
+| stopped, its tracks lent | 6,996 | 7,624 |
+| playing | 62,484 | 58,909 |
+| playing, its tracks lent | 69,509 | 67,944 |
+| recording | 87,462 | 86,621 |
+| counting in | 6,701 | 6,806 |
+| running down | 62,436 | 58,838 |
+| playing, four stereo pairs (new) | | 77,138 (132 per 1000 of the CPU) |
+| recording a stereo pair, its tracks lent (new) | | 119,286 (205 per 1000) |
+
+The lent stopped tape's 628 more (10 a frame) is the compiler's layout of the larger function; not chased. A pair's
+recording costs what it does (two sides written, both tracks' old sound read); measure on the unit with the owner.
+
+**Device check** (Platform lane): link 1-2 on the unit (hold T1, press T2: the pop-up), record from the line input
+with a stereo source, play back through the headphones: left in the left, right in the right; the mixer page: 1-2
+joined, white moves the balance; `jimos log` shows no `late`.
 
 ## E354: fine adjust, an encoder held down while it turns (2026-12-10)
 

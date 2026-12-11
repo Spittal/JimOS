@@ -2578,6 +2578,7 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
     const place_t *tape = &graph[JIM_UNIT_TAPE][0], *mixer = &graph[JIM_UNIT_MIXER][0];
     if (!tape->module) {
         jim_service_tracks.count = jim_service_tracks.lent = 0;
+        jim_service_tracks.stereo = jim_service_tracks_lent.stereo = 0; /* E353: no pairs without the multitrack */
         return;
     }
     const uint32_t count = tape->module->tracks < track_count ? tape->module->tracks : track_count;

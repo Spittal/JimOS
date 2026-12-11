@@ -253,6 +253,10 @@
       "core/os/src/services.c:song_table",
       "core/os/src/services.c:iso_song_table"
     ],
+    "core/engine/include/jim/module.h link": [
+      "core/os/src/services.c:tracks_link",
+      "core/os/src/services.c:iso_tracks_link"
+    ],
     "core/engine/include/jim/module.h remove": [
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"

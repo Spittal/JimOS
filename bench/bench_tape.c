@@ -2,7 +2,8 @@
  * Cycle benchmark for the tape (docs/plans/tape.md), in the Blackfin simulator: a 64-frame block (the host's chunk)
  * with a take on each of the eight tracks. Cases: stopped; playing (process: the tracks summed); playing through
  * process_tracks (for a mixer); recording on track 1 over its take; counting in (the tape still, its own click
- * sounding: no clock); running down after stop.
+ * sounding: no clock); running down after stop. E353: playing with the four stereo pairs linked (the tape pans
+ * them itself); recording onto a linked pair, its tracks lent.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
  * "What simulator cycle counts mean"); the pool is in SDRAM on the unit, which this doesn't model (E87, E90).
@@ -102,12 +103,28 @@ static void report(const char *label, uint64_t total, uint32_t worst)
     jim_sim_puts("\n");
 }
 
-enum { STOPPED, PLAYING, BY_TRACKS, RECORDING, COUNTING, RUNNING_DOWN, STOPPED_LENT };
+enum { STOPPED, PLAYING, BY_TRACKS, RECORDING, COUNTING, RUNNING_DOWN, STOPPED_LENT, PAIRS_PLAYING, PAIR_RECORDING };
+
+/* E353: tracks 2p + 1 and 2p + 2 linked (the first's key held, the second's pressed). */
+static void link_pair(unsigned p)
+{
+    const uint8_t first = (uint8_t)(JIM_MKEY_T1 + (2u * p) % 4u), shift = p >= 2u;
+    send(JIM_EVENT_KEY, first, 1, shift);
+    press((uint8_t)(first + 1u), shift);
+    send(JIM_EVENT_KEY, first, 0, shift);
+}
 
 static void bench(const char *label, int what)
 {
     prepare();
-    if (what == PLAYING || what == BY_TRACKS || what == RUNNING_DOWN) {
+    for (unsigned p = 0; what == PAIRS_PLAYING && p < JIM_TAPE_TRACKS / 2u; p++) {
+        link_pair(p);
+    }
+    if (what == PAIR_RECORDING) {
+        link_pair(0);
+        record_start();
+    }
+    if (what == PLAYING || what == BY_TRACKS || what == RUNNING_DOWN || what == PAIRS_PLAYING) {
         press(JIM_MKEY_PLAY, 0);
         blocks(8);
     }
@@ -125,7 +142,8 @@ static void bench(const char *label, int what)
     uint32_t worst = 0;
     for (uint32_t b = 0; b < BLOCKS; b++) {
         const uint32_t start = jim_cycles();
-        lent.lent = what == BY_TRACKS || what == STOPPED_LENT ? JIM_TAPE_TRACKS : 0u; /* E285: the tracks lent, as with a mixer */
+        /* E285: the tracks lent, as with a mixer */
+        lent.lent = what == BY_TRACKS || what == STOPPED_LENT || what == PAIR_RECORDING ? JIM_TAPE_TRACKS : 0u;
         jim_engine_tape.process(state_memory, in_l, in_r, out_l, out_r, BLOCK);
         const uint32_t spent = jim_cycles() - start;
         total += spent;
@@ -151,5 +169,7 @@ int main(void)
     bench("recording", RECORDING);
     bench("counting in, clicking", COUNTING); /* 200 blocks: 0.29 s, the first beat's click and the wait */
     bench("running down after stop", RUNNING_DOWN);
+    bench("playing, four stereo pairs", PAIRS_PLAYING); /* E353 */
+    bench("recording a stereo pair, its tracks lent", PAIR_RECORDING);
     return 0;
 }

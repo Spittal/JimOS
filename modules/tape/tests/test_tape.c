@@ -15,10 +15,25 @@
 static uint64_t state[JIM_TAPE_STATE_BYTES / 8u];
 static int16_t pool[POOL];
 static jim_tracks_status lent; /* the tracks service's state (E285): `lent` 0 but where a test lends the tracks */
-static const jim_tracks_service lent_service = { .state = &lent }; /* no song: the tape is as long as its memory */
+/* E353: the stereo pairs the tape asks for, kept where the core keeps them */
+static int t_link(const jim_tracks_service *t, uint32_t stereo)
+{
+    (void)t;
+    lent.stereo = (uint8_t)stereo;
+    return 0;
+}
+static const jim_tracks_service lent_service = { .state = &lent, .link = t_link }; /* no song: as long as its memory */
 static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
+static int stereo_in; /* E353: the right the left's negative, so a pair's two sides can't be mistaken */
+
+/* The input's two sides for ramp value v. */
+static void input(uint32_t i, int32_t v)
+{
+    in_l[i] = (q31)(v & 0x3FFF) << 16;
+    in_r[i] = stereo_in ? (q31)((uint32_t)-(v & 0x3FFF) << 16) : in_l[i];
+}
 
 static const jim_clock *use_clock; /* the next start() gives the core's state with this clock (ABI 7), or none */
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
@@ -38,6 +53,7 @@ static void start(void)
         host_state.clock.tick_fraction = use_clock->tick_fraction;
     }
     lent.count = JIM_TAPE_TRACKS;
+    lent.stereo = 0;
     lent.lent = 0; /* no mixer: the tape sums its tracks */
     const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
                                        .transport = use_clock ? &host_transport : 0, .tracks = &lent_service };
@@ -46,6 +62,7 @@ static void start(void)
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
     jim_engine_tape.handle_event(state, &full);
     ramp = 1;
+    stereo_in = 0;
 }
 
 static void send(jim_event_type type, uint8_t param, int down, int shift, q15 value)
@@ -61,14 +78,13 @@ static void press(jim_module_key k, int shift)
 }
 
 /* Runs `frames` frames with the ramp as input (or silence); keeps the last output sample. */
-static q31 run(uint32_t frames, int input)
+static q31 run(uint32_t frames, int input_on)
 {
     q31 last = 0;
     while (frames) {
         const uint32_t n = frames < BLOCK ? frames : BLOCK;
         for (uint32_t i = 0; i < n; i++) {
-            const int32_t v = input ? ramp++ : 0;
-            in_l[i] = in_r[i] = (q31)(v & 0x3FFF) << 16;
+            input(i, input_on ? ramp++ : 0);
         }
         jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
         last = out_l[n - 1u];
@@ -983,6 +999,262 @@ static void test_tracks_sum_to_process(void)
     CHECK_EQ_I(track_buffers[JIM_TAPE_TRACKS][0] | track_buffers[JIM_TAPE_TRACKS + 1u][BLOCK - 1u], 0);
 }
 
+/* ---- E353: stereo pairs ---- */
+
+/* Hold one track key, press its neighbour's, let go: the two linked as a stereo pair (or no longer). */
+static void link_pair(jim_module_key first, jim_module_key second, int shift)
+{
+    send(JIM_EVENT_KEY, (uint8_t)first, 1, shift, 0);
+    press(second, shift);
+    send(JIM_EVENT_KEY, (uint8_t)first, 0, shift, 0);
+}
+
+/* What a pair recorded from the stereo input (the ramp left, its negative right) holds, `pair_len` frames long. */
+static uint32_t pair_len;
+static int32_t pair_left(uint32_t frame)
+{
+    return frame < pair_len ? faded((int32_t)(frame + 1u), frame, pair_len) : 0;
+}
+
+static int32_t pair_right(uint32_t frame)
+{
+    return frame < pair_len ? faded(-(int32_t)(frame + 1u), frame, pair_len) : 0;
+}
+
+/* Plays from the start and checks both sides of every frame: the outputs (the tape alone pans its pairs), or with
+ * `by_tracks` the tracks lent to a mixer, tracks `t` and t + 1. */
+static int plays_back_lr(uint32_t frames, int32_t (*expect_l)(uint32_t), int32_t (*expect_r)(uint32_t), int by_tracks,
+                         unsigned t)
+{
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    for (unsigned k = 0; k < JIM_TAPE_TRACKS; k++) {
+        lent.track[k] = track_buffers[k];
+    }
+    int bad = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        lent.lent = by_tracks ? (uint8_t)JIM_TAPE_TRACKS : 0u;
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        lent.lent = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t l = (by_tracks ? track_buffers[t][i] : out_l[i]) >> 16;
+            const int32_t r = (by_tracks ? track_buffers[t + 1u][i] : out_r[i]) >> 16;
+            const int32_t wl = expect_l(done + i), wr = expect_r(done + i);
+            if ((l != wl || r != wr) && bad++ < 3) {
+                test_print("    frame ");
+                test_print_int(done + i);
+                test_print(": ");
+                test_print_int(l);
+                test_print(", ");
+                test_print_int(r);
+                test_print(" (wanted ");
+                test_print_int(wl);
+                test_print(", ");
+                test_print_int(wr);
+                test_print(")\n");
+            }
+        }
+        done += n;
+    }
+    press(JIM_MKEY_STOP, 0);
+    return bad == 0;
+}
+
+static int32_t silent(uint32_t frame)
+{
+    (void)frame;
+    return 0;
+}
+
+/* Linked (track 1's key held, track 2's pressed), the pair records the live sound's left into track 1 and its right
+ * into track 2, recorded onto either of them; alone the tape plays them hard left and right; lent to a mixer, each
+ * is its own track. Unlinked, a track records the mono sum again. */
+static void test_stereo_pair_records_both_sides(void)
+{
+    start();
+    CHECK(note_is("tape.stereo", "none"));
+    link_pair(JIM_MKEY_T1, JIM_MKEY_T2, 0);
+    CHECK(note_is("tape.stereo", "1-2"));
+    CHECK(note_is("tape.track", "1")); /* the first held stays chosen */
+    CHECK(note_is("tape.popup", "stereo"));
+    CHECK_EQ_I(lent.stereo, 1); /* the tracks service told: a mixer pans them */
+    press(JIM_MKEY_T2, 0);      /* track 2 alone: chosen, still linked */
+    CHECK(note_is("tape.track", "2"));
+    CHECK(note_is("tape.stereo", "1-2"));
+    stereo_in = 1;
+    pair_len = 1000;
+    record(1000); /* onto track 2: the pair */
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "1"));
+    stereo_in = 0;
+    CHECK(plays_back_lr(1200, pair_left, pair_right, 0, 0));
+    CHECK(plays_back_lr(1200, pair_left, pair_right, 1, 0));
+    /* unlinked: the two play in the middle again, each at its own level, and a recording is one track's */
+    link_pair(JIM_MKEY_T2, JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.stereo", "none"));
+    CHECK(note_is("tape.popup", "mono"));
+    CHECK_EQ_I(lent.stereo, 0);
+    CHECK(plays_back_lr(1200, pair_left, pair_right, 1, 0)); /* the tracks are as they were */
+    press(JIM_MKEY_T3, 0);
+    stereo_in = 1;
+    ramp = 1;
+    record(1000); /* track 3: the mono sum of a side and its negative, nothing */
+    CHECK(note_is("tape.takes", "1"));
+    stereo_in = 0;
+    CHECK(plays_back_lr(1200, silent, silent, 1, 2));
+}
+
+static int32_t pair_back_left(uint32_t frame)
+{
+    return frame >= 1u && frame <= 1000u ? faded((int32_t)(1001u - frame), 1000u - frame, 1000u) : 0;
+}
+
+static int32_t pair_back_right(uint32_t frame)
+{
+    return frame >= 1u && frame <= 1000u ? faded(-(int32_t)(1001u - frame), 1000u - frame, 1000u) : 0;
+}
+
+/* A pair recorded with the tape running backwards plays back reversed, each side on its own track. */
+static void test_stereo_pair_reversed(void)
+{
+    start();
+    link_pair(JIM_MKEY_T1, JIM_MKEY_T2, 0);
+    press(JIM_MKEY_PLAY, 0);
+    run(1000, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_PLAY, 1);
+    stereo_in = 1;
+    record(1000);
+    stereo_in = 0;
+    press(JIM_MKEY_PLAY, 1);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(plays_back_lr(1100, pair_back_left, pair_back_right, 1, 0));
+    CHECK(plays_back_lr(1100, pair_back_left, pair_back_right, 0, 0));
+}
+
+static int32_t pair_doubled_left(uint32_t frame)
+{
+    return frame < 1000u ? faded((int32_t)(frame + 1u), frame, 1000u) + faded((int32_t)(frame + 1001u), frame, 1000u) : 0;
+}
+
+static int32_t pair_doubled_right(uint32_t frame)
+{
+    return frame < 1000u ? faded(-(int32_t)(frame + 1u), frame, 1000u) + faded(-(int32_t)(frame + 1001u), frame, 1000u)
+                         : 0;
+}
+
+/* Recording over a pair adds each side to its own. */
+static void test_stereo_pair_overdub(void)
+{
+    start();
+    link_pair(JIM_MKEY_T1, JIM_MKEY_T2, 0);
+    stereo_in = 1;
+    record(1000);
+    to_start();
+    record(1000);
+    stereo_in = 0;
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(plays_back_lr(1100, pair_doubled_left, pair_doubled_right, 1, 0));
+}
+
+/* The edits act on both tracks of a linked pair: split, lift and drop, join, slide, erase; with shift, 5-6. */
+static void test_stereo_pair_edits(void)
+{
+    start();
+    link_pair(JIM_MKEY_T3, JIM_MKEY_T4, 1); /* shift: tracks 7 and 8 */
+    CHECK(note_is("tape.stereo", "7-8"));
+    CHECK(note_is("tape.track", "7"));
+    stereo_in = 1;
+    record(44100);
+    stereo_in = 0;
+    to_start();
+    send(JIM_EVENT_TURN, 0, 0, 0, 1);
+    press(JIM_MKEY_PLAY, 0);
+    run(22050 - 8, 0);
+    press(JIM_MKEY_STOP, 0);
+    run(2000, 0);
+    press(JIM_MKEY_SPLIT, 0);
+    CHECK(note_is("tape.takes", "2"));
+    press(JIM_MKEY_T4, 1); /* track 8 */
+    CHECK(note_is("tape.takes", "2"));
+    CHECK(note_is("tape.take", "0:00.5-0:01.0"));
+    press(JIM_MKEY_LIFT, 0); /* from track 8: the pair's */
+    CHECK(note_is("tape.clip", "2"));
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_T3, 1);
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "2"));
+    press(JIM_MKEY_T4, 1);
+    CHECK(note_is("tape.takes", "2"));
+    to_start();
+    press(JIM_MKEY_SPLIT, 1); /* shift + split: joined, both */
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_T3, 1);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.take", "0:00.0-0:01.0"));
+    send(JIM_EVENT_TURN, 4, 0, 0, 10); /* shift + blue: both slide */
+    CHECK(note_is("tape.take", "none"));
+    press(JIM_MKEY_T4, 1);
+    CHECK(note_is("tape.take", "none"));
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0, 0); /* stop + right: the head to the takes' end, onto them again */
+    press(JIM_MKEY_RIGHT, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0, 0);
+    CHECK(note_is("tape.take", "0:00.3-0:01.3")); /* 10 64ths of a 120 BPM bar on, both */
+    press(JIM_MKEY_T3, 1);
+    CHECK(note_is("tape.take", "0:00.3-0:01.3"));
+    /* a mono take dropped onto the pair: onto both of its tracks */
+    press(JIM_MKEY_T1, 0);
+    to_start();
+    record(1000);
+    to_start();
+    press(JIM_MKEY_LIFT, 0);
+    CHECK(note_is("tape.clip", "1"));
+    press(JIM_MKEY_T4, 1);
+    stereo_in = 0;
+    press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "2"));
+    press(JIM_MKEY_T3, 1);
+    CHECK(note_is("tape.takes", "2"));
+    send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
+    press(JIM_MKEY_STOP, 1); /* erase, then shift + T4: track 8, and with it 7 */
+    press(JIM_MKEY_T4, 1);
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_T4, 1);
+    CHECK(note_is("tape.takes", "0"));
+}
+
+/* The links are kept with the settings (version 2); version 1 still loads, with none; the core is told again. */
+static void test_stereo_pairs_saved(void)
+{
+    start();
+    link_pair(JIM_MKEY_T3, JIM_MKEY_T4, 0);
+    link_pair(JIM_MKEY_T4, JIM_MKEY_T3, 1);
+    CHECK(note_is("tape.stereo", "3-4 7-8"));
+    uint8_t saved[64];
+    const uint32_t n = jim_engine_tape.save(state, saved, sizeof saved);
+    CHECK_EQ_I(n, 25);
+    CHECK_EQ_I(jim_engine_tape.state_version, 2);
+    start();
+    CHECK(note_is("tape.stereo", "none"));
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, 2), 0);
+    CHECK(note_is("tape.stereo", "3-4 7-8"));
+    CHECK_EQ_I(lent.stereo, 0);
+    jim_engine_tape.background(state); /* the main loop: the core told */
+    CHECK_EQ_I(lent.stereo, 0x0A);
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, 1), 0);
+    CHECK(note_is("tape.stereo", "none"));
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, 2), -1); /* version 2 is 25 bytes */
+    saved[24] = 0xFF;
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, 2), 0);
+    CHECK(note_is("tape.stereo", "1-2 3-4 5-6 7-8")); /* bits past the four pairs dropped */
+}
+
 /* E191 (the owner: "pops at the start of audio when recording into the tape"): a sound already playing when
  * recording starts or stops (a held note, a steady sine) must not start or end the take with a step. A sine runs into
  * the tape throughout; what is recorded is played back and no sample may jump further from the last than the sine's
@@ -1080,6 +1352,7 @@ static void test_no_pop_at_the_takes_edges(void)
  * order. It can be slow, and it can refuse to keep. The tape's big memory here holds six chunks (8.9 s of one
  * track): everything longer goes through the storage. Host only (the storage is 8 MB). */
 #if defined(JIM_TEST_HOST)
+static void (*check_right)(uint32_t frame, int32_t sample); /* E353: song_run calls it with every right sample too */
 #define S_CHUNK 131328u /* a chunk's file: 65,536 samples and 256 peaks */
 #define S_CHUNKS 64u
 #define S_SLOTS 6u
@@ -1131,7 +1404,7 @@ static int s_read_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
     return s_ask(4, 0, at, max, 0);
 }
 
-static const jim_tracks_service song_service = { &lent, &s_song, s_fetch, s_keep, s_commit, s_read_table };
+static const jim_tracks_service song_service = { &lent, &s_song, s_fetch, s_keep, s_commit, s_read_table, t_link };
 
 /* The storage's step of a main-loop pass: the head request, once it has waited its passes. */
 static void s_step(void)
@@ -1217,6 +1490,7 @@ static void song_start(int wipe)
         s_bulk[i] = 0x5A; /* whatever the memory held: the tape must not count on zeros */
     }
     lent.count = JIM_TAPE_TRACKS;
+    lent.stereo = 0;
     lent.lent = 0;
     const jim_module_config config = { .max_frames = BLOCK, .bulk = s_bulk, .bulk_bytes = sizeof s_bulk,
                                        .tracks = &song_service };
@@ -1225,23 +1499,27 @@ static void song_start(int wipe)
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX };
     jim_engine_tape.handle_event(state, &full);
     ramp = 1;
+    stereo_in = 0;
+    check_right = 0;
 }
 
 /* `frames` of audio (the ramp in, or silence), a main-loop pass every eight blocks (5.8 ms: the unit's passes are
  * 5 to 8 ms with a screen running, E301). `check`: called with every output sample. */
 static uint32_t song_frames; /* frames since the last song_run began counting */
-static void song_run(uint32_t frames, int input, void (*check)(uint32_t frame, int32_t sample))
+static void song_run(uint32_t frames, int input_on, void (*check)(uint32_t frame, int32_t sample))
 {
     uint32_t blocks = 0;
     for (uint32_t done = 0; done < frames;) {
         const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
         for (uint32_t i = 0; i < n; i++) {
-            const int32_t v = input ? ramp++ : 0;
-            in_l[i] = in_r[i] = (q31)(v & 0x3FFF) << 16;
+            input(i, input_on ? ramp++ : 0);
         }
         jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
         for (uint32_t i = 0; check && i < n; i++) {
             check(song_frames + i, out_l[i] >> 16);
+        }
+        for (uint32_t i = 0; check && check_right && i < n; i++) {
+            check_right(song_frames + i, out_r[i] >> 16);
         }
         song_frames += n;
         done += n;
@@ -1464,14 +1742,14 @@ static void test_song_loop_and_reverse(void)
     heard.len = 14u * 44100u;
     song_record(heard.len);
     song_settle();
-    uint8_t settings[24] = { 0 };
-    CHECK_EQ_I(jim_engine_tape.save(state, settings, sizeof settings), 24);
+    uint8_t settings[25] = { 0 };
+    CHECK_EQ_I(jim_engine_tape.save(state, settings, sizeof settings), 25);
     const uint32_t loop_end = 12u * 44100u;
     settings[12] = settings[13] = 1; /* the loop on, set: 0 to 12 s */
     settings[16] = settings[17] = settings[18] = settings[19] = 0;
     settings[20] = (uint8_t)loop_end, settings[21] = (uint8_t)(loop_end >> 8), settings[22] = (uint8_t)(loop_end >> 16);
     settings[23] = 0;
-    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, 1), 0);
+    CHECK_EQ_I(jim_engine_tape.load(state, settings, 24u, 1), 0); /* version 1: before the stereo pairs (E353) */
     heard.loop = loop_end;
     play_from_start(3u * loop_end + 1000u);
     CHECK_EQ_I(heard.wrong, 0);
@@ -1546,6 +1824,49 @@ static void test_song_lift_and_drop(void)
         }
     }
     CHECK(s_have[0] && s_have[1] && s_have[2]);
+}
+
+/* E353: a stereo pair through the window: twelve seconds of both sides interleaved (24 s of the pool, through a
+ * memory of nine) reach the storage, and after a restart (linked again, as its settings would) the two play back,
+ * each side sample for sample. */
+static uint32_t right_wrong, right_right;
+static void check_right_from_start(uint32_t frame, int32_t sample)
+{
+    const int32_t want = frame < heard.len ? faded(-(int32_t)((heard.first + frame) & 0x3FFFu), frame, heard.len) : 0;
+    if (frame >= RAMP_UP) {
+        right_right += sample == want;
+        right_wrong += sample != want;
+    }
+}
+
+static void test_song_stereo_pair(void)
+{
+    song_start(1);
+    song_settle();
+    link_pair(JIM_MKEY_T1, JIM_MKEY_T2, 0);
+    stereo_in = 1;
+    heard.first = 1;
+    heard.len = 12u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    stereo_in = 0;
+    song_settle();
+    CHECK(s_commits >= 1u);
+    for (int again = 0; again < 2; again++) {
+        right_wrong = right_right = 0;
+        check_right = check_right_from_start;
+        play_from_start(heard.len + 1000u);
+        check_right = 0;
+        CHECK_EQ_I(heard.wrong, 0);
+        CHECK_EQ_I(heard.right, heard.len + 1000u - RAMP_UP);
+        CHECK_EQ_I(right_wrong, 0);
+        CHECK_EQ_I(right_right, heard.len + 1000u - RAMP_UP);
+        if (!again) {
+            song_start(0); /* a restart: the table read back, with its wide segments */
+            song_settle();
+            link_pair(JIM_MKEY_T1, JIM_MKEY_T2, 0);
+        }
+    }
 }
 
 /* A slow storage (a chunk takes 0.9 s to come): played at once after a jump, the tape is silent where the
@@ -1686,11 +2007,17 @@ int main(void)
     RUN(test_gain_shown);
     RUN(test_tracks_sum_to_process);
     RUN(test_no_pop_at_the_takes_edges);
+    RUN(test_stereo_pair_records_both_sides);
+    RUN(test_stereo_pair_reversed);
+    RUN(test_stereo_pair_overdub);
+    RUN(test_stereo_pair_edits);
+    RUN(test_stereo_pairs_saved);
 #if defined(JIM_TEST_HOST)
     RUN(test_song_longer_than_the_memory);
     RUN(test_song_overdub_across_chunks);
     RUN(test_song_loop_and_reverse);
     RUN(test_song_lift_and_drop);
+    RUN(test_song_stereo_pair);
     RUN(test_song_slow_storage);
     RUN(test_song_storage_refuses);
 #endif

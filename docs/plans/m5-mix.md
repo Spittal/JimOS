@@ -107,7 +107,13 @@ right step through them (T1–T4 stay the mixer key's pages; choosing tracks wit
 day). Blue is the chosen track's level, green its pan; white
 and orange are kept for the effects sends. A strip a track: its number (the chosen one orange), a meter in its tape
 lane's colour after its level, the level a tick across it (blue on the chosen track) with its number beside it while
-turned, the pan a mark on a line.
+turned, the pan a mark on a line. (E350 moved them: orange the level, white the pan, blue and green the sends.)
+
+**Stereo pairs** (E353): two tape tracks the tape links (the tracks service's `stereo`) play hard left and right, the
+odd track left and the even right, each at its level. Orange on either moves both levels together; white is the
+pair's balance (kept as the odd track's pan): centred, both sides at their level; turned, the far side falls linearly
+to nothing at the end. The two strips are lit together, joined under their numbers, one balance line across both,
+"l" and "r" at its ends. The sends stay each track's.
 
 **The tracks page, as first built.**
 - **Encoders:** blue, green, white and orange set four tracks' levels. Shift + the same encoder sets

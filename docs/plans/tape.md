@@ -46,6 +46,26 @@ TE's code, art or sounds (ADR 0005).
 tracks 5–8 (a latch that flipped between the two fours was tried and taken out, 2026-12-04). Each track is mono. The
 track count is a single constant.
 
+**Stereo by pairs** (E353; the owner, 2026-12-10). Neighbouring tracks link as a stereo pair: 1-2, 3-4, 5-6, 7-8.
+- **The gesture:** hold a track key and press its neighbour's (T1 and T2, or T3 and T4; with shift, 5-6 and 7-8): the
+  two are linked, and the same again unlinks them. The track first held stays chosen. A pop-up says "tracks 1-2:
+  stereo" (or "mono"). The guide has no stereo tracks; chords of two keys are its way elsewhere (rec + play, stop +
+  left), and the two keys of a pair are the two tracks.
+- **Recording** onto either track of a linked pair records the live sound's left into the odd track and its right
+  into the even one (a mono track records the sum, as before); with a bounce each side hears the tape's own side.
+- **The edits** act on both: lift and drop (a pair's clip drops back onto the chosen track's pair; a mono take
+  dropped onto a pair goes on both), split, join, slide (both as far as both can go), erase. Loop the take uses the
+  chosen track's.
+- **The screen:** a bracket joins the pair's numbers, both numbers orange (red recording) while it is the pair chosen,
+  and the recording drawn on both lanes.
+- **The sound:** alone, the tape plays a pair hard left and right; it tells the core (the tracks service's
+  `stereo`), so the mixer does the same.
+- **The pool:** a pair's recording is its two sides interleaved, left on even samples and right on odd, one append
+  point as always; each track's segment reads every other sample (`seg.wide`, the byte that was padding: every table
+  written before reads as it did). The window, the chunks and the storage are unchanged. A take's peaks are the two
+  sides', so both lanes draw the louder.
+- **Kept:** the links are in the tape's settings (version 2; version 1 loads with none).
+
 **Speed and tempo** (the owner, 2026-12-04; ABI 7, ADR 0012): the tape's speed moves the tempo. Its speed is the
 transport's rate (it posts `SET_RATE`), and the core runs the clock at the tempo times it: an octave up, the
 click and the sequencers go twice as fast. The tape's bars are in tape time, so they stay on the audio they were
@@ -191,8 +211,9 @@ Today the tape is all in RAM: eight mono 16-bit tracks, about 705 KB a second, s
 (E255), and gone at power-off. The owner: "39 seconds is really short. I kinda want a full six-minute tape."
 
 Decided:
-- **Eight mono tracks stay.** Stereo is two tracks linked and panned hard left and right, by a UX still to design
-  ("we'll probably come up with some UX to record in stereo to link two tracks together"); no stereo track format.
+- **Eight mono tracks stay.** Stereo is two tracks linked and panned hard left and right ("we'll probably come up
+  with some UX to record in stereo to link two tracks together"); no stereo track format. Built in E353 (above,
+  "Stereo by pairs").
 - **Six minutes**, as the guide says (254 MB for a full tape: about half the storage).
 
 The shape (not designed in detail; the stock firmware does the same in outline: raw chunks on the NAND and a table
