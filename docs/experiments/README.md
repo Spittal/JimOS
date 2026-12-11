@@ -14881,4 +14881,46 @@ and read `jimos log --target device`: `display: frames` (drawing under about 15 
 greys on the panel: the cat's coat (0x5e616c) and Moon's block (white at 0.2) may be too dark there (drawing.md,
 style 4).
 
-## E367: Hot Tub: a Russian Blue in a barrel, in flat tones (in progress, lane/iso)
+## E367: Hot Tub: a Russian Blue in a barrel, in flat tones (2026-12-11)
+
+The owner, on E366's isometric tub and its cat: "Toad and Hot tub are bad"; for Hot Tub, "more 'side on' like the
+monkey with the cat closer to cam" (the snow monkey in the hot spring), and "let's iterate with SVG first". Simulator
+only (lane/iso, without the unit): **a device check is owed**, below.
+
+**How the look was found** (SVG mockups, shown one at a time, none of it in the tree): a trace of the monkey's
+photograph in line art; the same for a Russian Blue ("it's bad"); then a cat drawn from scratch with the photographs
+as reference only: "more stoic, and more depth, a little more realism". Depth came from flat tones, not lines. The
+owner then, in turn: the far eye belongs behind the nose (the head turned half away, not flat); "less smile"; "now
+looks angry" (slit eyes slanting to the nose, a dark brow line, a dipped mouth: all three undone); "relaxed, almost
+sleepy"; "remove fur lines, other than ears"; the barrel back, "just a little bit of it on the margins", the cat in
+it; the light patch on the chin gone and the ears' roots smoothed. drawing.md has it as "A portrait".
+
+**The picture** (modules/hottub/screen.c, rewritten; `jim/iso.h` no longer used by it): the barrel from the side and
+close, its rim an ellipse 300 px wide running off both edges, 8 px of staves and one hoop along the bottom; the water
+inside; the cat up to his neck in it, turned half away. His head is one closed loop of 37 points drawn as a
+Catmull-Rom spline (cubic Beziers, integer); the side of his head and the lines along his edge are runs of that same
+loop, so they lie exactly on it. Three greys of one coat, a bright edge down the lit profile, a dim one behind.
+
+**What the synth does to him** (the owner's mapping, 2026-12-11):
+- **lo-fi: his eyes.** "Lo-fi alllll the way down eyes wide open"; turned up they close; all the way, shut. The eye is
+  drawn wide open and the lid comes down over it in his face's tone, onto the lower lid.
+- **detune: ripples** from his neck, white, one to four; "no ripples at zero". They go out while it sounds.
+- **resonance: the green in his eyes**, from grey at none.
+- **cutoff: whisker length**, blue, 0.3 to 1.3 of the drawn length.
+- **the sound: steam rising.** None in silence; up to seven wisps, 12 to 86 px tall with the level, rising as fast as
+  it is loud. A pale grey: it is nobody's control now. The rim is plain wood for the same reason. Nothing on the
+  screen is orange: the lo-fi's part is the lids.
+
+Gone with the old picture: the rim's waver and steps, the bubbles, the green rings, the towel, the tail, and the
+view's `wobble` clock (the view is 16 bytes of big memory, from 20).
+
+**Checked:** `./jimos test` 99 of 99 (hottub.jss: its three goldens regenerated and a fourth, hottub-plain, with every
+control at none: all four looked at); `scripts/check.sh` and `scripts/check.sh --device` pass. The module file is
+43688 bytes for the unit. No golden audio hash changed (the screen only).
+
+**Not measured: the frame's cost on the unit.** The picture is some thirty fills (about twenty of them shaded at
+the edge, `jim_fill_path`, the dear kind) and forty strokes, about 150 Bezier curves a frame. It may well be over the
+panel's 15 ms. **The device check owed (Platform lane):** install the module, hold a chord with every control up, and
+read `display: frames` and `frames a second` from the log, and `stack: least free bytes`. If it is over: the fills
+whose edges a line already covers can go solid first (the neck, the nose), then the ears and hollows. Look at the
+greys on the panel too: his coat's darkest tone (0x222b38) against black (drawing.md, style 4).

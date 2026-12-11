@@ -40,8 +40,9 @@ words and values on it come from the kit.
 
 ## Isometric: the look of Bricks and the stack
 
-The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Hot Tub, Toad,
-Gears, Fabric, Moon and Sink follow Bricks and the stack page (E366). `jim/iso.h` holds what they share:
+The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Toad, Gears, Fabric, Moon
+and Sink follow Bricks and the stack page (E366); Hot Tub did too, until the owner chose a portrait for it (E367,
+"A portrait", below). `jim/iso.h` holds what they share:
 
 - **One projection:** x down to the right, y down to the left, z up; screen x = x - y, screen y = (x + y) / 2 - z. A
   square on the floor is a diamond twice as wide as high, a circle of radius r an ellipse 1.41 r by 0.71 r. Something
@@ -49,7 +50,7 @@ Gears, Fabric, Moon and Sink follow Bricks and the stack page (E366). `jim/iso.h
 - **Solid things, lit from the left:** a face is filled opaque (`jim_fill_path_solid`, its edge under the outline) in
   a faded tint of its part's colour: the top the brightest, a face toward the left 5/8 of it, toward the right 3/8;
   then outlined in the colour itself, 1.4 px. `jim_iso_draw_box` does a box. A round thing is a prism: a face a side,
-  shaded round from the left (Hot Tub's staves).
+  shaded round from the left.
 - **A thing on black:** on its own plate or floor, the picture's middle near the
   screen's (a 2:1 diamond 200 px wide is 100 high: the art's 136 rows decide the size). Under the kit's blocks the
   picture has about 60 rows: a block 80 px wide (Moon).
@@ -59,8 +60,14 @@ Gears, Fabric, Moon and Sink follow Bricks and the stack page (E366). `jim/iso.h
   voxel art"; "it looks like it's on a platform in space"). A made thing may be boxes (a tap, a loom); a living thing
   stays round and looks like itself (Toad: tones of its own colour, the light on top, shade down its right). A place
   (a swamp) fills the picture; only a thing stands alone on black.
-- **Characters are welcome** (Bricks' hand, Hot Tub's cat, Toad): in colours of their own, never an encoder's, moving
-  only with the sound.
+- **Characters are welcome** (Bricks' hand, Toad): in colours of their own, never an encoder's, moving only with the
+  sound.
+- **A portrait** (Hot Tub's cat, E367; the owner, 2026-12-11, after two isometric tubs: "more stoic, and more depth, a
+  little more realism"): one creature close and from the side, filling the art, in flat tones like a woodblock print
+  (three greys of one coat by where the light falls, a bright edge down the lit side, a dim one behind), no fur lines.
+  Its shapes are smooth curves through a few points (a table of points and one spline routine: hottub/screen.c). Here
+  the controls are the character itself, each still in its encoder's colour where it has one to show: the green in
+  its eyes, blue whiskers, white ripples (the lo-fi shuts its eyes and has no colour to show). Work the look out as an SVG first and show it; port it when it is right.
 
 ## Speed: what the measurements showed
 

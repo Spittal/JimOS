@@ -1,4 +1,4 @@
-/* Hot Tub's screen (docs/drawing.md): a hot tub, private to the engine. */
+/* Hot Tub's screen (docs/drawing.md): a cat in a barrel of hot water, private to the engine. */
 #ifndef HOTTUB_SCREEN_H
 #define HOTTUB_SCREEN_H
 
@@ -16,17 +16,16 @@ typedef struct hottub_view {
     uint32_t clock;  /* frames heard */
     int32_t heard_x; /* the output's level (Q15), smoothed, 8 bits more */
     uint32_t seen;   /* idle(): the clock at the last frame */
-    uint32_t rise;   /* idle(): the steam's and bubbles' clock, Q8 frames, faster as it is louder */
-    uint32_t wobble; /* idle(): the rim's waver, Q4 frames */
+    uint32_t rise;   /* idle(): the steam's and ripples' clock, Q8 frames, faster as it is louder */
 } hottub_view;
 
 typedef struct hottub_picture {
-    q15 cutoff;      /* blue: the steam, taller and thicker */
-    q15 resonance;   /* green: rings on the water */
-    q15 detune;      /* white: the bubbles, more of them */
-    q15 lofi;        /* orange: the rim, rougher and wavering */
+    q15 cutoff;      /* blue: his whiskers, longer */
+    q15 resonance;   /* green: the green in his eyes */
+    q15 detune;      /* white: ripples from his neck, none at none */
+    q15 lofi;        /* orange: his eyes, closing */
     int32_t loud;    /* what is heard, 0..256 */
-    uint32_t rise, wobble;
+    uint32_t rise;
 } hottub_picture;
 
 void hottub_draw_picture(const hottub_picture *p, const struct jim_canvas *canvas);

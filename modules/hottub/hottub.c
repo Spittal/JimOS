@@ -574,7 +574,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 
 /* ---- The screen (screen.c draws it). ---- */
 
-/* Before each frame: the steam rises, the bubbles live and the rim wavers by the time heard since the last
+/* Before each frame: the steam rises and the ripples go out by the time heard since the last
  * (docs/drawing.md, speed 7), as fast as it is loud; still when silent. */
 static JIM_COLD void idle(void *state)
 {
@@ -591,7 +591,6 @@ static JIM_COLD void idle(void *state)
         return;
     }
     view->rise += dt * (64u + loud) / 8u;      /* Q8 frames, 0.25 .. 1.25 of time */
-    view->wobble += dt * (128u + loud) / 16u;  /* the rim's waver: 0.5 .. 1.5 of time, Q4 */
 }
 
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
@@ -606,7 +605,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         .lofi = s->lofi,
         .loud = loud,
         .rise = view ? view->rise : 0,
-        .wobble = view ? view->wobble : 0,
     };
     hottub_draw_picture(&p, canvas);
     const jim_rect a = jim_ui_safe();

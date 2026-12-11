@@ -1,15 +1,14 @@
-# Hot Tub's own screen (docs/drawing.md, jim/iso.h): a round wooden hot tub seen from above at an angle, a grey cat
-# in it with a towel on its head. Blue the steam (cutoff: taller as it opens), green rings on the water from the jets
-# (resonance), white the bubbles (detune: more of them), orange the rim (lo-fi: smooth at none; it wavers and turns to
-# steps, the lost bits). It bubbles with the sound: the steam rises, bubbles swell and pop, rings spread, the rim
-# wavers, the cat shuts its eyes; silent, it stands still and the cat looks at you. Run: jimos test. Goldens:
-# golden/hottub-*.png, looked at before committing.
+# Hot Tub's own screen (docs/drawing.md; E367): a Russian Blue up to his neck in a barrel of hot water, seen from the
+# side, in flat tones. Orange (lo-fi) shuts his eyes: none, wide open; all the way, shut. White (detune) is the
+# ripples from his neck, none at none. Green (resonance) is the green in his eyes. Blue (cutoff) is how long his
+# whiskers are. The steam is the sound: more and taller the louder, rising with it; silent, none, and all is still.
+# Run: jimos test. Goldens: golden/hottub-*.png, looked at before committing.
 
 instrument synth hottub
 press synth
 expect ui bar.crumbs == synth / hottub
 expect ui hottub.bubbling == no
-expect screen golden/hottub-start.png       # still: a smooth rim, a little steam
+expect screen golden/hottub-start.png       # still: no steam, his eyes open
 
 down c4
 down e4
@@ -22,10 +21,10 @@ expect screen golden/hottub-bubbling.png
 up c4
 up e4
 up g4
-turn enc1 40                                # cutoff open: tall steam
-turn enc2 40                                # resonance: rings on the water
-turn enc3 60                                # detune: many bubbles
-turn enc4 100                               # lo-fi all the way: the rim in steps, wavering
+turn enc1 40                                # cutoff open: long whiskers
+turn enc2 40                                # resonance: his eyes green
+turn enc3 60                                # detune: four ripples
+turn enc4 100                               # lo-fi all the way: his eyes shut
 down c4
 down g4
 wait 700ms
@@ -35,3 +34,9 @@ up g4
 wait 5s
 expect audio silent
 expect ui hottub.bubbling == no
+
+turn enc1 -100                              # cutoff shut: stubs of whiskers
+turn enc2 -100                              # no resonance: grey eyes
+turn enc3 -100                              # no detune: no ripples
+turn enc4 -100                              # no lo-fi: his eyes wide open
+expect screen golden/hottub-plain.png

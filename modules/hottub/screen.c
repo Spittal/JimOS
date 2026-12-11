@@ -1,62 +1,79 @@
 /*
- * Hot Tub's screen: a round wooden hot tub seen from above at an angle (isometric, as Bricks and the stack page:
- * jim/iso.h, docs/drawing.md), and a grey cat taking the waters in it, leaning back with its arms along the rim and a
- * folded towel on its head. The staves and hoops are a warm tan, lit from the left; each part an encoder changes is in
- * that encoder's colour:
- *   blue    cutoff: the steam rising off the water, taller and stronger as the filter opens
- *   green   resonance: rings spreading on the water from the jets
- *   white   detune: bubbles on the water, more of them
- *   orange  lo-fi: the rim, smooth at none; turned up it wavers (the pitch drift) and turns to steps (the lost bits)
- * Motion follows what is heard (hottub.c, idle): the steam rises, the bubbles swell and pop, the rings spread and the
- * rim wavers as fast as it is loud; the cat shuts its eyes, nods and sways its tail. Silent, all of it stands still and
- * the cat looks at you.
+ * Hot Tub's screen: a Russian Blue up to his neck in a barrel of hot water, seen from the side and close, turned half
+ * away and at peace. The barrel's rim runs off both edges and only a strip of its staves shows along the bottom; the
+ * rest is the cat. Drawn in flat tones, as a woodblock print (the owner's choice, 2026-12-11, in place of the
+ * isometric tub): the side of his head, his face turned to the light, the shade under his jaw, a bright edge down the
+ * lit profile. What the synth does to him:
+ *   orange  lo-fi: his eyes. None, wide open; turned up they close; all the way, shut
+ *   white   detune: ripples going out from his neck. None at none
+ *   green   resonance: the green in his eyes, grey at none
+ *   blue    cutoff: how long his whiskers are
+ *   the sound: steam off the water, more of it and taller the louder it is, rising as fast as it is loud (hottub.c,
+ *   idle); the ripples go out with it too. Silent, there is no steam and everything stands still.
  *
- * The tub is a cylinder: a circle of radius r on the floor is an ellipse r * 1.41 by r * 0.71 on the screen, so its
- * points are placed by their angle round that ellipse (0 the right, a quarter turn the front). Drawn back to front:
- * the staves, the rim's top, the inside wall, the water, what is on the water, the cat, the steam.
+ * His shapes are smooth curves through a few points each (a Catmull-Rom spline, as cubic Beziers): the points are
+ * the tables below, in pixels. The head's edge is one closed loop; the tone of its far side and the lines along it
+ * are runs of that same loop, so they lie exactly on it. Drawn back to front: the barrel's far half and the water,
+ * steam, his neck, his head, the water round him, the barrel's near half, steam.
  */
 #include "screen.h"
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
-#include "jim/iso.h"
 #include "jim/path.h"
 
 #define P(v) ((int)((v) * JIM_SUB))
 #define ART_ROWS HOTTUB_ART_ROWS
 
-#define TAN JIM_RGB(0xd8, 0xb0, 0x80)
-#define WATER JIM_RGB(0x80, 0x9c, 0xb8)
+/* His coat's tones and lines. */
+#define SIDE JIM_RGB(0x22, 0x2b, 0x38)   /* the side of his head, his neck */
+#define FACE JIM_RGB(0x34, 0x41, 0x54)   /* his face, turned to the light */
+#define HOLLOW JIM_RGB(0x2b, 0x36, 0x46) /* the eye's socket, under the cheekbone */
+#define SHADE JIM_RGB(0x0d, 0x11, 0x18)  /* under his jaw, inside his ears */
+#define LIGHT JIM_RGB(0x4a, 0x5a, 0x72)  /* the bridge of his nose, the whisker pad, the brow */
+#define EDGE JIM_RGB(0xd4, 0xe0, 0xf2)   /* the lit edge */
+#define DIM JIM_RGB(0x5d, 0x6c, 0x82)    /* the edge behind */
+#define INK JIM_RGB(0x06, 0x08, 0x0c)    /* lids, nose, mouth */
+/* The encoders' colours (docs/drawing.md). */
 #define BLUE JIM_RGB(0x5b, 0x8d, 0xff)
-#define GREEN JIM_RGB(0x1f, 0xe3, 0x9a)
 #define WHITE JIM_RGB(0xee, 0xee, 0xee)
-#define ORANGE JIM_RGB(0xff, 0xa6, 0x00)
-#define CAT JIM_RGB(0xc4, 0xc8, 0xd6)   /* the cat's lines: a light grey, a little blue */
-#define FUR JIM_RGB(0x5e, 0x61, 0x6c)   /* its coat */
-#define MUZZLE JIM_RGB(0x9a, 0x9e, 0xac)
-#define PINK JIM_RGB(0xff, 0x8c, 0xa8)  /* its nose and ears */
-#define TOWEL JIM_RGB(0xf4, 0xe6, 0xc8)
+/* The barrel and the water. */
+#define RIM_TOP JIM_RGB(0x3b, 0x28, 0x12)
+#define RIM_LINE JIM_RGB(0xb9, 0x80, 0x40)
+#define STAVE JIM_RGB(0xa8, 0x70, 0x2e)
+#define WALL JIM_RGB(0x1a, 0x11, 0x09)
+#define WALL_IN JIM_RGB(0x0c, 0x08, 0x05)
+#define HOOP JIM_RGB(0x6d, 0x7d, 0x94)
+#define POOL JIM_RGB(0x04, 0x07, 0x0c)
+#define WATER JIM_RGB(0x9f, 0xb8, 0xd8)
+#define GLINT JIM_RGB(0x7f, 0x9c, 0xc0)
+#define STEAM JIM_RGB(0xc4, 0xd2, 0xe6)
 
-#define FINE 18 /* 1.1 px */
-#define LINE 22 /* 1.4 px */
-#define RIM 30  /* 1.9 px */
+/* The barrel, in pixels: its middle, and the three ellipses of its top (the rim's outside and inside, the water). */
+#define CX 152
+#define OUT_Y 111.5
+#define OUT_RX 150
+#define OUT_RY 16
+#define IN_Y 111
+#define IN_RX 142
+#define IN_RY 13
+#define POOL_Y 113.5
+#define POOL_RX 139
+#define POOL_RY 11.5
+#define WATER_Y 117 /* the water's line on his coat */
+#define NECK_X 138  /* the ripples' middle */
 
-/* The tub, in pixels: its middle, the rim's height on the screen, its radii on the floor, its wall, the water. */
-#define CX 160
-#define RIM_Y 65
-#define OUTER 46
-#define INNER 40
-#define WALL 32   /* the staves' height */
-#define DOWN 6    /* the water below the rim */
-#define WATER_Y (RIM_Y + DOWN)
-#define STAVES 16 /* round the front half */
+#define FAR 0x80000000u /* an ellipse's far half begins here (angles: 0 the right, a quarter turn the front) */
 
-/* A radius on the floor as the ellipse's on the screen. */
-#define RX(r) (((r) * 362) >> 8)
-#define RY(r) (((r) * 181) >> 8)
+typedef struct pt {
+    int16_t x, y;
+} pt;
+#define Q(x, y) { (int16_t)P(x), (int16_t)P(y) }
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static int16_t words[2048]; /* off the stack (docs/drawing.md, speed 8): one path at a time */
-static jim_iso s = { .words = words, .max = (int)(sizeof words / sizeof words[0]) };
+static jim_path path;
+static const jim_canvas *cv;
 
 static int sin_of(uint32_t turn)
 {
@@ -68,27 +85,6 @@ static int cos_of(uint32_t turn)
     return sin_of(turn + 0x40000000u);
 }
 
-static void stroke(jim_rgb565 colour, int width, int alpha)
-{
-    jim_iso_stroke(&s, width, colour, alpha);
-}
-
-static void ellipse(int cx, int cy, int rx, int ry, uint32_t a0, uint32_t span, int n, int closed)
-{
-    for (int k = 0; k <= n; k++) {
-        const uint32_t a = a0 + (span / (uint32_t)n) * (uint32_t)k;
-        const int x = cx + ((rx * cos_of(a)) >> 15), y = cy + ((ry * sin_of(a)) >> 15);
-        if (k == 0) {
-            jim_move(&s.path, x, y);
-        } else {
-            jim_line_to(&s.path, x, y);
-        }
-    }
-    if (closed) {
-        jim_close(&s.path);
-    }
-}
-
 static uint32_t hash(uint32_t x)
 {
     x *= 0x9E3779B1u;
@@ -98,373 +94,500 @@ static uint32_t hash(uint32_t x)
     return x;
 }
 
-/* ---- The rim (orange): with the lo-fi it wavers (two slow waves round it, moving with the sound) and is drawn on a
- * coarser and coarser grid, in steps: the lost bits. The staves' tops and the water's front follow it. ---- */
-
-typedef struct lofi {
-    int sway, grid;
-    uint32_t w1, w2;
-} lofi;
-
-static lofi rough;
-
-static void rim_set(const hottub_picture *p)
+static void begin(void)
 {
-    rough.sway = (P(2.6) * p->lofi) >> 15;
-    rough.w1 = p->wobble * 3000u;
-    rough.w2 = p->wobble * 1900u;
-    rough.grid = p->lofi < 1638 ? 0 : P(1) + ((P(3) * (p->lofi - 1638)) / (32767 - 1638)); /* 1 .. 4 px */
+    jim_path_begin(&path, words, COUNT(words));
 }
 
-/* The rim's point at angle `a` round a circle of radius `r` (pixels on the floor). */
-static jim_iso_pt rim_at(uint32_t a, int r)
+static void stroke(jim_rgb565 colour, int width, int alpha)
 {
-    int x = P(CX) + ((RX(P(r)) * cos_of(a)) >> 15);
-    int y = P(RIM_Y) + ((RY(P(r)) * sin_of(a)) >> 15);
-    y += (rough.sway * sin_of(a * 3u + rough.w1)) >> 15;
-    y += ((rough.sway >> 1) * sin_of(a * 5u - rough.w2)) >> 15;
-    if (rough.grid) { /* to the grid's nearest point */
-        const int g = rough.grid;
-        x = ((x + g / 2) / g) * g;
-        y = ((y + (y < 0 ? -g : g) / 2) / g) * g;
+    jim_style style = JIM_STYLE(colour);
+    style.width = width;
+    style.alpha = alpha > 256 ? 256 : alpha;
+    style.join = JIM_JOIN_ROUND;
+    style.cap = JIM_CAP_ROUND;
+    if (style.alpha > 0) {
+        jim_stroke(cv, &path, &style);
     }
-    return (jim_iso_pt){ x, y };
 }
 
-/* The whole rim at radius `r` as a closed path: on the grid, a step across and a step down between points. */
-static void rim_path(int r)
+/* A fill whose edge a line will cover, and one whose edge shows. */
+static void solid(jim_rgb565 colour)
 {
-    const int n = 56;
-    jim_iso_pt last = { 0, 0 };
+    jim_fill_path_solid(cv, &path, colour);
+}
+
+static void fill(jim_rgb565 colour)
+{
+    jim_fill_path(cv, &path, colour, 256);
+}
+
+/* `count` stretches of the smooth curve through `p`, from point `from`: of a closed loop of `n` points (`loop`), or
+ * of an open run (its ends are its own neighbours). `move`: begin a subpath at the first point, else go on from the
+ * pen, which is there. */
+static void spline(const pt *p, int n, int loop, int from, int count, int move)
+{
+    for (int k = 0; k < count; k++) {
+        int i0 = from + k - 1, i1 = from + k, i2 = from + k + 1, i3 = from + k + 2;
+        if (loop) {
+            i0 = (i0 + n) % n, i1 %= n, i2 %= n, i3 %= n;
+        } else {
+            i0 = i0 < 0 ? 0 : i0;
+            i3 = i3 > n - 1 ? n - 1 : i3;
+        }
+        if (k == 0 && move) {
+            jim_move(&path, p[i1].x, p[i1].y);
+        }
+        jim_curve_to(&path, p[i1].x + (p[i2].x - p[i0].x) / 6, p[i1].y + (p[i2].y - p[i0].y) / 6,
+                     p[i2].x - (p[i3].x - p[i1].x) / 6, p[i2].y - (p[i3].y - p[i1].y) / 6, p[i2].x, p[i2].y);
+    }
+}
+
+static void closed(const pt *p, int n)
+{
+    spline(p, n, 1, 0, n, 1);
+    jim_close(&path);
+}
+
+static void run(const pt *p, int n)
+{
+    spline(p, n, 0, 0, n - 1, 1);
+}
+
+/* An ellipse's arc from angle a0 over `span`, in `n` lines; `move`: begin a subpath, else a line on from the pen. */
+static void arc(int cx, int cy, int rx, int ry, uint32_t a0, uint32_t span, int n, int move)
+{
     for (int k = 0; k <= n; k++) {
-        const jim_iso_pt at = rim_at((uint32_t)(k % n) * (0xFFFFFFFFu / (uint32_t)n), r);
-        if (k == 0) {
-            jim_iso_move(&s, at);
-        } else if (rough.grid) {
-            if (at.x != last.x) {
-                jim_line_to(&s.path, at.x, last.y);
-            }
-            if (at.y != last.y) {
-                jim_line_to(&s.path, at.x, at.y);
-            }
+        const uint32_t a = a0 + (span / (uint32_t)n) * (uint32_t)k;
+        const int x = cx + ((rx * cos_of(a)) >> 15), y = cy + ((ry * sin_of(a)) >> 15);
+        if (k == 0 && move) {
+            jim_move(&path, x, y);
         } else {
-            jim_iso_line(&s, at);
+            jim_line_to(&path, x, y);
         }
-        last = at;
     }
-    jim_close(&s.path);
 }
 
-/* ---- The tub's wood. ---- */
-
-/* The staves: the front half of the cylinder, a face each, lit from the left (the leftmost 5/8 of the top's light,
- * the rightmost 3/8: jim/iso.h), then the seams between them, the two hoops, the sides and the foot. */
-static void staves(void)
+static void ellipse(int cx, int cy, int rx, int ry, int n)
 {
-    const uint32_t step = 0x80000000u / STAVES;
-    for (int k = 0; k < STAVES; k++) {
-        const uint32_t a0 = (uint32_t)k * step, a1 = a0 + step;
-        const jim_iso_pt t0 = rim_at(a0, OUTER), t1 = rim_at(a1, OUTER);
-        const int x0 = P(CX) + ((RX(P(OUTER)) * cos_of(a0)) >> 15), x1 = P(CX) + ((RX(P(OUTER)) * cos_of(a1)) >> 15);
-        const int y0 = P(RIM_Y + WALL) + ((RY(P(OUTER)) * sin_of(a0)) >> 15);
-        const int y1 = P(RIM_Y + WALL) + ((RY(P(OUTER)) * sin_of(a1)) >> 15);
-        const int light = 88 - ((28 * cos_of(a0 + step / 2)) >> 15); /* 60 at the right .. 116 at the left, of 256 */
-        jim_iso_quad(&s, t0, t1, (jim_iso_pt){ x1, y1 }, (jim_iso_pt){ x0, y0 }, jim_iso_tint(TAN, light));
-    }
-    jim_iso_begin(&s); /* the seams */
-    for (int k = 1; k < STAVES; k++) {
-        const uint32_t a = (uint32_t)k * step;
-        const jim_iso_pt top = rim_at(a, OUTER);
-        jim_move(&s.path, top.x, top.y + P(2));
-        jim_line_to(&s.path, P(CX) + ((RX(P(OUTER)) * cos_of(a)) >> 15),
-                    P(RIM_Y + WALL) + ((RY(P(OUTER)) * sin_of(a)) >> 15));
-    }
-    stroke(TAN, FINE, 120);
-    jim_iso_begin(&s); /* the hoops: the front half of the tub's outline a third and four fifths of the way down */
-    for (int h = 0; h < 2; h++) {
-        ellipse(P(CX), P(RIM_Y) + (h ? P(WALL) * 4 / 5 : P(WALL) / 3), RX(P(OUTER)), RY(P(OUTER)), 0, 0x80000000u, 20, 0);
-    }
-    stroke(TAN, LINE, 256);
-    jim_iso_begin(&s); /* the sides and the foot */
-    jim_iso_move(&s, rim_at(0x80000000u, OUTER));
-    jim_line_to(&s.path, P(CX) - RX(P(OUTER)), P(RIM_Y + WALL));
-    jim_iso_move(&s, rim_at(0, OUTER));
-    jim_line_to(&s.path, P(CX) + RX(P(OUTER)), P(RIM_Y + WALL));
-    ellipse(P(CX), P(RIM_Y + WALL), RX(P(OUTER)), RY(P(OUTER)), 0, 0x80000000u, 24, 0);
-    stroke(TAN, LINE, 256);
+    arc(cx, cy, rx, ry, 0, 0xFFFFFFFFu - 0xFFFFFFFFu % (uint32_t)n, n, 1);
+    jim_close(&path);
 }
 
-/* The rim's top, the wall inside it, and the water: three fills, each inside the last, then the water's far edge. */
-static void top_and_water(void)
+/* Short level lines along the row y from x0 to x1 (pixels), their lengths `scale`/256 of 8..27 px, placed by `seed`:
+ * the light on the water. Not where `skip` says (the cat is there). */
+static void dashes(int y, int x0, int x1, int scale, uint32_t seed, int skip)
 {
-    jim_iso_begin(&s);
-    rim_path(OUTER);
-    jim_iso_solid(&s, jim_iso_tint(ORANGE, 150));
-    jim_iso_begin(&s);
-    rim_path(INNER);
-    jim_iso_solid(&s, jim_iso_tint(TAN, 44));
-    /* The water: its own far edge, and at the front the rim's inside edge, which hides the rest. */
-    const int n = 36, rx = RX(P(INNER)), ry = RY(P(INNER));
-    jim_iso_begin(&s);
-    for (int k = 0; k < n; k++) {
-        const uint32_t a = (uint32_t)k * (0xFFFFFFFFu / (uint32_t)n);
-        jim_iso_pt at = rim_at(a, INNER);
-        if (a >= 0x80000000u) { /* the far half: the water's edge, never below the rim's front at that place */
-            const jim_iso_pt front = rim_at(0u - a, INNER);
-            at.x = P(CX) + ((rx * cos_of(a)) >> 15);
-            at.y = P(WATER_Y) + ((ry * sin_of(a)) >> 15);
-            at.y = at.y > front.y ? front.y : at.y;
+    int x = x0 + (int)(hash(seed) % 10u);
+    for (int k = 0; x < x1; k++) {
+        const uint32_t r = hash(seed + (uint32_t)k * 977u + 1u);
+        int run = ((8 + (int)(r % 20u)) * scale) >> 8;
+        run = x + run > x1 ? x1 - x : run;
+        const int middle = x + run / 2;
+        if (run > 1 && !(skip && middle > 92 && middle < 196)) {
+            jim_move(&path, P(x), y);
+            jim_line_to(&path, P(x + run), y);
         }
-        if (k == 0) {
-            jim_iso_move(&s, at);
-        } else {
-            jim_iso_line(&s, at);
-        }
+        x += run + 5 + (int)((r >> 8) % 14u);
     }
-    jim_close(&s.path);
-    jim_iso_solid(&s, jim_iso_tint(WATER, 76));
-    jim_iso_begin(&s);
-    ellipse(P(CX), P(WATER_Y), rx, ry, 0x80000000u + 0x06000000u, 0x80000000u - 0x0C000000u, 22, 0);
-    stroke(WATER, FINE, 170);
 }
 
-/* The rings (green): from two jets, two each, spreading while it sounds; stronger with the resonance, fading in over
- * its first tenth. Circles on the water: twice as wide as high. */
-static void rings(const hottub_picture *p)
+/* ---- The barrel. ---- */
+
+/* Its far half: the rim's top all round (the near half is drawn again in front of him), the inside of the far wall
+ * with its staves, then the water and the light on it. */
+static void barrel_far(void)
 {
-    if (p->resonance < 330) {
-        return;
+    begin();
+    ellipse(P(CX), P(OUT_Y), P(OUT_RX), P(OUT_RY), 48);
+    solid(RIM_TOP);
+    begin();
+    arc(P(CX), P(OUT_Y), P(OUT_RX), P(OUT_RY), FAR, FAR, 28, 1);
+    stroke(RIM_LINE, 21, 230);
+    begin();
+    ellipse(P(CX), P(IN_Y), P(IN_RX), P(IN_RY), 48);
+    solid(WALL_IN);
+    begin(); /* the staves' seams, from the rim down to the water */
+    for (int k = 1; k < 16; k++) {
+        const uint32_t a = FAR + (uint32_t)k * (FAR / 16u);
+        jim_move(&path, P(CX) + ((P(IN_RX) * cos_of(a)) >> 15), P(IN_Y) + ((P(IN_RY) * sin_of(a)) >> 15));
+        jim_line_to(&path, P(CX) + ((P(POOL_RX) * cos_of(a)) >> 15), P(POOL_Y) + ((P(POOL_RY) * sin_of(a)) >> 15));
     }
-    const int strength = p->resonance >= 3277 ? 60 + ((p->resonance * 190) >> 15) : (p->resonance * 80) / 3277;
-    static const int jets[2][2] = { { CX - 27, WATER_Y + 9 }, { CX + 25, WATER_Y + 5 } };
-    for (int j = 0; j < 2; j++) {
-        for (int k = 0; k < 2; k++) {
-            const uint32_t t = ((((p->rise >> 8) * 3u) >> 2) + (uint32_t)j * 21000u + (uint32_t)k * 32768u) & 0xFFFFu; /* Q16 */
-            const int rx = P(3) + (int)((P(21) * t) >> 16), ry = rx >> 1;
-            const int born = t < 8192u ? (int)(t >> 5) : 256, dying = (int)((65536u - t) >> 8);
-            const int alpha = (strength * (born < dying ? born : dying)) >> 8;
-            if (alpha < 8) {
-                continue;
-            }
-            jim_iso_begin(&s);
-            ellipse(P(jets[j][0]), P(jets[j][1]), rx, ry, 0, 0xFFFFFFFFu, 20, 1);
-            stroke(GREEN, FINE, alpha);
-        }
+    stroke(STAVE, 16, 90);
+    begin();
+    arc(P(CX), P(IN_Y), P(IN_RX), P(IN_RY), FAR, FAR, 28, 1);
+    stroke(STAVE, 18, 256);
+    begin();
+    ellipse(P(CX), P(POOL_Y), P(POOL_RX), P(POOL_RY), 48);
+    solid(POOL);
+    begin();
+    arc(P(CX), P(POOL_Y), P(POOL_RX), P(POOL_RY), FAR, FAR, 28, 1);
+    stroke(WATER, 18, 115);
+    /* The light on the water: five rows, each as wide as the water is there, longer and brighter the nearer. */
+    static const struct {
+        int16_t y, half, scale, alpha;
+    } rows[5] = { { P(105.5), 98, 216, 45 }, { P(108.5), 123, 264, 54 }, { P(112), 135, 320, 65 },
+                  { P(116), 133, 384, 77 }, { P(120.5), 108, 456, 91 } };
+    for (int r = 0; r < 5; r++) {
+        begin();
+        dashes(rows[r].y, CX - rows[r].half, CX + rows[r].half, rows[r].scale, 0xD45u + (uint32_t)r * 7919u,
+               rows[r].y < P(119));
+        stroke(GLINT, 18, rows[r].alpha);
     }
 }
 
-/* The bubbles (white): more of them with the detune (the last fading in); each swells and pops in its own time while
- * it sounds, then comes up somewhere else. Three strokes, by how far through its life a bubble is. */
-static void bubbles(const hottub_picture *p)
+/* Its near half, in front of him: the rim's top, the wall below it with its staves, and a hoop. */
+static void barrel_near(void)
 {
-    const int32_t many = 2 * 32768 + p->detune * 14; /* Q15: 2 .. 16 */
-    const int count = (int)((many + 32767) >> 15), part = (int)(many & 32767);
-    static const int alphas[3] = { 110, 230, 150 };
-    for (int group = 0; group < 3; group++) {
-        jim_iso_begin(&s);
-        int any = 0;
-        for (int b = 0; b < count; b++) {
-            const uint32_t r = hash(0xB0BBu + (uint32_t)b * 7919u);
-            const uint32_t period = 30000u + (r & 32767u);           /* Q8 frames of the rise: about 0.7 to 1.4 s */
-            const uint32_t at = (p->rise >> 8) + (r >> 12);
-            const uint32_t life = at / period, f = ((at % period) << 8) / period; /* this life, and 0..255 through it */
-            if ((int)(f * 3 >> 8) != group) {
-                continue;
-            }
-            if (b == count - 1 && part && part < 16384 && group != 1) {
-                continue; /* the newest bubble shows only in its fullest third until it is half in (style 7) */
-            }
-            const uint32_t place = hash(r ^ (life * 0x9E37u));
-            const uint32_t a = place << 8;
-            const int reach = (int)((place >> 24) * 215u) >> 8;        /* 0..215 of 256 of the way out */
-            const int x = P(CX) + ((((RX(P(INNER - 5)) * reach) >> 8) * cos_of(a)) >> 15);
-            int y = ((((RY(P(INNER - 5)) * reach) >> 8) * sin_of(a)) >> 15);
-            y = P(WATER_Y) + (y > 0 ? (y * 3) >> 2 : y); /* the front of the water is behind the rim */
-            const int radius = P(0.9) + (int)((P(2.4) * f) >> 8);
-            ellipse(x, y - radius / 2, radius, radius, 0, 0xFFFFFFFFu, 8, 1);
-            any = 1;
-        }
-        if (any) {
-            stroke(WHITE, FINE, alphas[group]);
-        }
+    begin();
+    arc(P(CX), P(OUT_Y), P(OUT_RX), P(OUT_RY), 0, FAR, 28, 1);
+    for (int k = 28; k >= 0; k--) { /* back along the inside */
+        const uint32_t a = (uint32_t)k * (FAR / 28u);
+        jim_line_to(&path, P(CX) + ((P(IN_RX) * cos_of(a)) >> 15), P(IN_Y) + ((P(IN_RY) * sin_of(a)) >> 15));
     }
+    jim_close(&path);
+    solid(RIM_TOP);
+    begin();
+    arc(P(CX), P(OUT_Y), P(OUT_RX), P(OUT_RY), 0, FAR, 28, 1);
+    jim_line_to(&path, P(CX - OUT_RX), P(ART_ROWS + 1));
+    jim_line_to(&path, P(CX + OUT_RX), P(ART_ROWS + 1));
+    jim_close(&path);
+    solid(WALL);
+    begin(); /* the staves: closer together toward the barrel's sides, each a seam across the rim and down the wall */
+    for (int k = 1; k < 26; k++) {
+        const uint32_t a = (uint32_t)k * (FAR / 26u);
+        const int x = P(CX) + ((P(OUT_RX) * cos_of(a)) >> 15), y = P(OUT_Y) + ((P(OUT_RY) * sin_of(a)) >> 15);
+        jim_move(&path, P(CX) + ((P(IN_RX) * cos_of(a)) >> 15), P(IN_Y) + ((P(IN_RY) * sin_of(a)) >> 15));
+        jim_line_to(&path, x, y);
+        jim_line_to(&path, x, P(ART_ROWS + 1));
+    }
+    stroke(STAVE, 16, 140);
+    begin();
+    arc(P(CX), P(OUT_Y), P(OUT_RX), P(OUT_RY), 0, FAR, 28, 1);
+    stroke(RIM_LINE, 21, 230);
+    begin();
+    arc(P(CX), P(IN_Y), P(IN_RX), P(IN_RY), 0, FAR, 28, 1);
+    stroke(STAVE, 18, 256);
+    begin();
+    arc(P(CX), P(OUT_Y + 8), P(OUT_RX), P(OUT_RY), 0, FAR, 28, 1);
+    stroke(HOOP, 35, 256);
 }
 
-/* The steam (blue): wisps off the water, taller and stronger as the cutoff opens. Each a slow wave rising, its
- * points every 3 px on the wave and moving up with it (style 9); the upper part fainter. Wisps `first` to `last`. */
+/* ---- The steam (the sound): wisps off the water, more of them and taller the louder it is; none in silence. Each a
+ * slow wave rising, its points every 3 px on the wave and moving up with it (style 9); the upper part fainter. ---- */
+
 static int wisp_x(int x0, int t, int scroll, int lambda)
 {
     const int at = ((t - scroll) % lambda + lambda) % lambda;
     const uint32_t phase = (uint32_t)((at * 65536) / lambda) << 16;
-    return x0 + (((P(1) + t / 9) * sin_of(phase)) >> 15);
+    return x0 + (((P(1) + t / 22) * sin_of(phase)) >> 15);
 }
 
-static void steam(const hottub_picture *p, int first, int last)
+static void steam(const hottub_picture *p, const pt *at, int n, int alpha)
 {
-    static const int8_t at_x[5] = { 4, -45, -27, 29, 46 }, at_y[5] = { -24, 2, 12, 10, 0 }; /* 0: behind the cat */
-    const int strength = 70 + ((p->cutoff * 170) >> 15);
+    const int loud = p->loud > 256 ? 256 : p->loud < 0 ? 0 : (int)p->loud;
+    const int many = loud < 6 ? 0 : (loud * n + 255) >> 8;
     const int stepping = P(3);
-    for (int part = 0; part < 2; part++) {
-        jim_iso_begin(&s);
-        for (int w = first; w <= last; w++) {
-            const uint32_t r = hash(0x57EAu + (uint32_t)w * 131u);
-            const int base = P(WATER_Y + at_y[w]);
-            const int tall = P(10) + (((P(44) * p->cutoff) >> 15) * (200 + (int)((r >> 4) & 55u))) / 256;
+    for (int part = 0; part < 2 && many; part++) {
+        begin();
+        for (int w = 0; w < many; w++) {
+            const uint32_t r = hash(0x57EAu + (uint32_t)at[w].x * 131u);
+            const int base = at[w].y;
+            const int tall = P(12) + (((P(74) * loud) >> 8) * (190 + (int)((r >> 4) & 63u))) / 256;
             const int from = part ? (tall * 11) / 20 : 0, to = part ? tall : (tall * 11) / 20 + P(1);
-            const int lambda = P(22) + (int)((r >> 10) & 127u); /* the wave's length up the wisp */
+            const int lambda = P(30) + (int)((r >> 10) & 127u); /* the wave's length up the wisp */
             /* risen: about 6 px a second at full loudness (the rise is Q8 frames), its own start */
             const int scroll = (int)((p->rise / 117600u + ((r >> 17) & 1023u)) % (uint32_t)(lambda * stepping));
-            const int x0 = P(CX + at_x[w]);
+            const int x0 = at[w].x;
             const int shift = scroll % stepping;
             const int t0 = from + (((shift - from) % stepping) + stepping) % stepping;
-            jim_move(&s.path, wisp_x(x0, from, scroll, lambda), base - from);
+            jim_move(&path, wisp_x(x0, from, scroll, lambda), base - from);
             for (int t = t0; t < to; t += stepping) {
                 if (t > from) {
-                    jim_line_to(&s.path, wisp_x(x0, t, scroll, lambda), base - t);
+                    jim_line_to(&path, wisp_x(x0, t, scroll, lambda), base - t);
                 }
             }
-            jim_line_to(&s.path, wisp_x(x0, to, scroll, lambda), base - to);
+            jim_line_to(&path, wisp_x(x0, to, scroll, lambda), base - to);
         }
-        stroke(BLUE, LINE, part ? strength / 2 : strength);
+        stroke(STEAM, 21, part ? alpha / 2 : alpha);
     }
 }
 
-/* ---- The cat: at the back of the tub, facing us, the water to its chest, an arm along the rim either side, a folded
- * towel on its head. In pixels from the middle of its face. Nobody's control: grey, its nose and ears pink. ---- */
+/* ---- The cat. ---- */
 
-#define CAT_X CX
-#define CAT_Y 31
-#define C(x, y) (P(CAT_X) + P(x)), (P(CAT_Y) + P(y))
-#define HEAD(x, y) (P(CAT_X) + P(x)), (P(CAT_Y) + P(y) + nod) /* its head nods */
-/* The same on either side (side: -1 the left, 1 the right): P() only of a literal, so nothing floats at run time. */
-#define CS(x, y) (P(CAT_X) + side * P(x)), (P(CAT_Y) + P(y))
-#define HEADS(x, y) (P(CAT_X) + side * P(x)), (P(CAT_Y) + P(y) + nod)
-#define EYE(x, y) (P(CAT_X) + side * P(6) + P(x)), (P(CAT_Y) + P(y) + nod)
+/* The head's edge, clockwise: the near ear from its outer root (8 points), the crown (2), the far ear (7), the
+ * profile from the brow to the chin (12), the jaw back to the ear (8). He is turned half away: the muzzle stands out
+ * past the brow, and the far eye sits behind the bridge of the nose. */
+enum { EAR_NEAR = 0, CROWN = 8, EAR_FAR = 10, PROFILE = 17, JAW = 29, HEAD_N = 37 };
+static const pt head[HEAD_N] = {
+    Q(110.6, 50), Q(110, 38),   Q(110.4, 25),  Q(112.5, 15.5), Q(114, 15.5), Q(121, 20),     Q(131, 27),   Q(140, 34),
+    Q(148, 32),   Q(155, 31),
+    Q(160, 31),   Q(166, 22),   Q(173, 12.5),  Q(174.8, 12.2), Q(178, 19),   Q(180.4, 28),   Q(182.4, 36),
+    Q(185.4, 43), Q(188.6, 49.5), Q(190.6, 55), Q(191.8, 62),  Q(192, 68),   Q(194.5, 74),   Q(197, 78.5), Q(197.7, 82.5),
+    Q(196.6, 86.5), Q(195.2, 90.5), Q(191, 95.8), Q(185, 100.5),
+    Q(172, 104),  Q(156, 105),  Q(140, 102),   Q(126, 96),     Q(116, 86),   Q(111.5, 75),   Q(110.4, 65), Q(110.5, 57),
+};
+/* Where his face turns into the side of his head: from the near ear's inner root down to the jaw. */
+static const pt turn[6] = { Q(140, 34), Q(146, 48), Q(149, 62), Q(151, 78), Q(160, 96), Q(172, 104) };
+
+static const pt neck[10] = { Q(118, 86), Q(111, 100), Q(100, 110), Q(86, 118), Q(86, 124),
+                             Q(186, 124), Q(181, 117), Q(177, 110), Q(180, 100), Q(150, 96) };
+static const pt under_jaw[8] = { Q(120, 92), Q(140, 102), Q(158, 105.5), Q(180, 102.5),
+                                 Q(178, 109), Q(181, 117), Q(118, 117), Q(115, 104) };
+static const pt nape[4] = { Q(117, 90), Q(111, 100), Q(100, 110), Q(87, 117) };
+static const pt throat[3] = { Q(181, 102.5), Q(177.5, 110), Q(181, 116.5) };
+
+static const pt in_ear_near[7] = { Q(115.5, 48), Q(113.2, 36), Q(113.8, 21.5), Q(121, 24.5),
+                                   Q(129, 30.5), Q(135.5, 36.5), Q(126, 44.5) };
+static const pt in_ear_far[6] = { Q(164.5, 31), Q(169, 22), Q(173.5, 16), Q(176.5, 23), Q(177.5, 32), Q(171, 34) };
+static const pt ear_hair[5] = { Q(118, 46), Q(121.5, 44), Q(125, 42.5), Q(128.5, 41.5), Q(119.5, 38) };
+static const pt ear_fold[3] = { Q(161, 31.5), Q(166, 27), Q(173.5, 14) };
+
+static const pt socket[5] = { Q(170, 60.5), Q(176, 59.5), Q(180, 68), Q(177, 73), Q(172.5, 70) };
+static const pt cheek[5] = { Q(154, 76), Q(166, 75), Q(174, 82), Q(172, 92), Q(162, 92) };
+static const pt pad[6] = { Q(176.5, 81), Q(185, 79), Q(191, 85), Q(189.5, 92), Q(181, 94.5), Q(174.5, 89) };
+static const pt brow_light[6] = { Q(152, 56), Q(160, 52.5), Q(169, 53), Q(174, 57), Q(165, 58), Q(156, 60.5) };
+static const pt brow[4] = { Q(153, 57.5), Q(161, 54), Q(170, 55), Q(175, 58.5) };
+static const pt under_eye[3] = { Q(160.5, 72.6), Q(166, 73.4), Q(171, 72.4) };
+
+static const pt bridge[7] = { Q(175.5, 59.5), Q(183, 57), Q(186.4, 65), Q(189.8, 72),
+                              Q(193.5, 77.3), Q(187.5, 79), Q(181.5, 71) };
+static const pt bridge_far[4] = { Q(183, 57), Q(186.4, 65), Q(189.8, 72), Q(193.5, 77.3) };
+static const pt bridge_near[3] = { Q(175.5, 60), Q(181.5, 71), Q(187, 79) };
+
+static const pt nose[6] = { Q(187.2, 79), Q(192, 77.4), Q(196.6, 79.4), Q(195.6, 83), Q(192.6, 85.2), Q(189.2, 83.2) };
+static const pt mouth[4] = { Q(192.2, 88.4), Q(189.4, 90.4), Q(185.5, 90.9), Q(182, 90.2) };
+static const pt pores[5] = { Q(180.5, 84), Q(183.8, 84.6), Q(179.5, 86.8), Q(182.8, 87.6), Q(186, 87.8) };
+
+/* His whiskers and the long hairs of his brows, at full length: each from its root, the first point. */
+static const pt whiskers[8][4] = {
+    { Q(181, 84.5), Q(166, 84), Q(150, 87), Q(135, 94) },    { Q(180, 87.5), Q(166, 91), Q(153, 98), Q(142, 108) },
+    { Q(182, 90), Q(171, 97), Q(163, 105), Q(158, 113) },    { Q(196, 85.5), Q(203, 86.5), Q(210, 90), Q(210, 90) },
+    { Q(195.8, 88), Q(202, 91.5), Q(207, 97), Q(207, 97) },  { Q(162, 55.5), Q(158, 48), Q(152, 43), Q(152, 43) },
+    { Q(167, 55.5), Q(165, 48), Q(161, 42.5), Q(161, 42.5) }, { Q(189, 56), Q(192, 50), Q(196, 46), Q(196, 46) },
+};
+static const uint8_t whisker_points[8] = { 4, 4, 4, 3, 3, 3, 3, 3 };
+
+/* An eye, between its corners (`outer`, `inner`). Wide open its upper lid stands `reach` above their line and the
+ * lower lid hangs `drop` below; `open` (Q15) brings the upper lid down onto the lower. The eye is drawn wide open (the
+ * iris, the pupil at `px`, `rx` by `ry`), then the lid over it in his face's tone, then the lids' lines. */
+static void eye(pt outer, pt inner, int reach, int drop, int px, int rx, int ry, int open, jim_rgb565 iris)
+{
+    const int dx = inner.x - outer.x, dy = inner.y - outer.y;
+    const pt a = { (int16_t)(outer.x + dx * 3 / 10), (int16_t)(outer.y + dy * 3 / 10) };  /* toward the outer corner */
+    const pt b = { (int16_t)(outer.x + dx * 17 / 25), (int16_t)(outer.y + dy * 17 / 25) }; /* toward the inner */
+    const int top_a = a.y - reach * 9 / 10, top_b = b.y - reach, low = drop + P(0.3);
+    const int lid_a = a.y + low + (((top_a - a.y - low) * open) >> 15);
+    const int lid_b = b.y + low + (((top_b - b.y - low) * open) >> 15);
+    const pt whole[6] = { outer, { a.x, (int16_t)top_a }, { b.x, (int16_t)top_b }, inner,
+                          { b.x, (int16_t)(b.y + low) }, { a.x, (int16_t)(a.y + low) } };
+    if (open > 1200) {
+        begin();
+        closed(whole, 6);
+        fill(iris);
+        begin();
+        ellipse(px, P(66.6), rx, ry, 10);
+        fill(JIM_BLACK);
+        if (open > 16384 && rx > P(1.5)) { /* the light in it, once it is more open than shut */
+            begin();
+            ellipse(px + P(1.1), P(65.2), P(0.7), P(0.7), 6);
+            fill(WHITE);
+        }
+        /* The lid: from where it stands wide open (and a little above: the iris's edge is under it) down to where it
+         * is now. */
+        const pt cover[8] = { { (int16_t)(outer.x - P(1)), outer.y },
+                              { a.x, (int16_t)(top_a - P(1.2)) },
+                              { b.x, (int16_t)(top_b - P(1.2)) },
+                              { (int16_t)(inner.x + P(1)), inner.y },
+                              inner,
+                              { b.x, (int16_t)lid_b },
+                              { a.x, (int16_t)lid_a },
+                              outer };
+        begin();
+        spline(cover, 4, 0, 0, 3, 1);
+        jim_line_to(&path, inner.x, inner.y);
+        spline(cover + 4, 4, 0, 0, 3, 0);
+        jim_close(&path);
+        fill(FACE);
+        begin(); /* the lower lid */
+        run(whole + 3, 3);
+        jim_curve_to(&path, a.x - dx / 10, a.y + low, outer.x + dx / 12, outer.y + low / 2, outer.x, outer.y);
+        stroke(INK, 19, 256);
+    }
+    const pt lid[4] = { { (int16_t)(outer.x - P(0.7)), (int16_t)(outer.y + P(0.2)) },
+                        { a.x, (int16_t)(lid_a - P(0.4)) },
+                        { b.x, (int16_t)(lid_b - P(0.4)) },
+                        { (int16_t)(inner.x + P(0.6)), inner.y } };
+    begin();
+    run(lid, 4);
+    stroke(INK, 27, 256);
+    const int up = P(2.2) + ((P(1.2) * (32767 - open)) >> 15); /* the lid's fold: more lid shows as it comes down */
+    const pt fold[3] = { { (int16_t)(lid[0].x - P(0.3)), (int16_t)(lid[0].y - up) },
+                         { (int16_t)(lid[1].x - P(0.3)), (int16_t)(lid[1].y - up) },
+                         { (int16_t)(lid[2].x - P(0.3)), (int16_t)(lid[2].y - up) } };
+    begin();
+    run(fold, 3);
+    stroke(LIGHT, 16, 256);
+}
 
 static void cat(const hottub_picture *p)
 {
-    const int loud = p->loud > 256 ? 256 : p->loud < 0 ? 0 : (int)p->loud;
-    const int sway = (sin_of(p->wobble * 5200u) * loud) >> 8;  /* Q15: about a nod every 1.2 s while it sounds */
-    const int nod = (P(1) * sway) >> 15;
-    const int bliss = loud * 6 > 256 ? 256 : loud * 6;         /* its eyes shut as soon as it hears anything */
+    /* His neck and the top of his shoulders, in the shade of his head. */
+    begin();
+    closed(neck, COUNT(neck));
+    solid(SIDE);
+    begin();
+    closed(under_jaw, COUNT(under_jaw));
+    fill(SHADE);
+    begin();
+    run(nape, COUNT(nape));
+    stroke(DIM, 18, 256);
+    begin();
+    run(throat, COUNT(throat));
+    stroke(EDGE, 18, 180);
 
-    /* The tail, out of the water in front of it, its tip swaying. */
-    const int tip = (P(4) * sway) >> 15;
-    jim_iso_begin(&s);
-    jim_move(&s.path, C(21, 28));
-    jim_curve_to(&s.path, C(21, 23), (P(CAT_X) + P(27) + tip / 2), (P(CAT_Y) + P(24)), (P(CAT_X) + P(27) + tip),
-                 (P(CAT_Y) + P(18)));
-    stroke(CAT, 40, 256);
-    jim_iso_begin(&s); /* where it leaves the water */
-    ellipse(P(CAT_X + 21), P(CAT_Y + 28), P(4), P(1.6), 0, 0xFFFFFFFFu, 10, 1);
-    stroke(WATER, FINE, 170);
-
-    /* The arms, back along the rim, a paw at each end. */
-    for (int side = -1; side <= 1; side += 2) {
-        jim_iso_begin(&s);
-        jim_move(&s.path, CS(7, 7));
-        jim_curve_to(&s.path, CS(14, 4), CS(22, 3), CS(28, 3.5));
-        jim_curve_to(&s.path, CS(33, 4), CS(33, 10), CS(28, 10.5));
-        jim_curve_to(&s.path, CS(22, 11), CS(15, 12), CS(9, 15));
-        jim_close(&s.path);
-        jim_iso_solid(&s, FUR);
-        stroke(CAT, LINE, 256);
-        jim_iso_begin(&s); /* its toes */
-        jim_move(&s.path, CS(29, 5.5));
-        jim_line_to(&s.path, CS(31, 6));
-        jim_move(&s.path, CS(29, 8));
-        jim_line_to(&s.path, CS(31, 8));
-        stroke(CAT, FINE, 200);
+    /* His head in the face's tone, then the side turned from the light: the loop from the jaw round the near ear,
+     * and back down where the face turns. */
+    begin();
+    closed(head, HEAD_N);
+    solid(FACE);
+    begin();
+    spline(head, HEAD_N, 1, JAW, HEAD_N - JAW + CROWN - 1, 1);
+    spline(turn, COUNT(turn), 0, 0, COUNT(turn) - 1, 0);
+    jim_close(&path);
+    fill(SIDE);
+    /* Inside the ears, dark; the hair across the near one; the far one's fold. */
+    begin();
+    closed(in_ear_near, COUNT(in_ear_near));
+    closed(in_ear_far, COUNT(in_ear_far));
+    fill(SHADE);
+    begin();
+    for (int k = 0; k < COUNT(ear_hair); k++) {
+        jim_move(&path, ear_hair[k].x, ear_hair[k].y);
+        jim_curve_to(&path, ear_hair[k].x + P(0.9), ear_hair[k].y - P(3), ear_hair[k].x + P(1.8), ear_hair[k].y - P(6.2),
+                     ear_hair[k].x + P(2.6), ear_hair[k].y - P(9.5));
     }
+    stroke(DIM, 16, 205);
+    /* The hollows (the eye's socket against the nose, under the cheekbone), then the light (the whisker pad, the
+     * brow over the near eye). */
+    begin();
+    closed(socket, COUNT(socket));
+    closed(cheek, COUNT(cheek));
+    fill(HOLLOW);
+    begin();
+    closed(pad, COUNT(pad));
+    closed(brow_light, COUNT(brow_light));
+    fill(LIGHT);
 
-    /* The body, down into the water, and the ripple round it. */
-    jim_iso_begin(&s);
-    jim_move(&s.path, C(-9, 6));
-    jim_curve_to(&s.path, C(-13, 11), C(-14, 17), C(-12, 22));
-    jim_line_to(&s.path, C(12, 22));
-    jim_curve_to(&s.path, C(14, 17), C(13, 11), C(9, 6));
-    jim_close(&s.path);
-    jim_iso_solid(&s, FUR);
-    jim_iso_begin(&s);
-    jim_move(&s.path, C(-10, 9));
-    jim_curve_to(&s.path, C(-13, 13), C(-14, 18), C(-12, 22));
-    jim_move(&s.path, C(10, 9));
-    jim_curve_to(&s.path, C(13, 13), C(14, 18), C(12, 22));
-    stroke(CAT, LINE, 256);
-    jim_iso_begin(&s);
-    ellipse(P(CAT_X), P(CAT_Y + 22), P(15), P(4), 0xF8000000u, 0x90000000u, 12, 0);
-    stroke(WATER, FINE, 200);
+    /* The edge: dim behind, from the jaw round the near ear and over the crown; bright down the lit profile. */
+    begin();
+    spline(head, HEAD_N, 1, JAW + 3, HEAD_N - (JAW + 3) + EAR_FAR + 1, 1);
+    stroke(DIM, 19, 256);
+    begin();
+    spline(head, HEAD_N, 1, JAW - 1, 4, 1);
+    stroke(DIM, 18, 205);
+    begin();
+    spline(head, HEAD_N, 1, EAR_FAR + 1, JAW - 1 - (EAR_FAR + 1), 1);
+    stroke(EDGE, 21, 256);
+    begin();
+    run(ear_fold, COUNT(ear_fold));
+    stroke(DIM, 16, 230);
 
-    /* The head: a wide face, its ears part of the outline. */
-    jim_iso_begin(&s);
-    jim_move(&s.path, HEAD(-13.5, 1));
-    jim_curve_to(&s.path, HEAD(-13.5, -2), HEAD(-13, -4), HEAD(-12.5, -6));
-    jim_line_to(&s.path, HEAD(-12.5, -16.5));
-    jim_line_to(&s.path, HEAD(-4.5, -10.5));
-    jim_curve_to(&s.path, HEAD(-2, -11.3), HEAD(2, -11.3), HEAD(4.5, -10.5));
-    jim_line_to(&s.path, HEAD(12.5, -16.5));
-    jim_line_to(&s.path, HEAD(12.5, -6));
-    jim_curve_to(&s.path, HEAD(13, -4), HEAD(13.5, -2), HEAD(13.5, 1));
-    jim_curve_to(&s.path, HEAD(13.5, 8), HEAD(7, 11), HEAD(0, 11));
-    jim_curve_to(&s.path, HEAD(-7, 11), HEAD(-13.5, 8), HEAD(-13.5, 1));
-    jim_close(&s.path);
-    jim_iso_solid(&s, FUR);
-    stroke(CAT, LINE, 256);
-    jim_iso_begin(&s); /* inside its ears */
-    for (int side = -1; side <= 1; side += 2) {
-        jim_move(&s.path, HEADS(10.5, -8));
-        jim_line_to(&s.path, HEADS(10.8, -13));
-        jim_line_to(&s.path, HEADS(7, -10));
+    /* His eyes. Lo-fi (orange) shuts them: none, wide open; all the way, shut. Resonance (green) is the green in
+     * them, from grey. The far one first: the bridge of his nose stands in front of its corner. */
+    const int lofi = p->lofi < 0 ? 0 : p->lofi, open_q15 = 32767 - lofi;
+    const int g = p->resonance < 0 ? 0 : p->resonance;
+    const jim_rgb565 iris = JIM_RGB((unsigned)(0x66 + (((0x1f - 0x66) * g) >> 15)),
+                                    (unsigned)(0x74 + (((0xe3 - 0x74) * g) >> 15)),
+                                    (unsigned)(0x8a + (((0x9a - 0x8a) * g) >> 15)));
+    eye((pt)Q(185.6, 68.2), (pt)Q(190.9, 67.6), P(4.4), P(1.2), P(188.8), P(1.2), P(2.2), open_q15, iris);
+    begin();
+    closed(bridge, COUNT(bridge));
+    fill(LIGHT);
+    begin();
+    run(bridge_far, COUNT(bridge_far));
+    stroke(EDGE, 16, 205);
+    begin();
+    run(bridge_near, COUNT(bridge_near));
+    stroke(FACE, 18, 256);
+    eye((pt)Q(157.2, 67.9), (pt)Q(172.4, 68), P(5.4), P(2.4), P(166), P(2.1), P(2.9), open_q15, iris);
+    begin();
+    run(under_eye, COUNT(under_eye));
+    stroke(SIDE, 18, 256);
+    begin();
+    run(brow, COUNT(brow));
+    stroke(DIM, 16, 115);
+
+    /* His nose and his mouth, level. */
+    begin();
+    closed(nose, COUNT(nose));
+    fill(INK);
+    stroke(EDGE, 13, 256);
+    begin();
+    jim_move(&path, P(192.6), P(85.2));
+    jim_line_to(&path, P(192.2), P(88.4));
+    run(mouth, COUNT(mouth));
+    jim_move(&path, P(192.2), P(88.4));
+    jim_line_to(&path, P(194.8), P(89.6));
+    stroke(INK, 19, 256);
+    begin();
+    for (int k = 0; k < COUNT(pores); k++) {
+        ellipse(pores[k].x, pores[k].y, P(0.55), P(0.55), 6);
     }
-    stroke(PINK, FINE, 200);
-    jim_iso_begin(&s); /* its muzzle */
-    ellipse(P(CAT_X), P(CAT_Y + 5.2) + nod, P(5.5), P(3.6), 0, 0xFFFFFFFFu, 12, 1);
-    jim_iso_solid(&s, MUZZLE);
-    jim_iso_begin(&s); /* its nose */
-    jim_move(&s.path, HEAD(-1.6, 2.6));
-    jim_line_to(&s.path, HEAD(1.6, 2.6));
-    jim_line_to(&s.path, HEAD(0, 4.4));
-    jim_close(&s.path);
-    jim_iso_solid(&s, PINK);
-    jim_iso_begin(&s); /* its mouth */
-    jim_move(&s.path, HEAD(-3, 5.6));
-    jim_curve_to(&s.path, HEAD(-2.4, 7.4), HEAD(-0.6, 7.4), HEAD(0, 5));
-    jim_curve_to(&s.path, HEAD(0.6, 7.4), HEAD(2.4, 7.4), HEAD(3, 5.6));
-    stroke(JIM_BLACK, FINE, 256);
-    jim_iso_begin(&s); /* its whiskers */
-    for (int side = -1; side <= 1; side += 2) {
-        jim_move(&s.path, HEADS(7, 4.6));
-        jim_line_to(&s.path, HEADS(17.5, 3));
-        jim_move(&s.path, HEADS(7, 6.2));
-        jim_line_to(&s.path, HEADS(17, 7.6));
-    }
-    stroke(CAT, 14, 200);
-    /* Its eyes: open and round while nothing sounds, shut and content while it does (they fade between). */
-    if (bliss < 250) {
-        jim_iso_begin(&s);
-        for (int side = -1; side <= 1; side += 2) {
-            ellipse(P(CAT_X + side * 6), P(CAT_Y - 1.5) + nod, P(1.5), P(1.9), 0, 0xFFFFFFFFu, 10, 1);
+    fill(INK);
+
+    /* His whiskers (blue): as long as the cutoff is open, from 0.3 to 1.3 of the table's. */
+    const int reach = 77 + (((p->cutoff < 0 ? 0 : p->cutoff) * 256) >> 15);
+    begin();
+    for (int w = 0; w < 8; w++) {
+        pt at[4];
+        for (int k = 0; k < whisker_points[w]; k++) {
+            at[k].x = (int16_t)(whiskers[w][0].x + (((whiskers[w][k].x - whiskers[w][0].x) * reach) >> 8));
+            at[k].y = (int16_t)(whiskers[w][0].y + (((whiskers[w][k].y - whiskers[w][0].y) * reach) >> 8));
         }
-        jim_fill_path(s.c, &s.path, JIM_BLACK, 256 - bliss);
+        run(at, whisker_points[w]);
     }
-    if (bliss > 6) {
-        jim_iso_begin(&s);
-        for (int side = -1; side <= 1; side += 2) {
-            jim_move(&s.path, EYE(-2.8, -2));
-            jim_curve_to(&s.path, EYE(-1.6, 0.2), EYE(1.6, 0.2), EYE(2.8, -2));
-        }
-        stroke(JIM_BLACK, LINE, bliss);
-    }
+    stroke(BLUE, 16, 256);
+}
 
-    /* The towel, folded, on its head between its ears: a little box (jim/iso.h). */
-    s.ox = P(CAT_X);
-    s.oy = P(CAT_Y - 14) + nod;
-    const jim_iso_box towel = { -P(4), -P(4), 0, P(8), P(8), P(3) };
-    jim_iso_draw_box(&s, &towel, TOWEL, 190, FINE, 256);
+/* The water round him: its line on his coat, his shape broken on it, and the ripples (white): up to four with the
+ * detune, none at none, going out from his neck while it sounds. Their near halves: the far are behind him. */
+static void water(const hottub_picture *p)
+{
+    begin();
+    jim_move(&path, P(86), P(WATER_Y));
+    jim_curve_to(&path, P(104), P(WATER_Y + 2.5), P(168), P(WATER_Y + 2.5), P(188), P(WATER_Y));
+    stroke(WATER, 24, 256);
+    begin();
+    dashes(P(120.3), 100, 178, 150, 0xCA7u, 0);
+    stroke(FACE, 22, 230);
+    begin();
+    dashes(P(123), 110, 168, 150, 0xCA8u, 0);
+    stroke(FACE, 22, 150);
+
+    if (p->detune < 330) {
+        return;
+    }
+    const int many = 1 + ((p->detune * 3 + 16384) >> 15);
+    const int strength = 77 + ((p->detune * 153) >> 15);
+    for (int k = 0; k < many; k++) {
+        const uint32_t t = ((((p->rise >> 8) * 3u) >> 3) + (uint32_t)k * (65536u / (uint32_t)many)) & 0xFFFFu; /* Q16 */
+        const int rx = P(54) + (int)((P(62) * t) >> 16), ry = (rx * 19) >> 8;
+        const int born = t < 8192u ? (int)(t >> 5) : 256, dying = (int)((65536u - t) >> 7);
+        const int alpha = (strength * (born < dying ? born : dying > 256 ? 256 : dying)) >> 8;
+        if (alpha < 8) {
+            continue;
+        }
+        begin();
+        arc(P(NECK_X), P(WATER_Y + 1), rx, ry, 0xF8000000u, FAR + 0x10000000u, 24, 1);
+        stroke(WHITE, 18, alpha);
+    }
 }
 
 void hottub_draw_picture(const hottub_picture *p, const struct jim_canvas *canvas)
 {
+    static const pt behind[4] = { Q(228, 108), Q(70, 106), Q(262, 104), Q(38, 104) };
+    static const pt before[3] = { Q(214, 122), Q(52, 120), Q(246, 121) };
     if (canvas->y0 >= ART_ROWS) {
         return;
     }
@@ -472,19 +595,11 @@ void hottub_draw_picture(const hottub_picture *p, const struct jim_canvas *canva
     if (art.y0 + art.height > ART_ROWS) {
         art.height = ART_ROWS - art.y0;
     }
-    s.c = &art;
-    rim_set(p);
-    staves();
-    top_and_water();
-    jim_iso_begin(&s);
-    rim_path(OUTER);
-    stroke(ORANGE, RIM, 256);
-    jim_iso_begin(&s);
-    rim_path(INNER);
-    stroke(ORANGE, FINE, 170);
-    rings(p);
-    bubbles(p);
-    steam(p, 0, 0);
+    cv = &art;
+    barrel_far();
+    steam(p, behind, COUNT(behind), 90);
     cat(p);
-    steam(p, 1, 4);
+    water(p);
+    barrel_near();
+    steam(p, before, COUNT(before), 140);
 }
