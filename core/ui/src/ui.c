@@ -1102,6 +1102,188 @@ void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record)
     jim_ui_note(record, name, x0, y0, w, h);
 }
 
+/* ---- E355: text entry (jim_ui_text) ---- */
+
+static int set_index(const char *set, char ch)
+{
+    for (int i = 0; set[i]; i++) {
+        if (set[i] == ch) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void text_remove(jim_ui_text *t, int at)
+{
+    for (int i = at; i < t->length; i++) {
+        t->text[i] = t->text[i + 1];
+    }
+    t->length--;
+}
+
+static int text_insert(jim_ui_text *t, int at, char ch)
+{
+    if (t->length >= t->max) {
+        return 0;
+    }
+    for (int i = t->length + 1; i > at; i--) {
+        t->text[i] = t->text[i - 1];
+    }
+    t->text[at] = ch;
+    t->length++;
+    return 1;
+}
+
+void jim_ui_text_begin(jim_ui_text *t, const char *text, int max)
+{
+    t->max = (uint8_t)(max < 1 ? 1 : max > JIM_UI_TEXT_MAX ? JIM_UI_TEXT_MAX : max);
+    int n = 0;
+    for (; text && text[n] && n < t->max; n++) {
+        t->text[n] = text[n];
+    }
+    t->text[n] = 0;
+    t->length = t->cursor = (uint8_t)n;
+    t->choosing = -1;
+    t->moved_ms = jim_ui_time();
+}
+
+/* Blue or green turned `delta` detents: the cursor's character moves through the encoder's set, round and round. */
+static void text_turn(jim_ui_text *t, jim_encoder encoder, int delta)
+{
+    const char *set = encoder == JIM_ENCODER_1 ? JIM_UI_TEXT_CAPITALS : JIM_UI_TEXT_SMALL;
+    int n = 0, at;
+    while (set[n]) {
+        n++;
+    }
+    if (t->cursor < t->length) {
+        const char ch = t->text[t->cursor];
+        at = set_index(set, ch);
+        if (at < 0) { /* the other case's letter: the first detent lands on it; anything else starts the set */
+            const char other = ch >= 'a' && ch <= 'z'   ? (char)(ch - 'a' + 'A')
+                               : ch >= 'A' && ch <= 'Z' ? (char)(ch - 'A' + 'a')
+                                                        : 0;
+            const int o = other ? set_index(set, other) : -1;
+            at = o >= 0 ? o - (delta > 0 ? 1 : -1) : delta > 0 ? -1 : n;
+        }
+    } else {
+        if (!text_insert(t, t->cursor, ' ')) {
+            return; /* full */
+        }
+        at = delta > 0 ? -1 : n;
+    }
+    at += delta;
+    while (at < 0) { /* no division: the UI kit links no helper for it on Blackfin */
+        at += n;
+    }
+    while (at >= n) {
+        at -= n;
+    }
+    t->text[t->cursor] = set[at];
+    t->choosing = (int8_t)encoder;
+}
+
+int jim_ui_text_input(jim_ui_text *t, const jim_input *event, int shift)
+{
+    if (event->kind == JIM_INPUT_TURN) {
+        if (event->id == JIM_ENCODER_1 || event->id == JIM_ENCODER_2) {
+            text_turn(t, (jim_encoder)event->id, event->delta);
+            t->moved_ms = jim_ui_time();
+        }
+        return JIM_UI_TEXT_USED; /* white and orange turn nothing here */
+    }
+    const int key = event->id;
+    if (key != JIM_KEY_LEFT && key != JIM_KEY_RIGHT && (key < JIM_KEY_ENC1 || key > JIM_KEY_ENC4)) {
+        return JIM_UI_TEXT_IGNORED;
+    }
+    if (event->kind != JIM_INPUT_KEY_DOWN) {
+        return JIM_UI_TEXT_USED;
+    }
+    t->moved_ms = jim_ui_time();
+    const int chosen = t->choosing >= 0 && t->cursor < t->length;
+    t->choosing = -1;
+    if (key == JIM_KEY_LEFT && shift) { /* delete: what is being chosen, else the character before the cursor */
+        if (chosen) {
+            text_remove(t, t->cursor);
+        } else if (t->cursor > 0) {
+            text_remove(t, --t->cursor);
+        }
+    } else if (key == JIM_KEY_LEFT) {
+        t->cursor = (uint8_t)(t->cursor > 0 ? t->cursor - 1 : 0);
+    } else if (key == JIM_KEY_RIGHT && shift) { /* a space in at the cursor */
+        (void)text_insert(t, t->cursor, ' ');
+    } else if (key == JIM_KEY_RIGHT) { /* on; at the end, a space */
+        if (t->cursor < t->length || text_insert(t, t->cursor, ' ')) {
+            t->cursor++;
+        }
+    } else if (key == JIM_KEY_ENC1) {
+        return JIM_UI_TEXT_CANCEL;
+    } else if (key == JIM_KEY_ENC4 && !shift) { /* done: the spaces at either end go */
+        while (t->length && t->text[t->length - 1] == ' ') {
+            t->text[--t->length] = 0;
+        }
+        while (t->length && t->text[0] == ' ') {
+            text_remove(t, 0);
+        }
+        if (t->cursor > t->length) {
+            t->cursor = t->length;
+        }
+        return t->length ? JIM_UI_TEXT_DONE : JIM_UI_TEXT_USED;
+    }
+    return JIM_UI_TEXT_USED;
+}
+
+void jim_ui_text_draw(const jim_canvas *c, const jim_ui_text *t, const char *title)
+{
+    const jim_rect a = area_of(c);
+    const int cells = t->max + 1, room = a.x1 - a.x0 - 16; /* a cell more than the text: the cursor at its end */
+    const int scale = cells * JIM_GLYPH_ADVANCE * 3 <= room ? 3 : cells * JIM_GLYPH_ADVANCE * 2 <= room ? 2 : 1;
+    const int advance = JIM_GLYPH_ADVANCE * scale, mid = (a.x0 + a.x1) / 2;
+    const int left = mid - (cells * advance) / 2;
+    const int bottom = a.y1 - JIM_UI_BAR_H, top = a.y0 + (bottom - a.y0) / 2 - (JIM_GLYPH_H * scale) / 2;
+    const int line = top + JIM_GLYPH_H * scale + 3, thick = scale > 1 ? scale - 1 : 1;
+    const char *heading = title ? title : "";
+    const int tw = jim_text_width(1, heading);
+    jim_text(c, mid - tw / 2, a.y0 + 10, 1, heading, JIM_UI_DIM);
+    jim_ui_note("text.title", heading, mid - tw / 2, a.y0 + 10, tw, JIM_GLYPH_H);
+    const int lit = ((jim_ui_time() - t->moved_ms) & 512u) == 0u;
+    const jim_rgb565 choosing = t->choosing >= 0 ? jim_ui_encoder_colour((jim_encoder)t->choosing) : JIM_UI_TEXT;
+    for (int i = 0; i < cells; i++) {
+        const int x = left + i * advance;
+        if (i < t->length) {
+            const char ch = t->text[i];
+            const char glyph[2] = { ch >= 'a' && ch <= 'z' ? JIM_GLYPH_LOWER(ch) : ch, 0 };
+            jim_text(c, x, top, scale, glyph, i == t->cursor && t->choosing >= 0 ? choosing : JIM_UI_TEXT);
+        } else if (i < t->max) { /* room left: a dim mark */
+            jim_fill(c, x, line, x + JIM_GLYPH_W * scale, line + 1, JIM_UI_LINE);
+        }
+    }
+    if (lit) {
+        const int x = left + t->cursor * advance;
+        jim_fill(c, x, line, x + JIM_GLYPH_W * scale, line + thick, choosing);
+    }
+    ui->icons_drawn = 1; /* the cursor flashes: frames keep coming */
+    char n[12];
+    jim_decimal(n, t->cursor);
+    jim_ui_note("text", t->text, left, top, cells * advance, line + thick - top);
+    jim_ui_note("text.cursor", n, left + t->cursor * advance, top, advance, line + thick - top);
+    jim_ui_note("text.choosing", t->choosing >= 0 ? encoder_names[t->choosing] : "none", 0, 0, 0, 0);
+    jim_ui_note("text.lit", lit ? "yes" : "no", 0, 0, 0, 0);
+}
+
+int jim_ui_text_hints(jim_ui_hint out[JIM_UI_TEXT_HINTS], const char *done)
+{
+    int n = 0;
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 0, "capitals, digits", 0);
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "cancel", 0);
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_2, 0, "small letters", 0);
+    out[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, done && done[0] ? done : "done", 0);
+    out[n++] = jim_ui_key_hint(JIM_UI_KEY_LEFT, "move left", "delete");
+    out[n++] = jim_ui_key_hint(JIM_UI_KEY_RIGHT, "next or space", "insert space");
+    out[n++] = jim_ui_note_hint("turn to choose the letter at the cursor");
+    return n;
+}
+
 /* ---- E234: an isolated module's drawing (jim/ui_work.h) ---- */
 
 uint32_t jim_ui_work_bytes(void)

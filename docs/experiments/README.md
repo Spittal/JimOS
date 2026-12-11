@@ -14339,7 +14339,60 @@ bell level 26000 is 79.3 now, five turns 84.3, its bar a column longer (golden u
 checks the fine turns on the probe's green (0.3, 0.2, back to whole steps after the release, 1.2 held again) and that
 shift + blue, which has a tap, still turns whole steps.
 
-## E355: text entry, a UI kit component, first used to name a preset when it is saved (in progress, textentry lane)
+## E355: text entry, a UI kit component, first used to name a preset when it is saved (2026-12-10)
+
+The owner's spec: a flashing cursor that the arrow keys move; blue turned enters capitals at the cursor, green lower
+case; right makes a space or commits the letter being chosen and moves on; a back key deletes; an orange click
+finishes. First use: saving a preset, which until now took an automatic name ("gears 01") at once.
+
+**The component** is the UI kit's `jim_ui_text` (`jim/ui.h`): `jim_ui_text_begin`, `jim_ui_text_input` (a pure state
+machine: ignored, used, done or cancel), `jim_ui_text_draw` and `jim_ui_text_hints`. Portable C17, no heap, no
+division (the UI kit links no divide helper on Blackfin: the sets wrap by adding). The keys:
+- blue turned: the cursor's character through A-Z then 0-9; green: a-z then `-` and `_`. On a letter of the other case
+  the first detent lands on it (blue on 'k' gives 'K'), so changing a letter's case is one detent. At the end a turn
+  adds a character, up to the most (12 for a preset, `JIM_NAME_MAX`).
+- left and right move the cursor; right also commits the letter being chosen and moves on, and at the end makes a
+  space.
+- **delete is shift + left**, and shift + right inserts a space at the cursor. The OP-1 has no back or delete key; the
+  guide v2.2 (7.4, the endless sequencer) has exactly this pair: "insert space: shift + the forward arrow key (>)",
+  "delete last note: shift + the rewind arrow key (<)". Delete takes the letter being chosen, otherwise the one before
+  the cursor.
+- an orange click finishes (spaces at either end trimmed; an empty name doesn't finish); a blue click cancels (the
+  kit's convention: a blue click goes back). White and orange turns do nothing; every other key (shift, the keyboard,
+  the mode keys) is the caller's, so the keyboard still plays the sound being named.
+
+**Drawing.** The page above the bottom bar: the title small and dim at the top, the text at three times the font's size
+in the middle (two or one when the most doesn't fit), a dim mark under each cell left, and the cursor a bar under its
+cell in the colour of the encoder choosing (white when none), flashing 512 ms lit, 512 ms off, lit again at each key
+(by the kit's clock, never frames: drawing.md 7). It marks the frame as moving (`jim_ui_animated`) so frames keep
+coming while it shows. The font had no small letters (lower case drew as capitals): `jim_glyph` gains 26
+(`JIM_GLYPH_LOWER`, characters 1-26, 182 bytes in SDRAM on the unit; in L1 they left bank B 168 bytes free, under
+check.sh's 256), drawn only by the entry, so no other screen changes. Recorded: `text`, `text.title`, `text.cursor`,
+`text.choosing`, `text.lit`. Help: blue turn "capitals, digits", blue click "cancel", green turn "small letters",
+orange click (the caller's word: "save it"), left "move left | shift: delete", right "next or space | shift: insert
+space", and a note.
+
+**Saving a preset** (browser.c only; os.c untouched): an orange click on "save new preset" now opens the entry
+prefilled with the automatic name; the next orange click saves under the name typed. The store's file names are
+`[a-z0-9 ._-]` (deliberately small letters), so the file is named by the name folded to small letters, and the name
+itself, capitals and all, is the sound's NAME chunk. Listing the user's presets now reads each file's first 36 bytes
+for that NAME and shows it when it folds to the file's name (otherwise the file's name, as before: a file put there
+by hand). A name whose file is taken gets " 02" on ("Warm Pad 02"). Files sort by the store's names, so "warm pad 02"
+lists before "warm pad".
+
+**Tests.** test_ui.c's `test_text_entry`: every key and edge (the set wrapping both ways, the case landing, delete of
+the letter chosen and of the one before, full at the most, trimming, empty not finishing, the keyboard ignored, cut to
+the most, the record). tests/ui/text_entry.jss: the whole flow (the flash, the keyboard playing, deleting to nothing,
+typing "Warm Pad", fixing a letter's case, help, the file `warm pad.jsnd` holding "Warm Pad", read back from the
+store, the same name again saved as "Warm Pad 02", a blue click saving nothing); goldens text-entry.png and
+text-entry-help.png looked at. presets_save.jss takes the extra orange click; its confirm golden moved only in the
+icons' burst phase (the time the extra clicks take). `./jimos test` 89 of 89, check.sh and check.sh --device pass.
+
+**Left open.** Lists and the bottom bar still draw small letters as capitals (the font's look everywhere else): a
+user's "Warm Pad" shows as WARM PAD outside the entry until the kit's proportional font. Renaming an existing preset
+and naming other things (a tape, an album) can use the same component; no device check yet (the screen and keys only,
+no hardware change: `jimos do "down shift; press s1; up shift; press enc4; turn enc4 20; press enc4; turn enc1 3"`
+should show the automatic name with a C added and a blue cursor flashing under it).
 
 ## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (2026-12-10)
 

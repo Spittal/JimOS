@@ -115,9 +115,12 @@ int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_li
 #define JIM_GLYPH_H 7
 #define JIM_GLYPH_ADVANCE 6 /* per character, at scale 1 */
 
-/* The 5x7 glyph for `ch`: seven rows, bit 4 the leftmost column. Lower case draws as upper case; characters
- * outside the font as a box. */
+/* The 5x7 glyph for `ch`: seven rows, bit 4 the leftmost column. Lower case draws as upper case (the font's look);
+ * characters outside the font as a box. */
 const uint8_t *jim_glyph(char ch);
+/* E355: the font's own small letters, for where case means something (a name typed in): the character that draws
+ * 'a'-'z' as a small letter rather than a capital (1-26). */
+#define JIM_GLYPH_LOWER(ch) ((char)((ch) - 'a' + 1))
 /* Text at scale `scale` (each character JIM_GLYPH_ADVANCE * scale wide). Returns the x after the last character. */
 int jim_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rgb565 colour);
 /* The width jim_text would draw. */

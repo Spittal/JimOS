@@ -9,9 +9,11 @@
  * The browser: two columns, the channel's engines then the highlighted engine's presets (init, the factory presets,
  * the user's own, "save new preset"), navigated the JimOS way. Orange scrolls the engines; an orange click enters their
  * presets; orange scrolls those, loading each as it goes (play the keys to hear it); an orange click keeps it; a blue
- * click goes back (from the engines: out, keeping what was loaded last). On "save new preset" an orange click
- * saves the sound as it was when the browser opened, named "<engine> NN"; on a user's preset shift + orange click asks
- * to delete it.
+ * click goes back (from the engines: out, keeping what was loaded last). On "save new preset" an orange click asks
+ * for a name (the UI kit's text entry, jim_ui_text; E355), prefilled with "<engine> NN", and the next orange click
+ * saves the sound as it was when the browser opened under that name (a blue click: not saved). The name keeps its
+ * capitals in the file (NAME); the file is named by it in small letters, the store's ([a-z0-9 ._-]), with " NN" added
+ * if that is taken. On a user's preset shift + orange click asks to delete it.
  */
 #ifndef JIM_OS_BROWSER_H
 #define JIM_OS_BROWSER_H

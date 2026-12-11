@@ -39,13 +39,14 @@ static origin came_from[2] JIM_OS_SLOW;
 static const char *left_names[ENGINES_MAX] JIM_OS_SLOW;
 static const char *right_names[ROWS_MAX] JIM_OS_SLOW;
 static uint8_t left_marks[ENGINES_MAX] JIM_OS_SLOW, right_marks[ROWS_MAX] JIM_OS_SLOW;
+static jim_ui_text naming JIM_OS_SLOW; /* E355: the new preset's name, while b.naming */
 
 /* L1: small, zeroed at start. */
 static uint8_t ready[2];
 static uint8_t current_slot[2];
 static uint32_t generation;
 static struct {
-    uint8_t open, column, confirm, replaced;
+    uint8_t open, column, confirm, replaced, naming;
     jim_unit channel;
     unsigned engine; /* the highlighted engine: an index into the channel's instruments */
     unsigned row;    /* the highlighted preset row */
@@ -113,10 +114,55 @@ JIM_COLD static void dir_of(const jim_module *m, char *out)
     jim_str_append(out, (int)JIM_STORE_PATH_MAX, m->id);
 }
 
+/* A preset's name as its file is named (E355): small letters, only the store's characters ([a-z0-9 ._-]). The name
+ * itself, capitals and all, is the file's NAME. */
+JIM_COLD static void fold(const char *name, char *out)
+{
+    int n = 0;
+    for (; *name && n < (int)JIM_NAME_MAX; name++) {
+        const char ch = *name >= 'A' && *name <= 'Z' ? (char)(*name - 'A' + 'a') : *name;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_' ||
+            (ch == '.' && n)) {
+            out[n++] = ch;
+        }
+    }
+    out[n] = 0;
+}
+
 JIM_COLD static void file_of(const char *name, char *out)
 {
-    jim_str_copy(out, (int)JIM_STORE_NAME_MAX + 1, name);
+    char base[JIM_NAME_MAX + 1u];
+    fold(name, base);
+    jim_str_copy(out, (int)JIM_STORE_NAME_MAX + 1, base);
     jim_str_append(out, (int)JIM_STORE_NAME_MAX + 1, EXT);
+}
+
+/* E355: the name inside a preset's file (its NAME, the first chunk: jim_sound_encode), when it is the file's own name
+ * with its capitals (`base`, the file's name less EXT); otherwise `base` stays as it is. */
+JIM_COLD static void name_inside(const char *dir, const char *file_name, char *base)
+{
+    uint8_t head[24u + JIM_NAME_MAX];
+    const int32_t got = jim_store_read(dir, file_name, 0, head, sizeof head);
+    if (got < 25 || head[0] != 'J' || head[1] != 'S' || head[2] != 'N' || head[3] != 'D' || head[16] != 'N' ||
+        head[17] != 'A' || head[18] != 'M' || head[19] != 'E' || head[21] || head[22] || head[23]) {
+        return;
+    }
+    const int n = head[20];
+    if (n < 1 || n > (int)JIM_NAME_MAX || got < 24 + n) {
+        return;
+    }
+    char inside[JIM_NAME_MAX + 1u], folded[JIM_NAME_MAX + 1u];
+    for (int i = 0; i < n; i++) {
+        if (head[24 + i] < 0x20u || head[24 + i] > 0x7Eu) {
+            return;
+        }
+        inside[i] = (char)head[24 + i];
+    }
+    inside[n] = 0;
+    fold(inside, folded);
+    if (same(folded, base)) {
+        jim_str_copy(base, (int)JIM_NAME_MAX + 1, inside);
+    }
 }
 
 /* The engine's user presets, from the store (name order). */
@@ -138,8 +184,9 @@ JIM_COLD static void refresh_users(const jim_module *m)
         if (base < 1 || base > (int)JIM_NAME_MAX || !same(name + base, EXT)) {
             continue;
         }
-        name[base] = 0;
-        jim_str_copy(users[b.user_count++], (int)JIM_NAME_MAX + 1, name);
+        char *user = users[b.user_count++];
+        jim_str_copy(user, base + 1, name);
+        name_inside(dir, name, user);
     }
 }
 
@@ -250,6 +297,37 @@ JIM_COLD static void load(void)
     say("loaded ", m->name, o->name);
 }
 
+/* 1 if no preset of `dir` has the file `name` would have. */
+JIM_COLD static int name_free(const char *dir, const char *name)
+{
+    char f[JIM_STORE_NAME_MAX + 1u];
+    file_of(name, f);
+    return jim_store_read(dir, f, 0, file, 1) < 0;
+}
+
+/* E355: the name typed, or, when its file is taken, the name cut to fit 12 with " NN" (02 on). */
+JIM_COLD static int typed_name(const char *dir, const char *typed, char *out)
+{
+    if (name_free(dir, typed)) {
+        jim_str_copy(out, (int)JIM_NAME_MAX + 1, typed);
+        return 0;
+    }
+    char base[10];
+    int n = jim_str_copy(base, (int)sizeof base, typed);
+    while (n && base[n - 1] == ' ') {
+        base[--n] = 0;
+    }
+    for (int k = 2; k <= 99; k++) {
+        const char number[4] = { ' ', (char)('0' + k / 10), (char)('0' + k % 10), 0 };
+        jim_str_copy(out, (int)JIM_NAME_MAX + 1, base);
+        jim_str_append(out, (int)JIM_NAME_MAX + 1, number);
+        if (name_free(dir, out)) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
 /* "<engine> NN": the engine's name in the store's characters, cut to fit 12 with the number. */
 JIM_COLD static int free_name(const jim_module *m, const char *dir, char *out)
 {
@@ -269,17 +347,32 @@ JIM_COLD static int free_name(const jim_module *m, const char *dir, char *out)
         const char number[4] = { ' ', (char)('0' + k / 10), (char)('0' + k % 10), 0 };
         jim_str_copy(out, (int)JIM_NAME_MAX + 1, n ? base : "sound");
         jim_str_append(out, (int)JIM_NAME_MAX + 1, number);
-        char f[JIM_STORE_NAME_MAX + 1u];
-        file_of(out, f);
-        if (jim_store_read(dir, f, 0, file, 1) < 0) {
+        if (name_free(dir, out)) {
             return 0;
         }
     }
     return -1;
 }
 
-/* "save new preset": the sound as it was when the browser opened, as a new preset of its engine. */
-JIM_COLD static void save(void)
+/* "save new preset", first: a name, asked for (E355), prefilled with the automatic one. */
+JIM_COLD static void ask_name(void)
+{
+    const jim_module *m = b.opened_module;
+    char dir[JIM_STORE_PATH_MAX + 1u], name[JIM_NAME_MAX + 1u];
+    if (!m) {
+        return;
+    }
+    dir_of(m, dir);
+    if (free_name(m, dir, name) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
+        return;
+    }
+    jim_ui_text_begin(&naming, name, (int)JIM_NAME_MAX);
+    b.naming = 1;
+}
+
+/* Then the sound as it was when the browser opened, as a new preset of its engine, named `typed`. */
+JIM_COLD static void save(const char *typed)
 {
     const jim_module *m = b.opened_module;
     if (!m) {
@@ -290,7 +383,7 @@ JIM_COLD static void save(void)
     }
     char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u];
     dir_of(m, dir);
-    if (free_name(m, dir, opened.name) != 0) {
+    if (typed_name(dir, typed, opened.name) != 0) {
         jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
         return;
     }
@@ -540,6 +633,7 @@ JIM_COLD void jim_browser_open(jim_unit channel)
     b.row = 0;
     b.column = 0;
     b.confirm = 0;
+    b.naming = 0;
     b.replaced = 0;
     b.users_of = 0;
     const jim_module *source = jim_os_slot_module(channel, 0);
@@ -615,6 +709,16 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
     if (!b.open) {
         return 0;
     }
+    if (b.naming) { /* E355: the new preset's name: the text entry takes its keys, the keyboard still plays */
+        const int r = jim_ui_text_input(&naming, event, shift);
+        if (r == JIM_UI_TEXT_DONE) {
+            b.naming = 0;
+            save(naming.text);
+        } else if (r == JIM_UI_TEXT_CANCEL) {
+            b.naming = 0;
+        }
+        return r != JIM_UI_TEXT_IGNORED;
+    }
     if (b.confirm) { /* the delete pop-up: every key answers it (orange click deletes), every turn waits */
         if (event->kind == JIM_INPUT_TURN) {
             return 1;
@@ -661,7 +765,7 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
     } else if (event->id == JIM_KEY_ENC4 && shift) { /* a user's preset: delete it, after asking */
         b.confirm = m && row_kind(m, b.row) == ROW_USER;
     } else if (event->id == JIM_KEY_ENC4 && m && row_kind(m, b.row) == ROW_SAVE) {
-        save();
+        ask_name();
     } else if (event->id == JIM_KEY_ENC4) { /* keep it */
         if (!is_current(m, b.row)) {
             load();
@@ -686,6 +790,23 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
         left_marks[i] = list[i] == source ? JIM_UI_MARK_CURRENT : 0u;
     }
     const jim_module *m = engine();
+    char place[JIM_UI_VALUE_MAX];
+    const char number[2] = { (char)('1' + current_slot[index_of(b.channel)]), 0 };
+    jim_str_copy(place, sizeof place, "sound ");
+    jim_str_append(place, sizeof place, number);
+    if (m) {
+        jim_str_append(place, sizeof place, " / ");
+        jim_str_append(place, sizeof place, m->name);
+    }
+    if (b.naming) { /* E355: the new preset's name, in place of the columns */
+        jim_ui_text_draw(c, &naming, "name the new preset");
+        jim_ui_bar(c, mode, place, battery, charging, 1, 0); /* a blue click: not saved */
+        if (help) {
+            jim_ui_hint text_hints[JIM_UI_TEXT_HINTS];
+            jim_ui_hints(c, "save / name", text_hints, jim_ui_text_hints(text_hints, "save it"), help_scroll);
+        }
+        return;
+    }
     const unsigned rows = row_count(m);
     for (unsigned r = 0; r < rows; r++) {
         right_names[r] = row_name(m, r);
@@ -695,14 +816,6 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     const jim_ui_column left = { left_names, left_marks, (int)n, (int)b.engine };
     const jim_ui_column right = { right_names, right_marks, (int)rows, (int)b.row };
     jim_ui_columns(c, &left, &right, b.column);
-    char place[JIM_UI_VALUE_MAX];
-    const char number[2] = { (char)('1' + current_slot[index_of(b.channel)]), 0 };
-    jim_str_copy(place, sizeof place, "sound ");
-    jim_str_append(place, sizeof place, number);
-    if (m) {
-        jim_str_append(place, sizeof place, " / ");
-        jim_str_append(place, sizeof place, m->name);
-    }
     jim_ui_bar(c, mode, place, battery, charging, 1, 0); /* a blue click goes back */
     static char title[JIM_UI_VALUE_MAX];
     jim_ui_hint hints[8];

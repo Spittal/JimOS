@@ -1,7 +1,8 @@
 # Saving and deleting presets (docs/plans/m5-presets.md; the owner: save new and delete, automatic names). The
 # presets column ends with "save new preset" for the engine in play; an orange click there saves the sound as it was
-# when the browser opened (auditioning on the way doesn't change what is saved), named "<engine> NN", into the store
-# (sounds/synth/<module id>/<name>.jsnd), and it plays again. A user's preset is marked; shift + orange click asks to
+# when the browser opened (auditioning on the way doesn't change what is saved), after asking for a name (E355: the
+# text entry, prefilled with "<engine> NN"; another orange click keeps it; tests/ui/text_entry.jss types one), into
+# the store (sounds/synth/<module id>/<name>.jsnd), and it plays again. A user's preset is marked; shift + orange click asks to
 # delete it (a pop-up, as the effects list's). Run: jimos test. Goldens: golden/presets-save-*.png, looked at.
 
 # Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
@@ -25,6 +26,8 @@ expect ui hint.2 == orange click: save it
 expect ui hint.3 == saves the sound you opened with
 up help
 press enc4
+expect ui text == gears 01                    # the name asked for, the automatic one first
+press enc4
 expect log saved gears 01
 expect store sounds/synth/org.jimos.gears/gears 01.jsnd
 expect ui right.selected == gears 01          # highlighted, marked as the user's, and in play
@@ -42,6 +45,8 @@ up shift
 expect ui right.selected == gears 01
 turn enc4 1
 expect ui right.selected == save new preset
+press enc4
+expect ui text == gears 02
 press enc4
 expect log saved gears 02
 expect store sounds/synth/org.jimos.gears/gears 02.jsnd
