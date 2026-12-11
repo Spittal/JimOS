@@ -1,4 +1,5 @@
-/* Hot Tub's screen (docs/drawing.md): a cat in a barrel of hot water, private to the engine. */
+/* Hot Tub's screen (docs/drawing.md): a cat in a barrel of hot water, private to the engine. He breathes, with or
+ * without a sound: all of him rises a pixel and sinks again, every four seconds (E371). */
 #ifndef HOTTUB_SCREEN_H
 #define HOTTUB_SCREEN_H
 
@@ -26,6 +27,7 @@ typedef struct hottub_picture {
     q15 lofi;        /* orange: his eyes, closing */
     int32_t loud;    /* what is heard, 0..256 */
     uint32_t rise;
+    int breath;      /* how far his breath lifts him, sixteenths of a pixel: 0..16 */
 } hottub_picture;
 
 void hottub_draw_picture(const hottub_picture *p, const struct jim_canvas *canvas);

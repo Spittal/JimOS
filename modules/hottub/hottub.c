@@ -593,6 +593,16 @@ static JIM_COLD void idle(void *state)
     view->rise += dt * (64u + loud) / 8u;      /* Q8 frames, 0.25 .. 1.25 of time */
 }
 
+/* The cat's breath (E371; the owner: "almost like it's breathing. This motion should be very subtle"): how far he is
+ * lifted, in sixteenths of a pixel, 0..16, a sine every 4 s of the frames heard. The drawing's own steps are the
+ * motion's: eight a second. */
+#define BREATH_FRAMES 176400u
+static JIM_COLD int breath_at(uint32_t clock)
+{
+    const uint32_t turn = (clock % BREATH_FRAMES) * 24347u; /* 2^32 / BREATH_FRAMES */
+    return ((32768 + jim_sine_table[turn >> JIM_SINE_INDEX_SHIFT]) * 16 + 32768) >> 16;
+}
+
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const hottub_state *s = state;
@@ -605,6 +615,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         .lofi = s->lofi,
         .loud = loud,
         .rise = view ? view->rise : 0,
+        .breath = view ? breath_at(view->clock) : 0,
     };
     hottub_draw_picture(&p, canvas);
     const jim_rect a = jim_ui_safe();
@@ -619,7 +630,12 @@ static JIM_COLD int animating(const void *state)
             return 1;
         }
     }
-    return s->view && (s->view->heard_x >> 8) > 32;
+    if (s->view && (s->view->heard_x >> 8) > 32) {
+        return 1;
+    }
+    /* At rest only his breath moves: a frame when it has just taken a step (in the last 60 ms), eight a second,
+     * not 42 of the same picture. */
+    return s->view && breath_at(s->view->clock) != breath_at(s->view->clock - 2646u);
 }
 
 static const char *const notes[JIM_HELP_LINES] = {

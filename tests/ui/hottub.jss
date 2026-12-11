@@ -1,7 +1,8 @@
 # Hot Tub's own screen (docs/drawing.md; E367): a Russian Blue up to his neck in a barrel of hot water, seen from the
 # side, in flat tones. Orange (lo-fi) shuts his eyes: none, wide open; all the way, shut. White (detune) is the
 # ripples from his neck, none at none. Green (resonance) is the green in his eyes. Blue (cutoff) is how long his
-# whiskers are. The steam is the sound: more and taller the louder, rising with it; silent, none, and all is still.
+# whiskers are. The steam is the sound: more and taller the louder, rising with it; silent, none, and only
+# his breath moves: all of him a pixel up and down, every four seconds (E371).
 # Run: jimos test. Goldens: golden/hottub-*.png, looked at before committing.
 
 instrument synth hottub

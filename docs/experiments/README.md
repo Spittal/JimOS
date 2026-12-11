@@ -15068,6 +15068,27 @@ should fall to about 13,000-18,000 by these figures, at the edge of 42 a second.
 about 18,000-25,000 expected, 21 a second, far from the 90,000 to 120,000 E368's frame would have taken by the same sum. If Toad should
 run at 42: the brush's pieces are the most of it (fewer points a stroke; the rings at 10 points, not 15).
 
-## E371: Hot Tub: the cat breathes at rest (in progress, lane/iso)
+## E371: Hot Tub: the cat breathes at rest (2026-12-11)
+
+The owner: "for a hot tub, is it possible to make the cat have some motion even at rest? Make it look like almost
+like it's breathing. This motion should be very subtle." Simulator only (lane/iso): **a device check is owed**.
+
+**The motion:** all of the cat (head, neck, eyes, whiskers) rises one pixel and sinks again, a sine every 4 s of the
+frames heard, with or without a sound. The water, the barrel and the steam do not move with it. The lift is in the
+path's sixteenths of a pixel, so the shaded edges carry it: 16 steps up, 16 down, eight a second.
+
+**At rest the screen was not redrawn at all** (E369: frames 0). `animating()` now also says yes for the 60 ms after
+the breath takes a step, so about eight frames a second are drawn at rest, each a changed picture, not 42 of the
+same one. While it sounds nothing changes: every frame, as before.
+
+**How:** `hottub_picture.breath`; in screen.c a `lift` that the spline wrapper and, between eye() and the end of
+cat(), the path calls subtract from y (four function-like macros over that stretch of the file, undefined after it).
+
+**Checked:** `./jimos test` 99 of 99 (hottub.jss: the three goldens where his breath has moved him regenerated and
+looked at); `scripts/check.sh` and `scripts/check.sh --device` pass.
+
+**The device check owed (Platform lane):** Hot Tub on screen and silent: `display: frames` about 80 in 10 s, each
+about the 15 ms E369's addendum measured; look at him: the motion should be just visible, not a shimmer of his
+edges. If it shimmers, the lift can go in whole quarter pixels (four steps a pixel).
 
 ## E372: Toad: a road-crossing arcade game, isometric (in progress, lane/iso)

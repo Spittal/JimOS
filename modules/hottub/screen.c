@@ -122,9 +122,21 @@ static void fill(jim_rgb565 colour)
 }
 
 /* Stretches of the smooth curve through `p` (jim/spline.h), on this screen's one path. */
+static int lift; /* how far the cat is lifted by his breath, JIM_SUB; 0 for everything else */
+
 static void spline(const pt *p, int n, int loop, int from, int count, int move)
 {
-    jim_spline_lines(&path, p, n, loop, from, count, move);
+    if (!lift) {
+        jim_spline_lines(&path, p, n, loop, from, count, move);
+        return;
+    }
+    static pt lifted[40]; /* the longest table: his head, 37 points */
+    n = n > COUNT(lifted) ? COUNT(lifted) : n;
+    for (int k = 0; k < n; k++) {
+        lifted[k].x = p[k].x;
+        lifted[k].y = (int16_t)(p[k].y - lift);
+    }
+    jim_spline_lines(&path, lifted, n, loop, from, count, move);
 }
 
 static void closed(const pt *p, int n)
@@ -352,6 +364,13 @@ static const pt whiskers[8][4] = {
 };
 static const uint8_t whisker_points[8] = { 4, 4, 4, 3, 3, 3, 3, 3 };
 
+/* All of the cat rises and sinks with his breath (E371): from here to the end of cat(), every point put on the path
+ * is `lift` higher. */
+#define jim_move(p, x, y) (jim_move)(p, x, (y) - lift)
+#define jim_line_to(p, x, y) (jim_line_to)(p, x, (y) - lift)
+#define jim_curve_to(p, x1, y1, x2, y2, x3, y3) (jim_curve_to)(p, x1, (y1) - lift, x2, (y2) - lift, x3, (y3) - lift)
+#define ellipse(cx, cy, rx, ry, n) (ellipse)(cx, (cy) - lift, rx, ry, n)
+
 /* An eye, between its corners (`outer`, `inner`). Wide open its upper lid stands `reach` above their line and the
  * lower lid hangs `drop` below; `open` (Q15) brings the upper lid down onto the lower. The eye is drawn wide open (the
  * iris, the pupil at `px`, `rx` by `ry`), then the lid over it in his face's tone, then the lids' lines. */
@@ -416,6 +435,7 @@ static void eye(pt outer, pt inner, int reach, int drop, int px, int rx, int ry,
 
 static void cat(const hottub_picture *p)
 {
+    lift = p->breath;
     /* His neck and the top of his shoulders, in the shade of his head. */
     begin();
     closed(neck, COUNT(neck));
@@ -536,7 +556,13 @@ static void cat(const hottub_picture *p)
         run(at, whisker_points[w]);
     }
     stroke(BLUE, 16, 256);
+    lift = 0;
 }
+
+#undef jim_move
+#undef jim_line_to
+#undef jim_curve_to
+#undef ellipse
 
 /* The water round him: its line on his coat, his shape broken on it, and the ripples (white): up to four with the
  * detune, none at none, going out from his neck while it sounds. Their near halves: the far are behind him. */
