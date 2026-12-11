@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "org.jimos.twin",
+  "version": "1.0.0",
+  "kind": "note",
+  "abi": 1,
+  "name": "twin",
+  "description": "Two pattern sequencers played together: the keyboard's left half picks a's patterns, its right half b's, on the clock.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "transport"
+  ]
+}

@@ -13871,7 +13871,96 @@ side).
 starts of frame 7,360 a second, so the bus was live) but the Mac never configured it. Both times the upload took
 29-46 s; the runs that came back took 12-13 s. Not yet understood.
 
-## E344: twin, two pattern sequencers played from the keyboard (in progress, twin lane)
+## E344: twin, two pattern sequencers played from the keyboard (2026-12-10, twin lane)
+
+A new note module, `modules/twin` (`org.jimos.twin`, kind `note`, capability `transport`, isolated), in the default
+set after the arp: two pattern sequencers, a and b, played together from the keyboard. Our own design: a pattern
+launcher on the OP-1's keyboard, its page the UI kit's blocks under a picture (`show()` and `visual()`, no `draw()`).
+
+**How the keys map.** The keyboard's 24 keys are two halves of 12, F to E: the left half (f3-e4 at octave 0) picks
+one of a's 12 patterns, the right half (f4-e5) one of b's, a pattern a key (a1 is f3, a12 e4, b1 f4, b12 e5).
+- **Held** (latch off, the default): a pattern plays while its key is held. Another key of the same half held over it
+  takes over; let go, the half returns to the key still held, or to silence. Each half plays its own pattern, both
+  on the same grid, so the left hand holds a bass pattern while the right swaps melodies.
+- **Latch on** (orange): a key starts its pattern and it plays on; the same key again stops it; another key of the
+  half replaces it. White's click stops every latched pattern; latch off stops them too.
+- **When a change lands.** On the next step of the grid (the transport's clock, 96 ticks a beat, counted from the
+  bar's start in swing pairs, as endless). A half starting from silence starts its pattern at step 1; a pattern taking
+  over from another plays at its own place: each half counts the steps since it started round every length 1-16, so
+  a held fill keeps time and letting it go returns to the first pattern where it would have been. Patterns of
+  different lengths (3 against 7) run as polymeters.
+- **The song's groove** holds steps back and scales velocity as for endless (ADR 0014).
+- **The octave.** A note module is told notes, not keys, and no service gives the keyboard's octave: a note's key is
+  its distance from f3 folded into 24, so the halves are right at octave 0 (and +-2) and swapped at an odd octave. On
+  twin's page the arrows are twin's (the cursor), so the octave can't be moved there, only on another page before.
+  The drum channel's keys are notes 36-59 whatever the octave, so there the halves don't fall on the keyboard's: its
+  keys 0-4 and 17-23 are a's, 5-16 b's. Twin is meant for the synth channel. **Open, for the owner:** a keyboard
+  service (the octave, or the key a note came from) would make both exact; not built here (it is the core's, and a
+  service for one module's need is against principle 8 until a second wants it).
+
+**Editing.** The pattern picked last (a key without shift) is the one edited, the cursor on its first step:
+- shift + a key writes that note (its velocity, three quarters of a step long) at the cursor and moves on: step
+  recording, the key heard while held. A pattern grows as it is written past its end, up to 16 steps.
+- shift + > writes a rest; shift + < removes the last step; < and > move the cursor.
+- with shift the encoders edit the step under the cursor: **blue** the pattern's length (1-16), **green** the step's
+  velocity (4 a detent; 32 levels, kept as v | 3 so a preset holds them exactly), **white** its note (a semitone a
+  detent; a rest or a tie becomes a note), **orange** its length: 1/4, 1/2, 3/4, full (legato to the next step), tie
+  (the note before goes on). Shift + white's click makes the step a rest, or its note again.
+
+**The main encoders:** blue the step (1/4 to 1/32T, 1/16 at first), green swing (50-75%), white the transposition of
+both (-12 to +12), orange latch. Help is built from these names, the taps ("all off", "rest") and `key_help` (<: step
+back / remove last; >: step on / rest), with four notes on the halves and recording.
+
+**The picture:** each half's 12 patterns drawn as its keys (white and black, F to E), the one playing lit, a latched
+one dim, the one edited underlined; below, the edited pattern's 16 steps as bars at their pitch, as wide as their
+length and as bright as their velocity, the step playing in the accent colour, the cursor under its step; "edit a10,
+step 5" and "recording" under it. Records `twin.a`, `twin.b` (the pattern each plays), `twin.edit`, `twin.cursor`,
+`twin.steps` and every block's value.
+
+**Out of the box** (all in C minor, white transposes): a's are low and rhythmic: four on the floor, octaves,
+offbeats, driving sixteenths with accents, root-fifth, a syncopated line, a legato walk (8), a tresillo (8), tied
+pads, an acid line with mixed lengths, and 3- and 5-step cycles; b's are melodic: arpeggios up (8) and down (4), a
+16-step melody, stabs, a trill, eighths, falling bells, tied long notes, a call-and-answer, a scatter, a 7-step cycle,
+octave pulses.
+
+**One note a half.** Each sequencer plays one note at a time; a note ends after its length or when its next step
+plays. When both halves would sound the same note number, the one sounding is ended first, so every start has
+exactly one end (`same_note_on_both_halves`). A stop (`JIM_EVENT_STOP`) ends everything at once and forgets the keys
+and the latch.
+
+**Presets** (`save`/`load`, state version 1): each pattern's length, then two bytes a step (its note with a rest bit;
+its length in three bits over its velocity / 4): 792 bytes at most, inside the 1,024 a sound keeps. A broken one is
+refused before anything changes.
+
+**Tests** (`modules/twin/tests/test_twin.c`, 10, host and Blackfin): a held key from the grid's next step and its
+note's end; both halves together; a second key taking over in place and the return to the first where it would have
+been; latch, its toggle and white's click; step recording, removing, the cursor and the shift encoders (checked in
+the saved bytes and in what plays); presets round trip and refusals; the same note on both halves; a golden hash of a
+long script (held keys over both halves, swing, transposition, recording while playing, latch, 1/16T and 1/32T, ties,
+3 against 7, a stop); the same events at chunks of 1, 7, 14, 32 and 64 frames, with its own clock and at 40, 90 and
+300 BPM with a tempo change; octaves folding and the stop. `tests/ui/twin.jss`: choosing it from the sequencers,
+held keys on both halves, the take-over, latch, recording and the shift layer, four goldens (twin, twin-playing,
+twin-shift, twin-recorded), each looked at at 3x.
+
+**What one more default module changed**, each golden looked at: m5-sequencers (twin's row after the arp's, the
+chord and the key below it) and stack-all; `stack.jss` and `stack_runs.jss` count one more module (43 towers, 44
+rows, the drive and keep a row further down); `chord.jss` and `key.jss` choose their row one further down. And the
+core's catalogue (`core/os/src/audio.c`, `CATALOGUE`: every installed module but the instruments) was full at 32 with
+twin, the chord, the key and the volume in the default set: `privileges.jss`'s second loaded module was refused ("its
+list is full"). It is 48 now (pointers in the main loop's memory, 64 bytes more; the loader's own limit is 64): a
+capacity, not something for one module.
+
+**Cost** (`bench/bench_time.c`, Blackfin simulator, compiled C, per 64-frame chunk; an instruction-level estimate):
+both sequencers playing every step at 1/32T and 300 BPM with swing, `notes()` 430 cycles a chunk on average, 1,567 at
+worst (0.074% of the processor), beside endless's 305/827 and the arp's 265/541 on the same run. The per-length step
+counters (16 a half, each a compare and an add a step) are most of the difference. State 1,440 bytes.
+
+**Device check** (for the Platform lane; twin needs no new service and runs isolated):
+`./jimos module install modules/twin --target device`, then on the unit: synth mode, shift + the sequencer key, the
+third row (twin), orange's click. Hold f3 and g4: a C2 on every beat and b3's melody, together, on the clock; hold
+a4 over g4: b5's trill takes over and g4's melody comes back in time when it is let go. Orange to latch on, tap a3
+and c5: both keep playing; white's click stops them. Expect in `jimos log` the module loaded isolated and no
+`refused`/fault line; the page's picture should follow the keys.
 
 ## E345: volume, a utility effect: gain, balance, width, polarity (2026-12-10, volume lane)
 

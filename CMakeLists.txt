@@ -72,6 +72,7 @@ add_subdirectory(modules/input_usb)
 add_subdirectory(modules/input_radio)
 add_subdirectory(modules/endless)   # note effects: the sequencers (M5, m5-time.md)
 add_subdirectory(modules/arp)
+add_subdirectory(modules/twin)     # E344: two pattern sequencers, picked from the keyboard's halves
 add_subdirectory(modules/chord)   # each note with notes added
 add_subdirectory(modules/key)     # each note moved into a key
 add_subdirectory(modules/metronome) # the clock slot's module (M5)
@@ -90,7 +91,7 @@ add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock
 # effects, the note effects, the inputs, the rest). No module is linked into an image.
 set(JIM_DEFAULT_MODULES
     gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler playstyle drumstyle
-    drive eq delay reverb opto filter fwfft moon chef halo volume endless arp chord key
+    drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
     input_mic input_line input_usb input_radio library lfo tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names

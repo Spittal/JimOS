@@ -1,8 +1,9 @@
 /*
  * Cycle benchmark for the Time lane (docs/plans/m5-time.md), in the Blackfin simulator, per 64-frame chunk (audio.c's
- * CHUNK): the core's clock (publish and advance), endless and the arpeggiator's notes() while playing 1/32 steps at
- * 300 BPM (the most ticks and notes a second), the chord's and the key's events and notes() with a note started and
- * one ended every chunk (each chunk's busiest case), and the metronome's process while clicking. Each over 2,000 chunks
+ * CHUNK): the core's clock (publish and advance), endless, the arpeggiator's and twin's notes() while playing 1/32 steps
+ * at 300 BPM (the most ticks and notes a second; twin with both its sequencers), the chord's and the key's events and
+ * notes() with a note started and one ended every chunk (each chunk's busiest case), and the metronome's process while
+ * clicking. Each over 2,000 chunks
  * (2.9 s), mean and worst. Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model
  * (docs/architecture.md, "What simulator cycle counts mean"); all of this is compiled C.
  */
@@ -12,6 +13,7 @@
 #include "jim/engines/endless.h"
 #include "jim/engines/key.h"
 #include "jim/engines/metronome.h"
+#include "jim/engines/twin.h"
 #include "jim/platform/sim.h"
 #include "../tests/support/transport_quiet.h"
 
@@ -160,6 +162,14 @@ int main(void)
         NOTE(JIM_EVENT_NOTE_ON, 71, 0),
     };
     bench_notes("arp notes(), 1/32T at 300 BPM", &jim_engine_arp, arp_events, sizeof arp_events / sizeof arp_events[0]);
+    static const jim_event twin_events[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_TWIN_PARAM_STEP, .value = Q15_MAX }, /* 1/32T */
+        { .type = JIM_EVENT_PARAM, .param = JIM_TWIN_PARAM_SWING, .value = 19661 },
+        NOTE(JIM_EVENT_NOTE_ON, 56, 0), /* a4: a 16th every step */
+        NOTE(JIM_EVENT_NOTE_ON, 69, 0), /* b5: a trill, every step */
+    };
+    bench_notes("twin notes(), both sequencers, 1/32T at 300 BPM", &jim_engine_twin, twin_events,
+                sizeof twin_events / sizeof twin_events[0]);
     static const jim_event chord_events[] = { /* six notes added: the most */
         { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_C, .value = 10 },
         { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_D, .value = -12 },

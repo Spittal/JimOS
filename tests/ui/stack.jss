@@ -33,14 +33,14 @@ wait 2s
 expect ui stack.towers == 4
 expect screen golden/stack-synths.png
 
-turn enc1 40                     # every one (42 installed), then 2 detents of spin past the end
+turn enc1 41                     # every one (43 installed), then 2 detents of spin past the end
 wait 3s
-expect ui stack.towers == 42
+expect ui stack.towers == 43
 expect ui stack.newest == clock
 expect ui stack.spin == 2
 expect screen golden/stack-all.png
 turn enc1 -1                     # back: the last tower comes off at once, however far it spun
-expect ui stack.towers == 41
+expect ui stack.towers == 42
 expect ui stack.newest == stack
 expect ui stack.spin == 2
 

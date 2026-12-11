@@ -11,7 +11,7 @@ press synth
 down shift
 press seq                                       # the sequencers
 up shift
-turn enc4 2
+turn enc4 3
 press enc4                                      # chord, on
 expect ui bar.crumbs == sequencer / chord
 expect ui label.enc1 == interval 1

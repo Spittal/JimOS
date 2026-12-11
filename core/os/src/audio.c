@@ -32,7 +32,7 @@
 #define QUEUE 128u
 #endif
 #define PLACES JIM_PLACES
-#define CATALOGUE 32u
+#define CATALOGUE 48u /* every installed module but the instruments (E344: the default set and two loaded filled 32) */
 #define INSTALLED 64u /* config.installed: every module given, each once */
 #define PENDING 8u /* removals waiting for the audio path to let go */
 

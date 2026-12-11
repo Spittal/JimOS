@@ -10,7 +10,7 @@ press synth
 down shift
 press seq
 up shift
-turn enc4 3
+turn enc4 4
 press enc4                                      # key, on
 expect ui bar.crumbs == sequencer / key
 expect ui block.enc1 == c

@@ -82,10 +82,10 @@ target_link_libraries(bench_sampler PRIVATE jim_engine_sampler jim_engine_drumsa
 add_test(NAME bench_sampler COMMAND bench_sampler)
 set_tests_properties(bench_sampler PROPERTIES LABELS bench)
 
-# The Time lane (M5): the core's clock, endless's, the arpeggiator's, the chord's and the key's notes(), the metronome;
+# The Time lane (M5): the core's clock, endless's, the arpeggiator's, twin's, the chord's and the key's notes(), the metronome;
 # see bench_time.c.
 jim_add_sim_executable(bench_time bench_time.c)
-target_link_libraries(bench_time PRIVATE jim_os jim_engine_endless jim_engine_arp jim_engine_chord jim_engine_key jim_engine_metronome gcc) # libgcc last: the main loop divides
+target_link_libraries(bench_time PRIVATE jim_os jim_engine_endless jim_engine_arp jim_engine_twin jim_engine_chord jim_engine_key jim_engine_metronome gcc) # libgcc last: the main loop divides
 add_test(NAME bench_time COMMAND bench_time)
 set_tests_properties(bench_time PROPERTIES LABELS bench)
 
