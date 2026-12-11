@@ -56,7 +56,7 @@ static uint8_t lengths[JIM_UNITS];
 static struct jim_view_place {
     const jim_module *module;
     void *state, *bulk;
-    uint8_t values[JIM_PARAM_COUNT];
+    uint16_t values[JIM_PARAM_COUNT];
     uint8_t bypassed; /* the guard's */
     uint8_t off;      /* the player's (jim_os_set_off): the audio path's bypassed is either */
     uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
@@ -751,7 +751,10 @@ JIM_COLD static int is_channel(unsigned unit)
 JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_module *e)
 {
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-        view[unit][place].values[p] = (uint8_t)((e->params[p].initial * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+        /* on a whole step (the shown 0..100): a fresh module sounds as it always has; fine turns go between */
+        const int steps = JIM_OS_VALUE_MAX / JIM_OS_VALUE_STEP;
+        view[unit][place].values[p] = (uint16_t)((e->params[p].initial * steps + Q15_MAX / 2) / Q15_MAX *
+                                                 JIM_OS_VALUE_STEP);
     }
 }
 
@@ -1254,7 +1257,7 @@ JIM_COLD static void send_values(unsigned unit, unsigned place, const int16_t *v
         q15 v = jim_audio_value_q15(e->choices[p], view[unit][place].values[p]);
         if (values && values[p] != JIM_OS_NO_VALUE) { /* a preset's value exactly, a choice's snapped */
             const q15 given = values[p] < 0 ? 0 : values[p];
-            view[unit][place].values[p] = (uint8_t)((given * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+            view[unit][place].values[p] = (uint16_t)((given * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
             v = e->choices[p] ? jim_audio_value_q15(e->choices[p], view[unit][place].values[p]) : given;
         }
         const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)p, v };
@@ -2053,7 +2056,7 @@ JIM_COLD const jim_module *jim_os_slot_module(jim_unit unit, unsigned place)
     return (unsigned)unit < JIM_UNITS && place < PLACES ? view[unit][place].module : 0;
 }
 
-JIM_COLD uint8_t *jim_audio_values(jim_unit unit, unsigned place)
+JIM_COLD uint16_t *jim_audio_values(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].values : 0;
 }

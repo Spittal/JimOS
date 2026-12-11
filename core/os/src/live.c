@@ -66,9 +66,9 @@ JIM_COLD static uint32_t mix_place(uint32_t h, jim_unit unit, unsigned place)
     if (!m) {
         return h;
     }
-    const uint8_t *v = jim_audio_values(unit, place);
+    const uint16_t *v = jim_audio_values(unit, place);
     if (v) {
-        h = mix(h, v, JIM_PARAM_COUNT);
+        h = mix(h, v, JIM_PARAM_COUNT * sizeof *v);
     }
     const int off = jim_os_is_off(unit, place);
     h = mix(h, &off, sizeof off);

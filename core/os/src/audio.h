@@ -6,7 +6,10 @@
 
 #include "state.h"
 
-#define JIM_OS_VALUE_MAX 100 /* the screen's parameter values: 0..100, sent as Q15 */
+/* The screen's parameter values: 0..1000, sent as Q15. A detent moves 10 (the shown 0..100), a detent with the
+ * encoder held down 1 (fine adjust; the shown value gains a tenth). */
+#define JIM_OS_VALUE_MAX 1000
+#define JIM_OS_VALUE_STEP 10
 
 /* 1 while the audio path runs (jim_os_audio): a service's request from there is queued, not carried out (log.c). */
 int jim_audio_in_path(void);
@@ -21,7 +24,7 @@ const jim_module *jim_audio_module(jim_slot slot);
 const void *jim_audio_slot_state(jim_unit unit, unsigned place);
 void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 /* The values (0..JIM_OS_VALUE_MAX) the screen shows for a place's eight parameters; null if the place is empty. */
-uint8_t *jim_audio_values(jim_unit unit, unsigned place);
+uint16_t *jim_audio_values(jim_unit unit, unsigned place);
 /* The effects the user may add (jim_os_catalogue_add). */
 unsigned jim_audio_catalogue(const jim_module *const **list);
 /* The catalogue's modules of one kind (the note effects, the modulators), up to `max`; how many. */

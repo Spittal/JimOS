@@ -564,7 +564,7 @@ JIM_COLD void jim_sound_capture_place(jim_unit channel, unsigned place, const ji
 {
     copy_id(m->id, mod->id);
     m->state_version = mod->state_version;
-    const uint8_t *v = jim_audio_values(channel, place);
+    const uint16_t *v = jim_audio_values(channel, place);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         const int kept = v && mod->params[p].name && !(mod->endless & (1u << p));
         m->values[p] = kept ? (int16_t)((v[p] * Q15_MAX + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX)

@@ -29,6 +29,27 @@ up shift
 wait 200ms
 expect audio silent
 expect log tap off
+# Fine adjust (the owner, 2026-12-09): an encoder with no click of its own, held down while it turns, moves a tenth
+# of a step, its value shown with the tenth; one with a click (the probe's blue tap) keeps whole steps
+expect ui encoder.enc2 == 0
+down enc2
+turn enc2 3
+expect ui encoder.enc2 == 0.3
+turn enc2 -1
+expect ui encoder.enc2 == 0.2
+up enc2
+expect ui encoder.enc2 == 0     # the tenth is shown while held
+turn enc2 1
+expect ui encoder.enc2 == 1     # whole steps again
+down enc2
+expect ui encoder.enc2 == 1.2
+up enc2
+down shift
+down enc1                        # shift's blue has a tap ("off"): no fine turn
+turn enc1 2
+expect ui encoder.enc1 == 9
+up enc1
+up shift
 module gears
 # Gears draws its own screen (E157); the rest reads the synth page's encoder bars: the simple view (settings)
 down shift
@@ -40,3 +61,4 @@ press synth
 expect ui label.enc1 == shape
 down shift                       # gears' shift layer: the sub on blue (the probe's layer is above)
 expect ui label.enc1 == sub
+up shift

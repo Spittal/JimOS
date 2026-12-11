@@ -73,7 +73,8 @@ enum { STACK_EFFECTS, STACK_MODS, STACKS };
 static struct {
     int width, height;
     int mode;
-    uint8_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
+    uint16_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
+    uint8_t enc_held;                /* the encoders held down (bit per encoder): a turn then is a fine one */
     int page[MODE_COUNT];           /* PAGE_SOURCE (T1), PAGE_EFFECTS (T3) or PAGE_MODS (T4) (ADR 0008) */
     int view;                       /* E100: VIEW_PAGE, or the page's list, the ones to add, the delete pop-up */
     uint8_t shown[STACKS][JIM_UNITS]; /* the effect T3 shows, the modulator T4 shows: the last one shown (0..) */
@@ -333,9 +334,9 @@ static const jim_module *mode_module(int mode)
 }
 
 /* The values the mode's bars show: its module's, or the blank bars of a mode with none. */
-static uint8_t *mode_values(int mode)
+static uint16_t *mode_values(int mode)
 {
-    uint8_t *v = mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
+    uint16_t *v = mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
     return v ? v : os.blank;
 }
 
@@ -491,18 +492,51 @@ static int listed_param(const jim_module *m, unsigned k)
                ? (int)p - 1 : -1;
 }
 
-/* A value turned `delta` detents: a choice one choice a detent (ADR 0009), else one step of VALUE_MAX. */
-static int step(int v, int delta, const char *const *choices)
+/* A value turned `delta` detents: a choice one choice a detent (ADR 0009), else a hundredth of VALUE_MAX a detent,
+ * a thousandth when `fine` (the encoder held down while it turns). */
+static int step(int v, int delta, const char *const *choices, int fine)
 {
     int n = 0;
     while (choices && choices[n]) {
         n++;
     }
     if (n < 2) {
-        return clamp(v + delta, 0, VALUE_MAX);
+        return clamp(v + delta * (fine ? 1 : JIM_OS_VALUE_STEP), 0, VALUE_MAX);
     }
     const int i = clamp((v * (n - 1) + VALUE_MAX / 2) / VALUE_MAX + delta, 0, n - 1);
     return (i * VALUE_MAX + (n - 1) / 2) / (n - 1);
+}
+
+/* The owner (2026-12-09): an encoder with no click of its own, held down while it turns, turns finely (a tenth of
+ * a step). Not in the help: the player finds it. A click a module declares (its tap) or the stack's white click
+ * (on, off) keeps the encoder's turns whole. */
+static int fine_turn(const jim_module *m, const jim_controls *k, int p)
+{
+    const int e = p % (int)JIM_PARAM_SHIFT;
+    if (!m || !((os.enc_held >> e) & 1) || (k->taps && k->taps[p]) || (e == 2 && on_stack(os.mode) >= 0)) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Whether parameter p's shown value has its tenth: its encoder held (the fine turn), the value between steps. */
+static int fine_shown(int p)
+{
+    const int e = p % (int)JIM_PARAM_SHIFT;
+    const uint16_t *v = mode_values(os.mode);
+    return ((os.enc_held >> e) & 1) && v[p] % JIM_OS_VALUE_STEP != 0;
+}
+
+/* A value as shown: 0..100, and its tenth when `tenth` ("30.5"). */
+static void value_text(char *text, int v, int tenth)
+{
+    if (!tenth) {
+        jim_decimal(text, (v + JIM_OS_VALUE_STEP / 2) / JIM_OS_VALUE_STEP);
+        return;
+    }
+    const int n = jim_decimal(text, v / JIM_OS_VALUE_STEP);
+    text[n] = '.';
+    jim_decimal(text + n + 1, v % JIM_OS_VALUE_STEP);
 }
 
 /* The channel the keyboard plays (E98): the drum's after drum mode, if one is loaded. */
@@ -1069,7 +1103,7 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
 {
     const unsigned place = stack_place(s, unit, i);
     const jim_module *m = jim_os_slot_module(unit, place);
-    const uint8_t *v = jim_audio_values(unit, place);
+    const uint16_t *v = jim_audio_values(unit, place);
     const char *value = jim_os_bypassed(unit, place) ? "bypassed" : "";
     if (jim_os_is_off(unit, place)) {
         value = "off"; /* the player's (white's click) */
@@ -1082,7 +1116,7 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
     jim_ui_row row = { m ? m->name : "", value, { 0, 0, 0 } };
     for (unsigned k = 0; k < 3u; k++) {
         const int lp = listed_param(m, k);
-        row.bars[k] = lp >= 0 && v ? (uint8_t)(v[lp] + 1u) : 0u;
+        row.bars[k] = lp >= 0 && v ? (uint8_t)((v[lp] + JIM_OS_VALUE_STEP / 2) / JIM_OS_VALUE_STEP + 1u) : 0u;
     }
     return row;
 }
@@ -1254,7 +1288,7 @@ static void __attribute__((noinline)) param_block(jim_ui_block *b, char *text, c
         jim_str_copy(text, 16, m->choices[p][i]);
         *b = (jim_ui_block){ b->label, 0, JIM_UI_GAUGE_PICK, (int16_t)i, (int16_t)n, 0, b->record };
     } else {
-        jim_decimal(text, v);
+        value_text(text, v, fine_shown(p));
         b->gauge = JIM_UI_GAUGE_BAR;
         b->at = (int16_t)v;
         b->of = VALUE_MAX;
@@ -1276,7 +1310,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
         const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
         sync_target(u, mk);
         const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
-        const uint8_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
+        const uint16_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
         const int ok = t && movable(t, os.target[u][mk].param);
         const int tp = ok ? os.target[u][mk].param : 0;
         blocks[2] = (jim_ui_block){ "target", ok ? t->name : "none", JIM_UI_GAUGE_NONE, 0, 0, 0, "block.enc3" };
@@ -1293,7 +1327,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
         char n[12];
         const int p = lay + e;
         const int has = k.params[p].name && !(k.endless & (1u << p));
-        jim_decimal(n, has ? mode_values(os.mode)[p] : 0);
+        value_text(n, has ? mode_values(os.mode)[p] : 0, has && fine_shown(p));
         if (b->label) {
             jim_ui_note(labels[e], b->label, 0, 0, 0, 0);
             jim_ui_note(values[e], has ? n : b->value, 0, 0, 0, 0);
@@ -1857,7 +1891,7 @@ static int style_post(unsigned ch)
 
 static void send_param(jim_unit unit, unsigned place, int e)
 {
-    const uint8_t *values = jim_audio_values(unit, place);
+    const uint16_t *values = jim_audio_values(unit, place);
     if (!values) {
         return;
     }
@@ -2745,10 +2779,11 @@ static int stack_turn(const jim_input *event)
     } else if (os.view == VIEW_LIST && os.row < count) { /* blue, green, white: the row's listed controls (ABI 5) */
         const unsigned place = stack_place(s, unit, os.row);
         const jim_module *m = jim_os_slot_module(unit, place);
-        uint8_t *values = jim_audio_values(unit, place);
+        uint16_t *values = jim_audio_values(unit, place);
         const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_1));
-        if (values && lp >= 0) {
-            values[lp] = (uint8_t)step(values[lp], event->delta, m->choices[lp]);
+        if (values && lp >= 0) { /* a list's row has no click on blue, green and white: held, they turn finely */
+            const int fine = (os.enc_held >> (event->id - JIM_ENCODER_1)) & 1;
+            values[lp] = (uint16_t)step(values[lp], event->delta, m->choices[lp], fine);
             send_param(unit, place, lp);
         }
     }
@@ -2782,6 +2817,11 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return; /* the start screen: nothing plays until the setup is back, so nothing changes under the player */
     }
     os.last_input = now_ms;
+    if ((event->kind == JIM_INPUT_KEY_DOWN || event->kind == JIM_INPUT_KEY_UP) && event->id >= JIM_KEY_ENC1 &&
+        event->id < JIM_KEY_ENC1 + (int)JIM_ENCODERS) { /* held encoders turn finely (fine_turn) */
+        const uint8_t bit = (uint8_t)(1u << (event->id - JIM_KEY_ENC1));
+        os.enc_held = event->kind == JIM_INPUT_KEY_DOWN ? (uint8_t)(os.enc_held | bit) : (uint8_t)(os.enc_held & ~bit);
+    }
     if (os.asleep) {
         os.asleep = 0; /* the first input only wakes the screen */
         os.dirty = 1;
@@ -2859,8 +2899,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             return;
         }
-        uint8_t *value = &mode_values(os.mode)[p];
-        *value = (uint8_t)step(*value, event->delta, module ? module->choices[p] : 0);
+        uint16_t *value = &mode_values(os.mode)[p];
+        *value = (uint16_t)step(*value, event->delta, module ? module->choices[p] : 0, fine_turn(module, &k, p));
         if (module) {
             send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         }
@@ -3467,7 +3507,7 @@ int jim_os_take_sample(const char *path)
 {
     const jim_unit u = keyboard_channel();
     const jim_module *m = jim_os_slot_module(u, 0);
-    const uint8_t *shown = jim_audio_values(u, 0);
+    const uint16_t *shown = jim_audio_values(u, 0);
     if (!m || !m->bulk_used || !shown || !path || !path[0]) {
         return -1;
     }

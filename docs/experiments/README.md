@@ -13931,3 +13931,19 @@ golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).
 ## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (in progress, bendglide lane)
 
 ## E353: the tape in stereo by pairs: two neighbouring tracks linked, recorded left and right (in progress, tapestereo lane)
+
+## E354: fine adjust, an encoder held down while it turns (2026-12-10)
+
+The owner: click and turn for fine adjust wherever an encoder has no click action, not in the help (the player finds
+it). The core's page values were whole numbers 0-100, with nothing between to step to, so they are now 0-1000
+(`JIM_OS_VALUE_MAX`, `uint16_t`), a detent 10 (`JIM_OS_VALUE_STEP`) and, with the encoder held down, 1. The shown
+value is still 0-100, rounded, and gains its tenth while the encoder is held and the value sits between steps
+("0.3"). The fine turn applies on a module's page (not to a control whose module declares a tap, nor to white on a
+stack's page, whose click is on/off) and on a stack list's rows. Choices stay one a detent.
+
+A module's initial values start on a whole step, as before: every engine and effect sounds and draws exactly as it
+did (88 sessions; the first try, starting on the nearest thousandth, moved 17 sessions' screens and moon's time from
+367 ms to 372 ms). A preset's values keep their thousandth on the screen (they were always sent exactly): sounds-2's
+bell level 26000 is 79.3 now, five turns 84.3, its bar a column longer (golden updated, looked at). controls.jss
+checks the fine turns on the probe's green (0.3, 0.2, back to whole steps after the release, 1.2 held again) and that
+shift + blue, which has a tap, still turns whole steps.
