@@ -13949,3 +13949,5 @@ checks the fine turns on the probe's green (0.3, 0.2, back to whole steps after 
 shift + blue, which has a tap, still turns whole steps.
 
 ## E355: text entry, a UI kit component, first used to name a preset when it is saved (in progress, textentry lane)
+
+## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (in progress, follower lane)
