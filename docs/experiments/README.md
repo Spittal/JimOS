@@ -14376,7 +14376,45 @@ after the tape stops at once; with a delay on send 1 its echoes are heard then. 
 **Open:** a send's effect returns its own dry share too (a delay at its default mix 35 returns 65 % of the send
 dry); a send effect is normally run fully wet, which is the player's to set for now. Not tried on the unit.
 
-## E358: mute scenes: shift + a held T key in mixer mode plays only that scene's tracks (in progress, main lane)
+## E358: mute scenes: shift + a held T key in mixer mode plays only that scene's tracks (2026-12-10)
 
-## E359: M1 and M2, the master's two snapshots (in progress, main lane)
+The owner (2026-12-10): "Hold down Shift, hold down T1, T2, T3, T4, where 1, 2, 3, 4 are the mute groups, and then
+hit the other 1-8 to add them to the mute group. So if I hold down Shift T1 and then press 4, 6, 7, then while I hold
+down Shift 1 from that point on, I will just hear four, six, seven."
+
+In mixer mode, shift and a T key held starts its scene (T1-T4: scenes 1-4); while the T key stays down the number
+keys 1-8 add tracks 1-8 to the scene (again: take one out), and only the scene's tracks are heard. Let go, every
+track again. A scene with no tracks lets everything through. The bottom bar says "scene 2: 1 4 6" while held. Shift +
+a T key let go within 250 ms with no number key pressed is still that key's list (shift + T1 the mixers, T3 the
+effects...): the key is passed on as it was, down and up. 400 ms was tried first: a scene held for 200 ms in play
+opened the mixers list when let go.
+
+The core does the muting, so any mixer gets it: after the multitrack writes its tracks and before the mixer reads
+them, a track out of the scene is faded to silence in 64 frames (and back in when let go), its buffer zeroed while
+silent; nothing is done while no scene is held and no track is on its way back (one compare a chunk). Without a mixer
+(the tape sums its own tracks) scenes do nothing. The scenes are kept with the setup: a new 'S' record after 'W'
+(an older JimOS stops at 'W', having read the rest), and in the setup's signature.
+
+tests/ui/mute_scenes.jss: track 1 recorded; scene 1 = track 2, scene 2 = track 1 (3 in and out again); played: heard,
+silent under scene 1, heard under scene 2, heard after; a quick tap opens the mixers list; a 300 ms hold doesn't.
+Golden mute-scene (scene 2 held, "scene 2: 1"), looked at.
+
+**Open:** only in mixer mode (in tape mode shift + T1-T4 are tracks 5-8). Not tried on the unit.
+
+## E359: M1 and M2, the master's two snapshots (2026-12-10)
+
+The owner (2026-12-10): M1/M2, two master snapshots (its EQ and effects), flipped with a key. The key: the mixer key
+pressed again on the mixer's page (T1), as the tempo key pressed again taps the tempo; from the master's other pages
+the mixer key still only goes back to the mixer, and shift + mixer stays free for the sound-path page
+(docs/plans/signal-flow.md). The flip keeps the master's chain as it is (its effects, their values and states, its
+modulators and their targets: the setup's 'M' record's capture, live.c) as a sound file and applies the other one;
+the first flip has none, so M2 starts as a copy of M1. The bar says "master M2" for 1.5 s. The one not in use is kept
+with the setup: an 'N' record after 'S' (which snapshot is in use, and the other's file, up to 4 KB), in the setup's
+signature. The send effects (E357) are not part of a snapshot.
+
+tests/ui/master_snapshots.jss: M2 a copy of an empty M1, a drive added on M2, M1 empty again, M2 with its drive;
+from the effects' page the mixer key goes back to the mixer without flipping. Golden master-m2 looked at. The new log
+lines are in os.c (its strings are in SDRAM): from live.c they took L1 bank B under its 256-byte margin.
+
+**Open:** not tried on the unit.
 
