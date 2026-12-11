@@ -15092,3 +15092,11 @@ about the 15 ms E369's addendum measured; look at him: the motion should be just
 edges. If it shimmers, the lift can go in whole quarter pixels (four steps a pixel).
 
 ## E372: Toad: a road-crossing arcade game, isometric (in progress, lane/iso)
+
+## E373: The core's performance: the method, the workload and the baseline (in progress, perf lane)
+
+## E374: reserved (perf lane)
+
+## E375: reserved (perf lane)
+
+## E376: reserved (perf lane)
