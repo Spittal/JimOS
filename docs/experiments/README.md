@@ -15116,6 +15116,49 @@ audit, then change, the largest measured gain first.
 A run is JSON (`tools/perf.py`): each figure's mean, least, most and count over the reports read; counters that only
 grow (late blocks, cache misses) as their growth.
 
+**The audit (2026-12-11).** Four readers, one each for the audio path, the screen, the services and the main loop,
+and the platform (USB, storage, the build), each read its sources whole and ranked what it found; a fifth read the
+manuals and what is published for this processor. What they found, by the gain estimated (each figure is the
+reader's: counted from the disassembly or measured in the simulator, none on the unit yet):
+
+| # | Finding | Where | Estimate | State |
+|---|---|---|---|---|
+| 1 | Shaded fills and wide strokes walk their path once a band of the 672 cells the platform lends: 2 to 3.4 times the benchmark's figures | path.c:1561-1599, hal_op1.c:310 | a 300 x 120 fill 2570 K cycles to 656 K (simulator, scratch copy; pixels the same) | open |
+| 2 | memset and memcpy byte loops under every drawn shape | mem.c | about 1 ms a frame of a hundred shapes | done, E375 |
+| 3 | An isolated call searched for its module twice | isolate.c | about 17 K cycles a block on a full set | done, E374 |
+| 4 | Every process() is called twice a block (64-frame chunks in a 128-frame block) | audio.c:25 | 20-25 K cycles a block; not bit-exact | the owner's decision |
+| 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | S3: the owner's approval |
+| 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | open |
+| 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
+| 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | open |
+| 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
+| 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | open |
+| 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | open |
+| 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | open |
+| 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
+| 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
+| 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | open |
+| 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
+| 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | open |
+| 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | open |
+| 19 | Disk mode at full speed's ceiling, 0.7 MB/s; the RAM run's upload 56 bytes a pass | usb.c:1485, jimos.py:410 | 3-5 MB/s; an upload in 1-3 s | open |
+| 20 | Divisions through libgcc on hot paths (a thin stroke a strip) | list.c:424 | 0.15 ms a frame | open |
+
+Checked and found sound: the summing loops (hardware loops, saturating adds), no 64-bit multiply on the render, the
+voice kernels in L1, the build's flags (the anomaly workarounds cost 0 to 16 bytes a file), the instruction CPLBs (no
+misses), the cache policy (the core's page write-back since E171).
+
+**From the manuals, to measure with:** the processor's performance monitor (PFCTL, PFCNTR0/1: PRM rev 2.2 p21-19 to
+21-27) counts cache-fill stalls, data-cache fills by bank, store-buffer stalls and L1 collisions with DMA, two at a
+time. Nothing uses it yet; it is how the distance between the simulator's frame and the unit's gets split into causes.
+**To try once measured:** hot SDRAM code locked in the instruction cache (PRM p6-19); the data cache given both banks
+(p6-35); DMA traffic control (HRM p6-51). **Off the table without evidence and the owner's word:** the system clock
+at 100 MHz and the SDRAM's timings (chip writes, S4).
+
+**The benchmarks' own faults (to fix first, so the simulator ranks screen changes truly):** no benchmark lends the
+filler the unit's 672 cells; `bench_os_frame`'s "gears" and "tape" rows no longer reach those pages (328 calls both,
+the same at rest and playing); `bench_os_draw`'s two rows are the same figure.
+
 **Still to do here:** the baseline on the unit (it was not on USB when this was written): `jimos-os-load`, the
 heaviest setup, and the installed image at rest and playing; the workload as a `jimos do` script; cycle stamps for
 the stages the report does not split yet (the audits say where).
