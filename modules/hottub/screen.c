@@ -21,6 +21,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
+#include "jim/spline.h"
 
 #define P(v) ((int)((v) * JIM_SUB))
 #define ART_ROWS HOTTUB_ART_ROWS
@@ -65,9 +66,7 @@
 
 #define FAR 0x80000000u /* an ellipse's far half begins here (angles: 0 the right, a quarter turn the front) */
 
-typedef struct pt {
-    int16_t x, y;
-} pt;
+typedef jim_pt16 pt;
 #define Q(x, y) { (int16_t)P(x), (int16_t)P(y) }
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -122,25 +121,10 @@ static void fill(jim_rgb565 colour)
     jim_fill_path(cv, &path, colour, 256);
 }
 
-/* `count` stretches of the smooth curve through `p`, from point `from`: of a closed loop of `n` points (`loop`), or
- * of an open run (its ends are its own neighbours). `move`: begin a subpath at the first point, else go on from the
- * pen, which is there. */
+/* Stretches of the smooth curve through `p` (jim/spline.h), on this screen's one path. */
 static void spline(const pt *p, int n, int loop, int from, int count, int move)
 {
-    for (int k = 0; k < count; k++) {
-        int i0 = from + k - 1, i1 = from + k, i2 = from + k + 1, i3 = from + k + 2;
-        if (loop) {
-            i0 = (i0 + n) % n, i1 %= n, i2 %= n, i3 %= n;
-        } else {
-            i0 = i0 < 0 ? 0 : i0;
-            i3 = i3 > n - 1 ? n - 1 : i3;
-        }
-        if (k == 0 && move) {
-            jim_move(&path, p[i1].x, p[i1].y);
-        }
-        jim_curve_to(&path, p[i1].x + (p[i2].x - p[i0].x) / 6, p[i1].y + (p[i2].y - p[i0].y) / 6,
-                     p[i2].x - (p[i3].x - p[i1].x) / 6, p[i2].y - (p[i3].y - p[i1].y) / 6, p[i2].x, p[i2].y);
-    }
+    jim_spline(&path, p, n, loop, from, count, move);
 }
 
 static void closed(const pt *p, int n)

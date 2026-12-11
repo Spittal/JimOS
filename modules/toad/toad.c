@@ -363,7 +363,7 @@ static uint32_t log2_q8(uint32_t x)
 }
 
 /* What is heard, for the screen (docs/drawing.md, style 8): the output's level, and the vowel the loudest voice sings,
- * smoothed over about 0.2 s; the flies' clock runs 0.6 .. 2.2 times as fast as it gets louder. */
+ * smoothed over about 0.2 s. */
 static void follow_sound(toad_state *s, const q31 *left, const q31 *right, uint32_t frames)
 {
     toad_view *view = s->view;
@@ -381,15 +381,11 @@ static void follow_sound(toad_state *s, const q31 *left, const q31 *right, uint3
         }
     }
     if (!loudest) {
-        vowel = target_vowel(s); /* silent: the mouth takes the knob's vowel */
+        vowel = target_vowel(s); /* silent: the picture takes the knob's vowel */
     }
     const int32_t level = (int32_t)(sum / frames), k = (int32_t)frames * 7;
     view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
     view->vowel_x += ((((vowel << 8) - view->vowel_x) >> 6) * k) >> 10; /* Q16 vowels, 8 bits more (up to 2^26) */
-    int32_t loud = (((int32_t)log2_q8((uint32_t)(view->heard_x >> 8)) - 1541) * 51) >> 8;
-    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
-    view->flies += frames * (154u + (uint32_t)((loud * 410) >> 8)); /* Q8: 0.6 .. 2.2 */
-    view->clock += frames;
 }
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
@@ -442,8 +438,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         .buzz = s->buzz,
         .size = (q15)((s->size * 16384) / 3072 + 16384 > Q15_MAX ? Q15_MAX : (s->size * 16384) / 3072 + 16384),
         .loud = loud,
-        .clock = view ? view->clock : 0,
-        .flies = view ? view->flies : 0,
     };
     toad_draw_picture(&p, canvas);
     const jim_rect a = jim_ui_safe();

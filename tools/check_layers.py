@@ -40,7 +40,7 @@ def module_of_include(header: str) -> str | None:
         return "engine"
     if header.startswith("jim/runtime/"):
         return "runtime"
-    if header in ("jim/gfx.h", "jim/path.h", "jim/iso.h"):
+    if header in ("jim/gfx.h", "jim/path.h", "jim/iso.h", "jim/spline.h"):
         return "gfx"
     if header in ("jim/hal.h", "jim/input.h"):
         return "hal"

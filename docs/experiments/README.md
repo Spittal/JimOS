@@ -14925,4 +14925,64 @@ read `display: frames` and `frames a second` from the log, and `stack: least fre
 whose edges a line already covers can go solid first (the neck, the nose), then the ears and hollows. Look at the
 greys on the panel too: his coat's darkest tone (0x222b38) against black (drawing.md, style 4).
 
-## E368: Toad: a frog after late Picasso (in progress, lane/iso)
+## E368: Toad: a frog after late Picasso (2026-12-11)
+
+The owner, on E366's isometric toad in its swamp: "Toad and Hot tub are bad"; after Hot Tub's portrait (E367), "take
+everything we learned from Hottub and let's bring it over to toad", SVG first. Simulator only (lane/iso, without the
+unit): **a device check is owed**, below.
+
+**How the look was found** (SVG mockups, none of it in the tree): a seated toad in E367's flat tones ("not terrible,
+except the eyes"); a redo in perspective ("no no no go back"), which gave the owner the idea: "like a later picasso
+with lots of buldging eyes and weird porportions. Give up on the perspective and get weird with it. And the
+parameters can change the proportions". Then: "lose the swamp, make the frog take up the whole screen, less weird";
+"less rounded and the frog should go 'past' the screen"; "A LITTLE more recognizable frog, look at many examples of
+later picasso works"; "mouth should be audio actually, not a parameter". Two geometric, cubist passes were turned
+down. What worked came from some twenty of his paintings of 1960 to 1971, looked at one by one: the subject stays
+plain to see; the face is square on and in profile at once (a nose like a 7 down the middle); eyes stare and never
+match (an outline, a great dot, lashes as ticks); one fast black brush line, thick and thin, with loops and spirals;
+colour in loose patches that do not keep to the lines, pale dabs on top; stripes, dots, scribble; hands like combs.
+
+**The picture** (modules/toad/screen.c, rewritten; `jim/iso.h` no longer used by it): his head and throat fill the
+screen and run off the left, bottom and right of it; his back, a shoulder and a comb of a hand at the right. Three
+passes: the colour (eight patches as closed splines, their edges set wandering once, by hand), then the brush, then
+what lies on it (pupils, the blue line, gold rings, the lights, five dabs). A brush stroke is a Catmull-Rom curve
+through a few points, each stretch cut in two, each piece at its own width (it lands thin, is full a quarter of the
+way on, thins as it lifts). All the black is one colour, so the pieces are gathered by width into five paths (1.4 to
+5.4 px drawn) and each path is stroked once: about 250 pieces a frame in five strokes, not 250.
+
+**What the synth does to him:**
+- **the vowel (blue): the profile**, a blue line on the black one. At u the lips pushed out and the nose short; at i
+  flat lips and a long nose (6 to 24 px).
+- **murk (green): where the profile falls**, 26 px either side of the middle; the near half of his face spreads with
+  it and goes from pale to green.
+- **buzz (white): the great eye**, 20 to 35 px in radius, its ring from pale to white; past 0.6 an eye opens on his
+  back, past 0.88 another on his near cheek.
+- **size (orange): his throat's stripes**, fatter (2.6 to 5.2 px) and further apart (7.5 to 14.5 px), sagging more.
+- **the sound: his mouth**, wider than his face. Shut in silence; open up to 20 px with the level, dark inside, his
+  tongue showing past a third of that.
+
+Gone with the old picture: the swamp, its rings, pads, reeds and flies, and the view's `clock` and `flies` (the view
+is `heard_x` and `vowel_x` alone).
+
+**`jim/spline.h`** (new, core/gfx, header only): `jim_pt16` and `jim_spline`, a run of a Catmull-Rom curve through
+a table of points as cubic Beziers, in integers. Hot Tub's own copy is gone; its goldens did not change.
+
+**A fault in the fill, found and fixed** (core/gfx/src/path.c, `sweep`): a filled path that ran off the **right**
+side of the canvas was left empty there, only its shaded edge drawn. Edges beyond a band's right side are rightly not
+walked, but the sweep stopped each row at its last touched cell even with coverage still summed: the inside from the
+last edge to the band's end was never blended. (Off the left side was fine: those edges are folded onto x = 0. A
+stroke off the right was fine: its outline closes on the screen or its sum is zero by then.) Now a row whose sum is
+not zero after its last cell is blended on to the band's end. No golden of the other 98 sessions changed: no screen
+had filled a path off the right before. First seen as Toad's back, shoulder and flank showing as outlines.
+
+**Checked:** `./jimos test` 99 of 99 (toad.jss: its three goldens regenerated and looked at); `scripts/check.sh` and
+`scripts/check.sh --device` pass. The module file is 39550 bytes for the unit. No golden audio hash changed (the screen
+only). The fix put 68 bytes more of `sweep` in L1 (2096 free of 49152); the stack's worst case is as it was (412 free).
+
+**Not measured: the frame's cost on the unit.** About fifteen shaded fills (eight of them large: the patches), one
+solid, five wide black strokes of some fifty curves each, and a dozen small strokes. It may well be over the panel's
+15 ms, and it redraws while it sounds (the mouth). **The device check owed (Platform lane):** install the module,
+hold a chord with every control up, read `display: frames` and `frames a second` from the log, and `stack: least
+free bytes`. If it is over: the patches under a brush line can go solid (`jim_fill_path_solid`: the far half, the
+throat), then the stretches can go uncut (one piece each, half the curves). Look at the dark tones on the panel too
+(the flank's 0x23261a against black; drawing.md, style 4).

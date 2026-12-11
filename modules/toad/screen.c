@@ -1,55 +1,60 @@
 /*
- * Toad's screen: a fat toad sitting in a swamp, seen from above at an angle (the isometric view of Bricks and the
- * stack page, docs/drawing.md, but nothing here is a block: the toad is round). Murky water fills the screen; lily
- * pads float on it, reeds stand at the back, flies drift over. The toad is its own colours, an olive back, a pale
- * chin, gold eyes, lit from the left; each part an encoder changes is in that encoder's colour:
- *   blue    vowel: the mouth, narrow for "oo", wide for "ee", opening as it sings
- *   green   murk: the swamp: the water greener, the rings spreading from the toad stronger, the pads brighter
- *   white   buzz: the flies, tiny dots, more of them; they dart faster as it gets louder
- *   orange  size: the throat, a sac under its chin, bigger with the size and swelling with the voice
- * Motion follows what is heard (toad.c, follow_sound): the mouth opens with the level and takes the vowel being sung,
- * the throat swells and the toad breathes with the level; silent, it sits still (the water's rings drift on, slowly).
+ * Toad's screen: a frog as late Picasso might have painted him, too big for the screen and running off three sides
+ * of it (the owner, 2026-12-11: "like a later picasso with lots of buldging eyes and weird porportions"; "the
+ * parameters can change the proportions"; E368). From some twenty of his paintings of 1960 to 1971:
+ *   - the subject is plain to see (two eyes up on his head, a mouth wider than his face, a throat, a hand); what is
+ *     bent is the face: square on and in profile at once, a nose like a 7 down the middle of it;
+ *   - eyes wide open and staring, an outline and a great dot, lashes as ticks, never a matched pair;
+ *   - a fast black brush line, thick and thin; loops and a spiral for his nostrils and eardrum;
+ *   - colour in loose patches that do not keep to the lines, dabs of pale paint on top; stripes, dots, scribbles.
+ * What the synth does to him:
+ *   blue    the vowel: the profile, a blue line: at u the lips pushed out, at i flat and the nose long
+ *   green   murk: where the profile falls; the near half of his face, greener, spreads across it
+ *   white   buzz: the great eye, bigger, its ring white; turned well up, more eyes open on him
+ *   orange  size: his throat's stripes, fatter and further apart
+ *   the sound: his mouth. Shut in silence, it opens as far as it is loud, his tongue in it.
  *
- * Coordinates are pixels from the toad's middle, times JIM_SUB. Things lying flat on the water are twice as wide as
- * high. Drawn back to front.
+ * Drawn in three passes: the colour (patches, stripes, the mouth's inside, the eyes' discs), then the brush, then
+ * what lies on the brush (the blue line, pupils, the lights in the eyes, the dabs). A brush stroke is a smooth curve
+ * through a few points (jim/spline.h) cut into pieces, each drawn at its own width: thin where the brush lands,
+ * fat in the middle, thinner where it lifts. All the black is one colour, so the pieces are gathered by width into
+ * a few paths and each path is stroked once.
  */
 #include "screen.h"
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
-#include "jim/iso.h"
 #include "jim/path.h"
+#include "jim/spline.h"
 
-#define P(v) ((int)((v) * JIM_SUB)) /* pixels; a decimal only in a literal (folded): no floats at run time */
-#define ART_ROWS 136
+#define P(v) ((int)((v) * JIM_SUB))
+#define ART_ROWS 136 /* the art's rows; the bottom bar is below */
+#define DEG(d) ((uint32_t)(d) * 11930465u) /* degrees as a turn of 2^32, clockwise from the right */
 
-#define TAN JIM_RGB(0xe8, 0xd6, 0xa8)   /* the toad's lines */
-#define BACK JIM_RGB(0x7e, 0x76, 0x40)  /* its back: olive */
-#define LIGHT JIM_RGB(0x9c, 0x92, 0x50) /* where the light falls */
-#define SHADE JIM_RGB(0x50, 0x4a, 0x28) /* its right side, away from the light */
-#define CHIN JIM_RGB(0xd2, 0xc6, 0x92)
-#define GOLD JIM_RGB(0xf2, 0xc2, 0x40)  /* its eyes */
+#define INK JIM_RGB(0x07, 0x08, 0x0a)
+#define OLIVE JIM_RGB(0x4b, 0x4e, 0x2a)
+#define LEAF JIM_RGB(0x73, 0x7a, 0x36)
+#define DARK JIM_RGB(0x23, 0x26, 0x1a)
+#define SAND JIM_RGB(0x5f, 0x5c, 0x40)
+#define OCHRE JIM_RGB(0xb3, 0x92, 0x2e)
+#define RUST JIM_RGB(0x8a, 0x3f, 0x22)
+#define CREAM JIM_RGB(0xec, 0xe6, 0xc4)
+#define WALL JIM_RGB(0x77, 0x77, 0x4e)
+#define MOUTH JIM_RGB(0x17, 0x0b, 0x08)
+#define COPPER JIM_RGB(0x6b, 0x3d, 0x14)
+#define GOLD JIM_RGB(0xf0, 0xc0, 0x50)
+/* The encoders' colours (docs/drawing.md). */
 #define BLUE JIM_RGB(0x5b, 0x8d, 0xff)
-#define GREEN JIM_RGB(0x1f, 0xe3, 0x9a)
-#define WHITE JIM_RGB(0xee, 0xee, 0xee)
 #define ORANGE JIM_RGB(0xff, 0xa6, 0x00)
-#define INSIDE JIM_RGB(0x0d, 0x1a, 0x3a) /* the mouth's inside: blue, nearly black */
+#define WHITE JIM_RGB(0xee, 0xee, 0xee)
 
-#define FINE 18  /* 1.1 px */
-#define LINE 22  /* 1.4 px */
-#define THICK 26 /* 1.6 px */
-
-#define CX 166 /* the toad's middle on the screen */
-#define CY 66
-#define HX (-22) /* its head's middle, from its own */
-#define HY 6
+typedef jim_pt16 pt;
+#define Q(x, y) { (int16_t)P(x), (int16_t)P(y) }
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static int16_t words[1024]; /* off the stack (docs/drawing.md, speed 8): one path at a time */
-static jim_iso s = { .words = words, .max = (int)(sizeof words / sizeof words[0]) };
-static int breath; /* the toad's rise as it breathes in, JIM_SUB */
-
-#define T(x, y) (P(CX) + P(x)), (P(CY) + P(y) - breath)          /* a point of the toad */
-#define M(x, y) (P(CX + HX) + side * P(x)), (P(CY + HY) + P(y)) /* mirrored about its head's middle: its legs */
+static jim_path path;
+static const jim_canvas *cv;
 
 static int sin_of(uint32_t turn)
 {
@@ -61,190 +66,225 @@ static int cos_of(uint32_t turn)
     return sin_of(turn + 0x40000000u);
 }
 
-static uint32_t hash(uint32_t x)
+static void begin(void)
 {
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
+    jim_path_begin(&path, words, COUNT(words));
 }
 
-static void ellipse(int cx, int cy, int rx, int ry, uint32_t a0, uint32_t span, int n, int closed)
+static void stroke_path(const jim_path *p, jim_rgb565 colour, int width, int alpha)
 {
-    for (int k = 0; k <= n - closed; k++) {
-        const uint32_t a = a0 + (span / (uint32_t)n) * (uint32_t)k;
+    jim_style style = JIM_STYLE(colour);
+    style.width = width;
+    style.alpha = alpha;
+    style.join = JIM_JOIN_ROUND;
+    style.cap = JIM_CAP_ROUND;
+    jim_stroke(cv, p, &style);
+}
+
+static void stroke(jim_rgb565 colour, int width, int alpha)
+{
+    stroke_path(&path, colour, width, alpha);
+}
+
+static void fill(jim_rgb565 colour)
+{
+    jim_fill_path(cv, &path, colour, 256);
+}
+
+/* The colour `t` (Q15) of the way from one to another. */
+static jim_rgb565 mix(int r0, int g0, int b0, int r1, int g1, int b1, int t)
+{
+    return JIM_RGB((unsigned)(r0 + (((r1 - r0) * t) >> 15)), (unsigned)(g0 + (((g1 - g0) * t) >> 15)),
+                   (unsigned)(b0 + (((b1 - b0) * t) >> 15)));
+}
+
+static void closed(const pt *p, int n)
+{
+    jim_spline(&path, p, n, 1, 0, n, 1);
+    jim_close(&path);
+}
+
+static void run(const pt *p, int n)
+{
+    jim_spline(&path, p, n, 0, 0, n - 1, 1);
+}
+
+static void lines(const pt *p, int n)
+{
+    jim_move(&path, p[0].x, p[0].y);
+    for (int k = 1; k < n; k++) {
+        jim_line_to(&path, p[k].x, p[k].y);
+    }
+}
+
+static void disc(jim_path *to, int cx, int cy, int rx, int ry)
+{
+    for (int k = 0; k < 12; k++) {
+        const uint32_t a = (uint32_t)k * DEG(30);
         const int x = cx + ((rx * cos_of(a)) >> 15), y = cy + ((ry * sin_of(a)) >> 15);
         if (k == 0) {
-            jim_move(&s.path, x, y);
+            jim_move(to, x, y);
         } else {
-            jim_line_to(&s.path, x, y);
+            jim_line_to(to, x, y);
         }
     }
-    if (closed) {
-        jim_close(&s.path);
+    jim_close(to);
+}
+
+/* ---- The brush. Its black is gathered by width: five widths, a path each, stroked when full and at the end. ---- */
+
+#define WIDTHS 5
+static const int16_t ink_width[WIDTHS] = { P(1.1), P(1.7), P(2.4), P(3.2), P(4.2) }; /* a piece's nearest */
+static const int16_t ink_drawn[WIDTHS] = { P(1.4), P(2.1), P(3), P(4), P(5.4) };   /* and what it is drawn at: a loaded brush */
+static int16_t ink_words[WIDTHS][512];
+static jim_path ink[WIDTHS];
+
+static void ink_begin(void)
+{
+    for (int k = 0; k < WIDTHS; k++) {
+        jim_path_begin(&ink[k], ink_words[k], COUNT(ink_words[k]));
     }
 }
 
-/* A round part: filled, then (width set) outlined. */
-static void blob(int cx, int cy, int rx, int ry, int n, jim_rgb565 fill, int width, jim_rgb565 line)
+static void ink_flush(void)
 {
-    jim_iso_begin(&s);
-    ellipse(cx, cy, rx, ry, 0, 0xFFFFFFFFu, n, 1);
-    jim_iso_solid(&s, fill);
-    if (width) {
-        jim_iso_stroke(&s, width, line, 256);
-    }
-}
-
-/* The swamp (green): murky water over the whole picture, lily pads on it, reeds at the back. */
-static void swamp(const toad_picture *p)
-{
-    jim_fill(s.c, 0, 0, 320, ART_ROWS, jim_iso_tint(GREEN, 14 + ((p->murk * 22) >> 15)));
-    /* lily pads: discs lying flat, a notch cut in each: x, y, radius across, where the notch is (1/16 turn) */
-    static const int16_t pads[6][4] = { { 44, 104, 19, 3 }, { 272, 100, 16, 9 }, { 250, 30, 12, 6 },
-                                        { 58, 26, 11, 12 }, { 300, 62, 9, 1 }, { 18, 62, 10, 7 } };
-    const jim_rgb565 leaf = jim_iso_tint(GREEN, 62 + ((p->murk * 40) >> 15));
-    for (int k = 0; k < 6; k++) {
-        const int rx = P(pads[k][2]), ry = rx >> 1;
-        for (int pass = 0; pass < 2; pass++) {
-            jim_iso_begin(&s);
-            ellipse(P(pads[k][0]), P(pads[k][1]), rx, ry, (uint32_t)pads[k][3] << 28, 0xE4000000u, 16, 0);
-            jim_line_to(&s.path, P(pads[k][0]), P(pads[k][1]));
-            jim_close(&s.path);
-            if (pass == 0) {
-                jim_iso_solid(&s, leaf);
-            } else {
-                jim_iso_stroke(&s, FINE, GREEN, 190);
-            }
+    for (int k = 0; k < WIDTHS; k++) {
+        if (ink[k].used) {
+            stroke_path(&ink[k], INK, ink_drawn[k], 256);
+            jim_path_begin(&ink[k], ink_words[k], COUNT(ink_words[k]));
         }
     }
-    /* reeds: a clump in each far corner, a cattail on some */
-    static const int16_t reeds[9][4] = { { 92, 34, -3, 30 }, { 98, 36, 2, 24 }, { 104, 33, 6, 31 }, { 86, 37, -8, 20 },
-                                         { 222, 22, -4, 20 }, { 228, 24, 1, 23 }, { 234, 22, 6, 17 },
-                                         { 284, 44, -3, 26 }, { 290, 45, 4, 21 } }; /* foot x, y; lean; height */
-    jim_iso_begin(&s);
-    for (int k = 0; k < 9; k++) {
-        const int x = reeds[k][0], y = reeds[k][1], lean = reeds[k][2], tall = reeds[k][3];
-        jim_move(&s.path, P(x), P(y));
-        jim_curve_to(&s.path, P(x), P(y - tall / 2), P(x + lean / 2), P(y - tall * 3 / 4), P(x + lean), P(y - tall));
-    }
-    jim_iso_stroke(&s, LINE, GREEN, 150);
-    jim_iso_begin(&s);
-    for (int k = 0; k < 9; k += 2) { /* the cattails: short and thick, near the top */
-        const int x = reeds[k][0] + reeds[k][2], y = reeds[k][1] - reeds[k][3];
-        jim_move(&s.path, P(x), P(y + 2));
-        jim_line_to(&s.path, P(x) - reeds[k][2] * 3, P(y + 9));
-    }
-    jim_iso_stroke(&s, P(3), TAN, 150);
 }
 
-/* Rings on the water round the toad (green), spreading slowly: `front` 0, all of each before the toad is drawn; 1,
- * their near halves again, over its feet. */
-static void rings(const toad_picture *p, int front)
+/* The path for a piece `width` wide, with room for `need` more words. */
+static jim_path *ink_for(int width, int need)
 {
-    const int murk = 70 + ((186 * p->murk) >> 15);
-    const uint32_t now = (p->clock >> 4) * 23u; /* a ring crosses in about 7.5 s */
-    for (int k = 0; k < 3; k++) {
-        const uint32_t t = (now + (uint32_t)k * 21845u) & 0xFFFFu; /* Q16 across */
-        const int rx = P(62) + (int)((P(46) * t) >> 16);
-        const int born = t < 8192u ? (int)(t >> 5) : 256, dying = (int)((65536u - t) >> 8);
-        const int alpha = (murk * (born < dying ? born : dying)) >> 8;
-        if (alpha < 8) {
-            continue;
+    int k = 0;
+    while (k < WIDTHS - 1 && width > (ink_width[k] + ink_width[k + 1]) / 2) {
+        k++;
+    }
+    if (ink[k].used + need > ink[k].max) {
+        stroke_path(&ink[k], INK, ink_drawn[k], 256);
+        jim_path_begin(&ink[k], ink_words[k], COUNT(ink_words[k]));
+    }
+    return &ink[k];
+}
+
+/* The width of piece `j` of `m` along a stroke `width` wide: it lands at `land`/256 of that and is full a quarter of
+ * the way on; from 0.6 of the way it thins to `lift`/256. */
+static int piece_width(int width, int j, int m, int land, int lift)
+{
+    const int t = ((2 * j + 1) * 256) / (2 * m);
+    const int in = t * 4 > 256 ? 256 : t * 4, out = ((256 - t) * 5) / 2 > 256 ? 256 : ((256 - t) * 5) / 2;
+    return (((width * (land + (((256 - land) * in) >> 8))) >> 8) * (lift + (((256 - lift) * out) >> 8))) >> 8;
+}
+
+/* A stroke of the brush through `p`: smooth (each stretch of the curve in two pieces) or straight from point to
+ * point. */
+static void brush(const pt *p, int n, int width, int smooth, int land, int lift)
+{
+    if (!smooth) {
+        for (int k = 0; k < n - 1; k++) {
+            jim_path *to = ink_for(piece_width(width, k, n - 1, land, lift), 6);
+            jim_move(to, p[k].x, p[k].y);
+            jim_line_to(to, p[k + 1].x, p[k + 1].y);
         }
-        jim_iso_begin(&s);
-        if (front) {
-            ellipse(P(CX - 4), P(CY + 24), rx, rx * 3 / 8, 0x06000000u, 0x74000000u, 14, 0);
-        } else {
-            ellipse(P(CX - 4), P(CY + 24), rx, rx * 3 / 8, 0, 0xFFFFFFFFu, 28, 1);
-        }
-        jim_iso_stroke(&s, FINE, GREEN, alpha);
-    }
-    if (front) { /* where it sits in the water: a line round its feet */
-        jim_iso_begin(&s);
-        ellipse(P(CX - 4), P(CY + 26), P(58), P(15), 0x08000000u, 0x70000000u, 16, 0);
-        jim_iso_stroke(&s, LINE, GREEN, 120 + ((p->murk * 100) >> 15));
-    }
-}
-
-/* A front leg (side -1: its right, on our left): a fat arm down from the shoulder, three toes in the water. */
-static void front_leg(int side)
-{
-    jim_iso_begin(&s);
-    jim_move(&s.path, M(25, 9));
-    jim_curve_to(&s.path, M(37, 12), M(40, 25), M(35, 31));
-    jim_line_to(&s.path, M(23, 32));
-    jim_curve_to(&s.path, M(25, 26), M(23, 19), M(16, 15));
-    jim_close(&s.path);
-    jim_iso_solid(&s, side < 0 ? LIGHT : BACK);
-    jim_iso_begin(&s);
-    jim_move(&s.path, M(25, 9));
-    jim_curve_to(&s.path, M(37, 12), M(40, 25), M(35, 31));
-    jim_line_to(&s.path, M(23, 32));
-    jim_curve_to(&s.path, M(25, 26), M(23, 19), M(17, 16));
-    jim_move(&s.path, M(35, 31)); /* its toes */
-    jim_line_to(&s.path, M(42, 35));
-    jim_move(&s.path, M(30, 32));
-    jim_line_to(&s.path, M(31, 37));
-    jim_move(&s.path, M(24, 32));
-    jim_line_to(&s.path, M(19, 36));
-    jim_iso_stroke(&s, LINE, TAN, 256);
-}
-
-/* An eye: a bump on its head, a gold eye in it looking our way, its pupil lying flat as a toad's does. */
-static void eye(int x, int y)
-{
-    jim_iso_begin(&s);
-    ellipse(x, y - breath, P(10), P(9), 0, 0xFFFFFFFFu, 16, 1);
-    jim_iso_solid(&s, LIGHT);
-    jim_iso_stroke(&s, LINE, TAN, 256);
-    blob(x - P(1.5), y + P(1.5) - breath, P(6.5), P(5.5), 14, GOLD, 0, 0);
-    blob(x - P(1.5), y + P(1.8) - breath, P(4.6), P(2.1), 10, JIM_BLACK, 0, 0);
-    jim_iso_begin(&s); /* the light in it */
-    jim_move(&s.path, x - P(4), y - P(1) - breath);
-    jim_line_to(&s.path, x - P(3.4), y - P(1) - breath);
-    jim_iso_stroke(&s, P(1.6), WHITE, 256);
-}
-
-/* The flies (white): tiny dots and their trails, more of them with the buzz, faster as it gets louder. */
-static void flies(const toad_picture *p)
-{
-    const int count = (p->buzz * 18 + 16384) >> 15;
-    if (!count) {
         return;
     }
-    const uint32_t f = p->flies >> 8; /* frames, of the flies' clock */
-    for (int pass = 0; pass < 2; pass++) { /* their faint trails, then the flies: dots */
-        jim_iso_begin(&s);
-        for (int k = 0; k < count; k++) {
-            const uint32_t r = hash(31u + (uint32_t)k * 7919u), r2 = hash(r);
-            const int cx = P(40) + (int)(((r & 0xFFFFu) * (uint32_t)P(240)) >> 16);
-            const int cy = P(8) + (int)(((r >> 16) * (uint32_t)P(30)) >> 16);
-            const int ax = P(8) + (int)(((r2 & 0xFFu) * (uint32_t)P(24)) >> 8);
-            const int ay = P(3) + (int)((((r2 >> 8) & 0xFFu) * (uint32_t)P(8)) >> 8);
-            const uint32_t rate = 12400u + ((r2 >> 16) & 0x5FFFu), ph = r2 << 3;
-            int x[2], y[2];
-            for (int back = 0; back < 2; back++) { /* now, and 60 ms ago */
-                const uint32_t a = (f - (uint32_t)back * 2646u) * rate + ph;
-                x[back] = cx + ((ax * sin_of(a)) >> 15);
-                y[back] = cy + ((ay * sin_of(a * 23u / 10u + ph * 2u)) >> 15);
-            }
-            if (pass == 0) {
-                jim_move(&s.path, x[1], y[1]);
-                jim_line_to(&s.path, x[0], y[0]);
-            } else {
-                jim_move(&s.path, x[0] - P(0.3), y[0]);
-                jim_line_to(&s.path, x[0] + P(0.3), y[0]);
-            }
-        }
-        if (pass == 0) {
-            jim_iso_stroke(&s, FINE, WHITE, 90);
-        } else {
-            jim_iso_stroke(&s, P(1.8), WHITE, 256); /* round caps: a dot */
-        }
+    const int m = 2 * (n - 1);
+    for (int k = 0; k < n - 1; k++) {
+        const pt a = p[k > 0 ? k - 1 : 0], b = p[k], c = p[k + 1], d = p[k + 2 < n ? k + 2 : n - 1];
+        const int x1 = b.x + (c.x - a.x) / 6, y1 = b.y + (c.y - a.y) / 6; /* the stretch as a Bezier (jim/spline.h) */
+        const int x2 = c.x - (d.x - b.x) / 6, y2 = c.y - (d.y - b.y) / 6;
+        /* cut in two at its middle */
+        const int ax = (b.x + x1) / 2, ay = (b.y + y1) / 2, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const int dx = (x2 + c.x) / 2, dy = (y2 + c.y) / 2;
+        const int bx = (ax + mx) / 2, by = (ay + my) / 2, ex = (mx + dx) / 2, ey = (my + dy) / 2;
+        const int hx = (bx + ex) / 2, hy = (by + ey) / 2;
+        jim_path *to = ink_for(piece_width(width, 2 * k, m, land, lift), 11);
+        jim_move(to, b.x, b.y);
+        jim_curve_to(to, ax, ay, bx, by, hx, hy);
+        to = ink_for(piece_width(width, 2 * k + 1, m, land, lift), 11);
+        jim_move(to, hx, hy);
+        jim_curve_to(to, ex, ey, dx, dy, c.x, c.y);
     }
 }
+
+#define BRUSH(p, width) brush(p, COUNT(p), P(width), 1, 90, 128)
+
+/* A circle drawn by hand: it begins at `start`, goes round a little unevenly, and runs on past where it began. */
+static void ring(int cx, int cy, int r, int width, uint32_t start)
+{
+    static const int8_t uneven[15] = { 0, 6, 7, 1, -6, -7, -2, 5, 8, 3, -4, -8, -4, 3, 8 }; /* 3 % of r, /256 */
+    pt at[15];
+    for (int k = 0; k < 15; k++) {
+        const uint32_t a = start + (uint32_t)k * 336609353u; /* 395 degrees in 14 steps */
+        at[k].x = (int16_t)(cx + (((r + ((r * uneven[k]) >> 8)) * cos_of(a)) >> 15));
+        at[k].y = (int16_t)(cy + ((r * sin_of(a)) >> 15));
+    }
+    brush(at, 15, width, 1, 90, 128);
+}
+
+/* Lashes: ticks of the brush outward from an ellipse (rx, ry) about (cx, cy), each `lx` by `ly` long. */
+static void lashes(int cx, int cy, int rx, int ry, int lx, int ly, const uint16_t *degrees, int n)
+{
+    for (int k = 0; k < n; k++) {
+        const uint32_t a = DEG(degrees[k]);
+        const int x = cx + ((rx * cos_of(a)) >> 15), y = cy + ((ry * sin_of(a)) >> 15);
+        const pt tick[2] = { { (int16_t)x, (int16_t)y },
+                             { (int16_t)(x + ((lx * cos_of(a)) >> 15)), (int16_t)(y + ((ly * sin_of(a)) >> 15)) } };
+        brush(tick, 2, P(2), 0, 256, 128);
+    }
+}
+
+/* ---- The picture's fixed points, in pixels. The patches' edges were set wandering once, by hand. ---- */
+
+static const pt back[6] = { Q(231.8, 49.2), Q(263.8, 24.2), Q(337.0, 8.0), Q(342.4, 73.5), Q(250.3, 100.7), Q(235.2, 73.3) };
+static const pt shoulder[3] = { Q(251.2, 91.7), Q(341.4, 61.9), Q(338.4, 113.7) };
+static const pt flank[4] = { Q(240.0, 101.7), Q(340.4, 113.1), Q(339.5, 147.0), Q(230.4, 145.2) };
+static const pt far_half[10] = { Q(97.0, 27.4),   Q(149.5, 21.5), Q(202.6, 34.3), Q(228.7, 55.9), Q(244.2, 82.3),
+                                 Q(252.3, 101.3), Q(243.3, 146.0), Q(67.1, 145.5), Q(72.4, 87.7), Q(80.6, 41.7) };
+/* The near half: its last five points along the profile move with it (by `near_moves`/2 of its shift). */
+static const pt near_half[10] = { Q(-5.5, 120.4), Q(0.2, 79.0),   Q(17.5, 52.2),  Q(41.1, 29.5),   Q(92.0, 28.5),
+                                  Q(111.5, 29.4), Q(124.8, 57.6), Q(120.5, 98.0), Q(112.7, 148.7), Q(-8.7, 146.3) };
+static const uint8_t near_moves[10] = { 0, 0, 0, 0, 0, 1, 2, 2, 2, 0 };
+static const pt throat[5] = { Q(34.4, 102.6), Q(123.1, 102.0), Q(222.0, 96.5), Q(240.8, 147.8), Q(20.9, 146.4) };
+static const pt near_dome[6] = { Q(49.3, 15.2), Q(83.0, 8.5), Q(103.6, 23.5), Q(97.1, 54.2), Q(70.5, 61.7), Q(47.4, 48.9) };
+static const pt eye_wander[8] = { Q(3.4, -4.4), Q(4.5, -2.9), Q(2.7, -3.4), Q(2.7, -2.9),
+                                  Q(0.9, -1.4), Q(1.0, -0.6), Q(0.6, -0.6), Q(4.5, -2.0) };
+static const pt dots[13] = { Q(264.4, 45.5), Q(282.5, 40.9), Q(299.5, 37.9), Q(317.8, 32.7), Q(256.7, 61.7),
+                             Q(274.3, 57.3), Q(292.7, 53.5), Q(309.1, 51.0), Q(327.3, 46.9), Q(269.0, 76.2),
+                             Q(285.0, 71.1), Q(303.4, 67.8), Q(322.2, 63.9) };
+static const uint8_t dot_r[13] = { 35, 30, 38, 30, 30, 38, 40, 30, 37, 40, 42, 35, 43 }; /* JIM_SUB units */
+
+static const pt scribble[6] = { Q(4, 30), Q(12, 8), Q(16, 28), Q(25, 6), Q(29, 24), Q(38, 4) };
+static const pt spine[4] = { Q(226, 58), Q(262, 28), Q(300, 20), Q(334, 16) };
+static const pt nape[4] = { Q(236, 70), Q(246, 98), Q(238, 124), Q(240, 142) };
+static const pt wedge_top[3] = { Q(244, 97), Q(290, 84), Q(336, 72) };
+static const pt wedge_low[3] = { Q(246, 99), Q(292, 106), Q(336, 113) };
+static const pt hatching[10] = { Q(262, 122), Q(270, 110), Q(274, 124), Q(282, 112), Q(286, 126),
+                                 Q(294, 114), Q(298, 128), Q(306, 116), Q(310, 130), Q(318, 118) };
+static const pt jaw_near[4] = { Q(2, 118), Q(8, 82), Q(26, 52), Q(50, 36) };
+static const pt crown[3] = { Q(96, 30), Q(124, 26), Q(150, 29) };
+static const pt jaw_far[4] = { Q(204, 40), Q(226, 56), Q(240, 78), Q(246, 100) };
+static const pt almond_top[5] = { Q(52, 39), Q(62, 27), Q(76, 23), Q(90, 28), Q(98, 36) };
+static const pt almond_low[5] = { Q(98, 36), Q(86, 47), Q(72, 50), Q(60, 46), Q(52, 39) };
+static const pt cheek_top[4] = { Q(30, 74), Q(42, 65), Q(56, 66), Q(64, 73) };
+static const pt cheek_low[4] = { Q(64, 73), Q(52, 80), Q(40, 80), Q(30, 74) };
+static const pt arm_top[3] = { Q(336, 124), Q(306, 122), Q(288, 118) };
+static const pt arm_low[3] = { Q(336, 140), Q(310, 136), Q(292, 132) };
+static const pt finger_tip[4] = { Q(252, 102), Q(244, 115), Q(247, 129), Q(258, 140) };
+/* Dabs of pale paint: from, by, width (JIM_SUB), alpha. */
+static const int16_t dabs[5][6] = { { P(28), P(58), P(12), -P(12), 38, 230 }, { P(150), P(50), -P(8), P(10), 35, 180 },
+                                    { P(196), P(84), P(14), -P(3), 32, 154 }, { P(270), P(34), P(16), -P(4), 35, 180 },
+                                    { P(60), P(14), P(14), -P(4), 32, 230 } };
+
+#define NEAR_X 74 /* the near eye, in its dome */
+#define NEAR_Y 36
+#define GREAT_X 178 /* the great eye */
+#define GREAT_Y 34
+#define MOUTH_L 14 /* the mouth's ends */
+#define MOUTH_R 226
 
 void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
 {
@@ -255,103 +295,226 @@ void toad_draw_picture(const toad_picture *p, const struct jim_canvas *canvas)
     if (art.y0 + art.height > ART_ROWS) {
         art.height = ART_ROWS - art.y0;
     }
-    s.c = &art;
+    cv = &art;
+
+    /* The controls as proportions. */
+    const int murk = p->murk < 0 ? 0 : p->murk, buzz = p->buzz < 0 ? 0 : p->buzz, size = p->size < 0 ? 0 : p->size;
+    const int vowel = p->vowel <= 0 ? 0 : p->vowel >= (4 << 16) ? 32767 : (int)(p->vowel >> 3);
     const int loud = p->loud > 256 ? 256 : p->loud < 0 ? 0 : (int)p->loud;
-    breath = (P(1.5) * loud) >> 8;
+    const int shift = ((murk - 16384) * P(52)) >> 15;        /* the profile, moved across his face: 26 px either way */
+    const int nose = P(6) + ((P(18) * vowel) >> 15);         /* how far the profile's nose stands out */
+    const int lips = P(13) - ((P(11) * vowel) >> 15);        /* and its lips */
+    const int r = P(20.25) + ((P(14.85) * buzz) >> 15);      /* the great eye */
+    const int more = (buzz > 19660) + (buzz > 28836);        /* eyes beyond his two: past 0.6, past 0.88 */
+    const int gape = (P(20) * loud) >> 8;                    /* how far his mouth is open */
+    const int mx = P(126) + shift;                           /* where his mouth crosses the profile */
+    const int gx = P(GREAT_X), gy = P(GREAT_Y);
 
-    swamp(p);
-    rings(p, 0);
+    /* ---- The colour: loose patches that do not keep to the drawing. ---- */
+    begin();
+    closed(back, COUNT(back));
+    fill(LEAF);
+    begin();
+    closed(shoulder, COUNT(shoulder));
+    fill(RUST);
+    begin();
+    closed(flank, COUNT(flank));
+    fill(DARK);
+    begin();
+    closed(far_half, COUNT(far_half));
+    fill(OLIVE);
+    pt near[10];
+    for (int k = 0; k < 10; k++) {
+        near[k].x = (int16_t)(near_half[k].x + (shift * near_moves[k]) / 2);
+        near[k].y = near_half[k].y;
+    }
+    begin();
+    closed(near, 10);
+    fill(mix(0x98, 0x94, 0x6a, 0x2f, 0x9a, 0x6c, (murk * 4) / 5)); /* pale, greener with the murk */
+    begin();
+    closed(throat, COUNT(throat));
+    fill(SAND);
+    begin();
+    closed(near_dome, COUNT(near_dome));
+    fill(OCHRE);
+    pt dome[8];
+    for (int k = 0; k < 8; k++) {
+        const uint32_t a = (uint32_t)k * DEG(45);
+        dome[k].x = (int16_t)(gx + ((((r * 287) >> 8) * cos_of(a)) >> 15) + eye_wander[k].x);
+        dome[k].y = (int16_t)(gy + ((((r * 287) >> 8) * sin_of(a)) >> 15) + eye_wander[k].y);
+    }
+    begin();
+    closed(dome, 8);
+    fill(LEAF);
+    begin(); /* the wall, what little shows: scribbled */
+    lines(scribble, COUNT(scribble));
+    stroke(WALL, P(1.6), 256);
 
-    /* its hind leg, folded against its side, and the long foot before it */
-    blob(P(CX + 50), P(CY + 8), P(19), P(14), 18, SHADE, LINE, TAN);
-    jim_iso_begin(&s);
-    jim_move(&s.path, P(CX + 40), P(CY + 19));
-    jim_line_to(&s.path, P(CX + 30), P(CY + 30));
-    jim_move(&s.path, P(CX + 44), P(CY + 21));
-    jim_line_to(&s.path, P(CX + 39), P(CY + 32));
-    jim_move(&s.path, P(CX + 49), P(CY + 22));
-    jim_line_to(&s.path, P(CX + 49), P(CY + 32));
-    jim_iso_stroke(&s, LINE, TAN, 256);
+    /* The throat's stripes (orange), a sailor's jersey: fatter and further apart as it is blown. */
+    begin();
+    for (int y = P(106) + ((P(2) * size) >> 15); y < P(150); y += P(7.5) + ((P(7) * size) >> 15)) {
+        const int sag = P(5) + ((P(7) * size) >> 15), out = (P(6) * size) >> 15;
+        const pt stripe[5] = { { (int16_t)(P(36) - out), (int16_t)(y - P(2)) },
+                               { (int16_t)P(84), (int16_t)(y + (sag * 7) / 10) },
+                               { (int16_t)P(128), (int16_t)(y + sag) },
+                               { (int16_t)P(178), (int16_t)(y + (sag * 6) / 10) },
+                               { (int16_t)(P(228) + out), (int16_t)(y - P(3)) } };
+        run(stripe, 5);
+    }
+    stroke(ORANGE, P(2.6) + ((P(2.6) * size) >> 15), 256);
 
-    /* its body: a round back, in shade down its right side, the light on top; warts */
-    jim_iso_begin(&s);
-    ellipse(P(CX + 8), P(CY - 5) - breath / 2, P(47), P(30) + breath / 2, 0, 0xFFFFFFFFu, 28, 1);
-    jim_iso_solid(&s, SHADE);
-    jim_iso_stroke(&s, LINE, TAN, 256);
-    blob(P(CX + 1), P(CY - 10) - breath, P(38), P(21), 24, BACK, 0, 0);
-    blob(P(CX - 6), P(CY - 15) - breath, P(24), P(11), 18, LIGHT, 0, 0);
-    static const int8_t warts[7][3] = { { 22, -24, 3 }, { 36, -12, 4 }, { 14, -8, 3 }, { 40, 4, 3 }, { 26, 6, 2 },
-                                        { 4, -26, 2 }, { 48, -8, 2 } };
-    jim_iso_begin(&s);
+    /* His mouth (the sound): wider than his face, one line through both halves. Open, it is dark inside, with his
+     * tongue. */
+    const int xl = P(MOUTH_L), xr = P(MOUTH_R);
+    const pt upper[7] = { { (int16_t)xl, (int16_t)P(87) },
+                          { (int16_t)(xl + ((mx - xl) * 3) / 10), (int16_t)P(97) },
+                          { (int16_t)(xl + ((mx - xl) * 3) / 4), (int16_t)P(97) },
+                          { (int16_t)mx, (int16_t)P(86) },
+                          { (int16_t)(mx + ((xr - mx) * 7) / 20), (int16_t)P(96) },
+                          { (int16_t)(mx + ((xr - mx) * 3) / 4), (int16_t)P(96) },
+                          { (int16_t)xr, (int16_t)P(86) } };
+    static const int16_t drop[7] = { 0, 179, 256, 294, 256, 179, 0 }; /* how far the lower lip falls along it, /256 */
+    pt lower[7], back_along[7];
     for (int k = 0; k < 7; k++) {
-        ellipse(P(CX + warts[k][0]), P(CY + warts[k][1]) - breath, P(warts[k][2]), (P(warts[k][2]) * 3) >> 2,
-                0x70000000u, 0xA0000000u, 6, 0);
+        lower[k].x = upper[k].x;
+        lower[k].y = (int16_t)(upper[k].y + ((gape * drop[k]) >> 8));
+        back_along[6 - k] = lower[k];
     }
-    jim_iso_stroke(&s, FINE, TAN, 170);
-
-    /* its head: wide and flat, turned a little to our left, a pale chin under the mouth */
-    jim_iso_begin(&s);
-    ellipse(P(CX + HX), P(CY + HY) - breath, P(35), P(21), 0, 0xFFFFFFFFu, 26, 1);
-    jim_iso_solid(&s, BACK);
-    jim_iso_stroke(&s, LINE, TAN, 256);
-    blob(P(CX + HX - 3), P(CY + HY - 7) - breath, P(26), P(10), 18, LIGHT, 0, 0);
-    jim_iso_begin(&s);
-    ellipse(P(CX + HX), P(CY + HY + 12) - breath, P(27), P(8), 0x02000000u, 0x7C000000u, 12, 0);
-    jim_close(&s.path);
-    jim_iso_solid(&s, CHIN);
-
-    eye(P(CX + HX - 19), P(CY + HY - 15));
-    eye(P(CX + HX + 16), P(CY + HY - 17));
-    jim_iso_begin(&s); /* its nostrils */
-    jim_move(&s.path, T(HX - 6, HY - 1));
-    jim_line_to(&s.path, T(HX - 5.4, HY - 1));
-    jim_move(&s.path, T(HX + 4, HY - 1.5));
-    jim_line_to(&s.path, T(HX + 4.6, HY - 1.5));
-    jim_iso_stroke(&s, P(1.6), SHADE, 256);
-
-    /* the throat (orange): a round sac under the chin, bigger with the size, swelling with the voice */
-    const int swell = ((1024 + ((3072 * p->size) >> 15)) * (3482 + ((1229 * loud) >> 8))) >> 12; /* Q12: 0.21 .. 1.15 */
-    const int r = P(4) + ((P(8) * swell) >> 12);
-    const int sac_y = P(CY + HY + 15) + (r * 3) / 4 - breath;
-    jim_iso_begin(&s);
-    ellipse(P(CX + HX), sac_y, (r * 5) / 4, r, 0, 0xFFFFFFFFu, 18, 1);
-    jim_iso_solid(&s, jim_iso_tint(ORANGE, 130));
-    jim_iso_stroke(&s, LINE, ORANGE, 256);
-    jim_iso_begin(&s); /* the light on it */
-    ellipse(P(CX + HX), sac_y, (r * 3) / 4, (r * 5) / 8, 0x88000000u, 0x28000000u, 5, 0);
-    jim_iso_stroke(&s, FINE, ORANGE, 200);
-
-    /* the mouth (blue): right across its face, the vowel's width, as open as it is loud */
-    static const int8_t wide[6] = { 13, 17, 24, 28, 31, 31 }, open[6] = { 8, 9, 9, 6, 4, 4 }; /* u, o, a, e, i */
-    const int32_t v = p->vowel < 0 ? 0 : p->vowel > (4 << 16) ? (4 << 16) : p->vowel;
-    const int i = (int)(v >> 16), f = (int)((v & 0xFFFF) >> 8);
-    const int hw = P(wide[i]) + (((P(wide[i + 1]) - P(wide[i])) * f) >> 8);
-    const int drop = (((P(open[i]) + (((P(open[i + 1]) - P(open[i])) * f) >> 8))) * loud) >> 8;
-    const int mx = P(CX + HX), my = P(CY + HY + 7) - breath, dip = P(4) + hw / 6;
-    if (drop > P(1)) {
-        jim_iso_begin(&s);
-        jim_move(&s.path, mx - hw, my);
-        jim_curve_to(&s.path, mx - hw / 2, my + dip, mx + hw / 2, my + dip, mx + hw, my);
-        jim_curve_to(&s.path, mx + hw / 2, my + dip + 2 * drop, mx - hw / 2, my + dip + 2 * drop, mx - hw, my);
-        jim_close(&s.path);
-        jim_iso_solid(&s, INSIDE);
-        jim_iso_begin(&s); /* the lower lip, and the tongue */
-        jim_move(&s.path, mx + hw, my);
-        jim_curve_to(&s.path, mx + hw / 2, my + dip + 2 * drop, mx - hw / 2, my + dip + 2 * drop, mx - hw, my);
-        if (drop > P(3)) {
-            ellipse(mx, my + (dip * 3) / 4 + (drop * 3) / 2, hw / 3, drop / 2, 0x80000000u, 0x80000000u, 8, 0);
+    if (gape > P(1.5)) {
+        begin();
+        run(upper, 7);
+        jim_spline(&path, back_along, 7, 0, 0, 6, 0);
+        jim_close(&path);
+        jim_fill_path_solid(cv, &path, MOUTH);
+        if (gape > P(7)) {
+            const pt tongue[5] = { { (int16_t)(mx - P(36)), (int16_t)(lower[2].y - P(2)) },
+                                   { (int16_t)(mx - P(8)), (int16_t)(lower[3].y - (gape * 11) / 20) },
+                                   { (int16_t)(mx + P(28)), (int16_t)(lower[4].y - (gape * 9) / 20) },
+                                   { (int16_t)(mx + P(46)), (int16_t)(lower[4].y - P(2)) },
+                                   { (int16_t)mx, (int16_t)(lower[3].y - P(1)) } };
+            begin();
+            closed(tongue, 5);
+            fill(RUST);
         }
-        jim_iso_stroke(&s, FINE, BLUE, 256);
     }
-    jim_iso_begin(&s);
-    jim_move(&s.path, mx - hw - P(3), my - P(2.5)); /* the corners turn up */
-    jim_line_to(&s.path, mx - hw, my);
-    jim_curve_to(&s.path, mx - hw / 2, my + dip, mx + hw / 2, my + dip, mx + hw, my);
-    jim_line_to(&s.path, mx + hw + P(3), my - P(2.5));
-    jim_iso_stroke(&s, THICK, BLUE, 256);
 
-    front_leg(-1);
-    front_leg(1);
-    rings(p, 1);
-    flies(p);
+    /* The eyes' discs: the great one's ring (white as the buzz comes up) and its copper; the one on his back. */
+    begin();
+    disc(&path, gx, gy + P(1), (r * 7) / 10, (r * 7) / 10);
+    fill(mix(0x98, 0x94, 0x6a, 0xee, 0xee, 0xee, 6553 + (buzz * 4) / 5));
+    begin();
+    disc(&path, gx + P(1), gy + P(2), (r * 46) / 100, (r * 46) / 100);
+    fill(COPPER);
+    if (more >= 1) {
+        begin();
+        disc(&path, P(298), P(50), P(8), P(8));
+        fill(JIM_RGB(0x98, 0x94, 0x6a));
+    }
+
+    /* ---- The drawing, over it: one fast black brush. ---- */
+    ink_begin();
+    BRUSH(spine, 3.4);
+    BRUSH(nape, 3.2);
+    BRUSH(wedge_top, 2.8);
+    BRUSH(wedge_low, 2.4);
+    brush(hatching, COUNT(hatching), P(1.8), 0, 90, 128);
+    BRUSH(jaw_near, 3.6);
+    BRUSH(crown, 3);
+    BRUSH(jaw_far, 3.6);
+    /* The profile: a nose like a 7 down the middle of his face. */
+    const pt profile[6] = { { (int16_t)(P(118) + (shift * 2) / 5), (int16_t)P(24) },
+                            { (int16_t)(P(121) + (shift * 4) / 5), (int16_t)P(44) },
+                            { (int16_t)(P(124) + nose + shift), (int16_t)P(63) },
+                            { (int16_t)(P(125) + shift), (int16_t)P(68) },
+                            { (int16_t)(P(122) + lips + shift), (int16_t)P(77) },
+                            { (int16_t)mx, (int16_t)P(86) } };
+    brush(profile, 6, P(6.4), 0, 160, 205);
+    /* His nostrils, loops, one each side of it; his eardrum, a spiral. */
+    disc(ink_for(P(1.5), 40), P(113) + nose / 2 + shift, P(63), P(2.6), P(2.6));
+    disc(ink_for(P(1.5), 40), P(140) + (nose * 3) / 5 + (shift * 4) / 5, P(62), P(3), P(2.1));
+    pt spiral[15];
+    for (int k = 0; k < 15; k++) {
+        const uint32_t a = (uint32_t)k * 512676529u; /* 0.75 of a radian a step */
+        const int rr = P(7) - k * P(0.42);
+        spiral[k].x = (int16_t)(P(217) + ((rr * cos_of(a)) >> 15));
+        spiral[k].y = (int16_t)(P(66) + ((rr * sin_of(a)) >> 15));
+    }
+    brush(spiral, 15, P(2.2), 1, 90, 128);
+    /* His mouth's lips, and the hook at its far corner. */
+    if (gape > P(1.5)) {
+        brush(lower, 7, P(2.6), 1, 90, 128);
+    }
+    brush(upper, 7, P(4.4), 1, 102, 154);
+    const pt hook[3] = { { (int16_t)(xr - P(3)), (int16_t)P(88) }, { (int16_t)(xr + P(8)), (int16_t)P(78) },
+                         { (int16_t)(xr + P(3)), (int16_t)P(70) } };
+    brush(hook, 3, P(3.4), 1, 90, 128);
+    /* His eyes, staring, never a pair. The near one in its dome: an almond, lashes. */
+    static const uint16_t near_lash[5] = { 210, 238, 265, 292, 318 }, great_lash[6] = { 200, 228, 255, 282, 310, 338 };
+    ring(P(NEAR_X), P(NEAR_Y), P(24), P(3.2), DEG(200));
+    BRUSH(almond_top, 2.6);
+    BRUSH(almond_low, 2);
+    lashes(P(NEAR_X), P(NEAR_Y - 2), P(20), P(15), P(5.5), P(6.5), near_lash, 5);
+    /* The great one, square on and higher: ring in ring. */
+    ring(gx, gy, r, P(3.6), DEG(200));
+    ring(gx, gy + P(1), (r * 7) / 10, P(2.2), DEG(20));
+    lashes(gx, gy + P(1), (r * 76) / 100, (r * 76) / 100, (r * 22) / 100, (r * 22) / 100, great_lash, 6);
+    if (more >= 1) { /* more eyes: one on his back, */
+        ring(P(298), P(50), P(9.5), P(2.4), DEG(200));
+    }
+    if (more >= 2) { /* one on the near cheek */
+        BRUSH(cheek_top, 2.2);
+        BRUSH(cheek_low, 1.8);
+    }
+    /* His hand: fingers like a comb, each a loop of the brush. */
+    BRUSH(arm_top, 3);
+    BRUSH(arm_low, 3);
+    for (int k = 0; k < 4; k++) {
+        const int bx = P(290), by = P(114) + k * P(6.5), tx = finger_tip[k].x, ty = finger_tip[k].y;
+        const pt loop[5] = { { (int16_t)bx, (int16_t)(by - P(3)) }, { (int16_t)tx, (int16_t)(ty - P(3.4)) },
+                             { (int16_t)(tx - P(3)), (int16_t)ty }, { (int16_t)tx, (int16_t)(ty + P(3.4)) },
+                             { (int16_t)bx, (int16_t)(by + P(3)) } };
+        brush(loop, 5, P(2.4), 1, 90, 128);
+    }
+    ink_flush();
+
+    /* ---- On the drawing: the black dots, the fingers' colour, the blue line, the lights, the dabs. ---- */
+    begin();
+    for (int k = 0; k < COUNT(dots); k++) {
+        disc(&path, dots[k].x, dots[k].y, dot_r[k], dot_r[k]);
+    }
+    disc(&path, P(NEAR_X + 6), P(NEAR_Y + 0.5), P(7.6), P(7.6)); /* the pupils: great dots */
+    disc(&path, gx + P(1.5), gy + P(2.5), (r * 3) / 10, (r * 3) / 10);
+    if (more >= 1) {
+        disc(&path, P(299.5), P(49), P(4.4), P(4.4));
+    }
+    if (more >= 2) {
+        disc(&path, P(49), P(72.6), P(4), P(4));
+    }
+    fill(INK);
+    for (int k = 0; k < 4; k++) {
+        begin();
+        jim_move(&path, P(290), P(114) + k * P(6.5));
+        jim_line_to(&path, finger_tip[k].x + P(2), finger_tip[k].y);
+        stroke(k & 1 ? OLIVE : LEAF, P(4), 256);
+    }
+    begin(); /* the profile's blue (the vowel shapes it) */
+    lines(profile, 6);
+    stroke(BLUE, P(1.7), 256);
+    begin(); /* a gold ring in each pupil */
+    disc(&path, P(NEAR_X + 6), P(NEAR_Y + 0.5), P(4.6), P(4.6));
+    disc(&path, gx + P(1.5), gy + P(2.5), (r * 3) / 10, (r * 3) / 10);
+    stroke(GOLD, P(1), 256);
+    begin(); /* and the light */
+    disc(&path, P(NEAR_X + 3.4), P(NEAR_Y - 2.4), P(1.5), P(1.5));
+    disc(&path, gx - (r * 14) / 100, gy - (r * 12) / 100, P(1.8), P(1.8));
+    if (more >= 1) {
+        disc(&path, P(298), P(47.6), P(1), P(1));
+    }
+    fill(JIM_RGB(0xff, 0xff, 0xff));
+    for (int k = 0; k < 5; k++) {
+        begin();
+        jim_move(&path, dabs[k][0], dabs[k][1]);
+        jim_line_to(&path, dabs[k][0] + dabs[k][2], dabs[k][1] + dabs[k][3]);
+        stroke(CREAM, dabs[k][4], dabs[k][5]);
+    }
 }

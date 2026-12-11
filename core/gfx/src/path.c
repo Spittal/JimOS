@@ -664,6 +664,15 @@ static __attribute__((noinline)) void sweep(band *b, const jim_canvas *c, int x,
                     }
                 }
             }
+            if (s) { /* E368: a shape that runs off the band's right side (its edges out there aren't walked): the
+                      * row is inside it from its last edge to the band's end */
+                const uint32_t al = alpha_of(s, alpha);
+                if (al) {
+                    for (int k = hi + 1; k < bw; k++) {
+                        blend(&px[k], fg, al);
+                    }
+                }
+            }
         }
         if (r->hi >= 0) { /* the cells past the right edge (the rest were cleared as read) */
             a[bw] = a[bw + 1] = 0;

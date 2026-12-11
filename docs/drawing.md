@@ -40,9 +40,9 @@ words and values on it come from the kit.
 
 ## Isometric: the look of Bricks and the stack
 
-The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Toad, Gears, Fabric, Moon
-and Sink follow Bricks and the stack page (E366); Hot Tub did too, until the owner chose a portrait for it (E367,
-"A portrait", below). `jim/iso.h` holds what they share:
+The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Gears, Fabric, Moon
+and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, until the owner chose a portrait for each
+(E367, E368: "A portrait", below). `jim/iso.h` holds what they share:
 
 - **One projection:** x down to the right, y down to the left, z up; screen x = x - y, screen y = (x + y) / 2 - z. A
   square on the floor is a diamond twice as wide as high, a circle of radius r an ellipse 1.41 r by 0.71 r. Something
@@ -58,16 +58,20 @@ and Sink follow Bricks and the stack page (E366); Hot Tub did too, until the own
   time that the scene's layout already orders.
 - **Isometric is the point of view and the light, not blocks** (the owner, on a toad built of boxes: "I don't mean
   voxel art"; "it looks like it's on a platform in space"). A made thing may be boxes (a tap, a loom); a living thing
-  stays round and looks like itself (Toad: tones of its own colour, the light on top, shade down its right). A place
-  (a swamp) fills the picture; only a thing stands alone on black.
-- **Characters are welcome** (Bricks' hand, Toad): in colours of their own, never an encoder's, moving only with the
+  stays round and looks like itself (tones of its own colour, the light on top, shade down its right). A place
+  fills the picture; only a thing stands alone on black.
+- **Characters are welcome** (Bricks' hand): in colours of their own, never an encoder's, moving only with the
   sound.
 - **A portrait** (Hot Tub's cat, E367; the owner, 2026-12-11, after two isometric tubs: "more stoic, and more depth, a
   little more realism"): one creature close and from the side, filling the art, in flat tones like a woodblock print
   (three greys of one coat by where the light falls, a bright edge down the lit side, a dim one behind), no fur lines.
-  Its shapes are smooth curves through a few points (a table of points and one spline routine: hottub/screen.c). Here
+  Its shapes are smooth curves through a few points (a table of points and `jim/spline.h`). Here
   the controls are the character itself, each still in its encoder's colour where it has one to show: the green in
   its eyes, blue whiskers, white ripples (the lo-fi shuts its eyes and has no colour to show). Work the look out as an SVG first and show it; port it when it is right.
+  A portrait may have a painter's manner (Toad's frog, E368, after late Picasso; the owner: "weird porportions", "the
+  parameters can change the proportions"): the creature bigger than the screen and off its edges, colour in loose
+  patches that do not keep to the lines, one black brush line over it, thick and thin (pieces of a curve gathered by
+  width, a path a width: toad/screen.c). There the controls bend the face itself, and the sound opens the mouth.
 
 ## Speed: what the measurements showed
 
