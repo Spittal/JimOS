@@ -14739,3 +14739,5 @@ a turn starts its set. The text given to `jim_ui_text_begin` is put in capitals,
 **Tests:** test_ui's text entry rewritten for the two sets; text_entry.jss types "WARM PAD 2" (blue the letters,
 green the digit), presets_save.jss and album_name.jss expect capitals. Goldens text-entry, text-entry-help,
 album-name, album-name-help changed: looked at (the help's two lines, the green digit).
+
+## E364: the recorder's overview on the scale of its columns (in progress, main)
