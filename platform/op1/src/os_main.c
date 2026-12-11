@@ -1166,7 +1166,10 @@ static int __attribute__((noinline)) start(void)
     }
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
-    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
+    /* No version in the name (the owner, 2026-12-11): the computer keeps a MIDI device's name from the first time it
+     * saw it, so a versioned name goes stale ("JimOS 0.1.0" under 0.1.6). The version is on the status page and in
+     * the log. */
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS");
     measure_codec(panel.script); /* the codec set up and its clock checked (50 ms), outputs off until it clocks (E62) */
     if (codec_clocked) {
         /* E57, E59b: the codec clocks: its outputs on (headphones at -24 dB, R6 all on), the speaker amplifier as
