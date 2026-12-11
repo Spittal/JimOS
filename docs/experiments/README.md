@@ -13876,3 +13876,7 @@ starts of frame 7,360 a second, so the bus was live) but the Mac never configure
 ## E345: volume, a utility effect: gain, pan, width (in progress, volume lane)
 
 ## E346: Bricks redrawn as isometric towers (in progress, bricksart lane)
+
+## E347: chord, a note effect adding up to six notes to each note played (in progress, chordkey lane)
+
+## E348: key, a note effect keeping every note in a key (in progress, chordkey lane)
