@@ -14740,4 +14740,27 @@ a turn starts its set. The text given to `jim_ui_text_begin` is put in capitals,
 green the digit), presets_save.jss and album_name.jss expect capitals. Goldens text-entry, text-entry-help,
 album-name, album-name-help changed: looked at (the help's two lines, the green digit).
 
-## E364: the recorder's overview on the scale of its columns (in progress, main)
+## E364: the recorder's overview on the scale of its columns, zoomed to fit (2026-12-11)
+
+The owner (2026-12-11): "the waveform in the recorder is incorrect. It seems like it's either late or maybe that it's
+at a different zoom level than the actual playhead."
+
+**Why.** The overview's 256 columns spanned the longest recording (`most`: with the album's ring, a side, 6 minutes;
+`per_column = most / 256 + 1`), but `draw()` placed the recorded part and the head by the memory (`capacity`: the
+ring, about 36 s of the album's 6 MB). So the head and the recorded part ran ten times further along the screen than
+the columns drawn for them: the waveform looked late and stretched. "room" showed the ring's 0:35.6, not the side's.
+
+**Changed (recorder 1.3.0, state version 3):**
+- The overview zooms to fit (the owner chose it over a fixed 6-minute side): a recording starts with 10 s across the
+  columns (`FIRST_PER_COLUMN`, 1,722 frames); when it fills them, each pair merges into its peak and a column takes
+  twice the frames (`zoom_out`, on the audio path: 256 compares once at 10 s, 20 s, 40 s...). The waveform always
+  fills between half and all of the width; the head and the recorded part are drawn on the columns' own span.
+- "room" is the longest recording (6:00 with the album's ring).
+- The zoom is saved (4 bytes after the name: 282 bytes); a version-2 state (278 bytes) or older loads on the side's
+  scale, as its columns were recorded.
+
+**Tests:** test_recorder's `test_overview_zooms_to_fit` (25 s: 6,888 frames a column after two merges, columns past
+25 s empty, saved and read back identically, a version-2 state on the side's scale). Goldens album-recorded,
+album-named and m5-album changed (room 6:00.0, the short recordings' waveforms on the 10 s span): looked at. In the
+simulator a 3 s note in a 6 s recording, played back from the start, has the head at 0:03.0 exactly where the note's
+waveform ends.

@@ -23,7 +23,11 @@
 #include "jim/ui.h"
 
 #define RATE JIM_SAMPLE_RATE
-#define COLUMNS 256u            /* the overview: a peak per column across the whole memory */
+#define COLUMNS 256u            /* the overview: a peak per column across the recording's span */
+/* E364: the overview zooms to fit. A recording starts with 10 s across its columns (FIRST_PER_COLUMN frames each);
+ * when it fills them, each pair merges into one (their peak) and a column takes twice the frames: the span doubles,
+ * so the waveform always fills between half and all of the width. */
+#define FIRST_PER_COLUMN (10u * RATE / COLUMNS)
 #define GAIN_STEP 64            /* trim and level move at most this a frame (Q15): full scale in 512 frames */
 #define COARSE (RATE / 2u)      /* blue: half a second a detent */
 #define FINE (RATE / 100u)      /* green: 10 ms a detent */
@@ -41,7 +45,7 @@ typedef struct {
     uint32_t say;
     q15 trim, level;            /* where white and orange are */
     int32_t trim_now, level_now; /* moving there */
-    uint32_t per_column;        /* frames a column of the overview */
+    uint32_t per_column;        /* frames a column of the overview (E364: doubles as the recording grows) */
     uint32_t column, column_left; /* the column being recorded and the frames left in it */
     uint8_t overview[COLUMNS];  /* each column's peak, 0-128; kept in the saved state (M7) */
     uint32_t loaded;            /* the recording came from load() without an overview: none drawn */
@@ -66,7 +70,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->album = config ? config->album : 0;
     s->named_seen = s->window ? s->window->named : 0u; /* a name typed before this recorder isn't its */
     s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
-    s->per_column = s->most / COLUMNS + 1u;
+    s->per_column = FIRST_PER_COLUMN;
     s->trim = s->level = Q15_MAX;
     s->trim_now = s->level_now = Q15_MAX;
     s->mode = STOPPED;
@@ -81,6 +85,7 @@ static void start_recording(recorder_state *s)
     s->mode = RECORDING;
     s->pos = s->length = 0;
     s->column = 0;
+    s->per_column = FIRST_PER_COLUMN;
     s->column_left = s->per_column;
     s->say = SAY_NONE;
     s->loaded = 0;
@@ -141,6 +146,21 @@ JIM_INLINE int16_t to16(q31 x)
 #define HOT
 #endif
 
+/* E364: the overview's columns merged in pairs (the louder of each), the span doubled; recording goes on at the
+ * middle column. Once each 10 s, 20 s, 40 s... of a recording: 256 compares on the audio path. */
+static HOT void zoom_out(recorder_state *s)
+{
+    for (unsigned c = 0; c < COLUMNS / 2u; c++) {
+        const uint8_t a = s->overview[2u * c], b = s->overview[2u * c + 1u];
+        s->overview[c] = a > b ? a : b;
+    }
+    for (unsigned c = COLUMNS / 2u; c < COLUMNS; c++) {
+        s->overview[c] = 0;
+    }
+    s->column = COLUMNS / 2u;
+    s->per_column *= 2u;
+}
+
 /* Records frames [i, frames) into the memory from the head, until the room runs out: before the memory's end (a ring:
  * its end, then on from its start), the longest recording, and a ring past what the host has saved. The frames
  * recorded; the gain and the overview's column in registers. */
@@ -183,6 +203,9 @@ static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31
                     s->overview[s->column] = (uint8_t)(peak >> 8);
                 }
                 s->column++;
+                if (s->column == COLUMNS) {
+                    zoom_out(s); /* E364: every column full: half the columns, each twice the frames */
+                }
                 left = s->per_column;
                 peak = 0;
             }
@@ -315,7 +338,9 @@ static JIM_COLD uint32_t bulk_wanted(const void *state)
  * host doesn't keep the version beside the recording. */
 #define SAVED_FLAGS (4u + COLUMNS)
 #define SAVED_NAME (SAVED_FLAGS + 1u)
-#define SAVED_BYTES (SAVED_NAME + JIM_ALBUM_NAME_MAX + 1u)
+#define SAVED_ZOOM (SAVED_NAME + JIM_ALBUM_NAME_MAX + 1u)
+#define SAVED_BYTES (SAVED_ZOOM + 4u)
+#define SAVED_BYTES_2 SAVED_ZOOM /* version 2 (E362): no zoom; its overview on the side's scale */
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
@@ -341,6 +366,9 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     for (; i <= JIM_ALBUM_NAME_MAX; i++) {
         o[SAVED_NAME + i] = 0u;
     }
+    for (unsigned k = 0; k < 4u; k++) { /* E364 (version 3): frames a column */
+        o[SAVED_ZOOM + k] = (uint8_t)(s->per_column >> (8u * k));
+    }
     return SAVED_BYTES;
 }
 
@@ -351,7 +379,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     if (version < 1u || version > JIM_RECORDER_STATE_SAVE || bytes < 4u) {
         return -1;
     }
-    const int named = bytes >= SAVED_BYTES; /* E362: version 2's whole state, else version 1's */
+    const int named = bytes >= SAVED_BYTES_2; /* E362: version 2's state or later, else version 1's */
     const uint32_t length = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
     s->length = length > s->most ? s->most : length;
     s->pos = 0;
@@ -366,6 +394,14 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->name[i] = (char)b[SAVED_NAME + i];
     }
     s->name[i] = 0; /* version 1: unnamed */
+    /* E364: the overview's zoom (version 3); before it, the columns spanned the longest recording */
+    uint32_t per_column = s->most / COLUMNS + 1u;
+    if (bytes >= SAVED_BYTES) {
+        const uint32_t z = (uint32_t)b[SAVED_ZOOM] | (uint32_t)b[SAVED_ZOOM + 1u] << 8 |
+                           (uint32_t)b[SAVED_ZOOM + 2u] << 16 | (uint32_t)b[SAVED_ZOOM + 3u] << 24;
+        per_column = z ? z : per_column;
+    }
+    s->per_column = per_column;
     s->tell = 1;
     return 0;
 }
@@ -406,17 +442,19 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_str_append(line, sizeof line, n);
     jim_text(c, x0 + 60, top + 18, 1, line, JIM_UI_DIM);
     jim_ui_note("recorder.length", n, x0 + 60, top + 18, 60, JIM_GLYPH_H);
-    time_text(n, sizeof n, s->capacity);
+    time_text(n, sizeof n, s->most); /* E364: the longest recording (a side), not the ring's memory */
     jim_str_copy(line, sizeof line, "room ");
     jim_str_append(line, sizeof line, n);
     jim_text(c, x1 - jim_text_width(1, line), top + 18, 1, line, JIM_UI_DIM);
     jim_ui_note("recorder.capacity", n, x1 - jim_text_width(1, line), top + 18, 60, JIM_GLYPH_H);
 
-    /* the overview: the whole memory across the screen, a peak per column, the head on it */
+    /* the overview: the columns' span across the screen (E364: zoomed to fit the recording), a peak per column, the
+     * head on it. E364: on the columns' own scale; it was the memory's, which with a ring (the album's, about 36 s)
+     * put the head and the recorded part ten times further along than the columns drawn for them. */
     const int oy = top + 40, oh = 50, mid = oy + oh / 2, w = x1 - x0;
     jim_frame(c, x0, oy, x1, oy + oh, JIM_UI_LINE);
-    if (s->capacity) {
-        const uint32_t per_px = s->capacity / (uint32_t)w + 1u; /* frames a pixel */
+    if (s->most) {
+        const uint32_t per_px = s->per_column * COLUMNS / (uint32_t)w + 1u; /* frames a pixel: the columns' span */
         const int recorded = (int)(s->length / per_px);
         for (int x = 0; x < recorded && x < w; x++) {
             const unsigned col = (unsigned)x * COLUMNS / (unsigned)w;
