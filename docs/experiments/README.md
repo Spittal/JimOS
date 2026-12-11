@@ -13947,3 +13947,5 @@ did (88 sessions; the first try, starting on the nearest thousandth, moved 17 se
 bell level 26000 is 79.3 now, five turns 84.3, its bar a column longer (golden updated, looked at). controls.jss
 checks the fine turns on the probe's green (0.3, 0.2, back to whole steps after the release, 1.2 held again) and that
 shift + blue, which has a tap, still turns whole steps.
+
+## E355: text entry, a UI kit component, first used to name a preset when it is saved (in progress, textentry lane)
