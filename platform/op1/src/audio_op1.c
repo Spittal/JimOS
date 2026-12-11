@@ -133,6 +133,9 @@ static void render(uint32_t half)
     } else {
         jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
     }
+    if (!usb_input) { /* E342: the computer's sound out of the unit, like any audio interface; under the volume knob */
+        jim_op1_usb_audio_mix(left, right, JIM_OP1_AUDIO_HALF);
+    }
     uint32_t *out = ring + half * HALF_WORDS;
     uint32_t loudest = peak, loud = heard;
     const int32_t target = gain_target;

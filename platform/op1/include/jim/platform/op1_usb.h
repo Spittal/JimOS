@@ -72,6 +72,9 @@ uint32_t jim_op1_usb_screen_send_ticks(void); /* E190: starts of frame with a fr
 /* E186: the computer's sound (the OP-1 as its output), for the audio render: `frames` of it in Q31, 0; or silence and
  * -1 (not streaming, or not enough yet). */
 int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames);
+/* E342: the computer's sound added (saturating) to `frames` the unit is about to play, when it streams and enough is
+ * there; nothing otherwise. For the render while the input isn't the computer's sound. */
+void jim_op1_usb_audio_mix(int32_t *left, int32_t *right, uint32_t frames);
 /* streaming, packets, dropped (the ring full), short (the render found too few), the last feedback (Q14 frames/ms),
  * the frames waiting then. */
 void jim_op1_usb_audio_in_stats(uint32_t out[6]);

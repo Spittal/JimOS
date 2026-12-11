@@ -318,6 +318,14 @@ JIM_COLD static void write_step(req_t *r, const char *path, uint32_t now_ms)
             r->since = now_ms;
         }
         if (room < r->bytes + MARGIN || now_ms - r->since >= GIVE_UP_MS) {
+            /* E342: which of the two, in the log: the tape says "storage full" either way, and on the unit (0.1.5) it
+             * said so with the storage almost empty */
+            char line[64], n[12];
+            jim_str_copy(line, sizeof line, room < r->bytes + MARGIN ? "write refused, full: room KB " :
+                                                                        "write refused 3 s, room KB ");
+            jim_decimal(n, (int32_t)(room >> 10));
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_WARN, "song", line);
             answer(-1); /* full, or failing */
         }
         return;

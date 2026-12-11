@@ -442,20 +442,55 @@ static void audio_receive(void)
     }
 }
 
-int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames)
+/* Whether the render may take `frames` of the computer's sound now: streaming, primed to IN_LEAD, and enough there
+ * (a shortfall counted, and the ring filled to the lead again before the next take). */
+static int in_ready(uint32_t frames)
 {
-    loop_count = 0;
     const uint32_t have = in_write - in_read;
     if (in_streaming && !in_primed && have >= IN_LEAD) {
         in_primed = 1;
     }
     if (!in_streaming || !in_primed || have < frames) {
-        for (uint32_t i = 0; i < frames; i++) {
-            left[i] = right[i] = 0;
-        }
         if (in_streaming && in_primed) {
             in_short = in_short + 1u;
-            in_primed = 0; /* fill to the lead again before taking */
+            in_primed = 0;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+/* E342: the computer's sound added to what the unit plays (the unit as the computer's speakers, the owner:
+ * "basically just like a normal monitor"), saturating; after the master went to the computer, so it never hears
+ * itself. Taken every render while the computer streams, so the ring drains and the feedback reports the codec's
+ * real rate (before, with the input not "usb in", nothing took from the ring: full, every packet dropped, and the
+ * feedback held at its floor, 43.4 frames a millisecond, a rate the codec doesn't run at). */
+static int32_t add_sat(int32_t a, int32_t b)
+{
+    const int32_t s = (int32_t)((uint32_t)a + (uint32_t)b);
+    return ((a ^ s) & (b ^ s)) < 0 ? (a < 0 ? INT32_MIN : INT32_MAX) : s;
+}
+
+void jim_op1_usb_audio_mix(int32_t *left, int32_t *right, uint32_t frames)
+{
+    if (!in_ready(frames)) {
+        return;
+    }
+    uint32_t at = in_read;
+    for (uint32_t i = 0; i < frames; i++) {
+        const uint32_t frame = in_ring[at++ & (AUDIO_RING - 1u)];
+        left[i] = add_sat(left[i], (int32_t)(int16_t)frame * 65536);
+        right[i] = add_sat(right[i], (int32_t)(int16_t)(frame >> 16) * 65536);
+    }
+    in_read = at;
+}
+
+int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames)
+{
+    loop_count = 0;
+    if (!in_ready(frames)) {
+        for (uint32_t i = 0; i < frames; i++) {
+            left[i] = right[i] = 0;
         }
         return -1;
     }

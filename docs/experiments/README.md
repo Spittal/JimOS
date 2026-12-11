@@ -13817,3 +13817,32 @@ m5-endless-notes), each looked at.
 On the Blackfin build mkjmod first refused the EQ ("an address in the processor's registers"): computing a band's
 `target - POSITION_FLAT` in `visual()`, GCC kept -393216 (0xFFFA0000) in P0, and a P-register load of 0xFFxx high is
 what mkjmod's code check refuses. `db_text` now takes the target and subtracts inside, in data registers.
+
+## E342: the computer's sound out of the unit, always; the feedback's rate true again (2026-12-10)
+
+The owner: recording to the tape while the unit is a USB audio interface "results in lots of audio drops and
+stutters"; the unit is heard through the Mac, and the computer's sound should come out of the unit "basically just
+like a normal monitor" (chosen: always out of the unit, after the master went to the Mac, never recorded; the input
+set to "usb in" stays the one way it reaches the tape).
+
+**Measured on the unit (0.1.5, the owner's set, the Mac streaming both ways):**
+- The stream to the Mac, 25 s with nothing recorded and then 40 s with a 20 s take recorded (rec + play, a note held):
+  no underrun, nothing shortened, no buffer missed on the Mac (`build/usb_record`, Core Audio's time never jumped),
+  audio late 0, the take's recording without a gap (the one click, every 2.64 s, was there before and after it). The
+  95,485 underruns in the counter were all from before the test: the storm wasn't reproduced.
+- **The stream from the Mac: 374,429 of 374,475 packets dropped.** The Mac had the unit as its output; with the
+  input not "usb in", nothing took from the ring (E186: only the render's input took). Full (1,014 of 1,024 frames
+  waiting), every packet dropped, and the feedback held at its floor: 711,430 in Q14, 43.42 frames a millisecond
+  where the codec makes 44.1. The Mac was told, all along, that the unit's clock runs 1.5 % slow while the packets it
+  receives say 44.1 kHz: two rates for one device, which Core Audio can only settle by dropping or repeating sound.
+- The tape showed "storage full" with the storage almost empty (the tape's chunks 0.5 MB): a write the song's store
+  refused for 3 s, said as full (song.c answers -1 for either).
+
+**Changed:** `jim_op1_usb_audio_mix` (usb.c): while the input isn't "usb in", each render adds the computer's sound to
+what the unit plays (saturating, under the volume knob), after the master was put in the stream to the Mac, so the
+Mac never hears itself. The ring drains every render, so the feedback reports the codec's real rate. The priming
+(IN_LEAD before taking, again after a shortfall) is shared with the input's take (`in_ready`). song.c logs which
+refusal it was ("write refused, full: room KB N" or "write refused 3 s, room KB N").
+
+To do on the unit: the Mac's sound heard from the unit, the feedback near 722,534 and nothing dropped; the owner's
+recording with the Mac monitoring, listened to; the next "storage full", read in the log.
