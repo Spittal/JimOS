@@ -15006,3 +15006,5 @@ single frames to 59-67 ms (14 a second) as the chord started; audio late 0, stac
 cpu 103-172 per mille. Before the chord the same screen at rest drew nothing (frames 0: unchanged). Toad, Fabric,
 Gears, Sink and Moon not measured on the unit (that would change the owner's sounds' engines): still owed. Handed
 to the lane/iso session (E367's notes name what to make solid first).
+
+## E370: Hot Tub and Toad: the frames made cheaper (in progress, lane/iso)
