@@ -42,6 +42,10 @@ int jim_op1_usb_speed_high(void);
 void jim_op1_usb_interrupt_start(void);
 /* Starts of frame counted by the interrupt (one a millisecond at full speed), and the cycle count at the last. */
 uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles);
+
+/* E361: the longest time between two starts of frame served since the last take, in cycles (400 a microsecond): how
+ * long the isochronous endpoints waited at worst (their two packets hold 2 ms). */
+uint32_t jim_op1_usb_sof_gap_take(void);
 /* E277: the level on the cable's power wire as the controller's PHY reads it (USB_OTG_DEV_CTL's VBUS1-0, HRM
  * p26-132): 0 below session end, 1 above it, 2 above session valid, 3 above VBUS valid (a cable with power); -1
  * before jim_op1_usb_start (the PHY still in reset). The whole register in *dev_ctl if given. A read, nothing else. */
@@ -79,7 +83,8 @@ void jim_op1_usb_audio_mix(int32_t *left, int32_t *right, uint32_t frames);
  * the frames waiting then. */
 void jim_op1_usb_audio_in_stats(uint32_t out[6]);
 
-/* Disconnects and connects again, so the host enumerates the device afresh (new strings). */
+/* Disconnects and connects again half a second later (in jim_op1_usb_poll, without waiting), so the host enumerates
+ * the device afresh. */
 void jim_op1_usb_reconnect(void);
 
 /* Serves the host: call often (every few milliseconds at least). */

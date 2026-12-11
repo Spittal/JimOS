@@ -14516,4 +14516,53 @@ lines are in os.c (its strings are in SDRAM): from live.c they took L1 bank B un
 
 ## E360: naming the album (in progress, album lane)
 
-## E361: the USB stutter, where the remaining gaps are (in progress, main)
+## E361: the start of frame served between modules again; a run from RAM that isn't configured comes back (2026-12-11)
+
+The owner (2026-12-10, before bed): "work on USB stutter now ... do your best without me". The unit was in standby
+(the power switch off, on USB power), so nothing could be played on it (jim_os_input ignores every event in standby)
+and nothing run from RAM (below): this entry is from reading the code, with the measurements to make on the unit.
+
+**Why E343 didn't help the heavy set.** An isolated module's call from the render (IVG11) leaves every level in
+service and comes back at IVG14, where the render goes on to its end with IPEND[4] set (isolate_entry.S,
+`_jim_op1_resume14`; PRM rev 2.2 p4-50 for RTI, p4-61 for IPEND[4]). `jim_hal_audio_between()` (usb.c) served the
+start of frame only when IPEND showed IVG11 alone. Every module is isolated now (each "loaded ... (disk), isolated" in
+the unit's start-up log), so after the render's first module call the test never
+passed again: E343 served the start of frame at most once a render, and the isochronous endpoints waited behind the
+whole render (721 per mille of it, 2.1 ms, against the 2 ms their two packets hold), as before E343. Meanwhile, in
+the module's user mode, the USB interrupt (IVG10) is masked: a handler's call unmasks only the timer and IVG14-15
+(`_jim_op1_ucall`, the mask 0xC040).
+
+**Changed (usb.c):** the test takes IVG11 alone or IVG14 alone (`BETWEEN_LEVELS`). IVG14 is only a handler's level
+come back from a call, and the render is the one handler that makes calls. The longest wait is now one module's
+process: in the simulator's cycles the heaviest of the owner's set is chef at 119 per mille of a render (0.35 ms;
+bricks 84, filter 46; the tape recording 8 tracks 0.43 ms a render), well inside the 2 ms.
+
+**Measured from now on:** the start of frame's longest wait in each 10 s, in microseconds, on the log's line
+`usb: starts of frame a second N, longest wait us W` (usb.c `jim_op1_usb_sof_gap_take`). Before this change it should
+read about a render (2,000+ with the heavy set); after it, about the heaviest module plus the core's work between.
+
+**Not done: letting IVG10 into a render's isolated calls** (the mask `0xC040 | IVG10`). The USB handler would then
+never wait for a module at all, and it would run on the kernel stack at the call's depth: the module's own frames are
+on its user stack. Counted: the render to the call is 200 + 132 + 276 + 56 + 168 (jim_isolated_process) + 36
+(jim_op1_isolate_call) + 40 (the trampoline) = 908 bytes, the USB handler 348 more: 1,256, against today's deepest
+handler 1,064, leaving about 220 bytes free under the main loop's 2,604, below check_stack's 400 margin; and
+check_stack.py would need to model a handler over a handler's call. The next step if the longest wait is still over
+about 1 ms.
+
+**A run from RAM the computer never configures (E202, E343, and again 2026-12-10 21:22):** each time the send was
+slow (29-61 s, against 4-13 s), and slow means the old image's main loop was busy (EP0 is served once a pass). Not
+understood. A safety net now (os_main.c `rejoin_check`): an image run from RAM that the computer hasn't configured
+15 s after its start, while starts of frame come, disconnects and connects again (`jim_op1_usb_reconnect`, now
+without waiting: the poll connects again 500 ms later); still nothing at 30 s, it restarts into the installed image
+(`jim_op1_restart`, as the restart request, E34), whose start the Mac has always configured. Only from RAM.
+
+**No run from RAM in standby (os_main.c `vendor_out`):** a run's start is a warm start, which takes the panel as up
+and streaming, but standby has stopped its video and cut its supply (`jim_hal_op1_panel_off`, E76): the new image
+must not drive an unpowered panel (SAFETY.md S8). The image refuses the run request while in standby. Images before
+this one don't: don't `jimos run` while the unit's switch is off.
+
+**To do on the unit (switch on):** run this image from RAM; with the owner's set, the Mac monitoring and the tape
+recording, read `longest wait us` (expect well under 2,000), `audio out: ... underruns` and the stream in's
+shortfalls (expect none), and listen; `starts of frame a second` should come near 8,000 (high speed: E343's image
+logged about 5,300, most of them merged behind the render). The safety net: a run from RAM whose computer doesn't
+configure it should log "connecting again" at 15 s.

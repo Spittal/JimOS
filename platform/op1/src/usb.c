@@ -341,6 +341,7 @@ static int restart_asked;
 static int interrupt_on;
 static volatile uint16_t common_events;
 static volatile uint32_t sof_count, sof_cycles;
+static volatile uint32_t sof_gap_max; /* E361: the longest time between two starts of frame served, in cycles */
 
 /* One or two packets into endpoint 6's FIFO, as many as it has room for (p26-14: FIFO_NOT_EMPTY says whether one
  * is still queued), each the frames the codec made since the last (44.1 a millisecond), one more or fewer when the
@@ -752,7 +753,11 @@ static void __attribute__((noinline)) usb_common(void)
     USB_INTRUSB = got; /* write 1 to clear (p26-107) */
     if (got & INTRUSB_SOF) {
         sof_count = sof_count + 1u;
-        sof_cycles = jim_op1_cycles();
+        const uint32_t now = jim_op1_cycles(), gap = now - sof_cycles;
+        if (gap > sof_gap_max && sof_count > 1u) {
+            sof_gap_max = gap;
+        }
+        sof_cycles = now;
         if (audio_streaming) {
             audio_send();
         }
@@ -786,9 +791,15 @@ static void __attribute__((interrupt_handler)) usb_interrupt(void)
  * off, so this never lands inside one (anomaly 05000483), as the interrupt never does. */
 #define IPEND (*(volatile uint32_t *)0xFFE02108u)
 void jim_hal_audio_between(void); /* jim/hal.h's, which this library's include path doesn't reach */
+/* E361: or at IVG14. An isolated module's call from the render leaves IVG11 and comes back at IVG14, where the render
+ * goes on to its end with IPEND[4] set as at IVG11 (isolate_entry.S, _jim_op1_resume14; only a handler's call comes
+ * back there, and the render is the one handler that makes calls). So after the render's first isolated call the
+ * test for IVG11 alone never passed again: with every module isolated, E343 served almost nothing, and the start of
+ * frame waited the whole render, as before it. */
+#define BETWEEN_LEVELS(p) (((p) & 0x7FC0u) == 1u << 11 || ((p) & 0x7FC0u) == 1u << 14)
 void jim_hal_audio_between(void)
 {
-    if (interrupt_on && (IPEND & 0x7FC0u) == 1u << 11 && (USB_INTRUSB & INTRUSB_SOF)) {
+    if (interrupt_on && BETWEEN_LEVELS(IPEND) && (USB_INTRUSB & INTRUSB_SOF)) {
         usb_common();
     }
 }
@@ -836,6 +847,16 @@ uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles)
         *at_cycles = at;
     }
     return n;
+}
+
+uint32_t jim_op1_usb_sof_gap_take(void)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    const uint32_t gap = sof_gap_max;
+    sof_gap_max = 0;
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    return gap;
 }
 
 /* USB_INTRUSB's news for the main loop: read and cleared here, or taken from the interrupt. */
@@ -935,14 +956,14 @@ void jim_op1_usb_start(void)
 
 void jim_op1_usb_reconnect(void)
 {
-    USB_POWER = power_speed;
+    midi_configured = 0;
+    disk_configured = 0;
+    USB_POWER = power_speed; /* the host sees the device leave; the poll connects it again in half a second */
     __asm__ volatile("SSYNC;");
-    jim_op1_wait_cycles(200u * JIM_OP1_CYCLES_PER_MS); /* the host sees the device leave */
-    pending_address = 0;
-    address = 0;
-    USB_FADDR = 0;
-    USB_POWER = (uint16_t)(POWER_SOFT_CONN | power_speed);
-    __asm__ volatile("SSYNC;");
+    reconnect_at = jim_op1_cycles() + 500u * JIM_OP1_CYCLES_PER_MS;
+    if (!reconnect_at) {
+        reconnect_at = 1;
+    }
 }
 
 /* Waits for the controller to send the packet in EP0's FIFO; 0 when sent, 1 if the host ended

@@ -246,6 +246,12 @@ static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uin
         return clock_out(value, data, length); /* jimos clock set (E278; SAFETY.md S5, S11) */
     }
     if (request != INPUT_REQUEST) {
+        if (jim_os_standby()) {
+            /* E361: no run from RAM in standby. A run's start takes the panel as up and streaming (the warm start),
+             * but standby has stopped its video and cut its supply: the new image must never drive an unpowered
+             * panel (SAFETY.md S8). Switch on first (which restarts), then run. */
+            return -1;
+        }
         return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
     }
     char name[16];
@@ -1025,6 +1031,7 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
 
 /* The panel as set up at start (the loop's standby turns it off and on). */
 static jim_op1_panel_result panel;
+static int from_ram; /* started by a run from RAM (E45), not by TE-BOOT */
 
 /* E200: main is three parts so that only what is running holds the stack: the start-up's log buffers are gone before
  * the loop draws its first frame (tools/check_stack.py). */
@@ -1049,6 +1056,7 @@ static int __attribute__((noinline)) start(void)
     jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
     static jim_op1_ramrun_handoff handoff;
     const int warm = jim_op1_ramrun_handoff_take(&handoff);
+    from_ram = warm;
     if (warm) {
         panel.script = handoff.script;
     } else {
@@ -1283,6 +1291,33 @@ static int __attribute__((noinline)) start(void)
     return 0;
 }
 
+/* E361: a run from RAM the computer never configured (E343: twice, the bus live, the image running, nothing from the
+ * Mac) asks it again: disconnected and connected afresh at 15 s, and at 30 s, still nothing, it restarts into the
+ * installed image (as the restart request does, E34), which a power-on's enumeration has always found. Only from
+ * RAM (a developer's run, a computer at the other end) and only while starts of frame come (a live bus). */
+static void __attribute__((noinline)) rejoin_check(uint32_t now_ms)
+{
+    static uint8_t step; /* 0 waiting, 1 reconnected, 2 configured once: done */
+    if (!from_ram || step == 2) {
+        return;
+    }
+    if (jim_op1_usb_midi_ready() || jim_op1_usb_disk_ready()) {
+        step = 2;
+        return;
+    }
+    if (!(jim_hal_usb_power() & JIM_HAL_USB_COMPUTER)) {
+        return; /* no starts of frame: no computer to answer */
+    }
+    if (step == 0 && now_ms >= 15000u) {
+        step = 1;
+        jim_hal_log(JIM_LOG_WARN, "usb", "not configured 15 s after a run from RAM: connecting again");
+        jim_op1_usb_reconnect();
+    } else if (step == 1 && now_ms >= 30000u) {
+        jim_hal_log(JIM_LOG_WARN, "usb", "still not configured: restarting into the installed image");
+        jim_op1_restart();
+    }
+}
+
 /* USB each pass: the keyboard's notes out as MIDI, and every 10 s the stream and MIDI counts (E128, E184-E188). Its
  * own function, never inlined: its line buffers are on the stack only while it runs (tools/check_stack.py, E200). */
 static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
@@ -1310,9 +1345,12 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
     if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
         const uint32_t sof = jim_op1_usb_sof_count(0);
         if (sof_logged_at) {
-            char line[48], n[12];
+            char line[72], n[12];
             jim_str_copy(line, sizeof line, "starts of frame a second ");
             jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, ", longest wait us "); /* E361 */
+            jim_decimal(n, (int32_t)(jim_op1_usb_sof_gap_take() / 400u));
             jim_str_append(line, sizeof line, n);
             jim_hal_log(JIM_LOG_INFO, "usb", line);
         }
@@ -1501,6 +1539,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         }
 #endif
         usb_pass(now_ms); /* M7: the keyboard's notes to the host as USB MIDI, and USB's counts */
+        rejoin_check(now_ms); /* E361 */
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
 #ifndef JIM_TEST_NMI
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */
