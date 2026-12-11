@@ -13870,3 +13870,5 @@ side).
 **A RAM run that didn't come back on USB (twice, E342's image and this one):** the image ran (11 minutes of log,
 starts of frame 7,360 a second, so the bus was live) but the Mac never configured it. Both times the upload took
 29-46 s; the runs that came back took 12-13 s. Not yet understood.
+
+## E344: twin, two pattern sequencers played from the keyboard (in progress, twin lane)
