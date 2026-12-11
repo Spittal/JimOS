@@ -27,13 +27,13 @@ expect ui stack.step == 0
 
 turn enc4 1                      # orange: the second page, its first row
 expect ui stack.page == runs
-expect ui list.rows == 41
+expect ui list.rows == 43
 expect ui list.selected == gears
 expect ui list.value == isolated
 turn enc4 14
 expect ui list.selected == tape
 expect ui list.value == isolated
-turn enc4 5
+turn enc4 7
 expect ui list.selected == drive
 expect ui list.value == privileged
 turn enc4 11                     # orange scrolls it: to keep, which declares storage
@@ -43,7 +43,7 @@ expect screen golden/stack-runs.png
 turn enc4 60                     # the end
 expect ui list.selected == clock
 expect ui list.value == time-set
-turn enc4 -40
+turn enc4 -42
 expect ui list.selected == gears
 turn enc4 -1                     # back past the first row: the field
 expect no ui stack.page

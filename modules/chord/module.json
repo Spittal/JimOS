@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.chord",
+  "version": "1.0.0",
+  "kind": "note",
+  "abi": 1,
+  "name": "chord",
+  "description": "Each note played with up to six notes added, each at its own interval and velocity.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

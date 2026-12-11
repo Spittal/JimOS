@@ -13924,9 +13924,92 @@ To do on the unit: a device check, from the Platform lane: add volume to the syn
 
 ## E346: Bricks redrawn as isometric towers (in progress, bricksart lane)
 
-## E347: chord, a note effect adding up to six notes to each note played (in progress, chordkey lane)
+## E347: chord, a note effect adding up to six notes to each note played (2026-12-10)
 
-## E348: key, a note effect keeping every note in a key (in progress, chordkey lane)
+A new note effect, `modules/chord` (`org.jimos.chord` 1.0.0, in the default set; synth or drum mode, shift + the
+sequencer key, "chord"). Each note played sounds with up to six notes added, each at its own interval (-36 to +36
+semitones, 0: that note is off) and its own velocity, a share of the played note's (1-100 %, rounded, never 0). It
+starts as a major triad (+4, +7, full velocity), so choosing it does something at once. No capability: it needs
+no service.
+
+- **Controls** (all eight endless: the module keeps the twelve values, and `save()`/`load()` keep them with the
+  setup, 12 bytes, state version 1). Two pages, as the expression pages page (E295): an orange click goes on, a
+  blue click back, and the page is the first again whenever it is opened (`controls()` gives each page's names
+  and taps, so help and the blocks follow it).
+  - *notes 1-4*: blue, green, white, orange turn notes 1-4's intervals ("interval 1".."interval 4"); with shift,
+    their velocities ("velocity 1".."velocity 4").
+  - *notes 5-6*: blue and green turn notes 5 and 6 the same way; white and orange name nothing (faint blocks).
+- **Its page** is the kit's blocks (`show()`: "+7", "-12", "off", "60%") under `visual()`: the chord on a line of
+  pitch, -36 to +36 across, the note played a white bar in the middle, each added note a bar at its interval as tall
+  as its velocity, in the colour of the encoder that turns it (the other page's notes at 0.375 of their colour), a
+  tick at each octave, "notes 1-4" small and dim at the top left. Records `chord.page`, `chord.notes` ("+4 +7"),
+  `chord.note1`..`chord.note6` ("+4 100%", "off").
+- **What a note-off ends.** Each note played (by number and id) keeps the notes it gave, so its note-off ends
+  exactly those, whatever was turned meanwhile. Overlapping chords sharing a note (C's G and the G played): the note
+  is struck again from the second (the instruments' voices release every voice of a note at its note-off, poly and
+  mono alike, `core/dsp/src/voice.c`), so its note-off goes out only when the last chord holding it is released. One
+  note never gives the same note twice (two added at one interval sound once, at the first's velocity); notes
+  outside 0-127 are left out. The same note played again before its note-off ends the first chord, then starts the
+  second. A note-off for a note it didn't start passes as it came. 32 notes held at most (one more ends the oldest).
+- **The note's id** (`JIM_NOTE_ID`, MPE) goes with every note it gives, so its own bend and pressure move the whole
+  chord; shift (`param`) is kept too.
+- **More than a chunk's 16 events** (`JIM_NOTES_MAX`: three notes at once with six added is 21) wait in a queue of
+  128 for the next chunk, in order. A stop (the effect off, swapped, removed: one `notes()` call flushes then)
+  forgets everything and passes `JIM_EVENT_STOP` on, which every instrument answers by releasing every voice: one
+  event, where the note-offs could need more than the flush's 16.
+
+Tests (`modules/chord/tests/test_chord.c`, host and Blackfin simulator): the triad; six notes with their
+velocities and pages; the ranges and duplicates; overlapping chords; ids; the queue past a chunk, the oldest
+ended, a stop; save and load (bad data refused); a scripted session (turns while held, shared notes, an id, a stop)
+as a golden hash (0x1fb0b642, its events printed and checked by hand), the same at chunks of 1, 7, 14, 32 and 64
+frames, the same order at 1, 2 and 5 events a chunk, and nothing left sounding by an instrument's rules. Session
+`tests/ui/chord.jss` (sine): the page, shift's velocities, the second page, help, intervals turned while c4 is held
+and then silence after its release, two overlapping chords released in turn and silence. Goldens chord.png,
+chord-shift.png, chord-page2.png, looked at. Adding it and the key to the default set changed two goldens in the
+count alone, each looked at: m5-sequencers (the list: endless, arp, chord, key) and stack-all (two more towers);
+`stack.jss` and `stack_runs.jss` count 42 installed and 43 rows.
+`scripts/check.sh --device` on a machine at a load average of about 100 (other lanes' checks) timed out five unrelated
+Blackfin tests at ctest's 300 s (gears_s2, opto, filter, chef_s0, endless_s0); each passed run alone in bfin-elf-run.
+
+Benchmark (`bench/bench_time.c`, simulator estimate, compiled C): six notes added, a note started and
+the one before it ended every 64-frame chunk, `handle_event` and `notes()` together: mean 3,669 cycles, worst 3,670,
+0.63 % of a chunk's time (580,498 cycles at 400 MHz). That is the busiest it gets, and only on a chunk where a key
+moves; a chunk without one costs `notes()`' empty queue alone. Most of it is the held-note search (a released note's
+seven notes each looked for among those still held).
+
+Device check (for the Platform lane): install the default set, synth mode, shift + seq, orange to "chord", an orange
+click. Hold c4: c, e and g sound. Turn blue while holding, let go: all three stop. Hold c4 and g4, let go of c4: g's
+chord (g, b, d) still sounds; let go of g4: silence.
+
+## E348: key, a note effect keeping every note in a key (2026-12-10)
+
+A new note effect, `modules/key` (`org.jimos.key` 1.0.0, in the default set; shift + the sequencer key, "key"). Every
+note played is moved into a key. No capability.
+
+- **Controls** (host-kept choices, so the sound keeps them as any parameter): blue, the root (c to b); green, the
+  scale: major, minor, dorian, mixolydian, lydian, phrygian, locrian, harmonic minor, melodic minor (rising), major
+  and minor pentatonic, blues (0 3 5 6 7 10), chromatic (every note as played); white, the snap: nearest (halfway
+  between two notes of the key goes down), down, or up. A note that would leave 0-127 goes the other way. Orange and
+  the shift layer are unused. Its header's names are `JIM_INKEY_*`, apart from `jim/input.h`'s `JIM_KEY_*`.
+- **Its page** is the kit's blocks under `visual()`: an octave of keys from c, the key's notes lit, the root blue (blue
+  turns it), the others green (green chooses the scale), the rest at 0.375 of green; under each note outside the key,
+  white's way ("<" or ">"), in white. Records `key.notes` ("c d e f g a b") and `key.moves` (".<.<..<.<.<.").
+- **What a note-off ends:** each note played keeps the note it gave; overlapping notes giving one note (c and c# in
+  c major) are handled as the chord's: struck again, ended with the last holder. Velocity, id and shift are kept.
+  The same queue, stop and pass-through as the chord's.
+
+Tests (`modules/key/tests/test_key.c`): every note 0-127 in every root, scale and snap against a reference written
+from each scale's notes as a list (not the module's masks), hashed as a golden (0x03ef2ccf); a few by name; a note-off
+after the key changed; overlaps and ids; the queue, the oldest ended, a stop; the same events at any chunk size and
+at one event a chunk. Session `tests/ui/key.jss` (sine): c sharp played in c major sounds c (261.6 Hz, by MIDI: a
+sharp can't be written in a session, `#` starts a comment), snap turned to up while it is held and then silence;
+then d; a minor pentatonic, f down to e (329.6 Hz); chromatic as played. Goldens key.png and key-a-minor-pent.png,
+looked at.
+
+Benchmark (`bench/bench_time.c`, simulator estimate): a note started and one ended every
+chunk, in the major pentatonic (the farthest a note moves): mean 638 cycles, worst 721, 0.11 % of a chunk.
+
+Device check: shift + seq, orange to "key", an orange click. Play c#4: c sounds. Turn white to up: c#4 gives d.
 
 ## E349: a stolen voice fades before its note starts (no more pop at the voice limit) (2026-12-10)
 

@@ -1,13 +1,16 @@
 /*
  * Cycle benchmark for the Time lane (docs/plans/m5-time.md), in the Blackfin simulator, per 64-frame chunk (audio.c's
  * CHUNK): the core's clock (publish and advance), endless and the arpeggiator's notes() while playing 1/32 steps at
- * 300 BPM (the most ticks and notes a second), and the metronome's process while clicking. Each over 2,000 chunks
+ * 300 BPM (the most ticks and notes a second), the chord's and the key's events and notes() with a note started and
+ * one ended every chunk (each chunk's busiest case), and the metronome's process while clicking. Each over 2,000 chunks
  * (2.9 s), mean and worst. Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model
  * (docs/architecture.md, "What simulator cycle counts mean"); all of this is compiled C.
  */
 #include "../core/os/src/clock.h"
 #include "jim/engines/arp.h"
+#include "jim/engines/chord.h"
 #include "jim/engines/endless.h"
+#include "jim/engines/key.h"
 #include "jim/engines/metronome.h"
 #include "jim/platform/sim.h"
 #include "../tests/support/transport_quiet.h"
@@ -79,6 +82,37 @@ static void bench_notes(const char *label, const jim_module *m, const jim_event 
     }
 }
 
+/* A note effect that answers notes played (the chord, the key), set up by `events`; then every chunk a note started,
+ * the one before it ended, and notes(): handle_event's work and notes()' together. */
+static void bench_played(const char *label, const jim_module *m, const jim_event *events, unsigned count)
+{
+    for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = CHUNK };
+    m->init(state, &config);
+    for (unsigned i = 0; i < count; i++) {
+        m->handle_event(state, &events[i]);
+    }
+    uint32_t total = 0, worst = 0, made = 0;
+    for (unsigned c = 0; c < CHUNKS; c++) {
+        const jim_event on = { 0, JIM_EVENT_NOTE_ON, (uint8_t)(36u + c % 48u), 100, 0, 0 };
+        const jim_event off = { 0, JIM_EVENT_NOTE_OFF, (uint8_t)(36u + (c + 47u) % 48u), 0, 0, 0 };
+        jim_event out[JIM_NOTES_MAX];
+        const uint32_t start = jim_cycles();
+        m->handle_event(state, &off);
+        m->handle_event(state, &on);
+        made += m->notes(state, CHUNK, out, JIM_NOTES_MAX);
+        const uint32_t spent = jim_cycles() - start;
+        total += spent;
+        worst = spent > worst ? spent : worst;
+    }
+    report(label, total, worst);
+    if (!made) {
+        jim_sim_puts("time | ERROR: it played nothing\n");
+    }
+}
+
 static void bench_metronome(void)
 {
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
@@ -126,6 +160,20 @@ int main(void)
         NOTE(JIM_EVENT_NOTE_ON, 71, 0),
     };
     bench_notes("arp notes(), 1/32T at 300 BPM", &jim_engine_arp, arp_events, sizeof arp_events / sizeof arp_events[0]);
+    static const jim_event chord_events[] = { /* six notes added: the most */
+        { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_C, .value = 10 },
+        { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_D, .value = -12 },
+        { .type = JIM_EVENT_TAP, .param = 3 },
+        { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_A, .value = 14 },
+        { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_INTERVAL_B, .value = -5 },
+        { .type = JIM_EVENT_TURN, .param = JIM_CHORD_PARAM_VELOCITY_A, .value = -40 },
+    };
+    bench_played("chord, six added: a note on and off a chunk", &jim_engine_chord, chord_events,
+                 sizeof chord_events / sizeof chord_events[0]);
+    static const jim_event key_events[] = { /* the major pentatonic: the farthest a note moves, down or up */
+        { .type = JIM_EVENT_PARAM, .param = JIM_INKEY_PARAM_SCALE, .value = 9 * Q15_MAX / (JIM_INKEY_SCALES - 1) },
+    };
+    bench_played("key: a note on and off a chunk", &jim_engine_key, key_events, 1);
     bench_metronome();
     return 0;
 }

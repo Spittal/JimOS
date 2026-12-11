@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.key",
+  "version": "1.0.0",
+  "kind": "note",
+  "abi": 1,
+  "name": "key",
+  "description": "Every note played moved into a key: a root and a scale, to the nearest note in it, the next below or above.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}
