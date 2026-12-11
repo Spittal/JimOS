@@ -13874,3 +13874,5 @@ starts of frame 7,360 a second, so the bus was live) but the Mac never configure
 ## E344: twin, two pattern sequencers played from the keyboard (in progress, twin lane)
 
 ## E345: volume, a utility effect: gain, pan, width (in progress, volume lane)
+
+## E346: Bricks redrawn as isometric towers (in progress, bricksart lane)
