@@ -335,6 +335,18 @@ int jim_hal_store_stream_end(int handle, const void *head)
     return 0;
 }
 
+void jim_hal_store_stream_abort(int handle)
+{
+    char temp[1100];
+    if (handle != 0 || !stream_file) {
+        return;
+    }
+    fclose(stream_file);
+    stream_file = 0;
+    snprintf(temp, sizeof temp, "%s.writing", stream_path);
+    unlink(temp); /* the old file stays */
+}
+
 /* The storage's numbers, plausible and marked made up: the unit's area (E119: blocks 132-4095 of 128 KB, 268 retired),
  * what this directory holds used, the reserve of 32 blocks. Being read for the first 600 ms, as a unit mounts. */
 static uint64_t tree_bytes(const char *path, int top)

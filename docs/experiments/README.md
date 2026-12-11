@@ -14632,7 +14632,97 @@ shortfalls (expect none), and listen; `starts of frame a second` should come nea
 logged about 5,300, most of them merged behind the render). The safety net: a run from RAM whose computer doesn't
 configure it should log "connecting again" at 15 s.
 
-## E362: the album's name the recorder's, and in the WAV (in progress, album2 lane)
+## E362: the album's name the recorder's, and in the WAV (2026-12-11)
+
+The owner (2026-12-11), on E360: **the name is the recorder module's**, not the core's; **a new recording starts
+unnamed**; **the name goes into the WAV**, and a rename after the recording is saved rewrites the WAV in the background.
+
+**The design (ADR 0020: the core lends a service, the module owns its data).** The recorder keeps the name in its own
+state; the core only lends its text entry (so the recorder still needn't take the arrow keys: octave and bend stay) and
+writes into the WAV the name the recorder tells it. Appended to the album service, ABI 1 unchanged:
+- `jim_album_status.named` (after `name`): `name` is now the name last typed in the core's entry and `named` counts
+  the names it gave back. The recorder notes `named` at `init()` and, when it changes, takes `name` as its own from
+  `background()`.
+- `jim_album_service.tell(a, name)`, helper `jim_album_tell`: the recorder's name now ("" none), told from `idle()`
+  or `background()` whenever it changes and after `load()`. The core's table copies it, refused from the audio path;
+  the isolated one leaves `JIM_ASK_ALBUM_TELL` (the text) in the call's queue, carried out only for a recorder that
+  declared `album`. The core cleans it as before (ASCII 32-126, at most 16, trimmed: `jim_album_name_clean`) and keeps
+  its copy (services.c `jim_services_album_told`), forgotten when a recorder is put, so a recorder that hasn't told
+  yet changes nothing. The entry opens with the name told, "ALBUM" while none. The core names no module.
+
+The core's `album/name` file is gone (nothing reads or writes it: E360 never reached a unit, so no migration).
+
+**The recorder (1.2.0, state version 2).** Its saved state (album/recording.state, written by the core with `save()`)
+is the length, the 256-byte overview, a flags byte (bit 0: the overview is there) and the name (17 bytes, ended with
+zeros): 278 bytes. The host passes `load()` the current version (it doesn't keep the file's), so version 1 states are
+told apart by size (4 or 260 bytes) and load unnamed. T1 counts a take on the audio path; `background()` then clears
+the name and tells "" (the name is only written by the main loop). The page draws its own name.
+
+**The WAV (core/os/src/audio.c).** After the audio's last bytes the recording's stream gets `LIST`, its size, `INFO`,
+`INAM`, the name's size with its zero, the name, padded to even (38 bytes at most); none when unnamed. The header's
+RIFF size counts it. The data chunk stays at byte 36 and the audio at 44, so `album_read_state` (the data size at 40)
+and `album_feed` (`44 + end * 4`) read as before; at start the name the WAV holds is read from after the audio.
+- **Saved:** the name the recorder has told when the audio is all sent goes in (`album: recording saved as NAME`).
+- **Renamed after:** each pass while not recording, if the name told differs from the WAV's, the core copies the WAV
+  into a new one with the new chunk (`album_rename_step`): one `jim_store_read` of `ALBUM_READ` (2 KB) a pass, only in
+  a pass where playback didn't read, given to `jim_hal_store_stream`; then the chunk, then `stream_end` with the
+  header. The old file is read (by playback too) until `stream_end` puts the new one in its place. Logged
+  `album: renaming the recording: NAME` and `album: renamed the recording: NAME`.
+- A newer name during a rename drops it (`renaming again, left: OLD`) and the next pass starts with the newest; a
+  recording begun drops it (`renaming left for a new recording`), as does the recorder removed. A failure logs a warning
+  and isn't retried for that name. If the storage won't begin a stream (another file streaming, a push over USB, or
+  disk mode) it waits and logs it once.
+- The recorder's state is written again beside the recording when the name told differs from what the state holds
+  (`album_state_follow`), so a rename survives a restart even before the WAV's copy ends.
+- Without streaming (no such platform today) the recording is written whole and unnamed.
+
+**New in the HAL: `jim_hal_store_stream_abort(handle)`**, the stream dropped and the old file kept: the unit's is the
+filesystem's own `jim_fs_stream_abort` (tested in test_yaffs, used by store_usb.c), the simulator's removes its
+`.writing` file. Needed because a rename must give way to a recording (one stream at a time) without truncating the
+album. (`jim_hal_store_write_begin` has an abort but holds the whole file in the queue's memory: not for 60 MB.)
+
+**A bug found on the way (the recorder):** a second recording right after the first stopped at once with "full".
+The ring's `saved` still held the last recording's frames until the main loop's first pass of the new one, so the
+recorder's first block saw `pos - saved` wrap and no room. Pre-E362 too (checked on the old build). Now a `saved`
+past the head counts as nothing unsaved; docs/modules.md says so.
+
+**Tests.**
+- test_recorder `test_the_name_is_the_recorders`: a name typed before it was put isn't taken; a recording unnamed and
+  told; a name given back taken, shown, told until the core takes it (retried), once; save gives 278 bytes with the
+  name and load reads it back and tells it; a version-1 state loads unnamed with its overview; versions 0 and 3
+  refused; a new recording unnamed.
+- test_services `album_tell_is_the_recorders`: refused from the audio path and without a table; cleaned (trimmed, 16 at
+  most, up to a character a name can't hold); "" told is a name; untold; isolated, carried only after the call, and a
+  forged ask from a module that isn't a recorder or didn't declare the album does nothing.
+- `tests/ui/album_name.jss` extended (the simulator's `expect store PATH holds TEXT` and `expect store PATH riff`,
+  new in platform/sim/main.c: the file's bytes, and a whole RIFF whose size and chunks add up): saved unnamed (no
+  INAM); named, then renamed in the background (the WAV a whole RIFF holding INAM and LIVE 1, recording.state holding
+  LIVE 1, no album/name); read back from the state when the recorder is put again, no rename then; a new 3 s recording
+  unnamed (no INAM, the state without the name); named ALBU, then ALB while that copy runs and the recording plays
+  (ALBU left, ALB written, not ALBU); named while recording: in the WAV as it is saved, read back.
+- No golden changed. `./jimos test` 99 of 99, check.sh and check.sh --device pass.
+
+**Measured (the simulator):** the copy ran at about 60 KB/s there (538 KB in 8.8 s: one 2 KB piece a pass, the
+simulator's passes 33 ms). On the unit it is a piece per main-loop pass: at 100 passes a second a 6-minute album
+(63 MB) takes about 5 minutes; at the panel's 42, 12. Hence the device check's numbers below; more pieces a pass
+when nothing plays is the next step if it is too slow (E129: an 8 KB read made a 12 ms pass).
+
+**Open.**
+- A file pushed over USB (`jimos push`, store_usb.c) while a rename runs is refused (one stream at a time) until it ends.
+- The recorder's page draws the name in the font's capitals (E363's entry types only capitals now).
+- Not yet on the unit.
+
+**Device check** (the Platform lane; the screen, the keys and store writes through the filesystem, no new hardware
+write):
+1. COM, record about 10 s (`./jimos do "down usb; up usb; wait 300; down t1; up t1; wait 10000; down t3; up t3"`):
+   log `album: recording saved`, no "saved as" (a new recording is unnamed).
+2. `./jimos do "down t4; up t4; wait 300; turn enc1 2; down enc4; up enc4"`: log `album: named ALBUMB`, then
+   `album: renaming the recording: ALBUMB` and, some seconds later, `album: renamed the recording: ALBUMB`: note the
+   time between them (10 s of album is 1.7 MB) and that the screen stays smooth meanwhile. Play (T2) during the copy:
+   no gap.
+3. `./jimos pull album/recording.wav /tmp/a.wav`: `python3 -I tools/audio_stats.py /tmp/a.wav` reads it; the last
+   28 bytes hold `LIST`, `INFO`, `INAM`, `ALBUMB`.
+4. Power off and on, COM: ALBUMB under the overview. T1, T3 at once twice: the second recording records (the bug above).
 
 ## E363: text entry in capitals only; the small letters gone (2026-12-11)
 

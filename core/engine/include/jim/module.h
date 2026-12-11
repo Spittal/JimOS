@@ -407,23 +407,35 @@ static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
  *                playhead held until they come)
  * The core writes it in the main loop, process() reads it: each field whole. What the core needs to know of the
  * recorder is the contract's: bulk_recording, bulk_used, bulk_wanted. Null: no ring (the recording is what fits).
- * E360: the album's name, the core's, kept beside the recording (album/name, a line of text the owner may edit):
- *   name         the name, ended; "" while it has none. Written by the main loop, read by draw()
- *   name()       asks the core to name the album: the core's text entry (the UI kit's) opens over the album's page with
- *                the name in it; an orange click keeps the name typed, a blue click leaves it as it was. Ask from idle()
- *                or background() while the album's page shows: 0 asked, -1 not. */
+ * E360, E362: the recording's name is the recorder's (the owner, 2026-12-11): it keeps it in its own state, and the
+ * core only lends it its text entry, so that the recorder needn't take the arrow keys, and writes the name the
+ * recorder tells it into the WAV (a LIST/INFO chunk with INAM, after the audio).
+ *   name()       asks for the core's text entry (the UI kit's): it opens over the album's page with the name last told
+ *                in it; an orange click gives the name typed back (below), a blue click leaves it. Ask from idle() or
+ *                background() while the album's page shows: 0 asked, -1 not.
+ *   name, named  the name typed in the entry, ended, and how many names it has given back: when `named` changes, the
+ *                recorder takes `name` (from idle() or background()) as its own, and tells it. Written by the main loop
+ *   tell()       the recorder's name now ("" none: a new recording is unnamed), for the WAV: called from idle() or
+ *                background() whenever it changes (and after load()). The core writes it into the recording when it
+ *                is saved, and a name told after that rewrites the WAV in the background. 0 told, -1 not (try again) */
 #define JIM_ALBUM_NAME_MAX 16u
 typedef struct jim_album_status {
     volatile uint32_t saved, first, end;
     char name[JIM_ALBUM_NAME_MAX + 1u]; /* E360 */
+    volatile uint32_t named;            /* E362 */
 } jim_album_status;
 typedef struct jim_album_service {
     const jim_album_status *state;
-    int (*name)(const struct jim_album_service *a); /* E360 */
+    int (*name)(const struct jim_album_service *a);                   /* E360 */
+    int (*tell)(const struct jim_album_service *a, const char *name); /* E362 */
 } jim_album_service;
 static inline int jim_album_name(const jim_album_service *a)
 {
     return a && a->name ? a->name(a) : -1;
+}
+static inline int jim_album_tell(const jim_album_service *a, const char *name)
+{
+    return a && a->tell && name ? a->tell(a, name) : -1;
 }
 
 /* ---- services (ADR 0020, section 2): what a module uses from the OS, each a small table in its config, given only to

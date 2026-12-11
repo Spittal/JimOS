@@ -2114,6 +2114,59 @@ static void album_name_is_the_recorders(void)
     jim_services_forget(&recorder);
 }
 
+/* E362: the recorder tells its name (the album service's tell()) for the WAV: from the main loop only, cleaned (at
+ * most JIM_ALBUM_NAME_MAX characters of ASCII 32-126, the spaces at its ends trimmed); isolated, through the call's
+ * queue and only for a recorder that declared the album. A recorder put again has told nothing until it tells. */
+static void album_tell_is_the_recorders(void)
+{
+    static const jim_module recorder = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_RECORDER,
+                                         .id = "com.example.recorder", .name = "recorder" };
+    fresh();
+    jim_services_album_untold();
+    jim_module_config c = { 0 };
+    CHECK_EQ_I(jim_album_tell(c.album, "X"), -1); /* the helper takes a null table */
+    caps = JIM_MODFILE_CAP_ALBUM;
+    jim_services_config(&recorder, &c);
+    CHECK(c.album != 0 && c.album->tell != 0);
+    CHECK(jim_services_album_told() == 0);
+    CHECK_EQ_I(jim_album_tell(c.album, 0), -1);
+    in_audio_path = 1;
+    CHECK_EQ_I(jim_album_tell(c.album, "LIVE 1"), -1); /* not from the audio path */
+    in_audio_path = 0;
+    CHECK(jim_services_album_told() == 0);
+    CHECK_EQ_I(jim_album_tell(c.album, "  LIVE 1  "), 0);
+    CHECK(jim_services_album_told() != 0 && jim_str_equal(jim_services_album_told(), "LIVE 1"));
+    CHECK_EQ_I(jim_album_tell(c.album, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), 0);
+    CHECK(jim_str_equal(jim_services_album_told(), "ABCDEFGHIJKLMNOP")); /* 16 at most */
+    CHECK_EQ_I(jim_album_tell(c.album, "SIDE\nB"), 0);
+    CHECK(jim_str_equal(jim_services_album_told(), "SIDE")); /* up to a character a name can't hold */
+    CHECK_EQ_I(jim_album_tell(c.album, ""), 0);
+    CHECK(jim_services_album_told() != 0 && jim_services_album_told()[0] == 0); /* told: unnamed */
+    jim_services_album_untold();
+    CHECK(jim_services_album_told() == 0);
+
+    jim_services_isolated(&recorder, &c);
+    CHECK(c.album != 0 && c.album->tell != 0);
+    CHECK_EQ_I(jim_album_tell(c.album, "B SIDE"), -1); /* no main-loop call open */
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_tell(c.album, "B SIDE"), 0);
+    CHECK(jim_services_album_told() == 0); /* not until the call has ended */
+    asks_carried(&recorder);
+    CHECK(jim_services_album_told() != 0 && jim_str_equal(jim_services_album_told(), "B SIDE"));
+    jim_services_album_untold();
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_tell(c.album, "FORGED"), 0);
+    asks_carried(&hum); /* forged by a module that isn't a recorder */
+    CHECK(jim_services_album_told() == 0);
+    caps = 0;
+    asks_open = 1;
+    CHECK_EQ_I(jim_album_tell(c.album, "FORGED"), 0);
+    asks_carried(&recorder); /* by a recorder that didn't declare the album */
+    CHECK(jim_services_album_told() == 0);
+    caps = JIM_MODFILE_CAP_ALBUM;
+    jim_services_forget(&recorder);
+}
+
 static void sends_only_with_the_capability(void)
 {
     jim_module_config c = { 0 };
@@ -2470,6 +2523,7 @@ int main(void)
     RUN(midi_only_with_the_capability);
     RUN(sends_only_with_the_capability);
     RUN(album_name_is_the_recorders);
+    RUN(album_tell_is_the_recorders);
     RUN(midi_every_kind_round_trips);
     RUN(midi_every_kind_round_trips_isolated);
     RUN(midi_in_loses_nothing);

@@ -25,6 +25,7 @@
 #include "jim/store.h"
 #include "jim/ui.h"
 
+#include "albumname.h"
 #include "audio.h"
 #include "signal.h"
 #include "state.h"
@@ -643,8 +644,52 @@ JIM_COLD static int iso_album_name(const jim_album_service *a)
     return jim_isolate_ask(JIM_ASK_ALBUM_NAME, 0, 0, 0, 0) == JIM_ASKED ? 0 : -1;
 }
 
-static const jim_album_service album_table = { &jim_service_album, album_name };
-static const jim_album_service iso_album_table = { &jim_service_album, iso_album_name };
+/* E362: the recorder's name, as it told it last (the album service's tell()): the core's copy for the WAV, cleaned
+ * (albumname.h). `told` 0 until the recorder now put has told one. */
+static struct {
+    char name[JIM_ALBUM_NAME_MAX + 1u];
+    uint8_t told;
+} album_told MAIN_LOOP_DATA;
+
+JIM_COLD const char *jim_services_album_told(void)
+{
+    return album_told.told ? album_told.name : 0;
+}
+
+JIM_COLD void jim_services_album_untold(void)
+{
+    album_told.told = 0;
+    album_told.name[0] = 0;
+}
+
+JIM_COLD static void album_tell_now(const char *name)
+{
+    uint32_t bytes = 0;
+    while (bytes < JIM_ASK_TEXT && name[bytes]) {
+        bytes++;
+    }
+    jim_album_name_clean(album_told.name, name, bytes);
+    album_told.told = 1;
+}
+
+JIM_COLD static int album_tell(const jim_album_service *a, const char *name)
+{
+    (void)a;
+    if (jim_audio_in_path()) {
+        return -1;
+    }
+    album_tell_now(name);
+    return 0;
+}
+
+JIM_COLD static int iso_album_tell(const jim_album_service *a, const char *name)
+{
+    (void)a;
+    return jim_isolate_ask(JIM_ASK_ALBUM_TELL, name, 0, 0, 0) == JIM_ASKED ? 0 : -1;
+}
+
+static const jim_album_service album_table = { &jim_service_album, album_name, album_tell };
+static const jim_album_service iso_album_table = { &jim_service_album, iso_album_name, iso_album_tell };
 
 static given_t *given_of(const jim_module *m);
 
@@ -834,6 +879,12 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
     if (ask->op == JIM_ASK_ALBUM_NAME) { /* E360: the album's name entry, for the recorder given the album */
         if ((caps & JIM_MODFILE_CAP_ALBUM) && who->kind == JIM_MODULE_RECORDER) {
             album_name_asked = 1;
+        }
+        return;
+    }
+    if (ask->op == JIM_ASK_ALBUM_TELL) { /* E362: the recorder's name, for the WAV (the text ended by the core) */
+        if ((caps & JIM_MODFILE_CAP_ALBUM) && who->kind == JIM_MODULE_RECORDER) {
+            album_tell_now(ask->text);
         }
         return;
     }

@@ -60,6 +60,10 @@ void jim_services_midi_in(uint8_t status, uint8_t data1, uint8_t data2);
 /* E360: whether the recorder asked to name the album since the last call (the album service's name()): the shell opens
  * the entry (albumname.h). Main loop. */
 int jim_services_album_name_asked(void);
+/* E362: the name the recorder told last (the album service's tell(), cleaned: albumname.h), for its WAV; null until
+ * the recorder now put has told one. untold: forgotten, when a recorder is put. Main loop. */
+const char *jim_services_album_told(void);
+void jim_services_album_untold(void);
 /* The next message a module asked to send, as its bytes: 1, or 0 when none waits. Main loop. */
 int jim_services_midi_out(uint8_t message[3]);
 /* The midi service's counts, kept by the main loop: `sent` more messages were handed to the platform, `dropped` more
@@ -95,6 +99,7 @@ enum {
     JIM_ASK_SONG_TABLE,       /* p: at; b: max */
     JIM_ASK_TRACKS_LINK,      /* E353: the tracks service's stereo pairs. a: the bits */
     JIM_ASK_ALBUM_NAME,       /* E360: the album service's name(): the album's name entry opened */
+    JIM_ASK_ALBUM_TELL,       /* E362: the album service's tell(). text: the recorder's name */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

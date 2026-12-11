@@ -64,6 +64,8 @@
  *   store put FILE PATH      a file (relative to the script; build:FILE beside jimos-sim) into the store at PATH (the
  *                            rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
+ *   expect store PATH holds TEXT  its bytes hold TEXT (the rest of the line; "expect no store PATH holds TEXT": they
+ *                            don't); expect store PATH riff: a whole RIFF file, its size and its chunks' adding up (E362)
  *   expect midi out S D1 D2  the next MIDI message sent for outside: the keyboard's notes, then what modules asked
  *                            the midi service to send (hexadecimal; M7, E313); "expect no midi out": none waits
  *   record PATH [screen] | record stop   the session as video frames from now (the USB plan's step 7, `jimos
@@ -1073,6 +1075,51 @@ static void print_ui(void)
     fflush(stdout);
 }
 
+/* E362: "PATH holds TEXT" (want: the file's bytes hold TEXT, else they don't) or "PATH riff" (a whole RIFF file: its
+ * size field is the file's less 8, and its chunks, each padded to an even size, end exactly at the file's end). */
+static void expect_store_bytes(int want, const char *what)
+{
+    static uint8_t data[64u << 20];
+    char path[512];
+    const char *holds = strstr(what, " holds ");
+    const size_t path_len = holds ? (size_t)(holds - what) : strlen(what) - 5u;
+    snprintf(path, sizeof path, "%.*s", (int)path_len, what);
+    uint32_t n = 0;
+    for (int32_t got; n < sizeof data && (got = jim_hal_store_read(path, n, data + n, (uint32_t)(sizeof data - n))) > 0;) {
+        n += (uint32_t)got;
+    }
+    if (n == 0) {
+        fail("no file '%s' in the store%s", path, "");
+        return;
+    }
+    if (holds) {
+        const char *text = holds + 7;
+        const size_t len = strlen(text);
+        int found = 0;
+        for (uint32_t i = 0; !found && len && i + len <= n; i++) {
+            found = !memcmp(data + i, text, len);
+        }
+        if (found != want) {
+            fail(want ? "'%s' doesn't hold '%s'" : "'%s' holds '%s'", path, text);
+        }
+        return;
+    }
+    int whole = n >= 12u && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WAVE", 4);
+    whole = whole && (uint32_t)(data[4] | data[5] << 8 | data[6] << 16 | (uint32_t)data[7] << 24) == n - 8u;
+    uint32_t at = 12;
+    while (whole && at + 8u <= n) {
+        const uint32_t size = (uint32_t)(data[at + 4] | data[at + 5] << 8 | data[at + 6] << 16) | (uint32_t)data[at + 7] << 24;
+        if (size > n - at - 8u) {
+            whole = 0;
+            break;
+        }
+        at += 8u + size + (size & 1u);
+    }
+    if ((whole && at == n) != want) {
+        fail(want ? "'%s' isn't a whole RIFF file%s" : "'%s' is a whole RIFF file%s", path, "");
+    }
+}
+
 static void expect_screen(const char *relative)
 {
     settle();
@@ -1469,6 +1516,9 @@ static void run_line(char *line)
             char negated[1024];
             snprintf(negated, sizeof negated, "no %s", rest + 3);
             expect_ui(negated);
+        } else if (((!strcmp(a, "store") && rest) || (!strcmp(a, "no") && rest && !strncmp(rest, "store ", 6))) &&
+                   (strstr(rest, " holds ") || (strlen(rest) > 5 && !strcmp(rest + strlen(rest) - 5, " riff")))) {
+            expect_store_bytes(!strcmp(a, "store"), !strcmp(a, "store") ? rest : rest + 6); /* E362 */
         } else if ((!strcmp(a, "store") && rest) || (!strcmp(a, "no") && rest && !strncmp(rest, "store ", 6))) {
             const int want = !strcmp(a, "store"); /* ADR 0009: a file in the store, or none */
             const char *path = want ? rest : rest + 6;

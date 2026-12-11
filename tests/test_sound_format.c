@@ -718,6 +718,11 @@ int jim_hal_store_stream_end(int handle, const void *head)
     return -1;
 }
 
+void jim_hal_store_stream_abort(int handle)
+{
+    (void)handle;
+}
+
 /* no storage figures here (the settings' storage page) */
 int jim_hal_storage_info(jim_storage_info *out)
 {

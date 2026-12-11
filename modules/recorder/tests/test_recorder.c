@@ -247,7 +247,7 @@ static int ask_name(const jim_album_service *a)
 static void test_t4_asks_for_the_name(void)
 {
     static jim_album_status album;
-    static const jim_album_service service = { &album, ask_name };
+    static const jim_album_service service = { &album, ask_name, 0 };
     start(sizeof memory);
     key(JIM_MKEY_T4); /* no album service: nothing */
     jim_engine_recorder.background(state);
@@ -266,6 +266,104 @@ static void test_t4_asks_for_the_name(void)
     CHECK_EQ_I(asked, 1); /* once a press */
 }
 
+/* E362: the name is the recorder's. A name typed in the core's entry (the album service's `name`, `named` counted) is
+ * taken from background(), shown, told to the core for the WAV (until the core takes it), kept in the saved state
+ * (version 2) and read back; a version 1 state loads unnamed; a new recording starts unnamed. */
+static char told[JIM_ALBUM_NAME_MAX + 8u];
+static unsigned tells;
+static int tell_works;
+static int tell_name(const jim_album_service *a, const char *name)
+{
+    (void)a;
+    if (!tell_works) {
+        return -1;
+    }
+    jim_str_copy(told, (int)sizeof told, name);
+    tells++;
+    return 0;
+}
+
+static void named_start(jim_album_status *album, const jim_album_service *service)
+{
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    (void)album;
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory,
+                                       .album = service };
+    jim_engine_recorder.init(state, &config);
+}
+
+static void test_the_name_is_the_recorders(void)
+{
+    static jim_album_status album;
+    static const jim_album_service service = { &album, ask_name, tell_name };
+    static uint8_t saved[400];
+    jim_str_copy(album.name, (int)sizeof album.name, "BEFORE");
+    album.named = 3; /* typed before this recorder was put: not its */
+    tell_works = 1;
+    tells = 0;
+    named_start(&album, &service);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 0); /* nothing to tell yet */
+    CHECK(note("recorder.name")[0] == 0);
+
+    rec_len = 3000;
+    key(JIM_MKEY_T1);
+    run(3000, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 1); /* the new recording: unnamed, told */
+    CHECK(jim_str_equal(told, ""));
+
+    jim_str_copy(album.name, (int)sizeof album.name, "LIVE 1");
+    tell_works = 0;
+    album.named = 4; /* the entry gave a name back */
+    jim_engine_recorder.background(state);
+    CHECK(jim_str_equal(note("recorder.name"), "LIVE 1"));
+    CHECK_EQ_I(tells, 1); /* the core didn't take it ... */
+    tell_works = 1;
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 2); /* ... so told again */
+    CHECK(jim_str_equal(told, "LIVE 1"));
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 2); /* once */
+
+    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved); /* version 2: the name in it */
+    CHECK_EQ_I(n, 4u + 256u + 1u + JIM_ALBUM_NAME_MAX + 1u);
+    CHECK(jim_str_equal((const char *)saved + 261, "LIVE 1"));
+    named_start(&album, &service);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    CHECK(jim_str_equal(note("recorder.name"), "LIVE 1"));
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 3000u * 4u);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 3); /* read back: told */
+    CHECK(jim_str_equal(told, "LIVE 1"));
+
+    /* version 1: the length and the overview (260 bytes), or the length alone: unnamed, the overview kept */
+    named_start(&album, &service);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, 4u + 256u, 1u), 0);
+    CHECK(note("recorder.name")[0] == 0);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 3000u * 4u);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(tells, 4);
+    CHECK(jim_str_equal(told, ""));
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, 0u), -1);
+
+    /* a new recording starts unnamed */
+    key(JIM_MKEY_T1);
+    run(500, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    jim_engine_recorder.background(state);
+    CHECK(note("recorder.name")[0] == 0);
+    CHECK(jim_str_equal(told, ""));
+    const uint32_t m = jim_engine_recorder.save(state, saved, sizeof saved);
+    CHECK_EQ_I(m, n);
+    CHECK_EQ_I(saved[261], 0);
+}
+
 int main(void)
 {
     test_print("test_recorder\n");
@@ -276,5 +374,6 @@ int main(void)
     RUN(test_block_size_invariance);
     RUN(test_save_and_load);
     RUN(test_t4_asks_for_the_name);
+    RUN(test_the_name_is_the_recorders);
     return test_summary();
 }

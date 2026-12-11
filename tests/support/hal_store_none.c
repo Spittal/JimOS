@@ -68,6 +68,11 @@ int jim_hal_store_stream_end(int handle, const void *head)
     return -1;
 }
 
+void jim_hal_store_stream_abort(int handle)
+{
+    (void)handle;
+}
+
 /* no storage: the settings' storage page says so */
 int jim_hal_storage_info(jim_storage_info *out)
 {

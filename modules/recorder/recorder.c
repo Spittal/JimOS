@@ -6,9 +6,10 @@
  * As the album: T1 records (over what was there), T2 plays, T3 stops; recording goes on whatever mode is on screen,
  * so record here, go to tape and play, come back and stop. Ours, where the guide is silent: blue and green move the
  * playhead (half a second and 10 ms a detent) when not recording, T3 again while stopped goes to the start, white
- * trims what is recorded, orange sets the playback's level. T4 names the album (E360): it asks the album service, and the
- * core's text entry opens over this page with the name in it; the name is the core's, kept beside the recording, and
- * shown here under the overview.
+ * trims what is recorded, orange sets the playback's level. T4 names the recording (E360, E362): it asks the album
+ * service, and the core's text entry opens over this page with the name in it. The name is the recorder's (the owner,
+ * 2026-12-11): the entry gives the name typed back, the recorder keeps it in its state (saved beside the recording),
+ * shows it under the overview and tells the core, which writes it into the WAV. A new recording starts unnamed.
  *
  * The recording is in the module's bulk (the slow arena: SDRAM on the unit), interleaved stereo 16-bit frames,
  * rounded and saturated from Q31. Playback is added to the master after the capture point, so playing never records
@@ -49,6 +50,11 @@ typedef struct {
     uint32_t most;              /* the longest recording: a ring's JIM_RECORDER_MAX_FRAMES, else the memory */
     const jim_album_service *album; /* E360: the album service (its name), or null */
     uint32_t name_asked;        /* T4 pressed: the name asked for from background() (the main loop's) */
+    /* E362: the recording's name (the main loop's: background(), load(), draw()); the audio path only counts takes */
+    char name[JIM_ALBUM_NAME_MAX + 1u];
+    uint32_t named_seen;        /* the album service's `named` taken so far */
+    uint32_t takes, takes_seen; /* recordings begun (the audio path's), and those background() has unnamed */
+    uint32_t tell;              /* the name changed: to tell the core (background()) */
 } recorder_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -58,6 +64,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->capacity = s->buf ? config->bulk_bytes / 4u : 0u;
     s->window = config && config->album ? config->album->state : 0;
     s->album = config ? config->album : 0;
+    s->named_seen = s->window ? s->window->named : 0u; /* a name typed before this recorder isn't its */
     s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
     s->per_column = s->most / COLUMNS + 1u;
     s->trim = s->level = Q15_MAX;
@@ -77,6 +84,7 @@ static void start_recording(recorder_state *s)
     s->column_left = s->per_column;
     s->say = SAY_NONE;
     s->loaded = 0;
+    s->takes++; /* E362: unnamed, by background() */
     for (unsigned c = 0; c < COLUMNS; c++) {
         s->overview[c] = 0;
     }
@@ -144,7 +152,8 @@ static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31
         const uint32_t at = s->window ? s->pos % s->capacity : s->pos;
         uint32_t room = s->capacity - at;
         if (s->window) {
-            const uint32_t unsaved = s->pos - s->window->saved;
+            const uint32_t saved = s->window->saved; /* E362: the last recording's until the core starts this one's */
+            const uint32_t unsaved = saved > s->pos ? 0u : s->pos - saved;
             const uint32_t free_frames = unsaved < s->capacity ? s->capacity - unsaved : 0u;
             room = room < free_frames ? room : free_frames;
         }
@@ -269,13 +278,28 @@ static JIM_COLD uint32_t bulk_recording(const void *state)
     return s->mode == RECORDING ? s->length * 4u : 0u;
 }
 
-/* E360: the album's name, asked for once T4 was pressed (the album service asks from the main loop only). */
+/* E360: the name's entry asked for once T4 was pressed (the album service asks from the main loop only). E362: a new
+ * recording unnamed, a name typed in the entry taken as the recording's, and the name told to the core when it
+ * changed (for the WAV), until it is taken. */
 static JIM_COLD void background(void *state)
 {
     recorder_state *s = state;
     if (s->name_asked) {
         s->name_asked = 0;
         (void)jim_album_name(s->album);
+    }
+    if (s->takes != s->takes_seen) {
+        s->takes_seen = s->takes;
+        s->name[0] = 0;
+        s->tell = 1;
+    }
+    if (s->window && s->window->named != s->named_seen) {
+        s->named_seen = s->window->named;
+        jim_str_copy(s->name, (int)sizeof s->name, s->window->name);
+        s->tell = 1;
+    }
+    if (s->tell && jim_album_tell(s->album, s->name) == 0) {
+        s->tell = 0;
     }
 }
 
@@ -285,7 +309,14 @@ static JIM_COLD uint32_t bulk_wanted(const void *state)
     return ((const recorder_state *)state)->pos;
 }
 
-/* What it keeps: the recording's length in frames, then (M7) its overview (the audio itself is the host's file). */
+/* What it keeps: the recording's length in frames, then (M7) its overview (the audio itself is the host's file); E362
+ * (version 2): then a byte of flags (bit 0: the overview is there) and the name, JIM_ALBUM_NAME_MAX + 1 bytes ended
+ * with zeros. Version 1 was the length alone (4 bytes) or with the overview (260): told apart by their size, as the
+ * host doesn't keep the version beside the recording. */
+#define SAVED_FLAGS (4u + COLUMNS)
+#define SAVED_NAME (SAVED_FLAGS + 1u)
+#define SAVED_BYTES (SAVED_NAME + JIM_ALBUM_NAME_MAX + 1u)
+
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const recorder_state *s = state;
@@ -296,30 +327,46 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     for (unsigned k = 0; k < 4u; k++) {
         o[k] = (uint8_t)(s->length >> (8u * k));
     }
-    if (max < 4u + COLUMNS || s->loaded) {
-        return 4u;
+    if (max < SAVED_BYTES) {
+        return 4u; /* no room for the rest: the length alone, as version 1 */
     }
     for (unsigned c = 0; c < COLUMNS; c++) {
-        o[4u + c] = s->overview[c];
+        o[4u + c] = s->loaded ? 0u : s->overview[c];
     }
-    return 4u + COLUMNS;
+    o[SAVED_FLAGS] = s->loaded ? 0u : 1u;
+    unsigned i = 0;
+    for (; i < JIM_ALBUM_NAME_MAX && s->name[i]; i++) {
+        o[SAVED_NAME + i] = (uint8_t)s->name[i];
+    }
+    for (; i <= JIM_ALBUM_NAME_MAX; i++) {
+        o[SAVED_NAME + i] = 0u;
+    }
+    return SAVED_BYTES;
 }
 
 static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
 {
     recorder_state *s = state;
     const uint8_t *b = in;
-    if (version != JIM_RECORDER_STATE_SAVE || bytes < 4u) {
+    if (version < 1u || version > JIM_RECORDER_STATE_SAVE || bytes < 4u) {
         return -1;
     }
+    const int named = bytes >= SAVED_BYTES; /* E362: version 2's whole state, else version 1's */
     const uint32_t length = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
     s->length = length > s->most ? s->most : length;
     s->pos = 0;
     s->mode = STOPPED;
-    s->loaded = s->length != 0u && bytes < 4u + COLUMNS; /* without its overview (M7: kept with it now) */
+    const int overview = bytes >= 4u + COLUMNS && (!named || (b[SAVED_FLAGS] & 1u));
+    s->loaded = s->length != 0u && !overview; /* without its overview (M7: kept with it now) */
     for (unsigned c = 0; c < COLUMNS; c++) {
-        s->overview[c] = bytes >= 4u + COLUMNS ? b[4u + c] : 0u;
+        s->overview[c] = overview ? b[4u + c] : 0u;
     }
+    unsigned i = 0;
+    for (; named && i < JIM_ALBUM_NAME_MAX && b[SAVED_NAME + i] >= 32u && b[SAVED_NAME + i] <= 126u; i++) {
+        s->name[i] = (char)b[SAVED_NAME + i];
+    }
+    s->name[i] = 0; /* version 1: unnamed */
+    s->tell = 1;
     return 0;
 }
 
@@ -379,8 +426,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         const int hx = x0 + (int)(s->pos / per_px);
         jim_fill(c, hx, oy - 2, hx + 1, oy + oh + 2, JIM_UI_TEXT);
     }
-    /* E360: the album's name under it (the core's: the album service's), what went wrong at the right */
-    const char *name = s->window ? s->window->name : "";
+    /* E360, E362: the recording's name under it, what went wrong at the right */
+    const char *name = s->name;
     if (name[0]) {
         jim_text(c, x0, oy + oh + 8, 2, name, JIM_UI_TEXT);
         jim_ui_note("recorder.name", name, x0, oy + oh + 8, jim_text_width(2, name), 2 * JIM_GLYPH_H);

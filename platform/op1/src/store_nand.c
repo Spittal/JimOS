@@ -107,6 +107,13 @@ JIM_COLD int jim_hal_store_stream_end(int handle, const void *head)
     return started && handle == 0 ? jim_fs_stream_end(&fs, head) : -1;
 }
 
+JIM_COLD void jim_hal_store_stream_abort(int handle)
+{
+    if (started && handle == 0) {
+        jim_fs_stream_abort(&fs);
+    }
+}
+
 JIM_COLD void jim_op1_store_stream_abort(void)
 {
     if (started) {

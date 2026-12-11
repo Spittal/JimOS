@@ -177,6 +177,9 @@ int jim_hal_store_protected(const char *path); /* 1: the system needs it (TE-BOO
 int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes);
 int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes);
 int jim_hal_store_stream_end(int handle, const void *head);
+/* E362: the file being streamed dropped, nothing of it written: the old file stays (the album's rename, left for a new
+ * recording or a newer name). */
+void jim_hal_store_stream_abort(int handle);
 
 /* What the storage holds, in bytes. Cheap (what the platform already knows). What the space holds is the core's to work
  * out by walking the files. */
