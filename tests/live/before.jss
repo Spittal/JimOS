@@ -42,7 +42,7 @@ expect ui bar.crumbs == master / 1/1 eq
 # the mixer: track 1 down
 press t1
 expect ui bar.crumbs == master / mixer
-turn enc1 -20
+turn enc4 -20                # orange: its level (E350)
 expect ui mixer.level.1 == 79
 wait 10s
 expect log setup saved

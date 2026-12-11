@@ -13907,3 +13907,14 @@ steepest with the old code (0x05AA630E against 0x01322DCB), 0.65 times with this
 differ after it). Its hash changed for sine, gears, sink, hottub, bricks, toad and collage, and for every effect's
 test through gears' chords (halo, filter, chef, moon, opto, reverb, delay, eq, drive). Host and the Blackfin simulator
 agree on each new hash; block sizes 1, 7, 16, 32, 64 and 512 agree.
+
+## E350: the mixer's keys: orange the level, white the pan, blue and green the sends (2026-12-10)
+
+The owner: "Orange should be volume on mixer, white pan", and the two effects sends from the mixer screen (blue send
+1, green send 2, chosen 2026-12-10). The chosen track's level moves to orange (encoder 4), its pan to white (3); blue
+and green are its sends to the master's two send effects, 0-99, kept and saved (state version 2: the sends after
+version 1's bytes; a version 1 save still loads, its sends 0). They are heard once the send effects are built (the
+plan's phase 3). The strip: the level's tick and its number orange, the pan's mark white, and two thin bars either
+side of the meter for the sends (blue left, green right), lit on the chosen track. Records `mixer.send1.N`,
+`mixer.send2.N`. Goldens: m5-mixer (the new colours and the sends, looked at); m5-mods-none (the T4 icon's rays,
+which burst every 512 ms, caught at another moment: the session's two extra turns moved its time).

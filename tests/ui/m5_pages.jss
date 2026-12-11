@@ -143,7 +143,7 @@ press usb
 expect ui bar.crumbs == synth / gears
 
 # The mixer key: T1 the mixer, T3 the master's effects. On the mixer the number keys 1-8 choose a track, left and
-# right step through them (the owner, 2026-12-04); blue its level, green its pan
+# right step through them (the owner, 2026-12-04); orange its level, white its pan, blue and green its sends (E350)
 press mixer
 expect ui bar.crumbs == master / mixer
 press s5                                    # the number key 5: track 5
@@ -152,8 +152,12 @@ press s3
 expect ui mixer.selected == 3
 press right
 expect ui mixer.selected == 4
-turn enc1 -10                               # blue: its level, shown by its meter for a moment
-turn enc2 8                                 # green: its pan
+turn enc4 -10                               # orange: its level, shown by its meter for a moment (E350)
+turn enc3 8                                 # white: its pan
+turn enc1 25                                # blue: its send 1
+turn enc2 60                                # green: its send 2
+expect ui mixer.send1.4 == 25
+expect ui mixer.send2.4 == 60
 expect ui mixer.level.4 == 89
 expect ui mixer.pan.4 == r8
 expect screen golden/m5-mixer.png

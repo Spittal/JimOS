@@ -3,8 +3,9 @@
  * into one stereo signal. Kind JIM_MODULE_MIXER, in the mixer slot between the multitrack and the master.
  *
  * One track at a time (the owner, 2026-12-04): the number keys 1-8 choose it, left and right step through them (T1-T4
- * stay the mixer key's pages: the mixer, the master's EQ, effects and modulators). Blue is the chosen track's level, 0-99,
- * green its pan; white and orange are kept for the effects sends to come. The multitrack declares how many tracks it
+ * stay the mixer key's pages: the mixer, the master's EQ, effects and modulators). E350 (the owner, 2026-12-10:
+ * "orange should be volume on mixer, white pan"): orange is the chosen track's level, 0-99, white its pan, blue and
+ * green its sends to the master's two send effects, 0-99 (kept and saved; heard once the sends are built). The multitrack declares how many tracks it
  * has (the tracks service's `count`). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
  * The arithmetic. A track arrives as Q31 holding a 16-bit sample shifted up by 16 (the tape: its sample times its own
@@ -40,6 +41,7 @@ typedef struct {
     uint32_t level_shown;         /* frames left of the chosen track's level shown by its meter, after it was turned */
     uint8_t level[TRACKS_MAX];    /* 0-99 */
     int8_t pan[TRACKS_MAX];       /* -50..+50 */
+    uint8_t send[2][TRACKS_MAX];  /* E350: to the master's send effects 1 and 2, 0-99 (0: none) */
     int16_t target[TRACKS_MAX][2]; /* gains, left and right, Q14, where the controls are */
     int16_t gain[TRACKS_MAX][2];  /* gains now, moving to the target */
     q31 peak[TRACKS_MAX];         /* each track's level for its meter (the screen's only) */
@@ -62,6 +64,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         s->level[t] = LEVEL_TOP;
         s->pan[t] = 0;
+        s->send[0][t] = s->send[1][t] = 0;
         aim(s, t);
         s->gain[t][0] = s->target[t][0];
         s->gain[t][1] = s->target[t][1];
@@ -99,19 +102,24 @@ static void handle_event(void *state, const jim_event *e)
         }
         return;
     }
-    if (e->type != JIM_EVENT_TURN || e->param > 1u) {
-        return; /* white and orange: the sends, to come */
+    if (e->type != JIM_EVENT_TURN || e->param > 3u) {
+        return;
     }
     const unsigned t = s->selected;
     if (t >= track_count(s)) {
         return;
     }
     const int32_t detents = e->value;
-    if (e->param == 0) { /* blue: the level */
+    if (e->param <= 1u) { /* blue, green: the sends */
+        const int32_t v = (int32_t)s->send[e->param][t] + detents;
+        s->send[e->param][t] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
+        return;
+    }
+    if (e->param == 3u) { /* orange: the level */
         const int32_t v = (int32_t)s->level[t] + detents;
         s->level[t] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
         s->level_shown = JIM_SAMPLE_RATE; /* its number by its meter, a second */
-    } else { /* green: the pan */
+    } else { /* white: the pan */
         const int32_t v = (int32_t)s->pan[t] + detents;
         s->pan[t] = (int8_t)(v < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : v > MIXER_PAN_MAX ? MIXER_PAN_MAX : v);
     }
@@ -242,7 +250,7 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
 
 /* The controls, named for the track chosen (help, and the host's labels). */
 #define TRACK_PARAMS(a)                                                                                                \
-    { { "level " #a, 0 }, { "pan " #a, 0 }, { "send (soon)", 0 }, { "send (soon)", 0 }, { 0, 0 }, { 0, 0 },         \
+    { { "send 1, " #a, 0 }, { "send 2, " #a, 0 }, { "pan " #a, 0 }, { "level " #a, 0 }, { 0, 0 }, { 0, 0 },         \
       { 0, 0 }, { 0, 0 } }
 static const jim_param_info track_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
     TRACK_PARAMS(1), TRACK_PARAMS(2), TRACK_PARAMS(3), TRACK_PARAMS(4), TRACK_PARAMS(5), TRACK_PARAMS(6),
@@ -251,7 +259,7 @@ static const jim_param_info track_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
 };
 static const char *const no_taps[JIM_TAP_COUNT] = { 0 };
 static const char *const help_lines[JIM_HELP_LINES] = { "levels 0-99, 99 is unity", "pan: constant power",
-                                                        0, 0 };
+                                                        "sends: to the master's send effects", 0 };
 static const jim_key_help key_help[] = {
     { JIM_MKEY_S1, "track 1", 0 }, { JIM_MKEY_S2, "track 2", 0 }, { JIM_MKEY_S3, "track 3", 0 },
     { JIM_MKEY_S4, "track 4", 0 }, { JIM_MKEY_S5, "track 5", 0 }, { JIM_MKEY_S6, "track 6", 0 },
@@ -273,33 +281,43 @@ static JIM_COLD const jim_controls *controls(const void *state)
     return &track_controls[s->selected < TRACKS_MAX ? s->selected : 0u];
 }
 
-/* What it keeps: the levels, the pans, the track chosen (where the bank was). */
+/* What it keeps: the levels, the pans, the track chosen (where the bank was); from version 2 (E350) the sends after
+ * them. Version 1 (no sends) still loads, its sends 0. */
+#define SAVE_V1 (2u * TRACKS_MAX + 1u)
+#define SAVE_V2 (SAVE_V1 + 2u * TRACKS_MAX)
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const mixer_state *s = state;
-    if (max < 2u * TRACKS_MAX + 1u) {
+    if (max < SAVE_V2) {
         return 0;
     }
     uint8_t *o = out;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         o[t] = s->level[t];
         o[TRACKS_MAX + t] = (uint8_t)s->pan[t];
+        o[SAVE_V1 + t] = s->send[0][t];
+        o[SAVE_V1 + TRACKS_MAX + t] = s->send[1][t];
     }
     o[2u * TRACKS_MAX] = (uint8_t)s->selected;
-    return 2u * TRACKS_MAX + 1u;
+    return SAVE_V2;
 }
 
 static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
 {
     mixer_state *s = state;
     const uint8_t *b = in;
-    if (version != JIM_MIXER_STATE_SAVE || bytes < 2u * TRACKS_MAX + 1u) {
+    const int sends = version == JIM_MIXER_STATE_SAVE;
+    if ((version != JIM_MIXER_STATE_SAVE && version != 1u) || bytes < (sends ? SAVE_V2 : SAVE_V1)) {
         return -1;
     }
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         const int pan = (int8_t)b[TRACKS_MAX + t];
         s->level[t] = b[t] > LEVEL_TOP ? LEVEL_TOP : b[t];
         s->pan[t] = (int8_t)(pan < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : pan > MIXER_PAN_MAX ? MIXER_PAN_MAX : pan);
+        for (unsigned k = 0; k < 2u; k++) {
+            const uint8_t v = sends ? b[SAVE_V1 + k * TRACKS_MAX + t] : 0u;
+            s->send[k][t] = v > LEVEL_TOP ? LEVEL_TOP : v;
+        }
         aim(s, t);
         s->gain[t][0] = s->target[t][0]; /* outside the audio graph: no ramp needed */
         s->gain[t][1] = s->target[t][1];
@@ -319,9 +337,10 @@ static JIM_COLD void pan_text(char *out, int max, int pan)
 }
 
 /* A strip a track (the owner, 2026-12-04: "VU meters and volumes similar to the tape's"): its number (the chosen one
- * orange), a meter in the track's colour (as its lane on the tape) after its level, the level a tick across it (blue,
- * the encoder's, on the chosen track) and, while turned, its number beside it; under it the pan, a mark on a line
- * (green on the chosen track). */
+ * orange), a meter in the track's colour (as its lane on the tape) after its level, the level a tick across it (orange,
+ * the encoder's, on the chosen track) and, while turned, its number beside it; beside the meter its two sends, thin
+ * bars from the bottom (blue left, green right; E350); under it the pan, a mark on a line (white on the chosen
+ * track). */
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const mixer_state *s = state;
@@ -342,6 +361,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("mixer.selected", line, x0, top, 1, 1);
 
     const jim_rgb565 blue = jim_ui_encoder_colour(JIM_ENCODER_1), green = jim_ui_encoder_colour(JIM_ENCODER_2);
+    const jim_rgb565 white = jim_ui_encoder_colour(JIM_ENCODER_3), orange = jim_ui_encoder_colour(JIM_ENCODER_4);
     const int w = (x1 - x0) / (int)shown;
     const int meter_w = w / 4 < 4 ? 4 : w / 4 > 8 ? 8 : w / 4;
     const int bar_top = top + JIM_GLYPH_H + 5, pan_y = bottom - 3, bar_bottom = pan_y - 6;
@@ -365,20 +385,26 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_fill(c, mx0, bar_bottom - filled, mx1, bar_bottom, heard >= 32000 ? JIM_UI_TEXT : jim_ui_track_colour(t));
         }
         const int ty = bar_bottom - tick;
-        jim_fill(c, mx0 - 2, ty - 1, mx1 + 2, ty + 1, chosen ? blue : JIM_UI_DIM);
+        jim_fill(c, mx0 - 2, ty - 1, mx1 + 2, ty + 1, chosen ? orange : JIM_UI_DIM);
+        for (unsigned k = 0; k < 2u; k++) { /* E350: the sends, thin bars either side of the meter */
+            const int sh = mh * s->send[k][t] / LEVEL_TOP, sx = k ? mx1 + 4 : mx0 - 6;
+            if (sh > 0) {
+                jim_fill(c, sx, bar_bottom - sh, sx + 2, bar_bottom, chosen ? (k ? green : blue) : JIM_UI_DIM);
+            }
+        }
         if (chosen && s->level_shown) { /* turned: its level by the tick, on black */
             jim_decimal(n, s->level[t]);
             const int nw = jim_text_width(1, n), nx = mx1 + 4;
             int ny = ty - JIM_GLYPH_H / 2;
             ny = ny < bar_top ? bar_top : ny > bar_bottom - JIM_GLYPH_H ? bar_bottom - JIM_GLYPH_H : ny;
             jim_fill(c, nx - 1, ny - 1, nx + nw + 1, ny + JIM_GLYPH_H + 1, JIM_BLACK);
-            jim_text(c, nx, ny, 1, n, blue);
+            jim_text(c, nx, ny, 1, n, orange);
         }
         /* the pan: a line with a mark on it */
         const int px0 = cx - w / 2 + 3, px1 = cx + w / 2 - 3;
         jim_fill(c, px0, pan_y, px1, pan_y + 1, JIM_UI_LINE);
         const int mark = cx + (px1 - px0) / 2 * s->pan[t] / MIXER_PAN_MAX;
-        jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? green : JIM_UI_DIM);
+        jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? white : JIM_UI_DIM);
         /* for the sessions */
         char name[24];
         jim_str_copy(name, sizeof name, "mixer.level.");
@@ -390,6 +416,12 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_str_append(name, sizeof name, n);
         pan_text(line, sizeof line, s->pan[t]);
         jim_ui_note(name, line, px0, pan_y - 2, px1 - px0, 5);
+        for (unsigned k = 0; k < 2u; k++) {
+            jim_str_copy(name, sizeof name, k ? "mixer.send2." : "mixer.send1.");
+            jim_str_append(name, sizeof name, n);
+            jim_decimal(line, s->send[k][t]);
+            jim_ui_note(name, line, mx0, bar_top, meter_w, mh);
+        }
     }
     jim_ui_note("mixer.level_shown", s->level_shown ? "yes" : "no", x0, top, 1, 1);
 }
@@ -418,7 +450,7 @@ const jim_module jim_engine_mixer = {
             JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT),
     .endless = 0xFFu, /* it keeps its own values: more than eight of them */
     .params = TRACK_PARAMS(1),
-    .help = { "levels 0-99, 99 is unity", "pan: constant power", 0, 0 },
+    .help = { "levels 0-99, 99 is unity", "pan: constant power", "sends: to the master's send effects", 0 },
     .key_help = key_help,
     .state_version = JIM_MIXER_STATE_SAVE,
     .init = init,

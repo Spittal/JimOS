@@ -51,6 +51,12 @@ static void start(uint8_t count)
     seed = 12345u;
 }
 
+/* E350: the encoders: blue and green the sends, white the pan, orange the level */
+#define SEND1 0u
+#define SEND2 1u
+#define PAN 2u
+#define LEVEL 3u
+
 static void turn(uint8_t param, int detents)
 {
     const jim_event e = { 0, JIM_EVENT_TURN, 0, 0, param, (q15)detents };
@@ -241,8 +247,8 @@ static void test_levels_and_pans_against_reference(void)
     for (int level = 0; level <= 99; level += 3) {
         for (int pan = -50; pan <= 50; pan += 5) {
             start(1);
-            turn(0, level - 99);
-            turn(1, pan);
+            turn(LEVEL, level - 99);
+            turn(PAN, pan);
             settle(1);
             for (unsigned k = 0; k < sizeof edges / sizeof edges[0]; k++) {
                 track_data[0][0] = edges[k];
@@ -291,7 +297,7 @@ static void test_constant_power(void)
 static void test_pan_and_saturation(void)
 {
     start(1);
-    turn(1, -50);
+    turn(PAN, -50);
     settle(1);
     track_data[0][0] = (q31)(16384u << 16);
     live_l[0] = live_r[0] = 0;
@@ -318,16 +324,16 @@ static uint32_t render(uint32_t block)
     for (uint32_t done = 0; done < 4096u;) {
         if (done == 1024u) { /* track 1's level, track 2's pan */
             choose(0);
-            turn(0, -60);
+            turn(LEVEL, -60);
             choose(1);
-            turn(1, 30);
+            turn(PAN, 30);
         }
         if (done == 2048u) { /* track 1's level, track 4's pan and level */
             choose(0);
-            turn(0, 40);
+            turn(LEVEL, 40);
             choose(3);
-            turn(1, -50);
-            turn(0, -99);
+            turn(PAN, -50);
+            turn(LEVEL, -99);
         }
         const uint32_t n = 4096u - done < block ? 4096u - done : block;
         const uint32_t to_event = done < 1024u ? 1024u - done : done < 2048u ? 2048u - done : n;
@@ -360,7 +366,7 @@ static void test_ramp(void)
     }
     mix(1, BLOCK);
     CHECK_EQ_I(out_l[BLOCK - 1u] >> 16, 20000);
-    turn(0, -99); /* to silence: over about 512 frames, not at once */
+    turn(LEVEL, -99); /* to silence: over about 512 frames, not at once */
     mix(1, BLOCK);
     CHECK(out_l[0] >> 16 > 19000);
     CHECK(out_l[BLOCK - 1u] >> 16 < out_l[0] >> 16);
@@ -371,19 +377,19 @@ static void test_ramp(void)
 }
 
 /* One track at a time (the owner, 2026-12-04): the number keys choose it, the arrows step; the T keys are the mixer
- * key's pages, not tracks; blue its level, green its pan; white and orange nothing yet; a track past the
+ * key's pages, not tracks; orange its level, white its pan, blue and green its sends (E350); a track past the
  * multitrack's can't be chosen. */
 static void test_choosing(void)
 {
     start(8);
-    turn(0, -9); /* track 1 */
+    turn(LEVEL, -9); /* track 1 */
     choose(4);
-    turn(0, -19); /* track 5 */
-    turn(1, 10);  /* track 5's pan */
-    turn(2, -50); /* white: nothing yet */
-    turn(3, -50);
+    turn(LEVEL, -19); /* track 5 */
+    turn(PAN, 10);  /* track 5's pan */
+    turn(SEND1, 30); /* blue: track 5's send 1 */
+    turn(SEND2, 99); /* green: its send 2, to the top */
     key(JIM_MKEY_S2); /* the number key 2 */
-    turn(0, -1);
+    turn(LEVEL, -1);
     key(JIM_MKEY_RIGHT); /* on to 3 */
     key(JIM_MKEY_LEFT);
     key(JIM_MKEY_LEFT); /* back to 1 */
@@ -401,12 +407,12 @@ static void test_choosing(void)
     CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "1"));
     CHECK((it = jim_ui_find("mixer.level_shown")) && jim_str_equal(it->value, "yes"));
     CHECK(jim_ui_find("mixer.level.9") == 0);
-    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[0].name, "level 1"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[LEVEL].name, "level 1"));
     choose(4);
-    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[1].name, "pan 5"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[PAN].name, "pan 5"));
 
     key(JIM_MKEY_T2); /* not the mixer's: nothing */
-    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[1].name, "pan 5"));
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[PAN].name, "pan 5"));
     CHECK((jim_engine_mixer.keys & JIM_MKEY_BIT(JIM_MKEY_T1)) == 0);
 
     start(2); /* two tracks: 3 can't be chosen */
@@ -444,11 +450,11 @@ static void test_in_place(void)
 
 static void test_save_and_load(void)
 {
-    static uint8_t saved[64];
+    static uint8_t saved[128];
     start(8);
-    turn(0, -30);
+    turn(LEVEL, -30);
     choose(2);
-    turn(1, -20);
+    turn(PAN, -20);
     choose(5);
     const uint32_t n = jim_engine_mixer.save(state, saved, sizeof saved);
     CHECK(n > 0);
@@ -464,6 +470,33 @@ static void test_save_and_load(void)
     CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "6"));
 }
 
+/* E350: the sends are kept and saved; a version 1 save (no sends) still loads, its sends 0. */
+static void test_sends_saved(void)
+{
+    static uint8_t saved[128];
+    start(8);
+    choose(2);
+    turn(SEND1, 40);
+    turn(SEND2, 120); /* clamped to 99 */
+    const uint32_t n = jim_engine_mixer.save(state, saved, sizeof saved);
+    CHECK_EQ_I(n, 65u);
+    start(8);
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, JIM_MIXER_STATE_SAVE), 0);
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
+    jim_ui_begin();
+    jim_engine_mixer.draw(state, &c);
+    const jim_ui_item *it;
+    CHECK((it = jim_ui_find("mixer.send1.3")) && jim_str_equal(it->value, "40"));
+    CHECK((it = jim_ui_find("mixer.send2.3")) && jim_str_equal(it->value, "99"));
+    CHECK((it = jim_ui_find("mixer.send1.1")) && jim_str_equal(it->value, "0"));
+    start(8);
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, 1u), 0); /* version 1: levels, pans, the track */
+    jim_ui_begin();
+    jim_engine_mixer.draw(state, &c);
+    CHECK((it = jim_ui_find("mixer.send1.3")) && jim_str_equal(it->value, "0"));
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, JIM_MIXER_STATE_SAVE), -1); /* too short for version 2 */
+}
+
 int main(void)
 {
     test_print("test_mixer\n");
@@ -476,6 +509,7 @@ int main(void)
     RUN(test_choosing);
     RUN(test_in_place);
     RUN(test_save_and_load);
+    RUN(test_sends_saved);
     RUN(test_block_size_invariance_and_golden);
     return test_summary();
 }
