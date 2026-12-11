@@ -14764,3 +14764,24 @@ the columns drawn for them: the waveform looked late and stretched. "room" showe
 album-named and m5-album changed (room 6:00.0, the short recordings' waveforms on the 10 s span): looked at. In the
 simulator a 3 s note in a 6 s recording, played back from the start, has the head at 0:03.0 exactly where the note's
 waveform ends.
+
+**On the unit (2026-12-11, from RAM, recorder 1.3.0 installed; the owner's set, cpu about 600 per mille):** a 25.2 s
+recording (a percussive sound at 0 s and 12 s, peaks 13,647 and 11,731, silence between, read from the pulled WAV)
+drew on a 40 s span, its two blips at 0 s and 12 s, the head at 63 %. T4, a digit, an orange click: "named ALBUM1",
+then the WAV rewritten in the background, 4,446,252 bytes in 30.3 s (147 KB/s: a 6-minute side would take about 7
+minutes), the longest main-loop pass 20 ms meanwhile; the WAV then ends `LIST` (20) `INFO` `INAM` (7) "ALBUM1", the
+RIFF size counting it; recording.state 282 bytes. Two 3 s recordings back to back: both saved, no "full" (E362's
+fix), the second unnamed. The old image's album/name file ("Accio", E360's format) is still on the unit, unread. The
+owner's 17.7 s recording was pulled to local/album-backup/ first (it shows on the old 6-minute scale: its state is
+version 1).
+
+**Seen while getting there (E361's safety net, at work):** the first run from RAM was sent while the old image held
+a store stream open (an install refused as "busy" just before). The new image's NAND didn't answer its reset ("no
+storage"), the Mac didn't configure it, and at 15 s it connected again, at 30 s restarted into the installed image,
+which came back on its own. Sent again from the installed image just started (idle storage), it ran. The loader
+(ramrun.c) quiets the codec's and USB's DMA but not the NAND controller: a run sent mid-write may meet it busy. To
+look at: refuse a run while the store has a stream open, as standby is refused.
+
+**The installed image is older than the modules on storage:** after that restart 0.1.5 refused belt, bricks,
+collage, fabric, gears, hottub, sampler, sine, sink and toad ("it calls something the core doesn't give modules"),
+and the sequencer page said none were installed. A power cycle comes up like that until a new package is installed.
