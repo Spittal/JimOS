@@ -13955,3 +13955,5 @@ shift + blue, which has a tap, still turns whole steps.
 ## E357: the mixer's two FX sends: the master's send effects and the sends service (in progress, main lane)
 
 ## E358: mute scenes: shift + a held T key in mixer mode plays only that scene's tracks (in progress, main lane)
+
+## E359: M1 and M2, the master's two snapshots (in progress, main lane)
