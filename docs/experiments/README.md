@@ -13927,3 +13927,5 @@ there and the length inside, to a tenth of a bar ("1", "3", "2.5"; the bar is th
 tempo's), the icon as wide as the number needs (at least its old 14 pixels); the count-in's and bounce's icons move
 along. Off, nothing changes. Record `tape.loop_bars` ("none" while off). tape_features checks 1 bar and 3; a new
 golden, tape-loop-bars, looked at (zoomed: the frame, the arrow, "3" inside).
+
+## E352: bend glide, the time a bend takes to arrive, in ms or synced to the tempo (in progress, bendglide lane)
