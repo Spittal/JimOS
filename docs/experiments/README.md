@@ -14880,3 +14880,5 @@ and read `jimos log --target device`: `display: frames` (drawing under about 15 
 `frames a second`, and `stack: least free bytes` (over 400). Expect Toad and Hot Tub to be the dearest. Look at the
 greys on the panel: the cat's coat (0x5e616c) and Moon's block (white at 0.2) may be too dark there (drawing.md,
 style 4).
+
+## E367: Hot Tub: a Russian Blue in a barrel, in flat tones (in progress, lane/iso)
