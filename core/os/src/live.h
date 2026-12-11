@@ -15,6 +15,11 @@
 void jim_live_tick(uint32_t now_ms, int keys_held);
 /* Saves now if anything changed since the last save, the mode on screen included (the power switch off). */
 void jim_live_save(void);
+/* E359: the master's two snapshots, M1 and M2 (its effects, their values and states, and its modulators): the other
+ * one in use now, this one kept (the first flip: the other starts as a copy). The one now in use, 0 (M1) or 1 (M2), or
+ * -1 if this one couldn't be kept. Main loop. */
+int jim_live_master_flip(void);
+int jim_live_master_now(void);
 /* Whether the setup has been read back (or found missing) since the start: the start screen waits for it. */
 int jim_live_restored(void);
 

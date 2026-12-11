@@ -27,18 +27,46 @@
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
-#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u)
+#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 
 static uint8_t file[LIVE_MAX] JIM_OS_SLOW;
 static uint8_t scratch[JIM_STATE_MAX] JIM_OS_SLOW;
 static jim_sound one JIM_OS_SLOW;
+/* E359: the master snapshot not in use (M1 or M2) as a sound file, and a file being made; 0 bytes: none yet */
+static uint8_t other_master[JIM_SOUND_MAX] JIM_OS_SLOW;
+static uint8_t master_file[JIM_SOUND_MAX] JIM_OS_SLOW;
+static uint32_t other_bytes JIM_OS_SLOW;
+
+/* The master's chain into `one`: a placeholder module "master" first (its format asks for one), then its effects and
+ * its modulators. */
+JIM_COLD static void master_capture(void)
+{
+    jim_str_copy(one.name, (int)sizeof one.name, "master");
+    one.channel = 0;
+    one.has_voice = 0;
+    one.has_drum_env = 0;
+    one.count = 1;
+    jim_sound_module *m = &one.modules[0];
+    m->place = 0;
+    jim_str_copy(m->id, (int)JIM_SOUND_ID_MAX, "master");
+    m->state_version = 0;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        m->values[p] = JIM_SOUND_NO_VALUE;
+    }
+    m->sample[0] = 0;
+    m->state_bytes = 0;
+    m->off = 0;
+    m->target_place = m->target_param = m->target_unit = -1;
+    jim_sound_capture_chain(JIM_UNIT_MASTER, &one);
+}
 
 /* L1: small, zeroed at start. */
 static struct {
     uint8_t restored, baseline, saved_mode; /* saved_mode: the mode in the file (the 'W' record) */
-    uint8_t unused_; /* baseline: the next check takes the signature as saved (loads land a pass later) */
+    uint8_t master_now; /* E359: 0 M1, 1 M2 in use. baseline: the next check takes the signature as saved (loads land
+                         * a pass later) */
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
 
@@ -163,6 +191,8 @@ JIM_COLD static uint32_t signature(void)
     uint16_t scenes[JIM_OS_SCENES]; /* E358: the mute scenes, with the origins */
     jim_os_scenes(scenes);
     h = mix(h, scenes, sizeof scenes);
+    h = mix(h, &live.master_now, 1u); /* E359: the master snapshot in use, and the other */
+    h = mix(h, other_master, other_bytes);
     part[PART_ORIGINS] = h;
     char line[48];
     jim_str_copy(line, sizeof line, "changed:");
@@ -243,23 +273,7 @@ JIM_COLD static int32_t make(void)
         at += 8u + (uint32_t)n;
     }
     { /* the master's chain */
-        jim_str_copy(one.name, (int)sizeof one.name, "master");
-        one.channel = 0;
-        one.has_voice = 0;
-        one.has_drum_env = 0;
-        one.count = 1;
-        jim_sound_module *m = &one.modules[0]; /* the placeholder its format asks for first */
-        m->place = 0;
-        jim_str_copy(m->id, (int)JIM_SOUND_ID_MAX, "master");
-        m->state_version = 0;
-        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-            m->values[p] = JIM_SOUND_NO_VALUE;
-        }
-        m->sample[0] = 0;
-        m->state_bytes = 0;
-        m->off = 0;
-        m->target_place = m->target_param = m->target_unit = -1;
-        jim_sound_capture_chain(JIM_UNIT_MASTER, &one);
+        master_capture();
         if (LIVE_MAX - at < 9u) {
             return -1;
         }
@@ -310,6 +324,16 @@ JIM_COLD static int32_t make(void)
     for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
         file[at++] = (uint8_t)scenes[k];
         file[at++] = (uint8_t)(scenes[k] >> 8);
+    }
+    if (LIVE_MAX - at < 10u + other_bytes) {
+        return -1;
+    }
+    file[at++] = 'N'; /* E359: which master snapshot is in use, and the other's file */
+    file[at++] = live.master_now;
+    put32(file + at, other_bytes);
+    at += 4u;
+    for (uint32_t i = 0; i < other_bytes; i++) {
+        file[at++] = other_master[i];
     }
     put32(file + at, jim_sound_crc32(file, at));
     return (int32_t)(at + 4u);
@@ -372,7 +396,18 @@ JIM_COLD static void restore(uint32_t bytes)
     const uint32_t end = bytes - 4u;
     uint32_t at = 5;
     while (at < end) {
-        if (file[at] == 'S' && end - at >= 1u + 2u * JIM_OS_SCENES) { /* E358: the mute scenes */
+        if (file[at] == 'N' && end - at >= 6u) { /* E359: the master snapshots */
+            const uint32_t n = get32(file + at + 2u);
+            if (n > end - at - 6u || n > sizeof other_master) {
+                break;
+            }
+            live.master_now = file[at + 1u] ? 1u : 0u;
+            for (uint32_t i = 0; i < n; i++) {
+                other_master[i] = file[at + 6u + i];
+            }
+            other_bytes = n;
+            at += 6u + n;
+        } else if (file[at] == 'S' && end - at >= 1u + 2u * JIM_OS_SCENES) { /* E358: the mute scenes */
             uint16_t scenes[JIM_OS_SCENES];
             for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
                 scenes[k] = (uint16_t)(file[at + 1u + 2u * k] | file[at + 2u + 2u * k] << 8);
@@ -466,6 +501,29 @@ JIM_COLD static void restore(uint32_t bytes)
         }
     }
     jim_hal_log(JIM_LOG_INFO, "live", "setup restored");
+}
+
+JIM_COLD int jim_live_master_flip(void)
+{
+    master_capture();
+    const int32_t n = jim_sound_encode(&one, master_file, sizeof master_file);
+    if (n <= 0) {
+        return -1; /* (the caller logs: this file's strings are in L1) */
+    }
+    if (other_bytes && jim_sound_decode(&one, other_master, other_bytes) == JIM_SOUND_OK) {
+        jim_sound_apply_chain(JIM_UNIT_MASTER, &one, 1u);
+    } /* none yet: the other starts as a copy of this one */
+    for (int32_t i = 0; i < n; i++) {
+        other_master[i] = master_file[i];
+    }
+    other_bytes = (uint32_t)n;
+    live.master_now ^= 1u;
+    return live.master_now;
+}
+
+JIM_COLD int jim_live_master_now(void)
+{
+    return live.master_now;
 }
 
 JIM_COLD int jim_live_restored(void)

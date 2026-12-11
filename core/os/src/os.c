@@ -3248,6 +3248,17 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
         jim_browser_close(); /* ADR 0009: its module's page ("no inputs installed" with none) */
         os.over = OVER_INPUT;
+    } else if (down && key == JIM_KEY_MIXER && os.mode == MODE_MASTER && !os.over && !os.settings &&
+               !jim_browser_is_open() && !os.shift && os.view == VIEW_PAGE && os.page[MODE_MASTER] == PAGE_SOURCE) {
+        /* E359 (the owner, 2026-12-10): the mixer key again on the mixer's page (T1) flips the master between its two snapshots,
+         * M1 and M2 (its effects and modulators, as the tempo key again taps the tempo) */
+        const int now = jim_live_master_flip();
+        if (now >= 0) {
+            jim_str_copy(os.notice, sizeof os.notice, now ? "master M2" : "master M1");
+            os.notice_until = os.now_ms + 1500u;
+        }
+        jim_hal_log(now < 0 ? JIM_LOG_WARN : JIM_LOG_INFO, "os",
+                    now < 0 ? "the master's snapshot doesn't fit: not flipped" : now ? "master M2" : "master M1");
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
