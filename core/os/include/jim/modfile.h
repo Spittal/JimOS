@@ -112,6 +112,7 @@ enum {
 #define JIM_MODFILE_CAP_EXPRESSION 0x800000u /* "expression": its channel's expression, read and asked (E283) */
 #define JIM_MODFILE_CAP_ALBUM 0x1000000u /* "album": a recorder's ring over a long recording (E285) */
 #define JIM_MODFILE_CAP_MIDI 0x2000000u /* "midi": USB MIDI: what arrives, and messages out (E313) */
+#define JIM_MODFILE_CAP_SENDS 0x4000000u /* "sends": the buses to the master's two send effects (E357) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
  * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the

@@ -158,6 +158,20 @@ static uint32_t audio_action_count;
 static volatile uint8_t in_audio; /* jim_os_audio running: a post is the audio path's */
 static void *audio_scratch; /* config.audio_scratch */
 static uint32_t audio_scratch_bytes;
+/* E357: the send buses, a chunk each side (1 KB): taken from the modules' fast memory (big if none) when a send
+ * effect is first put, and kept (L1 bank A has no room for them); null until then. */
+typedef q31 send_buses_t[JIM_SENDS][2][CHUNK];
+static send_buses_t *send_bus;
+
+/* The send buses, taken now if they haven't been (main loop: put); 0, or -1 if there is no memory for them. */
+JIM_COLD static int make_send_buses(void)
+{
+    if (!send_bus) {
+        send_bus = jim_mem_state(-1, (uint32_t)sizeof(send_buses_t), 32u);
+    }
+    return send_bus ? 0 : -1;
+}
+
 /* The multitrack's tracks (ADR 0009; E285: the tracks service's, services.c's jim_service_tracks): chunk-long mono
  * buffers, allocated with the first module that declares the capability. */
 #define TRACKS_MAX JIM_TRACKS_MAX
@@ -716,6 +730,9 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
     if (place == 0) {
         return sources[unit];
     }
+    if (unit == JIM_UNIT_MASTER && place >= JIM_SEND_PLACE && place < JIM_SEND_PLACE + JIM_SENDS) {
+        return JIM_MODULE_EFFECT; /* E357: the master's send effects */
+    }
     if (place == JIM_NOTE_PLACE) {
         return unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM ? JIM_MODULE_NOTE : 0u;
     }
@@ -878,6 +895,7 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
 {
     /* first of all (the platform calls this before anything else): main-loop data in SDRAM isn't zeroed at start */
     jim_mem_reset();
+    send_bus = 0; /* E357: it was in the memory forgotten */
     ready();
     held_for_on = 0;
     for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
@@ -1706,6 +1724,10 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (!why && e && !make_tracks(e)) {
         why = "refused: no memory for the tracks";
     }
+    if (!why && e && unit == JIM_UNIT_MASTER && place >= JIM_SEND_PLACE && place < JIM_SEND_PLACE + JIM_SENDS &&
+        make_send_buses() != 0) {
+        why = "refused: no memory for the send buses";
+    }
     const int role = jim_mem_role(unit, place);
     if (!why && e && e->bulk_size && jim_mem_share_big(role) && jim_mem_share_busy_big(role)) {
         /* its role's big share is still held (the one before, here or being let go): that one goes first, and this
@@ -1853,7 +1875,7 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     if (view[unit][place].module) { /* the old one: its notes stop now; its memory goes once the audio has let go */
         const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
         push(CMD_EVENT, unit, place, &stop, 0, 0);
-        if (place == JIM_NOTE_PLACE) {
+        if (place == JIM_NOTE_PLACE && unit <= JIM_UNIT_DRUM) {
             const jim_event off = { 0, JIM_EVENT_PARAM, 1, 0, 0, 0 };
             push(CMD_BYPASS, unit, place, &off, 0, 0); /* its last notes to the source */
         }
@@ -2491,7 +2513,9 @@ static void apply(uint32_t t)
         break;
     }
     case CMD_BYPASS:
-        if (place == JIM_NOTE_PLACE) { /* the note effect on (0) or off (1): off, its last notes still go out */
+        if (unit == JIM_UNIT_MASTER && place >= JIM_SEND_PLACE && place < JIM_SEND_PLACE + JIM_SENDS) {
+            graph[unit][place].bypassed = queue[i].event.note; /* E357: a send effect off (its bus then silent) */
+        } else if (place == JIM_NOTE_PLACE) { /* the note effect on (0) or off (1): off, its last notes still go out */
             flush[unit] = graph[unit][place].module && queue[i].event.note && !graph[unit][place].bypassed;
             graph[unit][place].bypassed = queue[i].event.note;
         } else if ((place >= 1u && place <= lengths[unit]) || (unit == JIM_UNIT_MASTER && place == 0u)) {
@@ -2583,6 +2607,43 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
     return 1;
 }
 
+/* The chunk's sends begin (E357): each send whose effect is placed and running gets its bus, zeroed, lent to the
+ * modules that send (the sends service) until sends_return; 1 if any. */
+static int sends_begin(uint32_t n)
+{
+    int any = 0;
+    for (unsigned k = 0; k < JIM_SENDS; k++) {
+        const place_t *g = &graph[JIM_UNIT_MASTER][JIM_SEND_PLACE + k];
+        const int on = g->module != 0 && !g->bypassed;
+        q31 *bl = on ? (*send_bus)[k][0] : 0, *br = on ? (*send_bus)[k][1] : 0;
+        jim_service_sends.bus[k][0] = bl;
+        jim_service_sends.bus[k][1] = br;
+        for (uint32_t i = 0; on && i < n; i++) {
+            bl[i] = br[i] = 0;
+        }
+        any |= on;
+    }
+    jim_service_sends.lent = (uint8_t)any;
+    return any;
+}
+
+/* The sends' returns (E357): each send effect over its bus, its sound added to the mix in `l`/`r`. */
+static void sends_return(q31 *l, q31 *r, uint32_t n)
+{
+    jim_service_sends.lent = 0;
+    for (unsigned k = 0; k < JIM_SENDS; k++) {
+        q31 *bl = jim_service_sends.bus[k][0], *br = jim_service_sends.bus[k][1];
+        if (!bl) {
+            continue;
+        }
+        run(JIM_UNIT_MASTER, JIM_SEND_PLACE + k, bl, br, bl, br, n);
+        for (uint32_t i = 0; i < n; i++) {
+            l[i] = q31_add_sat(l[i], bl[i]);
+            r[i] = q31_add_sat(r[i], br[i]);
+        }
+    }
+}
+
 /* The multitrack hears the live sum in `l`/`r`; with a mixer, it gives its tracks and the mixer mixes them in (E285:
  * through the tracks service's state, `lent` for this chunk; both in their plain process()). */
 static void multitrack(q31 *l, q31 *r, uint32_t n)
@@ -2635,6 +2696,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         }
         input_level = level_of(input_level, il, ir, n); /* E246: the input service's peak, monitored or not */
         jim_service_input.peak = (uint16_t)(input_level >> 16);
+        const int sending = sends_begin(n); /* E357: the buses, lent while the channels, tape and mixer run */
         int heard = 0;
         for (unsigned unit = JIM_UNIT_SYNTH; unit <= JIM_UNIT_INPUT; unit++) {
             if (!heard) {
@@ -2652,6 +2714,9 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             }
         }
         multitrack(l, r, n);
+        if (__builtin_expect(sending, 0)) {
+            sends_return(l, r, n); /* E357: the send effects' sound, before the master's */
+        }
         /* E332 (the owner's decisions 4 and 5, 2026-12-10): the master (the master's place 0, E300's master module), if
          * it has a process() and the guard hasn't bypassed it: the mixer's sound, in place, before the master's effects
          * (T3), which the master's modulators move. One without is a page only; an empty place costs a compare. */

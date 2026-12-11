@@ -25,7 +25,7 @@
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
-#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 7u * (12u + JIM_SOUND_MAX) + 2048u)
+#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 
@@ -41,12 +41,13 @@ static struct {
 } live;
 
 /* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings),
- * the master module (E300) and each channel's expression page (E283). */
+ * the master module (E300), each channel's expression page (E283) and the master's two send effects (E357). */
 static const struct {
     uint8_t unit, place;
 } places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
                { JIM_UNIT_MIXER, 0 },          { JIM_UNIT_TAPE, 0 },           { JIM_UNIT_MASTER, 0 },
-               { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE } };
+               { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE },
+               { JIM_UNIT_MASTER, JIM_SEND_PLACE }, { JIM_UNIT_MASTER, JIM_SEND_PLACE + 1u } };
 #define PLACE_COUNT (sizeof places / sizeof places[0])
 
 JIM_COLD static uint32_t mix(uint32_t h, const void *p, uint32_t n)
@@ -112,7 +113,7 @@ JIM_COLD static uint32_t mix_chain(uint32_t h, jim_unit unit, unsigned from)
 /* What the file would hold, cheaply (no sound files made, no samples summed): when it changes, there is something to
  * save. */
 /* The signature's parts, for the log: which one moved (a setup saved again and again with nothing touched). */
-enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 8, PART_ORIGINS, PARTS };
+enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 10, PART_ORIGINS, PARTS };
 static uint32_t parts[PARTS] JIM_OS_SLOW;
 _Static_assert(PART_MASTER - PART_PLACES == PLACE_COUNT, "a part for each place kept");
 
@@ -329,9 +330,9 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
         return now;
     }
     const jim_module *list[16];
-    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER,
-                                JIM_MODULE_SYNTH_EXPRESSION, JIM_MODULE_DRUM_EXPRESSION };
-    for (unsigned k = 0; k < 5u; k++) {
+    const uint32_t kinds[6] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER,
+                                JIM_MODULE_SYNTH_EXPRESSION, JIM_MODULE_DRUM_EXPRESSION, JIM_MODULE_EFFECT };
+    for (unsigned k = 0; k < 6u; k++) { /* E357: an effect, a send's */
         const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);
         for (unsigned i = 0; i < n; i++) {
             if (list[i]->id && jim_str_equal(list[i]->id, id)) {
@@ -384,7 +385,9 @@ JIM_COLD static void restore(uint32_t bytes)
                 continue;
             }
             if (!n) {
-                if (jim_os_slot_module(unit, place) && place == JIM_NOTE_PLACE) {
+                if (jim_os_slot_module(unit, place) &&
+                    (place == JIM_NOTE_PLACE || (unit == JIM_UNIT_MASTER && place == JIM_SEND_PLACE + 1u))) {
+                    /* emptied: a note effect; E357: a send (the first's place is the note effect's) */
                     jim_os_put(unit, place, 0);
                 }
             } else if (jim_sound_decode(&one, file + at + 8u, n) == JIM_SOUND_OK) {

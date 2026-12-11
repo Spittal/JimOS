@@ -140,7 +140,7 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m)
 /* ADR 0020: the capabilities by name, in the order of their bits from bit 8 (tools/mkjmod.py's CAPABILITIES). */
 static const char *const cap_names[] = { "log",    "radio",  "power",      "time",   "input",   "output", "transport",
                                          "screen", "system", "screen-set", "motion", "samples", "storage",
-                                         "time-set", "tracks", "expression", "album",  "midi" };
+                                         "time-set", "tracks", "expression", "album",  "midi",   "sends" };
 
 /* Modules the platform linked in and declared (jim_os_module_declare): what a file's header would say of each. */
 #define DECLARED 8u

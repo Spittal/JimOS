@@ -112,6 +112,10 @@ typedef enum jim_unit {
 /* ADR 0020, section 3 (E283): the synth's and the drum's expression page (a JIM_MODULE_SYNTH_EXPRESSION, a
  * JIM_MODULE_DRUM_EXPRESSION): T2. No audio: only its events and its drawing. */
 #define JIM_STYLE_PLACE (2u + JIM_CHAIN_MAX)
+/* E357: the master's two send effects (the mixer key's T3 list, "fx send 1" and "fx send 2"), at the places a channel
+ * gives its note effect and its expression, which the master has neither of. Each hears its send bus (the sends
+ * service: jim/module.h) and returns into the mix before the master's own effects. */
+#define JIM_SEND_PLACE JIM_NOTE_PLACE
 /* ADR 0009: a channel's or the master's modulators (an LFO), each routed to one parameter. */
 #define JIM_MODS_MAX 8u /* as effects (the owner, 2026-12-03) */
 #define JIM_MOD_PLACE (3u + JIM_CHAIN_MAX)

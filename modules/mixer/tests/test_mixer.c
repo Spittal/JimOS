@@ -8,6 +8,8 @@
 #include "jim/ui.h"
 #include "support/test.h"
 
+#include "../gains.h"
+
 #define BLOCK 64u
 #define MAX_TRACKS JIM_TRACKS_MAX /* as many as the tracks service lends (E285) */
 
@@ -17,6 +19,9 @@ static q31 *tracks[MAX_TRACKS];
 static jim_tracks_status lent; /* the tracks service's state (E285) */
 static const jim_tracks_service lent_service = { .state = &lent };
 static q31 live_l[BLOCK], live_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
+static jim_sends_status sends; /* the sends service's state (E357) */
+static const jim_sends_service sends_service = { .state = &sends };
+static q31 bus[JIM_SENDS][2][BLOCK];
 static uint32_t seed;
 static jim_rgb565 pixels[320 * 160];
 
@@ -42,6 +47,8 @@ static void start(uint8_t count)
     }
     jim_module_config config = { .max_frames = BLOCK };
     config.tracks = &lent_service; /* the tracks service (E285): the multitrack's count, the buffers lent a call */
+    config.sends = &sends_service; /* E357: lent only where a test lends them */
+    sends.lent = 0;
     lent.count = count;
     lent.lent = 0;
     lent.stereo = 0;
@@ -585,6 +592,63 @@ static void test_sends_saved(void)
     CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, JIM_MIXER_STATE_SAVE), -1); /* too short for version 2 */
 }
 
+/* E357: a track's send, post-fader and post-pan, into its bus as the core lends it, against a 64-bit reference once
+ * its ramps have settled; send 2 has no effect (its bus null): nothing is spent on it; the mix itself unchanged. */
+static void settle_sends(int lend)
+{
+    choose(1);
+    turn(PAN, 20);  /* r20 */
+    turn(LEVEL, -30); /* 69 */
+    turn(SEND1, 70);
+    for (unsigned b = 0; b < 40u; b++) { /* the gains (~12 ms) and the send (~23 ms) settle */
+        fill(4, BLOCK, 1);
+        sends.bus[0][0] = bus[0][0];
+        sends.bus[0][1] = bus[0][1];
+        sends.bus[1][0] = sends.bus[1][1] = 0;
+        sends.lent = (uint8_t)lend;
+        mix(4, BLOCK);
+        sends.lent = 0;
+    }
+    fill(4, BLOCK, 1);
+}
+
+static void test_sends_into_the_buses(void)
+{
+    static q31 sent_l[BLOCK], sent_r[BLOCK];
+    start(4);
+    settle_sends(1);
+    const uint32_t after = seed;
+    for (unsigned i = 0; i < BLOCK; i++) {
+        bus[0][0][i] = bus[0][1][i] = 0;
+    }
+    sends.lent = 1;
+    mix(4, BLOCK);
+    sends.lent = 0;
+    for (unsigned i = 0; i < BLOCK; i++) {
+        sent_l[i] = out_l[i];
+        sent_r[i] = out_r[i];
+    }
+    const int16_t *pan = mixer_pan_gain[20 + MIXER_PAN_MAX];
+    const int64_t g = mixer_level_gain[70] >> 16;
+    for (unsigned i = 0; i < BLOCK; i++) {
+        const int64_t v = (int16_t)(track_data[1][i] >> 16);
+        for (unsigned side = 0; side < 2u; side++) {
+            const int64_t gain = (q31_mul_q15(mixer_level_gain[69], pan[side]) + 0x8000) >> 16;
+            int64_t w = v * ((gain * g) >> 15);
+            w = w > 0x1FFFFFFF ? 0x1FFFFFFF : w < -0x20000000 ? -0x20000000 : w;
+            CHECK_EQ_I(bus[0][side][i], (q31)(w * 4));
+        }
+    }
+    start(4); /* the same with no sends lent: the same mix */
+    settle_sends(0);
+    CHECK_EQ_I(seed, after);
+    mix(4, BLOCK);
+    for (unsigned i = 0; i < BLOCK; i++) {
+        CHECK_EQ_I(out_l[i], sent_l[i]);
+        CHECK_EQ_I(out_r[i], sent_r[i]);
+    }
+}
+
 int main(void)
 {
     test_print("test_mixer\n");
@@ -599,6 +663,7 @@ int main(void)
     RUN(test_save_and_load);
     RUN(test_sends_saved);
     RUN(test_stereo_pairs);
+    RUN(test_sends_into_the_buses);
     RUN(test_block_size_invariance_and_golden);
     return test_summary();
 }

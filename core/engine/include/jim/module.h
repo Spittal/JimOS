@@ -940,6 +940,25 @@ static inline int jim_expression_changed(jim_expression_reader *r)
     return 1;
 }
 
+/* The sends (capability "sends"; E357): two stereo buses, each feeding one of the master's send effects (the
+ * mixer key's T3 list, "fx send 1" and "fx send 2"), whose sound returns into the mix before the master's own
+ * effects. A module adds into a bus what it sends there; the core zeroes the buses at each chunk's start, runs each
+ * send effect over its bus once the channels, the tape and the mixer have run, and adds its output to the mix.
+ *   lent   inside process() only: 1 while the buses take what is sent (the channels' modules, the multitrack, the
+ *          mixer); 0 otherwise (and in the main loop): send nothing then
+ *   bus    inside process() only, while lent: [send][side], each the call's `frames` long, or null where that send
+ *          has no effect (nothing would hear it). Add with saturation (q31_add_sat); never overwrite
+ * Read only but for the buses; there are no requests. Keep `config->sends->state` in your state at init. */
+#define JIM_SENDS 2u
+typedef struct jim_sends_status {
+    uint8_t lent;
+    uint8_t reserved[3];
+    q31 *bus[JIM_SENDS][2];
+} jim_sends_status;
+typedef struct jim_sends_service {
+    const jim_sends_status *state;
+} jim_sends_service;
+
 /* MIDI (capability "midi"; ADR 0020, E313): what arrives over USB MIDI, as the core took it, and messages sent out
  * over it. The core plays the notes that arrive (the instrument the keyboard plays, at the velocity sent) and applies
  * a pitch bend to that channel's instrument; this service is for everything else, and for a module that wants to
@@ -1167,6 +1186,7 @@ typedef struct jim_module_config {
     const jim_time_set_service *time_set;   /* setting the clock ("time-set"), or null */
     const jim_expression_service *expression; /* its channel's expression ("expression"), or null */
     const jim_midi_service *midi;           /* USB MIDI: what arrives, and messages out ("midi"), or null */
+    const jim_sends_service *sends;         /* the two send buses to the master's send effects ("sends"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

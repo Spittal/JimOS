@@ -66,6 +66,7 @@ typedef struct {
     uint32_t lent_bytes;
     volatile uint8_t dead;
     uint8_t reported, closing, open;
+    uint8_t sends; /* E357: it was given the sends: its process() gets the buses lent in its exchange */
     jim_isolate_end end;
     uint32_t calls, gates, cycles;
     char id[65], name[JIM_NAME_MAX + 1u];
@@ -370,11 +371,29 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
 {
     rec_t *r = find(m);
     exchange_t x = begin(r, 1);
-    const uint32_t room = (x.bytes - AFTER_QUEUE) / (2u * sizeof(q31));
+    /* E357: a module given the sends, while they are lent: each bus with an effect after the two sides, copied in
+     * (what was sent before it) and back (with what it added) */
+    q31 *const *bus = &jim_service_sends.bus[0][0];
+    unsigned buses = 0;
+    for (unsigned b = 0; r && r->sends && jim_service_sends.lent && b < 2u * JIM_SENDS; b++) {
+        buses += bus[b] != 0;
+    }
+    const uint32_t room = (x.bytes - AFTER_QUEUE) / ((2u + buses) * sizeof(q31));
     q31 *xl = (q31 *)(x.base + AFTER_QUEUE);
     for (uint32_t done = 0; done < frames;) {
         const uint32_t n = frames - done < room ? frames - done : room;
         q31 *xr = xl + n;
+        if (buses) {
+            q31 *at = xr + n;
+            for (unsigned b = 0; b < 2u * JIM_SENDS; b++) {
+                (&jim_service_sends_lent.bus[0][0])[b] = bus[b] ? at : 0;
+                if (bus[b]) {
+                    copy_words(at, bus[b] + done, n);
+                    at += n;
+                }
+            }
+            jim_service_sends_lent.lent = 1;
+        }
         const q31 *il = in_l ? in_l + done : 0, *ir = in_r ? in_r + done : 0;
         if (il && il == out_l + done) { /* in place: its input copied in too */
             copy_words(xl, il, n);
@@ -388,6 +407,11 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         if (r && run(r, FN(m->process), a, 6, 1, 0) == 0) {
             copy_words(out_l + done, xl, n);
             copy_words(out_r + done, xr, n);
+            for (unsigned b = 0; buses && b < 2u * JIM_SENDS; b++) {
+                if (bus[b]) {
+                    copy_words(bus[b] + done, (&jim_service_sends_lent.bus[0][0])[b], n);
+                }
+            }
         } else { /* dead: bypassed (an effect's input passed, a source silent) */
             for (uint32_t i = 0; i < n; i++) {
                 out_l[done + i] = in_l ? in_l[done + i] : 0;
@@ -396,6 +420,7 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         }
         done += n;
     }
+    jim_service_sends_lent.lent = 0;
     end(&x, state);
 }
 
@@ -446,6 +471,9 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
 JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_module_config *config)
 {
     rec_t *r = find(m);
+    if (r) {
+        r->sends = config && config->sends;
+    }
     exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(config) };
     init_now = !x.audio;

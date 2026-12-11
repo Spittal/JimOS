@@ -5,7 +5,9 @@
  * One track at a time (the owner, 2026-12-04): the number keys 1-8 choose it, left and right step through them (T1-T4
  * stay the mixer key's pages: the mixer, the master's EQ, effects and modulators). E350 (the owner, 2026-12-10:
  * "orange should be volume on mixer, white pan"): orange is the chosen track's level, 0-99, white its pan, blue and
- * green its sends to the master's two send effects, 0-99 (kept and saved; heard once the sends are built). The multitrack declares how many tracks it
+ * green its sends to the master's two send effects, 0-99 (kept and saved). E357: a send is post-fader and
+ * post-pan, added into the sends service's bus while that send has an effect (a bus is null otherwise: nothing is
+ * spent on it), its gain ramping as the level's does. The multitrack declares how many tracks it
  * has (the tracks service's `count`). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
  * E353: a stereo pair (the tracks service's `stereo`, the multitrack's word: tracks 2p and 2p + 1 linked) plays hard
@@ -44,6 +46,7 @@ typedef struct {
     int32_t acc[2][CHUNK];        /* the chunk's sums, left and right, in 2^-12 of a 16-bit sample */
     const jim_tracks_status *tracks; /* the tracks service's state (E285): how many the multitrack has, and in
                                       * process() this chunk's buffers; null: no tracks */
+    const jim_sends_status *sends; /* E357: the send buses (the sends service), or null */
     uint32_t selected;            /* the track blue and green reach */
     uint32_t level_shown;         /* frames left of the chosen track's level shown by its meter, after it was turned */
     uint8_t level[TRACKS_MAX];    /* 0-99 */
@@ -51,6 +54,7 @@ typedef struct {
     uint8_t send[2][TRACKS_MAX];  /* E350: to the master's send effects 1 and 2, 0-99 (0: none) */
     int16_t target[TRACKS_MAX][2]; /* gains, left and right, Q14, where the controls are */
     int16_t gain[TRACKS_MAX][2];  /* gains now, moving to the target */
+    int16_t send_gain[2][TRACKS_MAX]; /* E357: each send's gain now (Q15), moving to its level's */
     q31 peak[TRACKS_MAX];         /* each track's level for its meter (the screen's only) */
     uint8_t stereo;               /* E353: the pairs the gains were aimed for (the tracks service's `stereo`, as last seen
                                    * by process(): it re-aims when that changes) */
@@ -91,12 +95,14 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     mixer_state *s = state;
     s->tracks = config && config->tracks ? config->tracks->state : 0;
+    s->sends = config && config->sends ? config->sends->state : 0;
     s->selected = 0;
     s->stereo = s->tracks ? s->tracks->stereo : 0u;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         s->level[t] = LEVEL_TOP;
         s->pan[t] = 0;
         s->send[0][t] = s->send[1][t] = 0;
+        s->send_gain[0][t] = s->send_gain[1][t] = 0;
         aim(s, t);
         s->gain[t][0] = s->target[t][0];
         s->gain[t][1] = s->target[t][1];
@@ -250,6 +256,45 @@ static HOT void mix_chunk(mixer_state *s, const q31 *in_left, const q31 *in_righ
     }
 }
 
+/* A send's gain for its level (Q15): the level's curve, 0 silent. */
+JIM_INLINE int32_t send_target(const mixer_state *s, unsigned k, unsigned t)
+{
+    return s->send[k][t] ? (int32_t)(mixer_level_gain[s->send[k][t]] >> 16) : 0;
+}
+
+/* E357: each track's sends into the buses that have an effect: post-fader and post-pan (its gains at the chunk's end),
+ * one 16x16 multiply a side a frame, the send's own gain ramping a step a frame. */
+static HOT void send_chunk(mixer_state *s, q31 *const *tracks, uint32_t count, uint32_t at, uint32_t n)
+{
+    for (unsigned k = 0; k < 2u; k++) {
+        q31 *bl = s->sends->bus[k][0], *br = s->sends->bus[k][1];
+        if (!bl || !br) {
+            continue;
+        }
+        bl += at;
+        br += at;
+        for (uint32_t t = 0; t < count; t++) {
+            const int32_t target = send_target(s, k, t);
+            int32_t g = s->send_gain[k][t];
+            if (!g && !target) {
+                continue;
+            }
+            const q31 *restrict x = tracks[t] + at;
+            const int32_t gl = s->gain[t][0], gr = s->gain[t][1];
+            for (uint32_t i = 0; i < n; i++) {
+                g = toward(g, target);
+                const int32_t v = (int16_t)(x[i] >> 16);
+                int32_t wl = v * ((gl * g) >> 15), wr = v * ((gr * g) >> 15); /* the sample at Q14: under 2^30 */
+                wl = wl > 0x1FFFFFFF ? 0x1FFFFFFF : wl < -0x20000000 ? -0x20000000 : wl;
+                wr = wr > 0x1FFFFFFF ? 0x1FFFFFFF : wr < -0x20000000 ? -0x20000000 : wr;
+                bl[i] = q31_add_sat(bl[i], (q31)((uint32_t)wl << 2));
+                br[i] = q31_add_sat(br[i], (q31)((uint32_t)wr << 2));
+            }
+            s->send_gain[k][t] = (int16_t)g;
+        }
+    }
+}
+
 /* The tracks lent for this chunk (the tracks service, E285) and the live sound, mixed; with none lent (no multitrack,
  * or nothing to mix), the live sound passes. */
 static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
@@ -274,6 +319,9 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
     for (uint32_t at = 0; at < frames; at += CHUNK) {
         const uint32_t n = frames - at < CHUNK ? frames - at : CHUNK;
         mix_chunk(s, in_left, in_right, tracks, count, at, out_left, out_right, n);
+        if (s->sends && s->sends->lent) {
+            send_chunk(s, tracks, count < TRACKS_MAX ? count : TRACKS_MAX, at, n);
+        }
     }
     const uint32_t kept = count < TRACKS_MAX ? count : TRACKS_MAX;
     for (uint32_t t = 0; t < kept; t++) { /* the meters: a peak that falls by a 16th a block */

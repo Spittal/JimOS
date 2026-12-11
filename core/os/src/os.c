@@ -200,11 +200,14 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
  * master modules and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
 enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MASTER, OVER_TAPE_LIST,
        OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST, OVER_ENGINE_LIST,
-       OVER_CLOCK_LIST };
+       OVER_CLOCK_LIST, OVER_SEND1_LIST, OVER_SEND2_LIST, OVER_SEND1, OVER_SEND2 };
 static const char *const over_names[] = { "", "expression", "sequencer", "sequencers", "tempo", "input", "album",
                                           "master", "multitracks", "inputs", "recorders", "mixers",
-                                          "masters", "expressions", "engines", "clocks" };
-#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_CLOCK_LIST)
+                                          "masters", "expressions", "engines", "clocks", "fx send 1", "fx send 2",
+                                          "fx send 1", "fx send 2" };
+#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_SEND2_LIST)
+/* E357: the master's send effects' pages (the mixer key's T3 list, its "fx send" rows): k 0 or 1, else -1 */
+#define SEND_PAGE(o) ((o) == OVER_SEND1 ? 0 : (o) == OVER_SEND2 ? 1 : -1)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -225,6 +228,9 @@ static jim_unit mode_unit(int mode)
                                           JIM_UNIT_MASTER };
     if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_MASTER) {
         return (jim_unit)over_units[os.over];
+    }
+    if (mode == os.mode && SEND_PAGE(os.over) >= 0) {
+        return JIM_UNIT_MASTER; /* E357: a send effect's page */
     }
     if (mode == MODE_MASTER && os.view == VIEW_PAGE && os.page[mode] == PAGE_SOURCE &&
         jim_os_slot_module(JIM_UNIT_MIXER, 0)) {
@@ -269,6 +275,12 @@ static unsigned stack_count(int s, jim_unit unit)
     return n;
 }
 
+/* E357: the rows a stack's list has after "add new": the master's effects list ends with its two sends. */
+static unsigned send_rows(int s, jim_unit unit)
+{
+    return s == STACK_EFFECTS && unit == JIM_UNIT_MASTER ? JIM_SENDS : 0u;
+}
+
 /* The place of the stack's `i`th (0..count-1): an effect's in its chain; a modulator's, in the list's order. */
 static unsigned stack_place(int s, jim_unit unit, unsigned i)
 {
@@ -299,6 +311,9 @@ static unsigned mode_place(int mode)
     }
     if (mode == os.mode && os.over == OVER_STYLE) {
         return JIM_STYLE_PLACE;
+    }
+    if (mode == os.mode && SEND_PAGE(os.over) >= 0) {
+        return JIM_SEND_PLACE + (unsigned)SEND_PAGE(os.over);
     }
     const int s = on_stack(mode);
     return s >= 0 && stack_count(s, mode_unit(mode)) ? stack_place(s, mode_unit(mode), stack_shown(s, mode_unit(mode)))
@@ -839,7 +854,7 @@ static const struct {
     const char *title, *empty, *click;
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
-} slot_lists[8] = {
+} slot_lists[10] = {
     { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
       "the tape" },
     { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
@@ -858,8 +873,15 @@ static const struct {
     /* E336 (the owner, 2026-12-10: "a shift + tempo list chooses the clock module, like every other place"): the
      * clock modules after "none", shift + the tempo key from any mode */
     { "clocks", "no clocks installed", "use it", JIM_MODULE_CLOCK, JIM_UNIT_CLOCK, JIM_UI_KEY_TEMPO, 1, "its page" },
+    /* E357 (the owner, 2026-12-10: "two entries at bottom of list for fx send 1 fxsend 2"): the effect each of the
+     * master's sends feeds, after "none", from the mixer key's T3 list */
+    { "fx send 1", "no effects installed", "use it", JIM_MODULE_EFFECT, JIM_UNIT_MASTER, JIM_UI_KEY_T3, 1,
+      "the effects" },
+    { "fx send 2", "no effects installed", "use it", JIM_MODULE_EFFECT, JIM_UNIT_MASTER, JIM_UI_KEY_T3, 1,
+      "the effects" },
 };
-enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES, LIST_ENGINES, LIST_CLOCKS };
+enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES, LIST_ENGINES, LIST_CLOCKS,
+       LIST_SEND1, LIST_SEND2 };
 
 /* A slot list's place: its unit, the place in it, the kind it takes. */
 static jim_unit slot_unit(int l)
@@ -869,7 +891,7 @@ static jim_unit slot_unit(int l)
 
 static unsigned slot_place(int l)
 {
-    return l == LIST_STYLES ? JIM_STYLE_PLACE : 0u;
+    return l == LIST_STYLES ? JIM_STYLE_PLACE : l >= LIST_SEND1 ? JIM_SEND_PLACE + (unsigned)(l - LIST_SEND1) : 0u;
 }
 
 static uint32_t slot_kind(int l)
@@ -1027,6 +1049,25 @@ static void open_slot_list(int over)
     os.list_row = (uint8_t)slot_in_use(slot_list_of(over));
 }
 
+/* E357: the master's effects list, its cursor on send k's row. */
+static void send_row_back(int k)
+{
+    os.over = OVER_NONE;
+    os.page[MODE_MASTER] = PAGE_EFFECTS + STACK_EFFECTS;
+    os.view = VIEW_LIST;
+    os.row = stack_count(STACK_EFFECTS, JIM_UNIT_MASTER) + 1u + (unsigned)k;
+}
+
+/* E357: a send's row clicked: its effect's page; with none, or `choose` (shift), the effects to choose from. */
+static void send_open(int k, int choose)
+{
+    if (!choose && jim_os_slot_module(JIM_UNIT_MASTER, JIM_SEND_PLACE + (unsigned)k)) {
+        os.over = k ? OVER_SEND2 : OVER_SEND1;
+    } else {
+        open_slot_list(k ? OVER_SEND2_LIST : OVER_SEND1_LIST);
+    }
+}
+
 /* An orange click on a slot list's row: that one used; the list closes onto its page (the recorder's, an input
  * module's while the input is heard), or back where it opened. */
 static void slot_list_choose(void)
@@ -1039,6 +1080,10 @@ static void slot_list_choose(void)
     }
     if (os.list_row < fixed) { /* "none" (E300, E336): the place emptied, and its page says so */
         if (jim_os_slot_module(slot_unit(l), slot_place(l)) && jim_os_put(slot_unit(l), slot_place(l), 0) != 0) {
+            return;
+        }
+        if (l >= LIST_SEND1) { /* E357: back to the master's effects list, on the send's row */
+            send_row_back(l - LIST_SEND1);
             return;
         }
         os.over = l == LIST_CLOCKS ? OVER_TEMPO : OVER_MASTER;
@@ -1069,7 +1114,8 @@ static void slot_list_choose(void)
         return;
     }
     os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_MASTER ? OVER_MASTER
-              : l == LIST_STYLES ? OVER_STYLE : l == LIST_CLOCKS ? OVER_TEMPO : OVER_NONE;
+              : l == LIST_STYLES ? OVER_STYLE : l == LIST_CLOCKS ? OVER_TEMPO
+              : l == LIST_SEND1 ? OVER_SEND1 : l == LIST_SEND2 ? OVER_SEND2 : OVER_NONE;
     if (l == LIST_MIXERS || l == LIST_ENGINES) { /* the mixer's page; E335: the engine's, the sound's T1 */
         os.view = VIEW_PAGE;
         os.page[l == LIST_MIXERS ? MODE_MASTER : os.mode] = PAGE_SOURCE;
@@ -1130,24 +1176,30 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
     const unsigned count = stack_count(s, unit);
     const jim_module *add[16];
     const unsigned adds = stack_catalogue(s, add);
-    jim_ui_row rows[JIM_CHAIN_MAX > JIM_MODS_MAX ? JIM_CHAIN_MAX + 1u : JIM_MODS_MAX + 1u];
+    jim_ui_row rows[(JIM_CHAIN_MAX > JIM_MODS_MAX ? JIM_CHAIN_MAX + 1u : JIM_MODS_MAX + 1u) + JIM_SENDS];
     for (unsigned i = 0; i < count; i++) {
         rows[i] = stack_row(s, unit, i);
     }
     rows[count] = (jim_ui_row){ stack_names[s].add_row, "", { 0, 0, 0 } };
+    const unsigned sends = send_rows(s, unit);
+    static const char *const send_names[JIM_SENDS] = { "fx send 1", "fx send 2" };
+    for (unsigned k = 0; k < sends; k++) { /* E357: the master's sends, each with its effect's name */
+        const jim_module *m = jim_os_slot_module(unit, JIM_SEND_PLACE + k);
+        rows[count + 1u + k] = (jim_ui_row){ send_names[k], m ? m->name : "none", { 0, 0, 0 } };
+    }
     if (!count && !adds) { /* none of the kind installed: nothing to list, nothing to add */
         draw_none_installed(c, stack_names[s].none);
-    } else if (os.row < count) {
-        jim_ui_list(c, rows, (int)count + 1, (int)os.row);
+    } else if (os.row != count) {
+        jim_ui_list(c, rows, (int)(count + 1u + sends), (int)os.row);
     } else { /* "add new": the list and, beside it, what can be added (as the browser's engines and presets) */
         const char *left[sizeof rows / sizeof rows[0]], *right[16];
-        for (unsigned i = 0; i <= count; i++) {
+        for (unsigned i = 0; i <= count + sends; i++) {
             left[i] = rows[i].name;
         }
         for (unsigned i = 0; i < adds; i++) {
             right[i] = add[i]->name;
         }
-        const jim_ui_column l = { left, 0, (int)count + 1, (int)count };
+        const jim_ui_column l = { left, 0, (int)(count + 1u + sends), (int)count };
         const jim_ui_column r = { right, 0, (int)adds, (int)os.browse };
         jim_ui_columns(c, &l, &r, os.view == VIEW_ADD);
     }
@@ -1172,6 +1224,11 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
         hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
         hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
         hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "add it", 0);
+    } else if (os.row > count) { /* E357: a send's row */
+        jim_str_copy(title, sizeof title, rows[os.row].name);
+        hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+        hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "open it", "choose its effect");
     } else if (os.row >= count) {
         jim_str_copy(title, sizeof title, stack_names[s].many);
         jim_str_append(title, sizeof title, " / ");
@@ -2616,6 +2673,8 @@ static int stack_key(jim_key key, int down)
     /* the list */
     if (key == JIM_KEY_ENC1) { /* blue click: back to the one shown */
         show_stack(mode, s);
+    } else if (key == JIM_KEY_ENC4 && os.row > count) { /* E357: a send's row: its page (shift: choose its effect) */
+        send_open((int)(os.row - count - 1u), os.shift);
     } else if (key == JIM_KEY_ENC4 && os.shift) {
         if (os.row < count) {
             os.view = VIEW_CONFIRM;
@@ -2674,6 +2733,11 @@ static int pages_key(jim_key key, int down)
         }
         /* fallthrough */
     case JIM_KEY_T3:
+        if (down && !os.shift && SEND_PAGE(os.over) >= 0) { /* E357: from a send's page, back to the list's row */
+            send_row_back(SEND_PAGE(os.over));
+            return 1;
+        }
+        /* fallthrough */
     case JIM_KEY_T4:
         if (down && os.over) {
             os.over = OVER_NONE; /* and the effects keys go on to show the mode's page */
@@ -2775,7 +2839,7 @@ static int stack_turn(const jim_input *event)
             os.shown[s][unit] = (uint8_t)os.row;
         }
     } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_4) {
-        os.row = (unsigned)jim_ui_scroll((int)os.row, event->delta, (int)count + 1);
+        os.row = (unsigned)jim_ui_scroll((int)os.row, event->delta, (int)(count + 1u + send_rows(s, unit)));
     } else if (os.view == VIEW_LIST && os.row < count) { /* blue, green, white: the row's listed controls (ABI 5) */
         const unsigned place = stack_place(s, unit, os.row);
         const jim_module *m = jim_os_slot_module(unit, place);

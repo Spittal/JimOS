@@ -42,6 +42,8 @@ extern jim_system_status jim_service_system;
  * `lent` set for each chunk. An isolated multitrack reads the other: its buffers are in its call's exchange
  * (isolate.c's jim_isolated_multitrack), copied to the core's after the call. */
 extern jim_tracks_status jim_service_tracks, jim_service_tracks_lent;
+/* E357: the send buses, the audio path's (audio.c); an isolated module's call sees its own copy (isolate.c) */
+extern jim_sends_status jim_service_sends, jim_service_sends_lent;
 /* The album's (E285): the main loop's (audio.c's jim_audio_album). */
 extern jim_album_status jim_service_album;
 

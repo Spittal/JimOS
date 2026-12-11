@@ -159,7 +159,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi`, `sends` | the services, each null without its capability ("The services", below) |
 
 ## module.json
 
@@ -539,6 +539,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer; `stereo`: the linked pairs | the multitrack's: `link` (its stereo pairs) and the song's |
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
+| `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
@@ -871,6 +872,15 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   a file, saved two seconds after the last turn) is the example to copy.
 - Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
   (the ration E270 built is gone with the other limits): it is yours to get right.
+
+**`sends`**: the two FX sends (E357). The master has two send effects (the mixer key's shift + T3 list ends with "fx
+send 1" and "fx send 2"); each hears a stereo bus and its sound returns into the mix before the master's own effects.
+Inside your `process()`, while `config->sends->state->lent` is 1, add what you send into `bus[k][0]` and `bus[k][1]`
+(each the call's `frames` long) with `q31_add_sat`; never overwrite, since another module may have sent first. A bus is
+null when its send has no effect: skip it and spend nothing. The core zeroes the buses each chunk and lends them while
+the channels, the tape and the mixer run; a module running later (a master effect, the recorder) finds `lent` 0.
+Isolated, the buses are lent in your call's exchange and copied back. The mixer is the example: post-fader, post-pan,
+blue and green on its page.
 
 **`midi`**: USB MIDI (E313). What arrives from a keyboard or a computer, as the core took it, and messages sent out.
 

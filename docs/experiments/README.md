@@ -14343,8 +14343,40 @@ shift + blue, which has a tap, still turns whole steps.
 
 ## E356: follower, a modulator moving its target by the loudness of a tape track or the live sound (in progress, follower lane)
 
-## E357: the mixer's two FX sends: the master's send effects and the sends service (in progress, main lane)
+## E357: the mixer's two FX sends: the master's send effects and the sends service (2026-12-10)
+
+The owner (2026-12-10): send-only returns, "a list of effects, left side like usual then two entries at bottom of
+list for fx send 1 fxsend 2"; on the mixer, blue sends a track to send 1, green to send 2 (E350).
+
+**The places.** The master's two send effects sit at its places 9 and 10 (`JIM_SEND_PLACE`): a channel's note effect
+and expression places, which the master has neither of, so no array grows. `want_kind` gives them effects; a put
+there no longer takes the note effect's bypass; white's off is their bypass. Kept across restarts with the setup
+(live.c's places, two more 'P' records; an older JimOS skips them).
+
+**The service** (capability `sends`, bit 0x4000000, `config->sends`, appended to jim_module_config: ABI 1). Two
+stereo buses (1 KB, taken from the modules' fast memory when a send effect is first put, and kept: L1 bank A was
+432 bytes short of them), lent only for a send whose effect is placed and running (else null:
+nothing spent), zeroed at each chunk's start and lent while the channels, the tape and the mixer run. After the
+mixer, each send effect runs over its bus and its sound is added to the mix before the master's place 0 and its
+effects. Isolated, a module given the sends gets the lent buses in its call's exchange after the two sides, copied
+in and back (isolate.c), as the tape's tracks are.
+
+**The mixer** declares `sends`: each track's send is post-fader and post-pan (its gains at the chunk's end), its own
+gain (the level's curve, Q15) ramping a step a frame; one 16x16 multiply a side a frame per sending track, only for a
+bus that is lent. test_mixer's `test_sends_into_the_buses`: the bus bit for bit against a 64-bit reference (level
+69, pan r20, send 70), the mix unchanged by lending the sends; the golden hash unchanged.
+
+**The list** (the mixer key's shift + T3): after "add new effect", "fx send 1" and "fx send 2", each with its
+effect's name or "none". Orange click: the send's effect's page ("fx send 1 / delay"), or with none the effects to
+choose from (a slot list after "none"); shift + orange click: choose again; "none" empties it. T3 from the send's page
+goes back to the list on its row. tests/ui/fx_sends.jss: a recording sent to send 1 with no effect is silent 300 ms
+after the tape stops at once; with a delay on send 1 its echoes are heard then. Goldens fx-sends-choose, -delay,
+-list, looked at. tests/test_services.c: the sends only with the capability, the lent copy when isolated.
+
+**Open:** a send's effect returns its own dry share too (a delay at its default mix 35 returns 65 % of the send
+dry); a send effect is normally run fully wet, which is the player's to set for now. Not tried on the unit.
 
 ## E358: mute scenes: shift + a held T key in mixer mode plays only that scene's tracks (in progress, main lane)
 
 ## E359: M1 and M2, the master's two snapshots (in progress, main lane)
+

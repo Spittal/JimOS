@@ -2034,6 +2034,23 @@ static void midi_reduced(void)
     posts = 0;
 }
 
+/* E357: the sends to a module that declares them; isolated, the buses its call's exchange holds (the lent copy). */
+static void sends_only_with_the_capability(void)
+{
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_SENDS;
+    jim_services_config(&hum, &c);
+    CHECK(c.sends == 0);
+    caps = JIM_MODFILE_CAP_SENDS;
+    jim_services_config(&hum, &c);
+    CHECK(c.sends != 0 && c.sends->state == &jim_service_sends);
+    jim_services_isolated(&hum, &c);
+    CHECK(c.sends != 0 && c.sends->state == &jim_service_sends_lent);
+    c.sends = 0;
+    jim_services_isolated(&hum, &c);
+    CHECK(c.sends == 0); /* isolating gives nothing that wasn't given */
+}
+
 static void midi_only_with_the_capability(void)
 {
     midi_fresh();
@@ -2372,6 +2389,7 @@ static void midi_forged_requests_are_refused(void)
 int main(void)
 {
     RUN(midi_only_with_the_capability);
+    RUN(sends_only_with_the_capability);
     RUN(midi_every_kind_round_trips);
     RUN(midi_every_kind_round_trips_isolated);
     RUN(midi_in_loses_nothing);

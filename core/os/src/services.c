@@ -57,6 +57,8 @@ jim_output_status jim_service_output; /* its peak is the audio path's */
 jim_transport_status jim_service_transport; /* E257: the audio path's, published before each chunk (audio.c) */
 /* E285: read a few times a chunk, by two modules: in the core's write-back page (L1 bank A has no room) */
 jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
+/* E357: the send buses, read by the modules that send, a few times a chunk */
+jim_sends_status jim_service_sends MAIN_LOOP_DATA, jim_service_sends_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
 jim_expression_status jim_service_expression[2]; /* E283: the audio path's, published when a setting changes */
 jim_play_shapes jim_service_play_shapes MAIN_LOOP_DATA; /* E292: read when it changes: not in fast memory */
@@ -601,6 +603,9 @@ JIM_COLD static int iso_tracks_link(const jim_tracks_service *t, uint32_t stereo
  * multitrack with the song; and the multitrack isolated, the same two. */
 static const jim_tracks_service tracks_table = { &jim_service_tracks, 0, 0, 0, 0, 0, 0 };
 static const jim_tracks_service multitrack_table = { &jim_service_tracks, 0, 0, 0, 0, 0, tracks_link };
+/* E357: the sends; isolated, the buses its call's exchange holds (isolate.c) */
+static const jim_sends_service sends_table = { &jim_service_sends };
+static const jim_sends_service iso_sends_table = { &jim_service_sends_lent };
 static const jim_tracks_service multitrack_song_table = { &jim_service_tracks, &jim_service_song, song_fetch, song_keep,
                                                           song_commit, song_table, tracks_link };
 static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent, 0, 0, 0, 0, 0, iso_tracks_link };
@@ -1092,6 +1097,7 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     /* E313: USB MIDI: what arrives and messages out. Every platform has the ring (the simulator's `midi` command
      * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */
     config->midi = caps & JIM_MODFILE_CAP_MIDI ? &midi_table : 0;
+    config->sends = caps & JIM_MODFILE_CAP_SENDS ? &sends_table : 0; /* E357 */
     if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
         motion_given[motion_count++] = m;
     }
@@ -1114,6 +1120,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->time_set = config->time_set ? &iso_time_set_table : 0;
     config->expression = config->expression ? &iso_expression_tables[config->expression->state->channel] : 0;
     config->midi = config->midi ? &iso_midi_table : 0;
+    config->sends = config->sends ? &iso_sends_table : 0;
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
                                              * function that reads the core's constants, nothing of another module's */
