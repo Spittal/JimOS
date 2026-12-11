@@ -12,14 +12,14 @@ prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when
 | SDRAM | everything else; modules' big memory | 64 MB | slow, shared with the screen's video DMA (E103); cached through L1 A2 (E156) |
 | NAND | storage: files ([ADR 0011](adr/0011-jimos-owns-the-storage.md)) | 512 MB | not memory |
 
-## L1 (2026-12-06, E156: the data cache on)
+## L1 (E156: the data cache on; the room as of 2026-12-11, E375)
 
 | Bank | Holds | Free |
 |---|---|---|
-| code | the core's audio path, interrupts, DSP kernels, the cache set-up and the data CPLB miss handler (no module's code) | 30 KB |
-| A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.875 KB, E326)** | 0.6 KB |
+| code | the core's audio path, interrupts, DSP kernels, the cache set-up and the data CPLB miss handler (no module's code) | 1.8 KB |
+| A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.875 KB, E326)** | 0.5 KB |
 | A2 | **the data cache** (16 KB, write-through, over SDRAM): nothing may be placed here (op1.ld asserts it) | |
-| B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers, **fast region B (5 KB)** | 0.6 KB |
+| B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers, **fast region B (5 KB)** | 0.3 KB |
 | B2 | the screen's strip buffer | 0.4 KB |
 
 The core's main-loop state (the UI kit's record, the shell's) is in SDRAM, cached. The fast regions (6.9 KB) are

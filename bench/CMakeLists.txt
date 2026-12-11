@@ -75,6 +75,13 @@ target_link_libraries(bench_os_draw PRIVATE jim_os jim_engine_gears gcc) # libgc
 add_test(NAME bench_os_draw COMMAND bench_os_draw)
 set_tests_properties(bench_os_draw PROPERTIES LABELS bench)
 
+# The unit's memcpy and memset (platform/op1/src/mem.c) alone, compiled as the unit's images compile them (E375).
+jim_add_sim_executable(bench_mem bench_mem.c)
+target_compile_options(bench_mem PRIVATE -O2 -fno-tree-loop-distribute-patterns)
+target_link_libraries(bench_mem PRIVATE jim_dsp)
+add_test(NAME bench_mem COMMAND bench_mem)
+set_tests_properties(bench_mem PROPERTIES LABELS bench)
+
 # The shared voice (jim/dsp/voice.h): its tick, pitch and note-on alone; see bench_voice.c.
 jim_add_sim_executable(bench_voice bench_voice.c)
 target_link_libraries(bench_voice PRIVATE jim_dsp)

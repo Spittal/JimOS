@@ -15154,6 +15154,46 @@ queue's set-up). On the unit a full set makes about 30 isolated calls a block (t
 cycles a block, 1.5 % of the audio time, should go; **to be measured there** (`cpu: per mille`, the same set before
 and after: the unit was not on USB). Every audio hash and golden is unchanged (`scripts/check.sh --device` passes).
 
-## E375: reserved (perf lane)
+## E375: The unit's memset and memcpy in whole words (2026-12-11, perf lane)
+
+**Found by the audit (E373).** The unit's images link no C library; `platform/op1/src/mem.c` gives them `memset` and
+`memcpy`, byte loops compiled for size, under a comment saying only cold code reaches them. That stopped being true.
+In the installed image 35 calls reach `memset` and 14 `memcpy`, among them:
+
+- **every shape drawn:** `core/gfx/src/path.c` clears its records with struct assignments (`*k = (sink){...}`, 232
+  bytes, and the liner's 104 for a thin stroke; six calls in `draw`, one in `jim_fill_path_solid`), which GCC turns
+  into `memset` calls;
+- **the audio path:** `reduce_and_publish` copies through `memcpy` every 64-frame chunk;
+- `jim_os_tick`, the list's check and merge, the services' config.
+
+**The simulator never showed it:** its programs link the toolchain's library, whose `memset` is not this one. So this
+is part of the distance between the simulator's frame and the unit's (drawing.md: 1.3 to 1.5 times; Hot Tub 2 to 2.6
+times, E369).
+
+**Measured (`bench_mem`, new: mem.c itself, compiled as the unit's images compile it; simulator cycles a call):**
+
+| | bytes | before | after |
+|---|---|---|---|
+| memset | 20 | 278 | 106 |
+| memset | 104 | 1286 | 127 |
+| memset | 232 | 2822 | 159 |
+| memset | 336 | 4070 | 185 |
+| memcpy | 20 | 316 | 130 |
+| memcpy | 232 | 3284 | 236 |
+| memcpy | 1024 | 14,372 | 632 |
+| memcpy, the two ends never aligned | 232 | 3283 | 543 |
+
+Before: 12 cycles a byte (a compare, a taken branch, a store and a jump: PRM rev 2.2 p4-21's four cycles a taken
+branch). After: a word a cycle in a hardware loop, bytes up to the first multiple of four and after the last (a
+misaligned 32-bit access is an exception here, so a copy whose ends never line up stays in bytes, in a hardware loop).
+
+**Changed:** mem.c (now -O2 with `-fno-tree-loop-distribute-patterns`, or GCC makes the loops calls to themselves);
+`tests/test_mem.c`: every length 0 to 80 at every alignment of each pointer, the bytes on either side untouched (host
+and the Blackfin simulator). L1 code +222 bytes (1872 free); the stack's worst case unchanged (412 free, margin 400).
+
+**Expected on the unit, to be measured there:** a thin stroke clears 336 bytes, 4070 cycles before and about 290
+after; a screen of a hundred shapes so loses about 0.4 M cycles, 1 ms of its frame, and Gears' (328 calls a frame)
+more. `display: draw mean us`, the same page before and after. docs/memory.md's L1 table had the code's room as 30 KB;
+it is 1.8 KB (corrected).
 
 ## E376: reserved (perf lane)

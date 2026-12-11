@@ -2,6 +2,7 @@
 # Blackfin, where CTest runs it in bfin-elf-run. Same source both ways.
 set(JIM_TESTS
     test_fixed:jim_dsp
+    test_mem:jim_dsp
     test_osc_sine:jim_dsp
     test_osc_blep:jim_dsp
     test_svf:jim_dsp

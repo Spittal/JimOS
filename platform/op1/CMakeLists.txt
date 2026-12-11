@@ -223,5 +223,8 @@ target_compile_definitions(jimos-diag-ruler PRIVATE JIM_DIAG_USB=1 JIM_DIAG_RULE
 set_source_files_properties(
     src/clocks.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c
     src/os_main.c src/radio.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c
-    src/leds.c src/crash.c src/screen_text.c src/mem.c
+    src/leds.c src/crash.c src/screen_text.c
     PROPERTIES COMPILE_OPTIONS -Os)
+# E375: memcpy and memset are on the drawing path and the audio path's: for speed, and never turned into calls to
+# themselves (GCC's loop-pattern pass would).
+set_source_files_properties(src/mem.c PROPERTIES COMPILE_OPTIONS "-O2;-fno-tree-loop-distribute-patterns")
