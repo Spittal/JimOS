@@ -13880,3 +13880,30 @@ starts of frame 7,360 a second, so the bus was live) but the Mac never configure
 ## E347: chord, a note effect adding up to six notes to each note played (in progress, chordkey lane)
 
 ## E348: key, a note effect keeping every note in a key (in progress, chordkey lane)
+
+## E349: a stolen voice fades before its note starts (no more pop at the voice limit) (2026-12-10)
+
+The owner: "when a voice gets cut off because of the limit it pops out, a digital pop". In poly, a note with no free
+voice takes the oldest (released first, else held). The shared voice (core/dsp/voice.c) reset that voice's envelope
+to 0 and reported JIM_VOICE_STARTED at once; every engine then reset its oscillators' phases and its level ramp to 0
+at that frame. A voice still sounding at full level stepped to silence mid-cycle: a pop.
+
+**Changed:** a voice taken from a note still sounding is the new note's at once (note, id, pitch, velocity, its
+expression cleared by age as before: MPE's start values arriving just after the note on still land), but its sound
+fades first. Its next tick returns level 0 (each engine ramps its level linearly across the tick, 32 frames, 0.73 ms)
+with its old phases running at the new pitch; at the tick after, `jim_voices_tick` starts its envelope and returns it
+with STARTED | TRIGGERED, and every engine on the shared voice (bricks, belt, sine, sink, hottub, toad, sampler,
+fabric, gears, collage) now follows that mask as it follows an event's. A key up during the fade: the note starts and
+releases at once. A stop or fewer voices during it: nothing starts (the voice silenced where it is). A stolen note
+starts at most two ticks (1.45 ms) late; a note on a free or silent voice exactly as before. `jim_voices_tick` now
+returns the mask (it returned nothing); the voice code is linked into each module, so no ABI changes.
+
+**Measured** (test_engine_sine's new `test_steal_no_pop`: eight notes held, a ninth steals the oldest at a frame
+where it is at its peak): the steepest step between two samples near the steal was 4.7 times the eight notes' own
+steepest with the old code (0x05AA630E against 0x01322DCB), 0.65 times with this (0x00C7BBB1). test_voice's
+`test_steal_fades` checks the order (silent tick, then started), the key up and the stop.
+
+**Goldens:** the chords scenario steals voices (from 2.03 s: the renders before and after are equal to that frame and
+differ after it). Its hash changed for sine, gears, sink, hottub, bricks, toad and collage, and for every effect's
+test through gears' chords (halo, filter, chef, moon, opto, reverb, delay, eq, drive). Host and the Blackfin simulator
+agree on each new hash; block sizes 1, 7, 16, 32, 64 and 512 agree.

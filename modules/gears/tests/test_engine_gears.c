@@ -13,7 +13,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x8bce7bd9u
+#define GOLDEN_CHORDS 0x4d797ab1u
 /* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
 #define GOLDEN_PLAY_MODES 0x2375b209u
 #define GOLDEN_GRIND 0xd62fc7d5u

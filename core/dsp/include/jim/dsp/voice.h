@@ -40,7 +40,11 @@
  * Play modes:
  *   poly    one voice a note, `voices` of them; a note takes a free voice, else the oldest released one, else the
  *           oldest held one; a note pressed again while its voice releases takes that voice back. With glide on, a
- *           new note glides from the last note played.
+ *           new note glides from the last note played. A voice taken from a note still sounding (stolen) is the new
+ *           note's at once (its note, pitch and expression), but its sound fades to silence over the next tick and
+ *           the envelope starts at the tick after (E349: cut at once, the level stepped and the engine's phases reset
+ *           under it, it popped): jim_voices_tick returns it with JIM_VOICE_STARTED | TRIGGERED, so an engine reads
+ *           that mask as an event's.
  *   mono    voice 0, over a stack of JIM_VOICE_STACK held notes (the oldest dropped when full): the note that sounds
  *           is the last pressed, the lowest or the highest of them (note priority). Every change of the sounding note
  *           retriggers the envelope from where it is.
@@ -203,6 +207,10 @@ typedef struct jim_voice {
     uint8_t moved;       /* increment changed at the last tick or event */
     uint8_t struck;      /* the note's velocity as it arrived, 0..127 */
     uint8_t id;          /* E314: the note's id (0: none) */
+    /* E349: taken from a note still sounding (stolen): 1 while its level ramps to 0 (one tick), 2 faded; then
+     * jim_voices_tick starts its envelope and reports JIM_VOICE_STARTED. The note, its pitch and its expression are
+     * the new note's from the note on. */
+    uint8_t stealing;
 } jim_voice;
 
 /* E314: the notes' own expression, for an engine that plays it (jim_voices_expressive): voice i's is note[i].
@@ -316,7 +324,9 @@ static inline uint32_t jim_voice_take(jim_voices *vs, unsigned i)
 }
 
 /* Once a tick, before the voices' ticks: bend, and the notes' own expression on its way. */
-void jim_voices_tick(jim_voices *vs);
+/* Once a control tick, before the voices' own (jim_voice_tick). Returns the voices with news (as a note's event
+ * does): a note on a stolen voice starts here (E349), so the engine reads their news as at an event. */
+uint32_t jim_voices_tick(jim_voices *vs);
 /* Glide one tick, and a new increment if the pitch moved: jim_voice_tick's slow part. */
 void jim_voice_retune(jim_voices *vs, jim_voice *v);
 
@@ -326,6 +336,10 @@ void jim_voice_retune(jim_voices *vs, jim_voice *v);
 static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
 {
     jim_voice *v = &vs->voice[i];
+    if (__builtin_expect(v->stealing != 0, 0)) { /* E349: ramped to silence over this tick, the next note after it */
+        v->stealing = 2;
+        return 0;
+    }
     const q31 level = jim_curve_tick(&v->amp, &vs->curve);
     if (v->target != v->pitch || ((v->pitch + v->offset + vs->bend) >> (JIM_VOICE_PITCH_SHIFT - 8)) != v->at) {
         jim_voice_retune(vs, v);

@@ -166,9 +166,14 @@ static void step(sampler *s, unsigned i, uint32_t r, uint32_t to_tick)
 }
 
 /* Every tick: bend, then each awake voice's envelope and pitch. */
+static void follow(sampler *s, uint32_t mask);
+
 static void control_tick(sampler *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     for (unsigned i = 0; i < VOICES; i++) {
         if (!(s->awake & (1u << i))) {
             continue;

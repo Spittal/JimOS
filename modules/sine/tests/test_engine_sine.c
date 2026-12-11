@@ -12,7 +12,7 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x85a389bdu
+#define GOLDEN_CHORDS 0xf2e178d1u
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 512u
@@ -87,6 +87,45 @@ static void test_runner_refusals(void)
                JIM_RUNNER_EVENTS_UNSORTED);
 }
 
+/* E349: a ninth note held steals a voice still sounding. Cut at once, the voice's level stepped to 0 and its phase
+ * reset under it: a pop. Faded over a tick first, the largest step between two samples around the steal is no bigger
+ * than the eight notes' own steepest. */
+static q31 steal_left[44100];
+
+static void test_steal_no_pop(void)
+{
+    jim_event events[9];
+    for (unsigned i = 0; i < 8u; i++) {
+        events[i] = (jim_event){ .frame = 0, .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(48 + 3 * i), .velocity = 127 };
+    }
+    /* the stolen voice (the oldest, 48: 130.8 Hz) near its peak, 65.25 cycles in; between two ticks */
+    const uint32_t at = 21998u;
+    events[8] = (jim_event){ .frame = at, .type = JIM_EVENT_NOTE_ON, .note = 36, .velocity = 127 }; /* low: its own slope small */
+    jim_runner runner;
+    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sine, state_memory, sizeof state_memory, 32, events, 9),
+               JIM_RUNNER_OK);
+    q31 right[32];
+    for (uint32_t done = 0; done < 44100u; done += 32u) {
+        const uint32_t frames = 44100u - done < 32u ? 44100u - done : 32u;
+        jim_runner_render(&runner, steal_left + done, right, frames);
+    }
+    int64_t steady = 0, around = 0;
+    for (uint32_t i = at - 11025u; i < at; i++) {
+        const int64_t d = (int64_t)steal_left[i] - steal_left[i - 1];
+        steady = d < 0 ? (-d > steady ? -d : steady) : (d > steady ? d : steady);
+    }
+    for (uint32_t i = at; i < at + 256u; i++) {
+        const int64_t d = (int64_t)steal_left[i] - steal_left[i - 1];
+        around = d < 0 ? (-d > around ? -d : around) : (d > around ? d : around);
+    }
+    test_print("     steepest step: steady ");
+    test_print_hex((uint32_t)steady);
+    test_print(", at the steal ");
+    test_print_hex((uint32_t)around);
+    test_print("\n");
+    CHECK(around <= steady + steady / 4);
+}
+
 int main(void)
 {
     test_print("test_engine_sine\n");
@@ -94,5 +133,6 @@ int main(void)
     RUN(test_runner_refusals);
     RUN(test_block_size_invariance);
     RUN(test_golden);
+    RUN(test_steal_no_pop);
     return test_summary();
 }

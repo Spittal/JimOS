@@ -291,9 +291,14 @@ static inline __attribute__((always_inline)) void control_voices(hottub_state *s
     }
 }
 
+static void follow(hottub_state *s, uint32_t mask);
+
 static void control_tick(hottub_state *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     s->ticks++;
     s->wow_phase += WOW_STEP;
     if (__builtin_expect(s->shared.expressed != 0, 0)) { /* a note has its own expression: its timbre heard */

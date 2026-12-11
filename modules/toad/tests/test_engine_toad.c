@@ -5,7 +5,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0xdddda335u
+#define GOLDEN_CHORDS 0x7a1b599du
 #define GOLDEN_TALK 0xc69203adu
 #define MAX_BLOCK 64u
 

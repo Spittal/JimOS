@@ -6,7 +6,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0xc8aaab99u
+#define GOLDEN_CHORDS 0x8d4158d1u
 #define GOLDEN_BUILD 0x0e989955u
 #define GOLDEN_UNISON 0xd598865du
 #define MAX_BLOCK 64u

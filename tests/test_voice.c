@@ -673,6 +673,72 @@ static void test_key_tracking(void)
 }
 
 /* The voice count: how many poly uses (and unison stacks, up to its four); fewer lets the others go. */
+/* E349: a voice stolen from a note still sounding is the new note's at once, but fades over one tick before its
+ * envelope starts (cut at once, it popped); a key up or a stop meanwhile are kept. */
+static void test_steal_fades(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    jim_voices_set(&vs, JIM_VOICE_COUNT, 0); /* one voice */
+    jim_voices_note_on(&vs, 60, 100);
+    jim_voice_take(&vs, 0);
+    q31 level = 0;
+    for (int t = 0; t < 200; t++) {
+        jim_voices_tick(&vs);
+        level = jim_voice_tick(&vs, 0);
+    }
+    CHECK(level > 0);
+    /* stolen: the new note's at once, no start yet */
+    CHECK_EQ_I(jim_voices_note_on(&vs, 64, 90), 0u);
+    CHECK_EQ_I(vs.voice[0].note, 64);
+    CHECK_EQ_I(vs.voice[0].held, 1);
+    CHECK_EQ_I(vs.voice[0].increment, jim_note_to_increment(64));
+    CHECK_EQ_I(vs.voice[0].stealing, 1);
+    /* the next tick: silent (the engine ramps to 0 across it), nothing started */
+    CHECK_EQ_I(jim_voices_tick(&vs), 0u);
+    CHECK_EQ_I(jim_voice_tick(&vs, 0), 0);
+    CHECK_EQ_I(vs.voice[0].active, 1);
+    /* the one after: started and triggered, as an event's news */
+    CHECK_EQ_I(jim_voices_tick(&vs), 1u);
+    CHECK_EQ_I(jim_voice_take(&vs, 0), JIM_VOICE_STARTED | JIM_VOICE_TRIGGERED);
+    CHECK_EQ_I(vs.voice[0].stealing, 0);
+    level = jim_voice_tick(&vs, 0);
+    for (int t = 0; t < 200; t++) {
+        jim_voices_tick(&vs);
+        level = jim_voice_tick(&vs, 0);
+    }
+    CHECK(level > 0);
+    /* a key up while it fades: it starts, then releases at once */
+    jim_voices_note_on(&vs, 67, 100);
+    jim_voices_note_off(&vs, 67);
+    jim_voices_tick(&vs);
+    jim_voice_tick(&vs, 0);
+    CHECK_EQ_I(jim_voices_tick(&vs), 1u);
+    CHECK_EQ_I(jim_voice_take(&vs, 0) & (JIM_VOICE_STARTED | JIM_VOICE_RELEASED),
+               JIM_VOICE_STARTED | JIM_VOICE_RELEASED);
+    CHECK_EQ_I(vs.voice[0].held, 0);
+    /* a stop while it fades: nothing starts, silent */
+    for (int t = 0; t < 20000; t++) {
+        tick_all(&vs);
+    }
+    jim_voices_note_on(&vs, 60, 100);
+    for (int t = 0; t < 200; t++) {
+        tick_all(&vs);
+    }
+    jim_voices_note_on(&vs, 62, 100);
+    CHECK_EQ_I(vs.voice[0].stealing, 1);
+    jim_voices_stop(&vs);
+    CHECK_EQ_I(vs.voice[0].stealing, 0);
+    CHECK_EQ_I(jim_voices_tick(&vs), 0u);
+    CHECK_EQ_I(jim_voice_tick(&vs, 0), 0);
+    CHECK_EQ_I(vs.voice[0].active, 0);
+    /* a voice that has fallen silent isn't stolen: it starts at once */
+    jim_voice_take(&vs, 0); /* the stop's release */
+    jim_voices_note_on(&vs, 65, 100);
+    CHECK_EQ_I(vs.voice[0].stealing, 0);
+    CHECK_EQ_I(jim_voice_take(&vs, 0), JIM_VOICE_STARTED | JIM_VOICE_TRIGGERED);
+}
+
 static void test_voice_count(void)
 {
     jim_voices vs;
@@ -1305,6 +1371,7 @@ int main(void)
     RUN(test_glide_options);
     RUN(test_velocity);
     RUN(test_key_tracking);
+    RUN(test_steal_fades);
     RUN(test_voice_count);
     RUN(test_tuning);
     RUN(test_bend);

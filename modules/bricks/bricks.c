@@ -270,9 +270,14 @@ static void voice_control(bricks_state *s, unsigned i, uint32_t frames)
     }
 }
 
+static void follow(bricks_state *s, uint32_t mask);
+
 static void control_tick(bricks_state *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     for (unsigned i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {

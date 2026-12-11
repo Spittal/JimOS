@@ -217,10 +217,21 @@ VOICE_COLD void jim_voices_init(jim_voices *vs)
     }
 }
 
+/* E349: a note waiting on a fading voice, given up (a stop, fewer voices): the voice goes silent where it is, so its
+ * next tick ramps it to 0 as the fade would have. */
+JIM_INLINE void cancel_steal(jim_voice *v)
+{
+    if (v->stealing) {
+        v->stealing = 0;
+        v->amp = (jim_curve_at){ 0 };
+    }
+}
+
 /* Inline: a setting's change is on process()'s stack (jim_voices_follow), which is counted. */
 JIM_INLINE void stop_all(jim_voices *vs)
 {
     for (unsigned i = 0; i < JIM_VOICES; i++) {
+        cancel_steal(&vs->voice[i]);
         gate_off(vs, &vs->voice[i]);
     }
     vs->depth = 0;
@@ -272,6 +283,7 @@ JIM_INLINE void set_count(jim_voices *vs, uint8_t count)
             stop_all(vs); /* the stack's voices change places */
         }
         for (unsigned i = count; i < JIM_VOICES; i++) {
+            cancel_steal(&vs->voice[i]);
             gate_off(vs, &vs->voice[i]);
         }
         vs->count = count;
@@ -387,7 +399,7 @@ static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck, uint8_t id
     }
     for (unsigned i = 0; i < count && !pick; i++) { /* its own voice, releasing */
         jim_voice *v = &vs->voice[i];
-        if (v->active && !v->held && v->note == note && v->id == id) {
+        if (v->active && !v->held && !v->stealing && v->note == note && v->id == id) {
             pick = v;
             fresh = 0;
         }
@@ -405,9 +417,16 @@ static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck, uint8_t id
             }
         }
     }
+    /* E349: taken from a note still sounding: faded first (jim/dsp/voice.h, poly) */
+    const int steal = fresh && (pick->stealing || (pick->active && !jim_curve_silent(&pick->amp)));
     pick->unison = 0;
     pick->id = id;
     place_unison(vs, pick);
+    if (steal) {
+        sound(vs, pick, note, struck, 0, glide); /* its level and phases kept for the fade */
+        pick->stealing = pick->stealing ? pick->stealing : 1u;
+        return news_mask(vs);
+    }
     sound(vs, pick, note, struck, fresh, glide);
     gate_on(vs, pick);
     return news_mask(vs);
@@ -539,6 +558,7 @@ uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note)
             if (v->held && v->note == note && v->id == id) {
                 gate_off(vs, v);
             }
+
         }
         return news_mask(vs);
     }
@@ -670,7 +690,25 @@ static VOICE_COLD __attribute__((noinline)) void express_tick(jim_voices *vs)
     vs->moving = (uint8_t)still;
 }
 
-void jim_voices_tick(jim_voices *vs)
+/* E349: stolen voices that have faded: their notes' envelopes start (a key already up: released at once). */
+static VOICE_COLD __attribute__((noinline)) uint32_t start_stolen(jim_voices *vs)
+{
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        jim_voice *v = &vs->voice[i];
+        if (v->stealing == 2u) {
+            v->stealing = 0;
+            v->amp = (jim_curve_at){ 0 };
+            v->news |= JIM_VOICE_STARTED;
+            gate_on(vs, v);
+            if (!v->held) {
+                gate_off(vs, v);
+            }
+        }
+    }
+    return news_mask(vs);
+}
+
+uint32_t jim_voices_tick(jim_voices *vs)
 {
     jim_curve_play_tick(&vs->curve);
     const int32_t d = vs->bend_target - vs->bend;
@@ -678,6 +716,11 @@ void jim_voices_tick(jim_voices *vs)
     if (vs->expressed) { /* E314 */
         express_tick(vs);
     }
+    uint32_t faded = 0;
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        faded |= vs->voice[i].stealing == 2u;
+    }
+    return faded ? start_stolen(vs) : 0u;
 }
 
 void jim_voice_retune(jim_voices *vs, jim_voice *v)

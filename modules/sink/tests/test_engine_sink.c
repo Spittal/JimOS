@@ -8,7 +8,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x95d4886du
+#define GOLDEN_CHORDS 0x9206ff6du
 #define GOLDEN_SWEEP 0x87d2e58du
 #define MAX_BLOCK 64u
 

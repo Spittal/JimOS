@@ -315,9 +315,14 @@ static inline __attribute__((always_inline)) void control_voices(gears_state *s,
     }
 }
 
+static void follow(gears_state *s, uint32_t mask);
+
 static void control_tick(gears_state *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     if (__builtin_expect(s->shared.expressed != 0, 0)) { /* a note has its own expression: its timbre heard */
         control_voices(s, 1);
     } else {

@@ -205,9 +205,14 @@ static void voice_control(toad_state *s, voice *v, uint32_t frames)
                                    : (v->level_target - v->level) / (int32_t)frames;
 }
 
+static void follow(toad_state *s, uint32_t mask);
+
 static void control_tick(toad_state *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     s->vibrato_phase += VIBRATO_STEP;
     if (s->talk_step) {
         const uint32_t next = s->talk_phase + s->talk_step;

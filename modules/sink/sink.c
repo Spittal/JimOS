@@ -179,9 +179,14 @@ static void voice_control(sink_state *s, voice *v, uint32_t frames)
                                    : (v->level_target - v->level) / (int32_t)frames;
 }
 
+static void follow(sink_state *s, uint32_t mask);
+
 static void control_tick(sink_state *s)
 {
-    jim_voices_tick(&s->shared);
+    const uint32_t started = jim_voices_tick(&s->shared);
+    if (__builtin_expect(started != 0u, 0)) {
+        follow(s, started); /* E349: a stolen voice's note, started after its fade */
+    }
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {

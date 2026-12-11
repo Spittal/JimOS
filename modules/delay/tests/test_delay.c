@@ -14,7 +14,7 @@
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
-#define GOLDEN_GEARS_CHORDS 0x84e07e71u
+#define GOLDEN_GEARS_CHORDS 0xe5b9b495u
 
 #define MAX_BLOCK 512u
 #define RATE 44100u
