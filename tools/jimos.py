@@ -450,7 +450,11 @@ def run(args: list[str]) -> int:
     started = time.monotonic()
     for offset in range(0, len(image), CHUNK):
         send(CHUNK_REQUEST, offset & 0xFFFF, offset >> 16, image[offset:offset + CHUNK])
-    send(RUN_REQUEST, RUN_VALUE, 0, len(image).to_bytes(4, "little") + zlib.crc32(image).to_bytes(4, "little"))
+    try:
+        send(RUN_REQUEST, RUN_VALUE, 0, len(image).to_bytes(4, "little") + zlib.crc32(image).to_bytes(4, "little"))
+    except OSError as error:  # E361: an image in standby refuses (a warm start would drive the unpowered panel)
+        sys.exit(f"jimos: the unit refused to run it ({error}): is its power switch off (standby)? Switch it on, "
+                 "then run again (E361)")
     if target == "device":  # what the unit runs now, for the next holder (docs/parallel.md)
         head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, text=True).stdout.strip()
