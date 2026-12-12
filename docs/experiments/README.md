@@ -16229,3 +16229,22 @@ after E374 to E396 (the one before, at 92b85afa, is in the file's history). Agai
 one channel heard 6,015 cycles a block to 5,509, with a tape and a mixer 18,844 to 17,832; the synth page's frame
 452,044 to 259,957. `bench_os_frame`'s "gears" and "tape" rows are still the stale ones E373 names: not fixed.
 
+## E397: 0.1.9: the rest of the audit (2026-12-12, perf lane)
+
+`JIM019.OP1` (package sha256 409fe8f3…, image sha256 7f1cad6e…; gate passed: the panel's 106 steps and the display's
+27 values as TE-BOOT's), the `jimos-os-empty` image. **Made ready, not installed: the copy to the unit is the
+owner's to ask for.** Since 0.1.8: E385 (wide strokes on few cells), E386 (the transmit interrupt's hang fixed),
+E387 (the present's copies overlapped), E388 (the output loop, a meter), E389 (text a glyph at a time, a strip
+played from the index, three divisions), E390 (start-of-frame interrupts only when paced), E391 (free space kept),
+E392 (the volume knob's read), E393 (the core's saves start no scan or walk), E394 (the storage's step after a
+frame), E395 (the loop's stages reported; the motion search). The status page's version expectations and
+`status-system.png` changed with the version (looked at).
+
+**Checks, from the release commit (7812a5f9):** `scripts/check.sh --device` and `jimos test` pass. **The dry run
+from RAM** (the same image bytes): `JimOS 0.1.9 started`, mounted at 324 ms, the setup restored, USB configured, a
+chord played and the tape's page shown, 0 blocks late in 60 s. Its only warnings are the three `memory: less big
+memory than it asked` at the restore, which the installed 0.1.8 logs too (3) and every run tonight did.
+
+Nothing in it changes how the image starts, restarts, uses memory or the caches, so the milestone's safety-net
+images and the burst test were not run again (docs/first-flash.md).
+
