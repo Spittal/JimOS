@@ -102,12 +102,6 @@ JIM_COLD int jim_yaffs_correct_ecc(uint8_t *data, uint16_t ecc0, uint16_t ecc1, 
     return bits == 1u ? 1 : -1; /* one bit of the stored ECC itself: the data is right */
 }
 
-JIM_COLD int jim_yaffs_correct_part(uint8_t *data, const uint8_t *spare, uint32_t part)
-{
-    const uint8_t *e = spare + 32u + 4u * part;
-    return jim_yaffs_correct(data, (uint16_t)(e[0] | e[1] << 8), (uint16_t)(e[2] | e[3] << 8));
-}
-
 JIM_COLD int jim_yaffs_correct_part_ecc(uint8_t *data, const uint8_t *spare, uint32_t part, const uint16_t ecc[2])
 {
     const uint8_t *e = spare + 32u + 4u * part;

@@ -34,7 +34,6 @@
 
 #include <stdint.h>
 
-#define JIM_OP1_ARENA_BYTES (4u << 20) /* each of its two pages */
 #define JIM_OP1_CONTEXT_BYTES 4096u /* the audio path's context page */
 /* E331 (the owner's decision 1, 2026-12-10): an isolated call's user stack is its only stack limit, as large as the
  * pages allow, at the bottom of its context with a guard page below it. The audio path's: the 4 KB page's share

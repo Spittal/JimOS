@@ -30,15 +30,6 @@
     .weak _jim_exc_save
     .weak _jim_crash_exc_crash
 
-/* E253: where a call's cycles go. With JIM_ISOLATE_STAMPS defined, CYCLES is written into the frame's spare words at
- * each stage (96 the entry, 100 before the RTI into the module, 104 its exception back, 108 the way back raised,
- * 112 IVG15, 116 IVG14, 120 before the RTS); isolate_test.c prints them. Off in what ships: two instructions a stamp. */
-#ifdef JIM_ISOLATE_STAMPS
-#define STAMP(reg, off) reg = CYCLES; [P5 + off] = reg;
-#else
-#define STAMP(reg, off)
-#endif
-
 #define IPEND_H 0xFFE0
 #define IPEND_L 0x2108
 #define IMASK_L 0x2104
@@ -61,7 +52,6 @@ _jim_op1_ucall:
     [--SP] = FP;
     [--SP] = RETS;
     P5 = R0;
-    STAMP(R0, 96)
     CLI R3;
     /* Which levels are in service: IVG15 (the main loop), one handler's (IVG6-14: handlers don't nest, audio-stack.md),
      * or both. Anything else (an exception's, an NMI's, two handlers') is refused. */
@@ -175,7 +165,6 @@ _jim_op1_ucall:
     /* E253: L0-L3 and the loop counters aren't cleared here (they were until E253): the caller is compiled C, which
      * has them zero at every call (the ABI: circular addressing off, no hardware loop around a call); they are
      * cleared on the way back, where the module may have left anything. */
-    STAMP(R0, 100)
     R0 = [P5 + 4];
     R1 = [P5 + 8];
     R2 = [P5 + 12];
@@ -192,7 +181,6 @@ _jim_op1_ucall:
 
 /* Where a module's callback returns to (RETS), in user mode. JUMP after EXCPT: anomaly 05000494's workaround (an
  * EXCPT lost to a simultaneous NMI is issued again). */
-    .global _jim_op1_user_return
     .type _jim_op1_user_return, STT_FUNC
 _jim_op1_user_return:
     EXCPT 15;
@@ -215,7 +203,6 @@ _jim_op1_isolate_exc:
     CC = P5 == 0;
     IF CC JUMP .Lorphan;
 .Lx_have:
-    STAMP(R1, 104)
     [P5 + 44] = R0;
     R1 = RETX;              /* where: a fault's place; a return's too (E251: a bus error found at the call's end) */
     [P5 + 48] = R1;
@@ -404,7 +391,6 @@ _jim_op1_hwerr:
     [P5 + 36] = R1;
     CSYNC;
 .Lr_raise:
-    STAMP(R1, 108)
     R1 = [P5 + 60];
     CC = BITTST (R1, 15);
     IF !CC JUMP .Lr_14;
@@ -421,7 +407,6 @@ _jim_op1_resume15:
     P5.H = _jim_op1_ucall_top;
     P5.L = _jim_op1_ucall_top;
     P5 = [P5];
-    STAMP(R0, 112)
     R1 = [P5 + 60];
     R0 = 0x7FFF (Z);
     R1 = R1 & R0;
@@ -445,7 +430,6 @@ _jim_op1_resume14:
     P5.H = _jim_op1_ucall_top;
     P5.L = _jim_op1_ucall_top;
     P5 = [P5];
-    STAMP(R0, 116)
     R0 = [P5 + 68];
     RETI = R0;              /* the handler's own way back (the main loop's PC, or a module's) */
     R2 = 0;
@@ -482,7 +466,6 @@ _jim_op1_resume14:
     LC1 = R0;
     R0 = [P5 + 64];
     STI R0;                 /* the caller's mask; nothing is taken before the RTS (IPEND[4]) */
-    STAMP(R0, 120)
     R0 = [P5 + 36];
     RETS = [SP++];
     FP = [SP++];

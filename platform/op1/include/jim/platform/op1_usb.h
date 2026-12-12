@@ -1,13 +1,13 @@
 /*
- * A minimal USB device on the OP-1's USB port, for diagnostics (E30): it
- * enumerates as a vendor-specific device with no endpoints but the control
- * endpoint, and says what it has to say in its string descriptors, which a
- * computer shows without any driver (macOS: system_profiler SPUSBDataType).
+ * The OP-1's USB port as a device, "JimOS" (1209:0001): a vendor interface for the developer commands (SAFETY.md S5:
+ * vendor requests on endpoint 0, the screen stream on a bulk endpoint), USB MIDI, USB audio both ways and, in disk
+ * mode, mass storage. Its strings are shown by a computer without any driver (macOS: system_profiler
+ * SPUSBDataType).
  *
- * The controller is set up with TE-BOOT's register values (its upload mode,
- * traced in op1emu, E30), at full speed. Polled: no interrupts. Endpoint 0
- * only; standard requests, vendor requests from device to host (reads) if the
- * image handles them, and the restart request; anything else is stalled.
+ * The controller is set up with TE-BOOT's register values (its upload mode, traced in op1emu, E30). Endpoint 0 is
+ * polled from the main loop (jim_op1_usb_service); the start of frame and the streams run by interrupt
+ * (jim_op1_usb_interrupt_start). Vendor requests go to the image's handlers; the restart request is handled here;
+ * anything else is stalled.
  */
 #ifndef JIM_PLATFORM_OP1_USB_H
 #define JIM_PLATFORM_OP1_USB_H
@@ -104,8 +104,8 @@ typedef int (*jim_op1_usb_vendor_out)(uint8_t request, uint16_t value, uint16_t 
 void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
 
 /* The restart request (SAFETY.md S5, E34): vendor, host to device, no data, request 2, value 0x7E57
- * (tools/op1_usb.py --reboot). Acknowledged; then jim_op1_usb_restart_asked() is 1 and the image
- * should, after a few more polls (the host sees the status stage), call jim_op1_restart(). */
+ * (tools/op1_usb.py --reboot). Acknowledged; jim_op1_usb_service then polls a little longer (the host sees the
+ * status stage) and restarts the unit through its watchdog (jim_op1_restart). */
 #define JIM_OP1_USB_RESTART_REQUEST 2u
 /* E188: the screen stream, vendor OUT with no data: value 1 on, 0 off (bulk IN endpoint 7). Each frame: a 16-byte
  * header ("JSCR", the frame's number, its time in microseconds since boot by the log's millisecond clock, width and
@@ -114,7 +114,6 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
 #define JIM_OP1_USB_STREAM_REQUEST 14u
 #define JIM_OP1_USB_SCREEN_HEADER 16u
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u
-int jim_op1_usb_restart_asked(void);
 
 /* M7: USB MIDI (USB Device Class Definition for MIDI Devices 1.0): a MIDI function beside the vendor interface,
  * interfaces 1 (audio control) and 2 (MIDI streaming), one jack each way on bulk endpoint 1 (64-byte packets). Call

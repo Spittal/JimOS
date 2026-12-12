@@ -24,7 +24,6 @@
 #define JIM_ALIVE_MAGIC 0x4A414C56u /* "JALV" */
 
 enum {
-    JIM_CRASH_NONE = 0,
     JIM_CRASH_EXCEPTION = 1, /* EVT3: SEQSTAT's EXCAUSE says which; RETX the instruction */
     JIM_CRASH_HWERROR = 2,   /* EVT5: SEQSTAT's HWERRCAUSE; RETI where the core was when it was raised (later) */
     JIM_CRASH_HANG = 3,      /* the last run ended with no clean restart: the watchdog, or the power */

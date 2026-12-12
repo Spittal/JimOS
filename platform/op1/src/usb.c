@@ -976,11 +976,6 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler)
     vendor_out = handler;
 }
 
-int jim_op1_usb_restart_asked(void)
-{
-    return restart_asked;
-}
-
 void jim_op1_usb_start(void)
 {
     for (int i = 1; i <= JIM_OP1_USB_STRINGS; i++) {

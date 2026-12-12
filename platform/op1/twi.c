@@ -102,8 +102,6 @@ static const allowed_read status_reads[] = {
 #undef JIM_TWI_READ
 };
 
-static uint32_t refused;
-
 static int allowed(uint8_t device, uint8_t reg, uint8_t value)
 {
     for (uint32_t i = 0; i < sizeof allowlist / sizeof allowlist[0]; i++) {
@@ -148,7 +146,6 @@ static void settle(void);
 jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value)
 {
     if (!allowed(device, reg, value)) {
-        refused++;
         return JIM_TWI_REFUSED;
     }
     settle();
@@ -319,7 +316,6 @@ static void settle(void)
 jim_twi_status jim_op1_twi_read_start(uint8_t device, uint8_t reg, unsigned bytes)
 {
     if (!listed_read(device, reg, bytes) || device == 0x64u) { /* the gauge's repeated start: blocking only */
-        refused++;
         return JIM_TWI_REFUSED;
     }
     if (split_phase != SPLIT_IDLE) {
@@ -365,7 +361,6 @@ jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned by
         listed |= status_reads[i].device == device && status_reads[i].bytes == bytes;
     }
     if (!listed || bytes < 1u || bytes > 16u) {
-        refused++;
         return JIM_TWI_REFUSED;
     }
     settle();
@@ -433,7 +428,6 @@ jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned
         listed = same;
     }
     if (!listed || length < 1u || length > 8u) {
-        refused++;
         return JIM_TWI_REFUSED;
     }
     settle();
@@ -466,7 +460,6 @@ jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned
 jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)
 {
     if (!listed_read(device, reg, bytes)) {
-        refused++;
         return JIM_TWI_REFUSED;
     }
     settle();
@@ -520,11 +513,6 @@ jim_twi_status jim_op1_twi_read_codec(uint16_t *value)
         *value = (uint16_t)(bytes[0] << 8 | bytes[1]);
     }
     return result;
-}
-
-uint32_t jim_op1_twi_refused(void)
-{
-    return refused;
 }
 
 uint16_t jim_op1_twi_failed_stat(jim_twi_status *status)

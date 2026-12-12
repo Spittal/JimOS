@@ -230,8 +230,6 @@ static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write"
 #define GUARD_WORD 0x6A7Du
 static volatile uint32_t deep_audio_ret = 0xFFFFFFFFu;
 #define NOWHERE 0x04000000u /* the first address above the 64 MB of SDRAM (ADR 0009: EBIU_SDBCTL's EBSZ) */
-const jim_op1_ucall_frame *jim_op1_isolate_frame(int audio); /* isolate.c */
-static volatile uint32_t stamps_audio[8], stamps_audio_total = 0xFFFFFFFFu;
 /* The drawing modules: descriptors the core's isolation opens as a loaded file's (no file: nothing to check). */
 enum { KIT, DRAW_OUT, DRAW_WRITE, LIST, IMAGE, EMPTY_DRAW, DRAWERS };
 static const jim_module drawers[DRAWERS] = {
@@ -374,14 +372,6 @@ void jim_op1_isolate_test_audio(const int32_t *in)
     const uint32_t e0 = jim_op1_cycles();
     (void)run(EMPTY, (const void *)empty, 0, 0, 200000u, 0); /* again: the windows are in already */
     uint32_t t3 = jim_op1_cycles();
-    if (t3 - e0 < stamps_audio_total) { /* E253: the cheapest call's stages */
-        stamps_audio_total = t3 - e0;
-        const jim_op1_ucall_frame *f = jim_op1_isolate_frame(1);
-        for (uint32_t k = 0; k < 7u; k++) {
-            stamps_audio[k] = f->spare[k];
-        }
-        stamps_audio[7] = e0;
-    }
     (void)empty();
     uint32_t t4 = jim_op1_cycles();
     a_iso_n++;
@@ -458,29 +448,6 @@ static void window_on_nowhere(uint32_t i)
     domains[i].data[1] = 0x00010000u | 0x00000004u | 0x00000001u; /* PAGE_4KB | CPLB_USER_RD | CPLB_VALID */
 }
 
-/* E253: a call's stages from its stamps (isolate_entry.S, JIM_ISOLATE_STAMPS; all 0 without). `before`: CYCLES before
- * the C call, `after`: after it. */
-static void say_stamps(const char *who, const volatile uint32_t *st, uint32_t before, uint32_t after)
-{
-    if (!st[0]) {
-        return;
-    }
-    jim_hal_log(JIM_LOG_INFO, "isolate", who);
-    say("  C before the entry ", st[0] - before);
-    say("  the entry to the RTI into the module ", st[1] - st[0]);
-    say("  the module and its exception back ", st[2] - st[1]);
-    say("  the exception's work to the way back raised ", st[3] - st[2]);
-    if (st[5]) {
-        say("  to IVG15 ", st[4] - st[3]);
-        say("  to IVG14 ", st[5] - st[4]);
-        say("  IVG14 to the RTS ", st[6] - st[5]);
-    } else {
-        say("  to IVG15 ", st[4] - st[3]);
-        say("  IVG15 to the RTS ", st[6] - st[4]);
-    }
-    say("  C after ", after - st[6]);
-}
-
 /* E252: this image has no modules of its own and mounts no storage; module files are pushed into it (`jimos module
  * push`, isolated). A push fills no place, so once the bad modules are done the synth's place walks through every
  * synth that is loaded, 3 s each (the drum's takes its first), for them to be played with `jimos do`: each one's
@@ -527,21 +494,10 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
     if (!measured && t >= 1000u) { /* the main loop's calls */
         measured = 1;
         uint32_t min = 0xFFFFFFFFu, sum = 0, dmin = 0xFFFFFFFFu;
-        static uint32_t st[8];
-        uint32_t st_a = 0, st_b = 0;
         for (int i = 0; i < 1000; i++) {
             uint32_t a = jim_op1_cycles();
             (void)run(EMPTY, (const void *)empty, 0, 0, 40000000u, 0);
             uint32_t b = jim_op1_cycles();
-            if (b - a < min) {
-                const jim_op1_ucall_frame *f = jim_op1_isolate_frame(0);
-                for (uint32_t k = 0; k < 7u; k++) {
-                    st[k] = f->spare[k];
-                }
-                st[5] = 0; /* no IVG14 from the main loop */
-                st_a = a;
-                st_b = b;
-            }
             (void)empty();
             uint32_t c = jim_op1_cycles();
             min = b - a < min ? b - a : min;
@@ -551,7 +507,6 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: an empty call isolated, min cycles ", min);
         say("main loop: an empty call isolated, mean cycles ", sum / 1000u);
         say("main loop: an empty call direct, min cycles ", dmin);
-        say_stamps("main loop: the cheapest empty call's stages (cycles)", st, st_a, st_b);
         /* E234: kit_draw through the core's isolated draw (the window, the check, the join), against it direct */
         jim_canvas c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
         uint32_t imin = 0xFFFFFFFFu, isum = 0, kmin = 0xFFFFFFFFu, ksum = 0, calls = 0, imiss = 0, kmiss = 0;
@@ -620,11 +575,6 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("audio: blocks, good failed: ", good_fails);
         say("audio: good's own count of calls ", ((good_state *)homes[GOOD])->calls);
         say("sentinel (0x5EA7 = 24231): ", sentinel);
-        if (stamps_audio_total != 0xFFFFFFFFu) {
-            say_stamps("audio: the cheapest empty call's stages (cycles)", stamps_audio, stamps_audio[7],
-                       stamps_audio[7] + stamps_audio_total);
-            stamps_audio_total = 0xFFFFFFFFu;
-        }
         a_iso_n = a_iso_sum = a_dir_sum = a_empty_sum = a_switch_sum = 0;
         a_iso_min = a_dir_min = a_empty_min = a_empty_dir_min = a_switch_min = 0xFFFFFFFFu;
     }

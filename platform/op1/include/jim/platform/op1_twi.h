@@ -38,9 +38,6 @@ jim_twi_status jim_op1_twi_read_start(uint8_t device, uint8_t reg, unsigned byte
  * JIM_TWI_IDLE if none was started; else its status, and with JIM_TWI_OK its bytes in `out`. */
 jim_twi_status jim_op1_twi_read_result(uint8_t *out);
 
-/* Writes and reads refused since start (each one a bug to fix, never to allow away). */
-uint32_t jim_op1_twi_refused(void);
-
 /* E153: TE-BOOT's bus clear, as it does at every start (op1emu's trace): the controller enabled, 33 clock pulses by
  * SCLOVR, then a stop made by hand (SDAOVR, released with the clock high). A device left in the middle of a byte by a
  * reset (it has its own supply: the processor's reset doesn't reach it) holds SDA low and every transfer times out;

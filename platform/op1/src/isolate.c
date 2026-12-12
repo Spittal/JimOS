@@ -102,13 +102,6 @@ typedef struct level_t {
 static level_t audio_level;
 static level_t main_level __attribute__((section(".sdram")));
 
-/* E253 (isolate_test.c): the frame of the last call from the audio path or the main loop, for its stamps. */
-const jim_op1_ucall_frame *jim_op1_isolate_frame(int audio);
-COLD const jim_op1_ucall_frame *jim_op1_isolate_frame(int audio)
-{
-    return audio ? &audio_level.f : &main_level.f;
-}
-
 int jim_op1_isolate_on(void)
 {
     return arena != 0;
