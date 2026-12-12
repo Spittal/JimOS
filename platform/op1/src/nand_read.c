@@ -43,13 +43,18 @@ static int expired(uint32_t start, uint32_t us)
     return jim_op1_cycles() - start > us * (JIM_OP1_CYCLES_PER_MS / 1000u);
 }
 
+/* E380: every wait here tests its condition once more when its time is up. The waits run in the main loop and the
+ * audio's interrupt preempts them, for longer than TIMEOUT_US with a heavy set (2.1 ms measured): a wait preempted
+ * between its test and expired() gave up on a chip that had answered long before, and a byte's wait that gave up left
+ * its read request in the write buffer for good (p. 20-3: it stays until NFC_READ is read). */
+
 /* A write-buffer slot free (p. 20-3: software must not overflow it). */
 static int room(void)
 {
     const uint32_t start = jim_op1_cycles();
     while (MMR16(NFC_STAT) & WB_FULL) {
         if (expired(start, TIMEOUT_US)) {
-            return -1;
+            return (MMR16(NFC_STAT) & WB_FULL) ? -1 : 0;
         }
     }
     return 0;
@@ -83,7 +88,7 @@ static int ready(void)
     const uint32_t start = jim_op1_cycles();
     while (!(MMR16(NFC_STAT) & WB_EMPTY) || !(MMR16(NFC_IRQSTAT) & NBUSYIRQ)) {
         if (expired(start, TIMEOUT_US)) {
-            return -1;
+            return (MMR16(NFC_STAT) & WB_EMPTY) && (MMR16(NFC_IRQSTAT) & NBUSYIRQ) ? 0 : -1;
         }
     }
     return 0;
@@ -98,6 +103,9 @@ static int byte_in(uint8_t *out)
     const uint32_t start = jim_op1_cycles();
     while (!(MMR16(NFC_IRQSTAT) & RD_RDY)) {
         if (expired(start, TIMEOUT_US)) {
+            if (MMR16(NFC_IRQSTAT) & RD_RDY) {
+                break;
+            }
             return -1;
         }
     }
@@ -116,7 +124,7 @@ int jim_nand_reset(void)
     const uint32_t start = jim_op1_cycles();
     while (!(MMR16(NFC_STAT) & WB_EMPTY) || !(MMR16(NFC_STAT) & NBUSY)) {
         if (expired(start, TIMEOUT_US)) {
-            return -1;
+            return (MMR16(NFC_STAT) & WB_EMPTY) && (MMR16(NFC_STAT) & NBUSY) ? 0 : -1;
         }
     }
     return 0;

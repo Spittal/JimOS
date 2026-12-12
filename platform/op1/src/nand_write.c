@@ -134,12 +134,16 @@ static int expired(uint32_t start, uint32_t us)
     return jim_op1_cycles() - start > us * (JIM_OP1_CYCLES_PER_MS / 1000u);
 }
 
+/* E380: every wait here tests its condition once more when its time is up: the audio's interrupt preempts these
+ * waits for longer than they allow (2.1 ms measured with a heavy set), and a wait preempted between its test and
+ * expired() gave up on a chip that had answered: a program that had succeeded was reported failed, and the filesystem
+ * retired and marked a good block. */
 static int room(void)
 {
     const uint32_t start = jim_op1_cycles();
     while (MMR16(NFC_STAT) & WB_FULL) {
         if (expired(start, 2000u)) {
-            return -1;
+            return (MMR16(NFC_STAT) & WB_FULL) ? -1 : 0;
         }
     }
     return 0;
@@ -182,6 +186,9 @@ static int finish(uint32_t us)
     const uint32_t start = jim_op1_cycles();
     while (!(MMR16(NFC_STAT) & WB_EMPTY) || !(MMR16(NFC_IRQSTAT) & NBUSYIRQ)) {
         if (expired(start, us)) {
+            if ((MMR16(NFC_STAT) & WB_EMPTY) && (MMR16(NFC_IRQSTAT) & NBUSYIRQ)) {
+                break;
+            }
             return -1;
         }
     }
@@ -446,6 +453,9 @@ static int dma_part(uint8_t *out, uint16_t *ecc)
     uint32_t start = jim_op1_cycles();
     while (MMR16(NFC_RST) & ECC_RST) {
         if (expired(start, PART_US)) {
+            if (!(MMR16(NFC_RST) & ECC_RST)) {
+                break;
+            }
             return -1;
         }
     }
@@ -464,6 +474,10 @@ static int dma_part(uint8_t *out, uint16_t *ecc)
             break;
         }
         if (expired(start, PART_US)) {
+            const uint16_t last = MMR16(DMA2(DMA_IRQ_STATUS)); /* E380: once more */
+            if ((last & DMA_DONE) && !(last & DMA_ERR)) {
+                break;
+            }
             return -1;
         }
     }
@@ -476,6 +490,9 @@ static int dma_part(uint8_t *out, uint16_t *ecc)
             break;
         }
         if (expired(done, PART_US)) {
+            if (!(MMR16(NFC_STAT) & PG_RD_STAT)) {
+                break;
+            }
             return -1;
         }
     }

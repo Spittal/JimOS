@@ -15434,7 +15434,15 @@ image just started mounted (E362) and the test images never saw it.
 the condition once more before failing, so that being preempted can't fail a wait. Then a read-only survey of the
 bad blocks (which marks are the factory's or TE's, which are ours), and what to do about ours is the owner's to say.
 
-**In the tree now:** the log lines only: the controller's status at start, between passes when it isn't at rest
+**Fixed in the driver (the owner's approval, 2026-12-11):** each of the nine waits (nand_read.c: a buffer slot, ready,
+a byte, the reset; nand_write.c: a buffer slot, a program's or erase's finish, the ECC reset, a page part's DMA, the
+page access's end) tests its condition once more when its time is up, and fails only if it still doesn't hold. No
+command, address, datum or timeout changes. `scripts/check.sh`, emu-nand-write, emu-nand-dma, emu-store-yaffs and
+emu-yaffs-write pass (the emulator has no timing: they show nothing broke, not that the race is gone). **Not yet
+shown on the unit:** a run from RAM starts with the controller as the installed 0.1.7 leaves it, stuck, so the fixed
+driver can only be watched once it is the installed image, or once a start may drop a read request left behind.
+
+**Also in the tree:** log lines: the controller's status at start, between passes when it isn't at rest
 (0x0011), and at a hand-over with whether the storage was idle (`jim_op1_ramrun_pending`).
 
 **Apart from this, 128-frame chunks tried in the simulator, not kept** (the owner approved the change; what was found
