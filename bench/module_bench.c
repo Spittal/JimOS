@@ -33,6 +33,7 @@
 #include "jim/os.h"
 #include "jim/platform/sim.h"
 
+#include "host/place.h"
 #include "module_bench_file.h" /* jim_bench_jmod[], jim_bench_jmod_bytes: the module file (tools/jimos_module.py) */
 
 #define W 320
@@ -361,64 +362,20 @@ static void notes(const jim_module *m, int on, int shift)
     }
 }
 
-/* ---- where a kind goes ---- */
+/* ---- where a kind goes: tests/support/host/place.h, the module host's too ---- */
 
-typedef struct where {
-    jim_unit unit;
-    unsigned place;
-    const char *mode; /* the mode key that shows its page, or null */
-    int plays;        /* it is played: the chord is held while it is measured */
-} where;
+static jim_place at;
 
-static where where_of(const jim_module *m)
+static void settle(void)
 {
-    switch (m->kind) {
-    case JIM_MODULE_SYNTH: return (where){ JIM_UNIT_SYNTH, 0, "synth", 1 };
-    case JIM_MODULE_DRUM: return (where){ JIM_UNIT_DRUM, 0, "drum", 1 };
-    case JIM_MODULE_INPUT: return (where){ JIM_UNIT_INPUT, 0, 0, 0 };
-    case JIM_MODULE_EFFECT: return (where){ JIM_UNIT_SYNTH, 1, 0, 1 };
-    case JIM_MODULE_MASTER: return (where){ JIM_UNIT_MASTER, 0, 0, 1 };
-    case JIM_MODULE_NOTE: return (where){ JIM_UNIT_SYNTH, JIM_NOTE_PLACE, 0, 1 };
-    case JIM_MODULE_SYNTH_EXPRESSION: return (where){ JIM_UNIT_SYNTH, JIM_STYLE_PLACE, 0, 1 };
-    case JIM_MODULE_DRUM_EXPRESSION: return (where){ JIM_UNIT_DRUM, JIM_STYLE_PLACE, 0, 1 };
-    case JIM_MODULE_MODULATOR: return (where){ JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0, 1 };
-    case JIM_MODULE_TAPE: return (where){ JIM_UNIT_TAPE, 0, "tape", 1 };
-    case JIM_MODULE_MIXER: return (where){ JIM_UNIT_MIXER, 0, "mixer", 1 };
-    case JIM_MODULE_RECORDER: return (where){ JIM_UNIT_RECORDER, 0, 0, 1 };
-    case JIM_MODULE_CLOCK: return (where){ JIM_UNIT_CLOCK, 0, 0, 1 };
-    default: return (where){ JIM_UNITS, 0, 0, 0 }; /* a utility: a page, no place in the audio path */
-    }
+    run(4, 0);
 }
-
-static where at;
 
 /* The module put afresh where its kind goes, with `values` (q15; JIM_OS_NO_VALUE: its initial one; null: all initial)
  * as the core sends them. 0, or -1. */
 static int place(const int16_t *values)
 {
-    int r;
-    switch (module->kind) {
-    case JIM_MODULE_SYNTH:
-    case JIM_MODULE_DRUM:
-    case JIM_MODULE_INPUT:
-        r = jim_os_set_source(at.unit, module, values, 0, 0, 0, 0);
-        break;
-    case JIM_MODULE_EFFECT:
-        if (jim_os_chain_length(at.unit)) {
-            (void)jim_os_remove(at.unit, 1);
-            run(4, 0);
-        }
-        r = jim_os_insert_loaded(at.unit, 1, module, values, 0, 0, 0, 0);
-        break;
-    default:
-        r = jim_os_put_loaded(at.unit, at.place, module, values, 0, 0, 0);
-        if (!r && module->kind == JIM_MODULE_MODULATOR) {
-            r = jim_os_route(at.unit, 0, JIM_UNIT_SYNTH, 0, 0); /* it moves the saw's first parameter */
-        }
-        break;
-    }
-    run(4, 0); /* the old one let go, the new one's events in */
-    return r;
+    return jim_place_put(module, values, settle);
 }
 
 static void say(const char *what, int value)
@@ -642,7 +599,7 @@ int main(void)
         jim_sim_puts("module bench: loaded, but not found by its id\n");
         return 1;
     }
-    at = where_of(module);
+    at = jim_place_of(module);
     jim_sim_puts("module bench: ");
     jim_sim_puts(module->name);
     jim_sim_puts(" (");

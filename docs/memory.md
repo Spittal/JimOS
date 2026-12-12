@@ -95,7 +95,8 @@ lent it where it is (`jim_isolate_lend`, the platform's `lend`):
 ## The contract for modules (the module ABI, ADR 0013)
 
 What a module may assume about its memory, and what it must not. `jim/module.h` says the same at each field;
-`tests/test_relocate.c` checks every in-tree module against it.
+`tests/support/moved.c` checks a module against it: `jimos module build` runs it for any module, and in the tree it
+is each module's test `moved_<dir>`.
 
 **What you ask for**
 - `state_size` and `state_align` (at most 32): your state, everything `process()` reads every sample. Keep it small:

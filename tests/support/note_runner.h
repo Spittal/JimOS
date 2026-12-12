@@ -1,7 +1,7 @@
 /*
- * Running a note effect (JIM_MODULE_NOTE, ABI 6) as the host will: chunks of at most 64 frames, the clock published
- * before each and moved on after it (core/os/src/clock.c), the scripted input delivered between chunks, notes() asked
- * for each chunk's events. What it gives is hashed (frame, type, note, velocity), checked (sorted, inside the chunk,
+ * Running a note effect (JIM_MODULE_NOTE, ABI 6) as the host will: chunks of at most 64 frames, the core's clock
+ * published before each and moved on after it (the module host's clock alone: support/module_host.h, so the test
+ * links jim_module_host), the scripted input delivered between chunks, notes() asked for each chunk's events. What it gives is hashed (frame, type, note, velocity), checked (sorted, inside the chunk,
  * at most JIM_NOTES_MAX, no note ended that wasn't sounding) and kept for the test to look at.
  *
  * Script frames should be multiples of 448 (1, 7 and 64 divide it), so every chunk size delivers them at the same
@@ -12,8 +12,8 @@
 
 #include <stdint.h>
 
-#include "../core/os/src/clock.h"
 #include "jim/module.h"
+#include "support/module_host.h"
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
@@ -44,12 +44,11 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
     for (uint32_t i = 0; i < state_bytes; i++) {
         bytes[i] = 0;
     }
-    static jim_clock_counter clock;
-    static jim_transport_status shared; /* the transport service's state (E257), its clock the counter's */
+    static jim_transport_status shared; /* the transport service's state (E257), its clock the core's counter's */
     static const jim_transport_service shared_transport = JIM_TRANSPORT_QUIET(&shared);
-    jim_clock_init(&clock, bpm_x100 ? bpm_x100 : 12000u, 4);
+    jim_host_clock_start(bpm_x100 ? bpm_x100 : 12000u, 4);
     shared = (jim_transport_status){ 0 };
-    shared.clock = *jim_clock_public(&clock);
+    shared.clock = *jim_host_clock_publish();
     if (note_run_groove) {
         shared.groove = *note_run_groove;
     }
@@ -69,10 +68,10 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
             m->handle_event(state, &e);
         }
         if (script->tempo_at && script->tempo_at == done) {
-            jim_clock_set_tempo(&clock, script->tempo);
+            jim_host_clock_tempo(script->tempo);
         }
         const uint32_t n = frames - done < chunk ? frames - done : chunk;
-        shared.clock = *jim_clock_publish(&clock);
+        shared.clock = *jim_host_clock_publish();
         jim_event out[JIM_NOTES_MAX + 1];
         const uint32_t k = m->notes(state, n, out, JIM_NOTES_MAX);
         if (k > JIM_NOTES_MAX) {
@@ -100,7 +99,7 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
                 r->log[r->count++].frame = done + e->frame;
             }
         }
-        jim_clock_advance(&clock, n);
+        jim_host_clock_advance(n);
         done += n;
     }
 }

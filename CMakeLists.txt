@@ -94,6 +94,7 @@ add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn
 add_subdirectory(core/os)         # the JimOS core
+add_subdirectory(tests/support/host) # test support: the module host, the core around a module's test
 
 if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)

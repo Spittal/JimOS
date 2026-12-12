@@ -1,11 +1,12 @@
 /*
  * The mixer (docs/plans/m5-mix.md, ADR 0009) through its module ABI: at its defaults the tape's own sum, bit for bit
- * (with the real tape); every level and pan against a 64-bit reference; constant power; ramps that don't depend on
+ * (with the real tape, in the core: the module host); every level and pan against a 64-bit reference; constant power; ramps that don't depend on
  * the block size; banks for any track count; saturation; in place; save and load; a golden hash.
  */
 #include "jim/engines/mixer.h"
-#include "jim/engines/tape.h"
+#include "jim/manifest.h"
 #include "jim/ui.h"
+#include "support/module_host.h"
 #include "support/test.h"
 
 #include "../gains.h"
@@ -153,78 +154,67 @@ static void test_defaults_are_the_sum(void)
     }
 }
 
-/* With the real tape: its process() with silence in equals its tracks through the mixer at its defaults. */
-static uint64_t tape_a[JIM_TAPE_STATE_BYTES / 8u], tape_b[JIM_TAPE_STATE_BYTES / 8u];
-static int16_t pool_a[4 * 44100], pool_b[4 * 44100]; /* E303: the tape needs two chunks' room at least */
+/* With the real tape, in the core (support/module_host.h): the tape is another module, installed beside this one as
+ * an owner has it (jim_host_install: the host's alone, so this case is). Three tracks of noise recorded from the
+ * input, then played twice from the start: through this mixer at its defaults, and with the mixer removed (the
+ * multitrack's own sum). The core's output is the same, bit for bit. */
+#define TAKE (60u * BLOCK)
+static q31 heard[TAKE], alone_l[TAKE], alone_r[TAKE], mixed_l[TAKE], mixed_r[TAKE];
 
-static void tape_event(void *s, jim_event_type type, uint8_t param, int down, q15 value)
+static void to_the_start(void)
 {
-    const jim_event e = { 0, type, 0, (uint8_t)down, param, value };
-    jim_engine_tape.handle_event(s, &e);
+    jim_host_press("stop");
+    jim_host_run(0, 0, 44100, BLOCK); /* the reels run down (0.74 s from normal speed): at rest before it is moved */
+    jim_host_key("stop", 1); /* stop held + left: back to the start */
+    jim_host_press("left");
+    jim_host_key("stop", 0);
+    jim_host_run(0, 0, 4 * BLOCK, BLOCK);
 }
 
 static void test_with_the_tape(void)
 {
-    start(JIM_TAPE_TRACKS);
-    const jim_module_config ca = { .max_frames = BLOCK, .bulk = pool_a, .bulk_bytes = sizeof pool_a };
-    static jim_tracks_status tape_lent; /* the second tape's: its tracks lent, into the mixer's buffers */
-    static const jim_tracks_service tape_service = { .state = &tape_lent };
-    tape_lent.count = tape_lent.lent = JIM_TAPE_TRACKS;
-    for (unsigned t = 0; t < JIM_TAPE_TRACKS; t++) {
-        tape_lent.track[t] = tracks[t];
+    static const char *const track_key[3] = { "t1", "t2", "t3" };
+    jim_host_start();
+    const jim_module *tape = jim_host_install("org.jimos.tape");
+    CHECK(tape != 0);
+    if (!tape) {
+        return;
     }
-    const jim_module_config cb = { .max_frames = BLOCK, .bulk = pool_b, .bulk_bytes = sizeof pool_b,
-                                   .tracks = &tape_service };
-    jim_engine_tape.init(tape_a, &ca);
-    jim_engine_tape.init(tape_b, &cb);
-    void *both[2] = { tape_a, tape_b };
-    q31 in[BLOCK], ta_l[BLOCK], ta_r[BLOCK], tb_l[BLOCK], tb_r[BLOCK];
-    int bad = 0;
-    /* record three tracks of noise on both, then play: one through process, the other through the mixer */
-    for (unsigned phase = 0; phase < 4; phase++) {
-        for (unsigned k = 0; k < 2; k++) {
-            if (phase < 3) {
-                tape_event(both[k], JIM_EVENT_KEY, (uint8_t)(JIM_MKEY_T1 + phase), 1, 0);
-                tape_event(both[k], JIM_EVENT_KEY, (uint8_t)(JIM_MKEY_T1 + phase), 0, 0);
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0);
-            }
-            tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_PLAY, 1, 0);
-            tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_PLAY, 0, 0);
-            if (phase < 3) {
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0);
-            }
+    CHECK_EQ_I(jim_host_put(tape, 0), 0);
+    CHECK_EQ_I(jim_host_add(&jim_engine_mixer, JIM_MANIFEST_MIXER), 0);
+    CHECK_EQ_I(jim_host_put(&jim_engine_mixer, 0), 0);
+    jim_host_press("mic"); /* the input heard with the channels: what the tape records */
+    jim_host_press("tape");
+    seed = 12345u;
+    for (unsigned take = 0; take < 3; take++) {
+        for (uint32_t i = 0; i < TAKE; i++) {
+            heard[i] = (q31)(rnd() & 0xFFFF0000u) >> 1;
         }
-        const uint32_t seed_at = seed;
-        for (unsigned block = 0; block < 60; block++) {
-            for (uint32_t i = 0; i < BLOCK; i++) {
-                in[i] = phase < 3 ? (q31)(rnd() & 0xFFFF0000u) >> 1 : 0;
-            }
-            jim_engine_tape.process(tape_a, in, in, ta_l, ta_r, BLOCK);
-            jim_engine_tape.process(tape_b, in, in, tb_l, tb_r, BLOCK);
-            if (phase == 3) {
-                for (uint32_t i = 0; i < BLOCK; i++) {
-                    live_l[i] = live_r[i] = 0;
-                }
-                mix(JIM_TAPE_TRACKS, BLOCK);
-                for (uint32_t i = 0; i < BLOCK; i++) {
-                    bad += out_l[i] != ta_l[i] || out_r[i] != ta_r[i];
-                }
-            }
-        }
-        (void)seed_at;
-        for (unsigned k = 0; k < 2; k++) { /* stop, back to the start */
-            tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0);
-            tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0);
-            if (phase < 3) {
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0);
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_LEFT, 1, 0);
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_LEFT, 0, 0);
-                tape_event(both[k], JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0);
-            }
-        }
+        jim_host_press(track_key[take]);
+        jim_host_key("rec", 1);
+        jim_host_press("play");
+        jim_host_key("rec", 0);
+        jim_host_input(heard, heard, TAKE);
+        jim_host_run(0, 0, TAKE, BLOCK);
+        to_the_start();
+    }
+    jim_host_input(0, 0, 0);
+    jim_host_key("play", 1);
+    jim_host_key("play", 0);
+    jim_host_run(mixed_l, mixed_r, TAKE, BLOCK);
+    to_the_start();
+    CHECK_EQ_I(jim_host_remove(&jim_engine_mixer), 0);
+    jim_host_key("play", 1);
+    jim_host_key("play", 0);
+    jim_host_run(alone_l, alone_r, TAKE, BLOCK);
+    jim_host_press("stop");
+    int bad = 0, sounds = 0;
+    for (uint32_t i = 0; i < TAKE; i++) {
+        bad += mixed_l[i] != alone_l[i] || mixed_r[i] != alone_r[i];
+        sounds += alone_l[i] != 0;
     }
     CHECK_EQ_I(bad, 0);
-    CHECK(ta_l[BLOCK - 1u] != 0 || ta_l[0] != 0);
+    CHECK(sounds > (int)(TAKE / 2u)); /* the takes are heard */
 }
 
 /* Settles the gains (runs past the ramp) with silence. */
@@ -653,7 +643,7 @@ int main(void)
 {
     test_print("test_mixer\n");
     RUN(test_defaults_are_the_sum);
-    RUN(test_with_the_tape);
+    RUN_HOST(test_with_the_tape);
     RUN(test_levels_and_pans_against_reference);
     RUN(test_constant_power);
     RUN(test_pan_and_saturation);

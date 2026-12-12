@@ -13,5 +13,6 @@ if(JIM_TARGET STREQUAL "host")
     endif()
 endif()
 
-# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
-jim_module_test(test_mixer tests/test_mixer.c LIBS jim_engine_mixer jim_engine_tape jim_ui jim_os)
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`. One
+# case wants a tape beside it: the module host installs the tape's module file (the host's alone), so no tape is linked.
+jim_module_test(test_mixer tests/test_mixer.c LIBS jim_engine_mixer jim_ui jim_module_host)

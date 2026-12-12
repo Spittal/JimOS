@@ -50,4 +50,4 @@ if(NOT EXISTS ${JIM_MODULE_BENCH_FILE})
 endif()
 jim_add_sim_executable(jimos-module-bench module_bench.c ${no_store})
 target_include_directories(jimos-module-bench PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/module-bench)
-target_link_libraries(jimos-module-bench PRIVATE jim_os jim_exports gcc) # libgcc last: the shell divides
+target_link_libraries(jimos-module-bench PRIVATE jim_module_place jim_os jim_exports gcc) # libgcc last: the shell divides

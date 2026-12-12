@@ -1532,6 +1532,66 @@ Compiled C that keeps to the exports never meets these. The check is a first lin
 - `./jimos module list --target device` says which module runs how. `./jimos module info X.jmod` says what a file
   declares: privileged or isolated, and its capabilities.
 
+## The SDK's test support
+
+What `jimos sdk export` carries for a module's tests, so a module's folder builds and passes its tests with the SDK
+alone, wherever it is. A test includes these as `"support/..."`; the same test source builds in a JimOS tree and
+from an exported SDK.
+
+| Include | What it gives |
+|---|---|
+| `support/test.h` | `RUN`, `RUN_HOST`, `CHECK`, `CHECK_EQ_I`, the golden hash (`test_hash_stereo`) |
+| `support/module_checks.h` | `jim_test_descriptor`, `jim_test_named`: what every test asks of its descriptor |
+| `support/expression.h` | `jim_test_pressure_swells`: per-note expression in an instrument |
+| `support/transport_quiet.h` | `JIM_TRANSPORT_QUIET`: a transport service whose requests do nothing |
+| `support/note_runner.h` | a note effect run in chunks on the core's clock (`note_run_go`) |
+| `support/signal.h` | the generated test signal an effect's golden renders |
+| `jim/runtime/runner.h`, `jim/scenarios.h` | one module through a timeline of events; the shared scenarios |
+| `jim/manifest.h` | `JIM_MANIFEST_<FOLDER>`: what your `module.json` declares, written by the build |
+| `support/module_host.h` | the module host: the core around your module (below) |
+
+The core's own test support stays in the tree and is not for a module's test: the 64-bit reference of the
+fixed-point sweeps, the NAND in memory, the HAL with nothing behind it, and `state_host.h` (the core's reducer by its
+private header).
+
+**The module host** (`support/module_host.h`) is for a test that needs the core around its module: the real core in
+the test's process, with no hardware. The test never includes a header of the core or links it by name.
+
+| Call | What it does |
+|---|---|
+| `jim_host_start()` | the core at its start; again: back to it (places emptied, the transport stopped at 120 BPM) |
+| `jim_host_add(m, JIM_MANIFEST_METRONOME)` | your module installed, with what its `module.json` declares |
+| `jim_host_install("org.jimos.tape")` | another module your test needs, from the installed set's files (host only) |
+| `jim_host_put(m, values)`, `jim_host_remove(m)` | put where its kind belongs; its place emptied |
+| `jim_host_event(m, &event)` | an event for it, at the next block's start |
+| `jim_host_key`, `jim_host_press`, `jim_host_turn` | the unit's keys and encoders, by name |
+| `jim_host_note(note, velocity)` | a note, as MIDI brings one |
+| `jim_host_input(left, right, frames)` | the platform's input from the next block on |
+| `jim_host_run(left, right, frames, block)` | the core's output, the main loop's pass after each block |
+| `jim_host_locate(frames)` | the song moved there: the beat falls where the test expects it |
+| `jim_host_transport()` | the transport as modules read it |
+| `jim_host_ui("name")` | the screen drawn, then that record's value, as `expect ui` reads it |
+| `jim_host_clock_start`, `_tempo`, `_publish`, `_advance` | the core's clock alone, for a test that calls its module itself |
+
+`modules/metronome/tests/test_metronome.c` runs a clock's module in it; `modules/mixer/tests/test_mixer.c` installs
+a tape beside its mixer. In a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir>
+jim_module_host)`.
+
+**Sessions** are in the folder too: `tests/ui/*.jss`, their goldens beside them in `tests/ui/golden/`.
+`jimos-module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
+- Your module's file is in the simulator's modules folder when the session starts, among the bundled set, as on a
+  unit it was installed on. Nothing else about what is installed changes.
+- A session whose first line is `boot seed none` has your module alone: the first module of a kind fills its place.
+- Any other module a session needs, it loads itself: `module load PATH`.
+- `--update-goldens` writes the goldens; a session's name after `DIR` runs that one. Look at every PNG it writes.
+
+**The moved-state check** (ADR 0013, docs/memory.md): `jimos-module build` builds the SDK's `test/support/moved.c`
+with your module and runs it before a module file is written. A module whose state can't be moved between
+`process()` calls is refused there. In a tree it is also the test `moved_<dir>`, on both targets.
+
+`jimos sdk check` proves the whole of this on one of the tree's modules: `modules/metronome` copied out beside a
+freshly exported SDK, built there, its C tests and its session passed with the SDK alone (about 3 s).
+
 ## JimOS's own modules: the tree's `modules/`
 
 Every module JimOS ships is one folder under `modules/`, laid out as any author's would be:
@@ -1543,6 +1603,7 @@ modules/<dir>/
   include/jim/engines/<dir>.h its public header: extern const jim_module jim_engine_<dir>;
   <dir>.c, screen.c, ...      its sources; private headers beside them
   tests/test_<name>.c         its tests
+  tests/ui/<name>.jss         its sessions, their goldens in tests/ui/golden/
 ```
 
 `<dir>` is a C identifier (`input_mic`). The id (`org.jimos.input.mic`) needn't match it.
@@ -1550,7 +1611,8 @@ modules/<dir>/
 ```sh
 ./jimos module list                      # every module: id, version, kind, ABI, whether the package carries it (--json)
 ./jimos module info gears                # its manifest and computed fields (a folder, a folder name or an id; --json)
-./jimos module test modules/gears        # exactly its tests on the host (--device: in the Blackfin simulator too)
+./jimos module test modules/gears        # exactly its tests on the host, its sessions too (--device: the C tests
+                                         # in the Blackfin simulator too; --update-goldens: its sessions' goldens)
 ./jimos module check modules/gears       # module.json against the descriptor, its layering, its tests (--device)
 ./jimos module build modules/gears       # its library for both targets, check, the stack, then the module file
 ./jimos module bench modules/gears       # what it costs as the unit runs it ("What a module costs", below)

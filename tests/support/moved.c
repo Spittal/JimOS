@@ -1,13 +1,24 @@
 /*
- * ADR 0013's contract, for every in-tree module: its state may be moved between process() calls. Each module runs
+ * The moved-state check (ADR 0013), of one module: its state may be moved between process() calls. The module runs
  * from one copy of its state for a while; the state is then copied elsewhere and the first copy wiped, and the moved
  * copy must sound exactly as a copy that never moved (and hold no pointer into either copy). The core relies on this
  * when it moves a source into its role's fast share (core/os/src/audio.c, CMD_MOVE); a module that breaks it would
  * keep running in slow memory on the unit (the core checks for pointers before moving), and fail here first.
+ *
+ * A check every module passes, wherever it lives: `jimos module build` and the SDK's `jimos-module build` compile
+ * this file with the module and run it before a module file is written (JIM_MOVED_MODULE: its descriptor's name);
+ * in a JimOS tree it is also each module's test moved_<dir>, on the host and in the Blackfin simulator
+ * (tests/CMakeLists.txt), so `jimos module test DIR` and scripts/check.sh run it. It asks nothing of the core: the
+ * transport it gives is the test support's quiet one.
  */
-#include "every_module.h" /* each module's header and JIM_EVERY_MODULE, from the folders in modules/ (CMake) */
-#include "support/state_host.h"
+#include "jim/module.h"
 #include "support/test.h"
+#include "support/transport_quiet.h"
+
+#ifndef JIM_MOVED_MODULE
+#error "JIM_MOVED_MODULE: the module's descriptor (jim_engine_<name>)"
+#endif
+extern const jim_module JIM_MOVED_MODULE;
 
 #define BLOCK 64u
 #define BLOCKS 24u /* before the move, and again after */
@@ -21,6 +32,8 @@ static _Alignas(32) uint8_t audio_scratch[1024], idle_scratch[16384];
 static jim_album_status album_moving, album_still;
 static const jim_album_service album_moving_service = { .state = &album_moving }, album_still_service = { .state = &album_still };
 static jim_tracks_status lent; /* the tracks service's state (E285) */
+static jim_transport_status song; /* the transport's state: stopped, 120 BPM, 4/4 */
+static const jim_transport_service song_service = JIM_TRANSPORT_QUIET(&song);
 static const jim_tracks_service lent_service = { .state = &lent };
 static q31 in[BLOCK], left[BLOCK], right[BLOCK];
 static q31 track_mem[TRACKS][BLOCK];
@@ -53,6 +66,10 @@ static void start(const jim_module *e, void *state, void *bulk, jim_album_status
     clear(state, STATE_MAX);
     clear(bulk, BULK);
     clear(album, sizeof *album);
+    clear(&song, sizeof song);
+    song.tempo_x100 = 12000;
+    song.rate_q16 = 65536;
+    song.clock.beats_per_bar = 4;
     lent.count = lent.lent = TRACKS;
     for (uint32_t t = 0; t < TRACKS; t++) {
         lent.track[t] = tracks[t];
@@ -68,7 +85,7 @@ static void start(const jim_module *e, void *state, void *bulk, jim_album_status
         .tracks = has_tracks(e) ? &lent_service : 0,
         .album = e->kind != JIM_MODULE_RECORDER ? 0 : album == &album_moving ? &album_moving_service
                                                                               : &album_still_service,
-        .transport = &host_transport,
+        .transport = &song_service,
     };
     e->init(state, &config);
     const jim_event on = { 0, JIM_EVENT_NOTE_ON, 60, 100, 0, 0 };
@@ -132,9 +149,7 @@ static void check_module(const jim_module *e)
     if (e->state_size > STATE_MAX) {
         return;
     }
-    host_reset(0, 12000, 4);
     start(e, still, bulk_still, &album_still);
-    host_reset(0, 12000, 4);
     start(e, moving, bulk_moving, &album_moving);
     uint32_t h_still = 0x811C9DC5u, h_moved = 0x811C9DC5u;
     for (uint32_t b = 0; b < BLOCKS; b++) {
@@ -154,16 +169,13 @@ static void check_module(const jim_module *e)
     CHECK(h_moved == h_still); /* and it sounds the same */
 }
 
-static void test_every_module(void)
+static void test_moved(void)
 {
-    static const jim_module *const modules[] = { JIM_EVERY_MODULE };
-    for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
-        check_module(modules[i]);
-    }
+    check_module(&JIM_MOVED_MODULE);
 }
 
 int main(void)
 {
-    RUN(test_every_module);
+    RUN(test_moved);
     return test_summary();
 }

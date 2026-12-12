@@ -8,7 +8,9 @@ usage:
   jimos sdk check          the default one current; then one exported afresh into a temporary folder outside the tree,
                            and with it alone `jimos-module new` for every type an author writes, each built for the
                            unit and its file read back (scripts/check.sh; tests/test_module_scaffold.py does the
-                           simulator's half, a ctest a type)
+                           simulator's half, a ctest a type); and one of this tree's modules (modules/metronome)
+                           copied out beside it, built and tested there with the SDK alone: its C tests (the module
+                           host among them) and its session against its goldens
 
 What DIR holds:
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
@@ -20,8 +22,18 @@ What DIR holds:
                             (jim/modfile.h's JIM_MODFILE_STACKS), and the calls through the pointers a config gives
                             (a service's requests, the log's write...): mkjmod's stack check without the image's call
                             graph
-  host/lib/                 the libraries built for this computer (DSP, drawing, the UI kit), for a module's tests
-  test/support/             the test support (test.h: CHECK, RUN, the golden hash; its runner)
+  host/lib/                 the libraries built for this computer, for a module's tests: the DSP, drawing, the UI
+                            kit; the test support's runner and scenarios; and the module host with the core it hosts
+                            (libjim_module_host, libjim_module_place, libjim_os, libjim_hal_none: linked by `jimos-module test`, never
+                            named by a test)
+  host/sim/                 the simulator (jimos-sim), the bundled set it starts with (seed.bin) and every module of
+                            this JimOS as a simulator's module file (jmod/ID.jmod): a module's sessions run here, and
+                            the module host installs another module from jmod/ (jim_host_install)
+  test/support/             the test support a module's tests include as "support/...": test.h (CHECK, RUN, the golden
+                            hash) and its runner, module_checks.h, expression.h, transport_quiet.h, note_runner.h,
+                            signal.h (the generated test signal), module_host.h (the core around a module), and
+                            moved.c (the moved-state check `jimos-module build` runs)
+  test/include/             the engine runner and its scenarios ("jim/runtime/runner.h", "jim/scenarios.h")
   tools/                    mkjmod.py, check_stack.py, check_modules.py, jimos_module_sdk.py
   sdk.json                  JimOS's commit and ABI, the Blackfin toolchain's location, this computer's C compiler,
                             the folder a running `jimos sim` watches
@@ -50,16 +62,32 @@ HEADERS = {  # published: the contract and the libraries (tools/check_layers.py:
     "core/ui/include": ["jim/ui.h"],
     "core/hal/include": ["jim/input.h"],  # the keys and encoders jim/ui.h names; no jim/hal.h
 }
-HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", "jim_hal": "core/hal"}
+HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", "jim_hal": "core/hal",
+             # the test support's: the engine runner and its scenarios; the module host and the core it hosts
+             "jim_runtime": "tests/support/runner", "jim_scenarios": "tests/support/runner",
+             "jim_module_host": "tests/support/host", "jim_module_place": "tests/support/host", "jim_os": "core/os",
+             "jim_hal_none": "tests/support/host"}  # the HAL with nothing behind it, for the hosted core
 TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
-SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expression.h"]
+# The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
+# and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
+# (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), state_host.h (the core's reducer, by its private
+# header: a module's test asks the module host instead), test_io_sim.c (the Blackfin simulator's output).
+SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expression.h", "module_checks.h",
+           "note_runner.h", "module_host.h", "moved.c"]
+# Exported when it is there: the effects' generated test signal (docs/plans/modules-equal.md, phase 3) lands with its
+# own branch; until then an SDK simply has none.
+SUPPORT_WHEN_THERE = ["signal.h"]
+RUNNER_HEADERS = "tests/support/runner/include"  # jim/runtime/runner.h, jim/scenarios.h
+SIM = "platform/sim"  # jimos-sim, seed.bin, jmod/*.jmod
+PROOF = ROOT / "modules" / "metronome"  # `check` copies it out: its C tests use the module host, and it has a session
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
   bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
                                   input, master, note, modulator, clock, utility, synth-expression,
                                   drum-expression)
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
-  bin/jimos-module test DIR       its tests/test_*.c on this computer
+  bin/jimos-module test DIR       its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
+                                  simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
   bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once
 
 From a JimOS checkout, `jimos module build|test|push|install DIR` use this SDK for a folder outside the tree, and push
@@ -132,9 +160,12 @@ def sources() -> list[Path]:
     out += [ROOT / "core" / "os" / "exports.def", ROOT / "core" / "os" / "exports.list"]
     for base in HEADERS:
         out += list((ROOT / base).rglob("*.h"))
-    out += [ROOT / "tests" / "support" / s for s in SUPPORT]
+    out += [ROOT / "tests" / "support" / s for s in SUPPORT + SUPPORT_WHEN_THERE]
+    out += list((ROOT / RUNNER_HEADERS).rglob("*.h"))
     for d in HOST_LIBS.values():
-        out += list((ROOT / d / "src").rglob("*.c"))
+        out += list((ROOT / d).rglob("*.c"))
+    out += list((ROOT / "core" / "os" / "src").glob("*.h")) + list((ROOT / SIM).glob("*.[ch]"))
+    out += list((ROOT / "modules").glob("*/*.c")) + list((ROOT / "modules").glob("*/module.json"))  # host/sim/jmod
     return out
 
 
@@ -155,7 +186,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
         return fail("no Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
     else:
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
-        build("host", [*HOST_LIBS, "jimos-sim"])
+        build("host", [*HOST_LIBS, "jimos-sim", "jim_sim_seed"])
         build("bfin-sim", ["jimos-os-empty"])
     if out.exists():
         shutil.rmtree(out)
@@ -174,8 +205,15 @@ def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
     for lib, d in HOST_LIBS.items():
         shutil.copyfile(host / d / f"lib{lib}.a", out / "host/lib" / f"lib{lib}.a")
     (out / "test/support").mkdir(parents=True)
-    for s in SUPPORT:
+    for s in SUPPORT + [s for s in SUPPORT_WHEN_THERE if (ROOT / "tests/support" / s).exists()]:
         shutil.copyfile(ROOT / "tests/support" / s, out / "test/support" / s)
+    shutil.copytree(ROOT / RUNNER_HEADERS, out / "test/include")
+    # the simulator, the bundled set and each module's simulator file: a module's sessions, the module host's installs
+    (out / "host/sim/jmod").mkdir(parents=True)
+    shutil.copy2(host / SIM / "jimos-sim", out / "host/sim/jimos-sim")
+    shutil.copyfile(host / SIM / "seed.bin", out / "host/sim/seed.bin")
+    for jmod in sorted((host / SIM / "jmod").glob("*.jmod")):
+        shutil.copyfile(jmod, out / "host/sim/jmod" / jmod.name)
     (out / "tools").mkdir()
     for t in TOOLS:
         shutil.copyfile(ROOT / "tools" / t, out / "tools" / t)
@@ -235,6 +273,25 @@ def check() -> int:
             return f"jimos-module info ({kind}): not the file its manifest describes:\n{done.stdout}"
         return None
 
+    def copied_out() -> str | None:
+        """The plan's done-when (docs/plans/modules-equal.md): a module copied out of this repository builds and passes
+        its tests with the SDK alone. PROOF's folder, copied beside the exported SDK; `build` (the manifest, the
+        moved-state check, both module files), then `test` (its C tests, the module host's among them, and its
+        sessions against its goldens)."""
+        folder = work / PROOF.name
+        shutil.copytree(PROOF, folder, ignore=shutil.ignore_patterns("build", "*.actual.png"))
+        for step in (["build", str(folder)], ["test", str(folder)]):
+            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+                                  cwd=work)
+            text = done.stdout + done.stderr
+            if done.returncode:
+                return f"jimos-module {step[0]} of {PROOF.name}, copied out, failed:\n{text}"
+        ran = [line for line in text.splitlines() if line.endswith(": passed")]
+        tests = len(list((PROOF / "tests").glob("test_*.c"))) + len(list((PROOF / "tests" / "ui").glob("*.jss")))
+        if len(ran) != tests or not any(".jss" in line for line in ran):
+            return f"jimos-module test of {PROOF.name}, copied out: {len(ran)} of its {tests} tests and sessions ran:\n{text}"
+        return None
+
     with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-") as tmp:
         work = Path(tmp).resolve()
         if ROOT in work.parents:
@@ -243,12 +300,18 @@ def check() -> int:
         if status:
             return status
         with ThreadPoolExecutor() as pool:
+            proof = pool.submit(copied_out)
             problems = [p for p in pool.map(one, scaffolds) if p]
+            proved = proof.result()
     if problems:
         sys.stderr.write("\n".join(problems) + "\n")
         return fail(f"{len(problems)} of the scaffold's {len(scaffolds)} types failed with the SDK alone")
+    if proved:
+        sys.stderr.write(proved + "\n")
+        return fail(f"modules/{PROOF.name} doesn't build and pass its tests with the SDK alone")
     say(f"the scaffold of each type ({', '.join(scaffolds)}) built for the unit and read back with the exported SDK "
         "alone, outside the tree")
+    say(f"modules/{PROOF.name}, copied out beside it, built and passed its tests and its sessions with the SDK alone")
     return 0
 
 

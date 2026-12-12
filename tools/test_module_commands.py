@@ -121,8 +121,9 @@ def of_the_tree(work: Path) -> None:
     jimos("module", "info", "status", has="runs     isolated")
     info = parsed(jimos("module", "info", "org.jimos.status", "--json"), "jimos module info --json")
     check(info.get("manifest", {}).get("id") == "org.jimos.status" and info.get("problems") == [] and
-          info.get("tests") == ["test_status"] and info.get("computed", {}).get("state_size", 0) > 0,
-          f"jimos module info org.jimos.status --json: not status's manifest, computed fields and test: {info}")
+          sorted(info.get("tests", [])) == ["moved_status", "test_status"] and  # its own, and the moved-state check
+          info.get("computed", {}).get("state_size", 0) > 0,
+          f"jimos module info org.jimos.status --json: not status's manifest, computed fields and tests: {info}")
     jimos("module", "info", "no_such_module", status=2, has="no module folder or id")
     # a test program that isn't built yet is built: once it was left out, and ctest said "Not Run" (E323)
     (ROOT / "build" / "host" / "tests" / "test_status").unlink(missing_ok=True)

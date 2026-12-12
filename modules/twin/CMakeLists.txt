@@ -5,5 +5,5 @@ target_include_directories(jim_engine_twin PUBLIC include)
 target_link_libraries(jim_engine_twin PUBLIC jim_engine_api jim_dsp jim_gfx jim_ui)
 
 # Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`. The
-# note runner (tests/support/note_runner.h) drives it with the core's clock (jim_os).
-jim_module_test(test_twin tests/test_twin.c LIBS jim_engine_twin jim_os)
+# note runner (tests/support/note_runner.h) drives it with the core's clock (the module host's: jim_module_host).
+jim_module_test(test_twin tests/test_twin.c LIBS jim_engine_twin jim_module_host)

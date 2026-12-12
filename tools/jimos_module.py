@@ -8,10 +8,19 @@ usage:
   jimos module info DIR|ID [--json]        one module's manifest (module.json) and what the build knows (state,
                                            memory, controls), and its tests. DIR: modules/gears or gears;
                                            ID: org.jimos.gears
-  jimos module test DIR [--device]         builds and runs exactly that module's tests on the host (ctest's label
-                                           module:<dir>); --device: in the Blackfin simulator too
+  jimos module test DIR [--device] [--update-goldens] [SESSION...]
+                                           builds and runs exactly that module's tests on the host (ctest's label
+                                           module:<dir>): its C tests, the moved-state check (ADR 0013) and its
+                                           sessions (DIR/tests/ui/*.jss in the simulator, against the goldens in
+                                           DIR/tests/ui/golden/; the module's file is in the simulator's modules folder
+                                           when a session starts, among the bundled set; `boot seed none` first in
+                                           a session: it alone); --device: the C tests in the Blackfin simulator too;
+                                           --update-goldens: its sessions (all, or the SESSIONs named) run alone and
+                                           their goldens written: look at each PNG
   jimos module check DIR [--device]        its module.json against the compiled descriptor, its layering, its tests
-  jimos module build DIR                   its library for the host and the Blackfin, then check, the stack's worst
+  jimos module build DIR                   its library for the host and the Blackfin, then check (its tests, the
+                                           moved-state check among them: ADR 0013, tests/support/moved.c, as the SDK's
+                                           build runs it for a module outside the tree), the stack's worst
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
   jimos module bench DIR|FILE.jmod [--out RUN.json]
@@ -287,8 +296,9 @@ def test_on(preset: str, build: Path, folder: Path) -> int:
     if not found:
         say(f"modules/{folder.name} has no tests of its own on {preset} (docs/modules.md: tests/test_<name>.c)")
         return 0
-    programs = sorted({Path(t["program"]).name.removesuffix(".elf") for t in found})
-    build_targets(preset, build, [f"jim_engine_{folder.name}", *programs])
+    sessions = [t for t in found if t["name"].startswith("ui_module_")]  # run by a script: the simulator is built
+    programs = sorted({Path(t["program"]).name.removesuffix(".elf") for t in found if t not in sessions})
+    build_targets(preset, build, [f"jim_engine_{folder.name}", *programs, *(["jimos-sim"] if sessions else [])])
     say(f"{len(found)} tests of modules/{folder.name} on {preset}")
     jobs = str(os.cpu_count() or 4)
     return 0 if run(["ctest", "--test-dir", str(build), "-L", f"^module:{folder.name}$", "-j", jobs,
@@ -299,8 +309,24 @@ def has_toolchain() -> bool:
     return TOOLCHAIN.exists()
 
 
+def sessions(folder: Path, update: bool, names: list[str]) -> int:
+    """The folder's sessions alone, by the code the SDK's `jimos-module test` runs them with (--update-goldens)."""
+    build_targets("host", HOST, ["jimos-sim"])
+    m = manifest(folder) or {}
+    script = [sys.executable, "-I", str(ROOT / "tools" / "jimos_module_sdk.py"), "sessions", str(folder), "--sim",
+              str(HOST / "platform" / "sim" / "jimos-sim"), "--jmod",
+              str(HOST / "platform" / "sim" / "jmod" / f"{m.get('id')}.jmod"), *(["--update-goldens"] if update else []),
+              *names]
+    return subprocess.run(script, cwd=ROOT).returncode
+
+
 def cmd_test(args: list[str]) -> int:
-    folder = one_folder(args, "jimos module test DIR [--device]")
+    names = positional(args)
+    if not names:
+        fail("usage: jimos module test DIR [--device] [--update-goldens] [SESSION...]")
+    folder = resolve(names[0])
+    if "--update-goldens" in args or names[1:]:
+        return sessions(folder, "--update-goldens" in args, names[1:])
     status = test_on("host", HOST, folder)
     if "--device" in args:
         if not has_toolchain():
@@ -493,7 +519,9 @@ def main(args: list[str]) -> int:
     if verb == "new":
         return sdk(args)
     away = [outside(n) for n in positional(rest)]
-    if verb in ("build", "test", "info") and len(away) == 1 and away[0]:
+    if verb == "test" and away and away[0]:  # its sessions' names and --update-goldens go with it
+        return sdk([verb, str(away[0]), *[a for a in rest if a != positional(rest)[0]]])
+    if verb in ("build", "info") and len(away) == 1 and away[0]:
         return sdk([verb, str(away[0])])
     if verb == "check" and len(away) == 1 and away[0]:  # the manifest (in build), the build's checks, the tests
         return sdk(["build", str(away[0])]) or sdk(["test", str(away[0])])
