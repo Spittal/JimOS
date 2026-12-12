@@ -47,15 +47,19 @@ expect ui clock.state == not set yet: the clock reads 09:21:26
 expect visible
 expect screen golden/clock-new.png
 
-# help: every encoder by what it turns, the click that sets it
+# help, built as every module's is: the encoders left to right, each one's turn then its click (blue's click is the
+# host's: back to the list), then its notes
 down help
 expect ui help == utilities / clock
-expect ui hint.0 == blue click: back
-expect ui hint.1 == blue turn: month | shift: year
+expect ui hint.0 == blue turn: month | shift: year
+expect ui hint.1 == blue click: back
 expect ui hint.2 == green turn: day
 expect ui hint.3 == white turn: hour
 expect ui hint.4 == orange turn: minute
 expect ui hint.5 == orange click: set clock
+expect ui hint.6 == the unit's own date and time
+expect ui bar.crumbs == utilities / clock
+expect ui bar.back == blue
 up help
 
 # leaving without the orange click changes nothing

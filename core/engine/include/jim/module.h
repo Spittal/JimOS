@@ -82,14 +82,13 @@ typedef enum jim_module_kind {
     JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
      * listed in settings under "utilities". No audio: process() is never
-     * called and may be null. While its page is open it gets every encoder: each turn as
-     * JIM_EVENT_TURN (`param` the encoder, 4-7 with shift; the host keeps no values), each click but blue's as
-     * JIM_EVENT_TAP when that tap is named; a blue click goes back to the utilities list (the host's). JIM_EVENT_SHOWN
-     * 1 when it opens, 0 when it closes. One with its own draw() has the whole screen, the bottom bar's rows too
-     * (E281: it draws a bar itself if it wants one, jim_ui_bar); one without is drawn by the core from its parameters
-     * and `show`, as any module's page, over the core's bar. Every callback runs in the main loop; its state is given
-     * fresh (zeroed, init) each time it opens. Its time is the frame's (jim_ui_time). Its parameters' names are optional (help shows the
-     * ones it names). */
+     * called and may be null. Its page is a page like any module's: its parameters, taps, keys and help work as
+     * everywhere (a named parameter has a value the host keeps and sends as JIM_EVENT_PARAM; one also in `endless`
+     * gets its turns as JIM_EVENT_TURN). What differs comes from its having no place in the graph: its state is given
+     * fresh (zeroed, init) each time its page opens and is gone when it closes; every callback runs in the main loop;
+     * a blue click goes back to the utilities list (the host's); JIM_EVENT_SHOWN 1 when it opens, 0 when it closes;
+     * and one with its own draw() has the whole screen, the bottom bar's rows too (E281: it draws a bar itself if it
+     * wants one, jim_ui_bar). Its time is the frame's (jim_ui_time). */
     JIM_MODULE_UTILITY = 10,
     /* A drum instrument: the drum channel's source (the keyboard's 24 keys are its notes 36 to 59). As a synth in
      * every other way. */

@@ -46,8 +46,10 @@ expect ui stack.spin == 2
 
 down help                        # help: blue's click back, its turn, its notes
 expect ui help == utilities / stack
-expect ui hint.0 == blue click: back
-expect ui hint.1 == blue turn: build
+expect ui hint.0 == blue turn: build
+expect ui hint.1 == blue click: back
+expect ui hint.2 == orange turn: runs
+expect ui hint.3 == jimos and what is installed on it
 up help
 
 press enc1                       # a blue click: back to the list

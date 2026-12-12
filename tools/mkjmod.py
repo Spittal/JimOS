@@ -193,12 +193,15 @@ TYPES = {
         calls="`init`, `handle_event`, `process` (the click); `draw` or the kit's blocks."),
     "utility": dict(
         what="A page about the unit itself, with no audio.",
-        place="Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the "
-              "core draws its parameters as the kit's blocks, and the bottom bar.",
+        place="Settings (shift + help), utilities. Its page is a page like any module's: parameters with values the "
+              "host keeps (or `endless` ones, turned by detents), taps, the keys it asks for, help built from what "
+              "it declares. A blue click goes back to the list. One with its own `draw` has the whole screen, the "
+              "bar's rows too; without one the core draws its parameters as the kit's blocks, and the bottom bar.",
         keys={},
         capabilities=("system", "screen", "screen-set", "power", "time", "time-set", "storage", "log"),
-        calls="`init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, "
-              "`idle`, `animating`, all in the main loop; never `process`."),
+        calls="`init` each time it opens, `handle_event` (`JIM_EVENT_PARAM` for a parameter with a value, "
+              "`JIM_EVENT_TURN` for an endless one, taps, keys, shown), `draw` or `show` and `visual`, `idle`, "
+              "`animating`, all in the main loop; never `process`."),
     "synth-expression": dict(
         what="The page of the synth channel's expression: it shows the settings the core keeps (play mode, glide, "
              "velocity, the voice count and the rest), asks for changes through the expression service, and supplies "

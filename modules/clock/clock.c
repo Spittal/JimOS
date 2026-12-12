@@ -314,6 +314,7 @@ const jim_module jim_engine_clock = {
     .state_size = sizeof(clock_state),
     .state_align = _Alignof(clock_state),
     .params = { { "month", 0 }, { "day", 0 }, { "hour", 0 }, { "minute", 0 }, { "year", 0 } },
+    .endless = 0x1Fu, /* all five: a turn steps the date and the time, no value is kept by the host */
     .taps = { [3] = "set clock" },
     .help = { "the unit's own date and time", "the seconds start at 00 when it is set",
               "leaving without setting keeps the time" },

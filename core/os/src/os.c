@@ -348,34 +348,54 @@ static const jim_module *mode_module(int mode)
 }
 
 /* The page target: the module whose page is on screen and what the page code needs of it. Every module's page is
- * drawn, turned, clicked, keyed and helped through this, whatever its kind; page_now() fills it (main loop only). */
-static struct {
+ * drawn, turned, clicked, keyed and helped through this, whatever its kind; page_now() fills it (main loop only).
+ *
+ * A utility's page is one (the owner, 2026-12-12). What differs is that a utility has no place in the graph
+ * (ADR 0015): it lives while its page is open, over everything else. So, and nothing more (`loose`): its state is
+ * made when it opens and freed when it closes (open_utility), its callbacks are called here in the main loop, blue's
+ * click goes back to the list it opened from, and its own draw() has every row of the screen, the bar's too. */
+static struct page {
     const jim_module *module; /* null: no module's page here (an empty place, a list, settings) */
     const void *state;
     uint16_t *values;         /* the values the host keeps for its parameters (null with no module) */
-    const char *where;        /* the bar's first word and help's: the mode, or the page over it */
+    const char *where;        /* the bar's first word and help's: the mode, the page over it, "utilities" */
     jim_unit unit;            /* its place in the graph: its events go there through the audio path's queue */
     unsigned place;
     int8_t stack;             /* the stack its page is on (STACK_EFFECTS, STACK_MODS), or -1 */
     uint8_t t_keys;           /* the shell's T keys are in its help (a mode with stacks) */
+    uint8_t loose;            /* not in the graph (above) */
 } pg;
+
+/* The open utility's state and values: one at a time, fresh each time it opens. A privileged utility's state (and any
+ * on a platform that isolates nothing) is the shell's, `utility_own` (SDRAM on the unit); an isolated one's is its
+ * own memory, taken when its page opens and given back when it closes (E288, ADR 0019: it may write nothing else). */
+static _Alignas(32) uint8_t utility_own[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
+static void *utility_state MAIN_LOOP_DATA;
+static uint16_t utility_values[JIM_PARAM_COUNT] MAIN_LOOP_DATA;
 
 static void page_now(void)
 {
-    pg.unit = mode_unit(os.mode);
-    pg.place = mode_place(os.mode);
-    pg.module = os.settings ? 0 : mode_module(os.mode);
-    pg.state = jim_audio_slot_state(pg.unit, pg.place);
-    pg.values = pg.module ? jim_audio_values(pg.unit, pg.place) : 0;
-    pg.where = os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode];
-    pg.stack = (int8_t)on_stack(os.mode);
-    pg.t_keys = (uint8_t)has_effects(os.mode);
+    if (os.utility) { /* no unit: no sound of its own, no stack, no list */
+        pg = (struct page){ os.utility, utility_state, utility_values, "utilities", (jim_unit)JIM_UNITS, 0, -1, 0, 1 };
+        return;
+    }
+    const jim_unit unit = mode_unit(os.mode);
+    const unsigned place = mode_place(os.mode);
+    const jim_module *m = os.settings ? 0 : mode_module(os.mode);
+    pg = (struct page){ m, jim_audio_slot_state(unit, place), m ? jim_audio_values(unit, place) : 0,
+                        os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode], unit, place,
+                        (int8_t)on_stack(os.mode), (uint8_t)has_effects(os.mode), 0 };
 }
 
-/* An event for the page's module. */
+/* An event for the page's module: to its place in the graph, or called here. */
 static void page_send(const jim_event *ev)
 {
-    to_module(pg.unit, pg.place, ev);
+    if (pg.loose) {
+        jim_ui_set_time(os.now_ms); /* its motion goes by the frame's time (jim_ui_time) */
+        jim_module_call_event(pg.module, utility_state, ev);
+    } else {
+        to_module(pg.unit, pg.place, ev);
+    }
 }
 
 /* The key a module may ask for, for a jim_key, or JIM_MKEY_COUNT. */
@@ -463,7 +483,8 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
         /* white's click on an effect's or a modulator's page: on, off (the shell's; the owner, 2026-12-03) */
-        const char *tap = e == 2 && pg.stack >= 0 ? "on, off" : m->taps ? m->taps[e] : 0;
+        /* and blue's on a page opened from a list: back to it */
+        const char *tap = e == 2 && pg.stack >= 0 ? "on, off" : e == 0 && pg.loose ? "back" : m->taps ? m->taps[e] : 0;
         const char *shift_tap = m->taps ? m->taps[JIM_PARAM_SHIFT + e] : 0;
         if ((tap || shift_tap) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 1, tap, shift_tap);
@@ -1459,7 +1480,6 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, int stack
 }
 
 static void draw_scene(const jim_canvas *c);
-static void draw_utility(const jim_canvas *c);
 
 void jim_os_draw(const jim_canvas *c)
 {
@@ -1611,6 +1631,65 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
     return 0;
 }
 
+/* The mode's pages that are not a module's: the browser, the lists, the empty states. Out of line as the system
+ * pages are (E200). 1 if one was drawn. */
+static int __attribute__((noinline)) draw_mode_page(const jim_canvas *c)
+{
+    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    if (jim_browser_is_open()) { /* The sound browser's page */
+        jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
+        return 1;
+    }
+    if (jim_album_name_is_open() && os.over == OVER_ALBUM) { /* E360: the album's name, asked by its recorder */
+        jim_album_name_draw(c, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help,
+                            os.help_scroll);
+        return 1;
+    }
+    if (os.over == OVER_STYLE && !mode_module(os.mode)) { /* E283: no expression here, or none installed */
+        draw_no_style(c);
+        return 1;
+    }
+    if (os.over == OVER_NOTE_LIST) {
+        draw_note_list(c);
+        return 1;
+    }
+    if (IS_SLOT_LIST(os.over)) {
+        draw_slot_list(c);
+        return 1;
+    }
+    if ((os.over == OVER_MASTER && !jim_os_slot_module(JIM_UNIT_MASTER, 0) && kind_installed(JIM_MODULE_MASTER)) ||
+        (os.over == OVER_TEMPO && !jim_os_slot_module(JIM_UNIT_CLOCK, 0) && kind_installed(JIM_MODULE_CLOCK))) {
+        draw_none_chosen(c); /* E300, E336: some installed, none chosen */
+        return 1;
+    }
+    if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
+        !kind_installed(JIM_MODULE_NOTE)) {
+        jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        draw_none_installed(c, "no sequencers installed"); /* ADR 0018: nothing to turn on */
+        return 1;
+    }
+    if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
+        jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
+        jim_ui_empty(c, "sequencer off", off, 1);
+        if (os.help) {
+            jim_ui_hint hints[2] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "sequencers"),
+                                     jim_ui_note_hint("the keyboard plays the sound") };
+            over_help(c, "sequencer", hints, 2);
+        }
+        return 1;
+    }
+    if (jim_modules_none()) { /* ADR 0018: zero modules is a JimOS that runs: it says so, and how to add them */
+        jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
+                   (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
+        draw_none_installed(c, "no modules installed");
+        return 1;
+    }
+    return 0;
+}
+
 static void draw_scene(const jim_canvas *c)
 {
     jim_ui_begin();
@@ -1649,69 +1728,19 @@ static void draw_scene(const jim_canvas *c)
         }
         return;
     }
-    if (os.settings && os.utility) { /* a utility's page */
-        draw_utility(c);
-        return;
-    }
-    if (draw_system_page(c)) {
-        return;
-    }
-    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    if (jim_browser_is_open()) { /* The sound browser's page */
-        jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
-        return;
-    }
-    if (jim_album_name_is_open() && os.over == OVER_ALBUM) { /* E360: the album's name, asked by its recorder */
-        jim_album_name_draw(c, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help,
-                            os.help_scroll);
-        return;
-    }
-    if (os.over == OVER_STYLE && !mode_module(os.mode)) { /* E283: no expression here, or none installed */
-        draw_no_style(c);
-        return;
-    }
-    if (os.over == OVER_NOTE_LIST) {
-        draw_note_list(c);
-        return;
-    }
-    if (IS_SLOT_LIST(os.over)) {
-        draw_slot_list(c);
-        return;
-    }
-    if ((os.over == OVER_MASTER && !jim_os_slot_module(JIM_UNIT_MASTER, 0) && kind_installed(JIM_MODULE_MASTER)) ||
-        (os.over == OVER_TEMPO && !jim_os_slot_module(JIM_UNIT_CLOCK, 0) && kind_installed(JIM_MODULE_CLOCK))) {
-        draw_none_chosen(c); /* E300, E336: some installed, none chosen */
-        return;
-    }
-    if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
-        !kind_installed(JIM_MODULE_NOTE)) {
-        jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-        draw_none_installed(c, "no sequencers installed"); /* ADR 0018: nothing to turn on */
-        return;
-    }
-    if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
-        jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-        const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
-        jim_ui_empty(c, "sequencer off", off, 1);
-        if (os.help) {
-            jim_ui_hint hints[2] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "sequencers"),
-                                     jim_ui_note_hint("the keyboard plays the sound") };
-            over_help(c, "sequencer", hints, 2);
-        }
-        return;
-    }
-    if (jim_modules_none()) { /* ADR 0018: zero modules is a JimOS that runs: it says so, and how to add them */
-        jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
-                   (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
-        draw_none_installed(c, "no modules installed");
-        return;
-    }
     page_now();
+    if (pg.loose && pg.module->draw && !os.help) { /* every row is its draw()'s: no fill, no bar under it (E281) */
+        jim_module_call_draw(pg.module, pg.state, c);
+        return;
+    }
+    if (pg.loose) { /* over everything: none of the shell's own pages */
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    } else if (draw_system_page(c) || draw_mode_page(c)) {
+        return;
+    }
     const jim_module *module = pg.module;
     const jim_unit unit = pg.unit;
-    const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
+    const int listing = !module && has_effects(os.mode) && os.view != VIEW_PAGE;
     const int stack = listing ? page_stack(os.mode) : pg.stack;
     char place[JIM_UI_VALUE_MAX];
     if (listing) {
@@ -1762,7 +1791,7 @@ static void draw_scene(const jim_canvas *c)
         }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, pg.where, place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
+    jim_ui_bar(c, pg.where, place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing || pg.loose,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
                : input_now().monitor || jim_audio_hears_input(module) ? source_name() /* heard, or sampled */
                                                             : 0);
@@ -2080,12 +2109,8 @@ static void storage_refresh(int walk)
 
 /* ---- utilities (the owner, 2026-12-07): modules about the unit itself, in settings ---- */
 
-/* The open utility's state: one at a time, given fresh each time it opens. Main loop only. A privileged utility's (and
- * any on a platform that isolates nothing) is the shell's, `utility_own` (SDRAM on the unit); an isolated one's is its
- * own memory, taken when its page opens and given back when it closes (E288, ADR 0019: it may write nothing else). */
-static _Alignas(32) uint8_t utility_own[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
-static void *utility_state MAIN_LOOP_DATA;
-
+/* A utility opens: its state fresh (zeroed, init), its values where its parameters start, as any module put in a
+ * place. */
 static void open_utility(const jim_module *m)
 {
     if (m->state_size > UTILITY_STATE_MAX || m->state_align > 32u) {
@@ -2112,8 +2137,15 @@ static void open_utility(const jim_module *m)
     jim_ui_set_time(os.now_ms);
     jim_module_call_init(m, utility_state, &config);
     os.utility = m;
+    jim_audio_starting_values(m, utility_values);
+    page_now();
+    for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) { /* it starts where its screen does */
+        if (m->params[p].name && !(m->endless & (1u << p))) {
+            page_param(p);
+        }
+    }
     const jim_event shown = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 1 };
-    jim_module_call_event(m, utility_state, &shown);
+    page_send(&shown);
     char line[JIM_UI_VALUE_MAX];
     jim_str_copy(line, sizeof line, "open ");
     jim_str_append(line, sizeof line, m->name);
@@ -2156,35 +2188,6 @@ JIM_COLD void jim_os_module_replaced(const jim_module *old, const jim_module *no
     os.dirty = 1;
 }
 
-/* The open utility's input: every encoder is its, but blue's click, which goes back to the list. */
-static int utility_input(const jim_input *event)
-{
-    const jim_module *m = os.utility;
-    const int shift = os.shift ? (int)JIM_PARAM_SHIFT : 0;
-    if (event->kind == JIM_INPUT_TURN) {
-        if (event->id < JIM_ENCODERS) {
-            const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)(event->id + shift), (q15)event->delta };
-            jim_ui_set_time(os.now_ms);
-            jim_module_call_event(m, utility_state, &ev);
-        }
-        return 1;
-    }
-    if (event->id < JIM_KEY_ENC1 || event->id >= JIM_KEY_ENC1 + (int)JIM_ENCODERS) {
-        return 0; /* help, the mode keys, the keyboard: the shell's */
-    }
-    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
-        close_utility();
-        os.help = 0;
-    } else if (event->kind == JIM_INPUT_KEY_DOWN) {
-        const int t = shift + (event->id - JIM_KEY_ENC1);
-        if (m->taps[t]) {
-            const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            jim_module_call_event(m, utility_state, &ev);
-        }
-    }
-    return 1;
-}
-
 /* The utilities list: orange scrolls it, an orange click opens one, a blue click goes back to settings' rows. */
 static int utilities_input(const jim_input *event)
 {
@@ -2205,71 +2208,6 @@ static int utilities_input(const jim_input *event)
         os.utilities = 0;
     }
     return 1;
-}
-
-/* A utility without a draw(): the kit's blocks, a block an encoder from the parameters it names, each value its own
- * words (`show`), and its picture (`visual`) if it has one. */
-static void __attribute__((noinline)) draw_utility_blocks(const jim_canvas *c, const jim_module *m)
-{
-    jim_ui_block blocks[2 * JIM_ENCODERS];
-    int shifted = 0;
-    for (int p = 0; p < (int)(2 * JIM_ENCODERS); p++) {
-        blocks[p] = (jim_ui_block){ m->params[p].name, 0, JIM_UI_GAUGE_NONE, 0, 0, 0, 0 };
-        const int shown = m->params[p].name && m->show
-                              ? jim_module_call_show(m, utility_state, (uint32_t)p, block_text[p], 16u) : -2;
-        if (shown != -2) {
-            blocks[p].value = block_text[p];
-            blocks[p].gauge = shown >= 0 ? JIM_UI_GAUGE_BAR : JIM_UI_GAUGE_NONE;
-            blocks[p].at = (int16_t)(shown >= 0 ? shown : 0);
-            blocks[p].of = 1000;
-        }
-        shifted |= p >= (int)JIM_PARAM_SHIFT && blocks[p].label != 0;
-    }
-    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, os.shift, m->visual != 0);
-    if (m->visual) {
-        jim_module_call_visual(m, utility_state, c, r.x0, r.y0, r.x1, r.y1);
-    }
-}
-
-/* The open utility's page (E281): one with its own draw() has the whole screen, the bottom bar's rows too (it draws a
- * bar itself if it wants one); one without is the kit's blocks under the core's bar. Help over either, with the bar:
- * it lists what the utility names: its encoders' turns and clicks, its notes, and blue's click back. */
-static void draw_utility(const jim_canvas *c)
-{
-    const jim_module *m = os.utility;
-    if (os.help) {
-        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    } else if (m->draw) {
-        jim_module_call_draw(m, utility_state, c);
-    } else {
-        draw_utility_blocks(c, m);
-    }
-    if (!m->draw || os.help) {
-        jim_ui_bar(c, "utilities", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
-    }
-    if (os.help) {
-        static jim_ui_hint hints[16] MAIN_LOOP_DATA; /* not on the stack (E170) */
-        int n = 0;
-        hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
-        for (unsigned e = 0; e < JIM_ENCODERS; e++) {
-            if (m->params[e].name || m->params[JIM_PARAM_SHIFT + e].name) {
-                hints[n++] = jim_ui_enc_hint((jim_encoder)e, 0, m->params[e].name, m->params[JIM_PARAM_SHIFT + e].name);
-            }
-            if (e && (m->taps[e] || m->taps[JIM_PARAM_SHIFT + e])) {
-                hints[n++] = jim_ui_enc_hint((jim_encoder)e, 1, m->taps[e], m->taps[JIM_PARAM_SHIFT + e]);
-            }
-        }
-        for (unsigned i = 0; i < JIM_HELP_LINES && n < 15; i++) {
-            if (m->help[i]) {
-                hints[n++] = jim_ui_note_hint(m->help[i]);
-            }
-        }
-        static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
-        jim_str_copy(title, sizeof title, "utilities / ");
-        jim_str_append(title, sizeof title, m->name);
-        jim_ui_hints(c, title, hints, n, os.help_scroll);
-    }
 }
 
 /* A SET_SAFE_AREA, applied (the pixels hidden on each side); one leaving too little is refused. */
@@ -2304,8 +2242,20 @@ static void apply_safe_area(int32_t value)
 
 static int settings_input(const jim_input *event)
 {
-    if (os.utility) {
-        return utility_input(event);
+    if (os.utility) { /* its page: the encoders, and the keys it asks for; blue's click goes back to the list */
+        const int down = event->kind == JIM_INPUT_KEY_DOWN;
+        page_now();
+        if (event->kind == JIM_INPUT_TURN) {
+            page_turn(event);
+        } else if (event->id < JIM_KEY_ENC1 || event->id >= JIM_KEY_ENC1 + (int)JIM_ENCODERS) {
+            return !os.help && page_key(module_key((jim_key)event->id), down); /* the rest: the shell's */
+        } else if (down && event->id == JIM_KEY_ENC1) {
+            close_utility();
+            os.help = 0;
+        } else if (down) {
+            page_tap(event->id - JIM_KEY_ENC1);
+        }
+        return 1;
     }
     if (os.utilities) {
         return utilities_input(event);
@@ -3074,6 +3024,14 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
+    if (event->kind == JIM_INPUT_TURN && event->id >= JIM_ENCODER_COUNT) {
+        return;
+    }
+    if (os.help && event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4 && jim_ui_hints_scroll_max() > 0) {
+        os.help_scroll = clamp(os.help_scroll + event->delta, 0, jim_ui_hints_scroll_max()); /* E104 */
+        os.dirty = 1;
+        return;
+    }
     if (os.settings && settings_input(event)) {
         os.dirty = 1;
         return;
@@ -3090,14 +3048,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return;
     }
     if (event->kind == JIM_INPUT_TURN) {
-        if (event->id >= JIM_ENCODER_COUNT) {
-            return;
-        }
-        if (os.help && event->id == JIM_ENCODER_4 && jim_ui_hints_scroll_max() > 0) {
-            os.help_scroll = clamp(os.help_scroll + event->delta, 0, jim_ui_hints_scroll_max()); /* E104 */
-            os.dirty = 1;
-            return;
-        }
         if (stack_turn(event)) { /* E100: the stacks' lists' turns */
             return;
         }
@@ -3610,10 +3560,6 @@ void jim_os_tick(uint32_t now_ms)
             !os.standby && !os.crash_lines && jim_module_call_animating(module, pg.state)) {
             os.dirty = 1;
         }
-        if (os.settings && os.utility && os.utility->animating && !os.asleep && !os.standby && !os.help &&
-            jim_module_call_animating(os.utility, utility_state)) {
-            os.dirty = 1; /* a utility whose page moves (the stack's towers falling) */
-        }
     }
     if (os.dirty) {
         uint32_t period_us;
@@ -3627,20 +3573,16 @@ void jim_os_tick(uint32_t now_ms)
     jim_os_pass_mark("shell");
     if (os.dirty) {
         const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
-        page_now();
-        const jim_module *module = pg.module; /* its main-loop work, once before each frame */
+        const jim_module *module = pg.module; /* its main-loop work, once before each frame (the page as above) */
         /* its screen: its own draw(), or the kit's blocks with its visual() and show() (E340: idle() before either);
          * E104: not under help, where its screen isn't drawn */
         if (module && module->idle && (module->draw || module->visual || module->show) && !os.asleep &&
             !os.standby && !os.crash_lines && !os.help) {
-            void *state = jim_audio_slot_state_idle(pg.unit, pg.place);
+            void *state = pg.loose ? utility_state : jim_audio_slot_state_idle(pg.unit, pg.place);
             if (state) {
+                jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
                 jim_module_call_idle(module, state);
             }
-        }
-        if (os.settings && os.utility && os.utility->idle && !os.asleep && !os.standby && !os.help) {
-            jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
-            jim_module_call_idle(os.utility, utility_state);
         }
         jim_services_asked(); /* E270: what an idle() asked of the storage */
         jim_os_pass_mark("idle");

@@ -805,6 +805,7 @@ const jim_module jim_engine_stack = {
     .state_size = sizeof(stack_state),
     .state_align = 4,
     .params = { [0] = { "build", 0 }, [3] = { "runs", 0 } },
+    .endless = (1u << 0) | (1u << 3), /* detents: a tower each, a row each */
     .help = { "jimos and what is installed on it", "a tower's height: the memory it asks for",
               "past the end, blue spins the field", "runs: privileged or isolated, what it keeps" },
     .init = init,

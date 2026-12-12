@@ -1353,10 +1353,11 @@ UTILITY = r'''/*
  *
  * A utility is a page about the unit itself, in settings (shift + help) under "utilities". No audio: it has no
  * process(), and every callback runs in the main loop. Its state is fresh each time the page opens (zeroed, then
- * init). While it is open every turn comes as JIM_EVENT_TURN with its detents (the host keeps no values), and the
- * core draws its named parameters as the kit's blocks with the words show() gives (a draw() of its own would have
- * the whole screen). This one counts blue's detents, and says hello in JimOS's log each time it opens (config->log,
- * the capability "log" in module.json).
+ * init). Its page is a page like any module's: a parameter it names has a value the host keeps and sends
+ * (JIM_EVENT_PARAM); one it also marks endless, as here, gets the detents instead (JIM_EVENT_TURN). The core draws
+ * its named parameters as the kit's blocks with the words show() gives (a draw() of its own would have the whole
+ * screen). This one counts blue's detents, and says hello in JimOS's log each time it opens (config->log, the
+ * capability "log" in module.json).
  */
 #include "jim/engines/NAME.h"
 
@@ -1401,6 +1402,7 @@ const jim_module jim_engine_NAME = {
     .state_size = sizeof(NAME_state),
     .state_align = _Alignof(NAME_state),
     .params = { [NAME_UPPER_PARAM_TURNS] = { "turns", 0 } },
+    .endless = 1u << NAME_UPPER_PARAM_TURNS, /* the detents, not a value */
     .help = { "counts blue's detents" },
     .init = init,
     .handle_event = handle_event,

@@ -796,14 +796,18 @@ JIM_COLD static int is_channel(unsigned unit)
     return unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_INPUT;
 }
 
-JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_module *e)
+JIM_COLD void jim_audio_starting_values(const jim_module *e, uint16_t values[JIM_PARAM_COUNT])
 {
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         /* on a whole step (the shown 0..100): a fresh module sounds as it always has; fine turns go between */
         const int steps = JIM_OS_VALUE_MAX / JIM_OS_VALUE_STEP;
-        view[unit][place].values[p] = (uint16_t)((e->params[p].initial * steps + Q15_MAX / 2) / Q15_MAX *
-                                                 JIM_OS_VALUE_STEP);
+        values[p] = (uint16_t)((e->params[p].initial * steps + Q15_MAX / 2) / Q15_MAX * JIM_OS_VALUE_STEP);
     }
+}
+
+JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_module *e)
+{
+    jim_audio_starting_values(e, view[unit][place].values);
 }
 
 JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, const char *sample, uint32_t loaded);

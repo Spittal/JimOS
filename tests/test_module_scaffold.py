@@ -144,8 +144,7 @@ press stop
 wait 1s
 expect audio silent
 """),
-    # a utility's blocks aren't recorded for `expect ui` (core/os/src/os.c, draw_utility_blocks), so its count is
-    # checked as pixels: the page before the turn and after it differ (one() compares the two screenshots)
+    # a utility's page is a page like any module's: its blocks are recorded, its help built from what it declares
     "utility": ("count", "default", LIST.format(key="help") + """turn enc4 4
 press enc4
 expect ui bar.crumbs == settings / utilities
@@ -156,10 +155,18 @@ wait 400ms
 expect ui bar.crumbs == utilities / count
 expect log {id}: hello from count
 expect visible
-screenshot before.png
+expect ui block.enc1.label == turns
+expect ui block.enc1 == 0
 turn enc1 3
 wait 100ms
-screenshot after.png
+expect ui block.enc1 == 3
+down help
+expect ui help == utilities / count
+expect ui hint.0 == blue turn: turns
+expect ui hint.1 == blue click: back
+up help
+press enc1
+expect ui bar.crumbs == settings / utilities
 """),
     # the page shows the core's setting and asks for its change: the state follows, and the page shows the state
     "synth-expression": ("style", "default", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
@@ -218,10 +225,6 @@ def one(host: Path, kind: str) -> int:
         if done.returncode != 0:
             sys.stdout.write(done.stdout[-4000:] + done.stderr[-4000:])
             print(f"test_module_scaffold: the {kind}'s session failed")
-            return 1
-        before, after = work / "before.png", work / "after.png"
-        if before.exists() and before.read_bytes() == after.read_bytes():
-            print(f"test_module_scaffold: the {kind}'s page didn't change with its turn")
             return 1
     print(f"test_module_scaffold: {kind}: ok")
     return 0

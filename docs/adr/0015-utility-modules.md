@@ -40,6 +40,15 @@ utilities, and utilities are modules.
 (`jim_screen_set_safe_area(config->screen_set, ...)`, the capability `screen-set`, which the owner grants), and read
 from the screen service (`config->screen->state`). The action and the reducer's part are the core's own.
 
+**Amended 2026-12-12 (the owner: "utilities should not be second class"; docs/plans/modules-equal.md, phase 0):** a
+utility's page goes through the page code every module's page does (`core/os/src/os.c`, the page target). 2's
+"every turn as `JIM_EVENT_TURN`, the host keeps no values" is gone: as for any module, a parameter it names has a
+value the host keeps, shown in its block and sent as `JIM_EVENT_PARAM`; one it also marks `endless` gets the detents
+as `JIM_EVENT_TURN`; an encoder it doesn't name does nothing. Its blocks are recorded (`expect ui`), its help is
+built from its parameters, taps and `key_help` (blue's click reads "back"), and it gets the keys it asks for. What
+still differs follows from 3, its having no place in the graph: the fresh state while the page is open, callbacks in
+the main loop, blue's click back, `JIM_EVENT_SHOWN` at open and close, and the whole screen for one with a `draw()`.
+
 ## The two utilities
 
 - **safe area** (`modules/safearea`): the finder, moved out of the core unchanged in what it shows. It now applies

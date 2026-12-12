@@ -348,10 +348,10 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | A page about the unit itself, with no audio. |
-| Its place and keys | Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the core draws its parameters as the kit's blocks, and the bottom bar. |
+| Its place and keys | Settings (shift + help), utilities. Its page is a page like any module's: parameters with values the host keeps (or `endless` ones, turned by detents), taps, the keys it asks for, help built from what it declares. A blue click goes back to the list. One with its own `draw` has the whole screen, the bar's rows too; without one the core draws its parameters as the kit's blocks, and the bottom bar. |
 | Settings of its own | none |
 | Capabilities it typically declares | `system`, `screen`, `screen-set`, `power`, `time`, `time-set`, `storage`, `log` |
-| What the core calls | `init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, `idle`, `animating`, all in the main loop; never `process`. |
+| What the core calls | `init` each time it opens, `handle_event` (`JIM_EVENT_PARAM` for a parameter with a value, `JIM_EVENT_TURN` for an endless one, taps, keys, shown), `draw` or `show` and `visual`, `idle`, `animating`, all in the main loop; never `process`. |
 
 **`synth-expression`**
 

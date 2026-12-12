@@ -389,6 +389,7 @@ const jim_module jim_engine_status = {
     .state_size = sizeof(status_state),
     .state_align = _Alignof(status_state),
     .params = { [3] = { "page", 0 } },
+    .endless = 1u << 3, /* a detent a page */
     .help = { "what the unit says of itself:", "the time, the battery, the input,", "the output, the load; then the song,",
               "the screen and jimos" },
     .init = init,

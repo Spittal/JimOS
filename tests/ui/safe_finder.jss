@@ -35,8 +35,13 @@ turn enc3 100               # clamps at the screen's last column
 expect ui finder.right == 319
 down help                   # help: its encoders, blue's click back
 expect ui help == utilities / safe area
-expect ui hint.0 == blue click: back
-expect ui hint.1 == blue turn: left
+expect ui hint.0 == blue turn: left
+expect ui hint.1 == blue click: back
+expect ui hint.2 == green turn: top
+expect ui hint.3 == white turn: right
+expect ui hint.4 == orange turn: bottom
+expect ui hint.5 == lines on the last pixels you can see
+expect ui bar.crumbs == utilities / safe area   # under help the host's bar: the finder's own page has none
 up help
 expect ui finder.left == 3   # help covered it; it is still open
 

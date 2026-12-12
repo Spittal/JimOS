@@ -91,6 +91,9 @@ int jim_audio_time_set(int32_t *value);
 unsigned jim_audio_installed(const jim_module *const **list);
 /* What a utility is given at init besides its services: the idle scratch, the sample library. Main loop. */
 void jim_audio_utility_config(jim_module_config *config);
+/* The shown values a fresh module's parameters start at (its `initial`s, on whole steps): a place's, and the open
+ * utility's, which has no place. */
+void jim_audio_starting_values(const jim_module *e, uint16_t values[JIM_PARAM_COUNT]);
 
 
 /* ADR 0018 (module files, core/os/src/modules.c): why the host refuses a module (null: it doesn't); the module of an
