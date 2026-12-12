@@ -1,5 +1,7 @@
 # SVG for JimOS's graphics
 
+> **Note (2026-12-12).** `bench_svg` and `bench_shapes` (the prototype's benchmarks) no longer exist: the path API's benchmark is `bench_path`. The figures below stand as measured then.
+
 **Status:** research and measurements (E158, 2026-12-06, svg lane). Stage 1, the filler and stroker in core/gfx as a
 path API (`jim/path.h`), is built (E165, below: "Drawing with paths"); the converter, the art runtime and the rest of
 the staged plan are not.

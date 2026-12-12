@@ -1,5 +1,7 @@
 # M5 Sampler lane: the sampler and the drum sampler
 
+> **Note (2026-12-12).** `bench_sampler` is removed (E404; `bench_drumsampler` never existed, the drum sampler was in it): their cost is `jimos module bench modules/sampler` and `modules/drumsampler`. The figures below stand as measured then.
+
 > **Moved (2026-12-09, E283; ADR 0020, section 3).** `JIM_FLAG_VOICE` and the host's voice bank below are the
 > capability `expression` and the channel's expression now (docs/modules.md, "The services", `expression`).
 

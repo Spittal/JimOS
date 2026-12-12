@@ -1,5 +1,7 @@
 # The engine series: Fabric, Toad, Belt, Gears, Collage
 
+> **Note (2026-12-12).** `bench_shapes` no longer exists: the path API's benchmark is `bench_path`. The figures below stand as measured then.
+
 **Status:** design draft, 2026-12-05, from the owner's direction. Gears is built, sound (E154) and screen (E157); the
 others are plans and simulated screens. The screens were in `tools/mockups/engines.html` (removed 2026-12-09, the owner; in git history before 7da9093). Each engine animates there, live with
 its encoders as sliders and at four settings, in the unit's coordinates with the real bottom bar (and a switch for

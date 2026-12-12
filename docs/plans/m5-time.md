@@ -1,5 +1,7 @@
 # M5, the Time lane: tempo, the metronome, endless and the arpeggiator
 
+> **Note (2026-12-12).** `bench_time` is removed (E404): the core's clock is `bench_clock`, a note effect's cost is `jimos module bench`. The figures below stand as measured then.
+
 **Since 2026-12-05:** the tempo page is redrawn and orange is the song's groove, kept by the core and played by
 endless and the arp (ADR 0014, [groove.md](groove.md)); the click's pitch is fixed at C6, white down turns it off.
 

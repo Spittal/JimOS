@@ -53,6 +53,11 @@ def main():
                 parts.append(sha(c))
         key = hashlib.sha256("\n".join(parts).encode()).hexdigest()
         tests.append((t["name"], key, "bench" in labels))
+    # a test or benchmark that no longer exists leaves the record, so its lines aren't printed (or read by
+    # `jimos perf sim`) until the next --full
+    gone = sorted(set(record) - {n for n, _, _ in tests})
+    for name in gone:
+        del record[name]
     run = [n for n, k, _ in tests if record.get(n, {}).get("key") != k]
     print(f"{len(run)} of {len(tests)} to run" + ("" if full else
           f" ({len(tests) - len(run)} unchanged since they passed: skipped; --full runs all)"), flush=True)
@@ -83,6 +88,7 @@ def main():
         for name, key, bench in tests:
             if name in run:
                 record[name] = {"key": key, "lines": lines.get(name, []) if bench else []}
+    if run or gone:
         with open(record_path, "w") as f:
             json.dump(record, f, indent=1, sort_keys=True)
     print("\n\033[1;36m==> cycle benchmark\033[0m")

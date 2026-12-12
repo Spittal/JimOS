@@ -1,7 +1,7 @@
 /*
  * The shared voice (jim/dsp/voice.h) and its primitives, alone, in the Blackfin simulator: cycles per call. An
- * instruction-level estimate (docs/architecture.md, "What simulator cycle counts mean"); the engines' own figures are
- * bench_engine's.
+ * instruction-level estimate (docs/architecture.md, "What simulator cycle counts mean"); an instrument's own figures
+ * are `jimos module bench`'s (E404).
  */
 #include "jim/dsp/osc_blep.h"
 #include "jim/dsp/pitch.h"

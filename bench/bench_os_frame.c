@@ -1,10 +1,15 @@
 /*
- * A frame drawn the unit's way, in 8 strips of 20 rows (hal_op1.c: jim_os_draw once a strip), against the same frame
- * drawn once into a whole-screen canvas (docs/plans/display.md, E160): what the strips' repeated walks of the scene
- * cost, a page at a time. The pages: Gears (its art already drawn once in idle()), the drum synth's, the mixer's, the
- * tape with a take, stopped and rolling. bench_os_draw.c is the strips alone, with the profile. Third (E164): the
- * scene drawn once into a list of its drawing calls (jim_list, jim/gfx.h), the list played into the 8 strips; the
- * list played whole is checked against the scene drawn whole, pixel for pixel.
+ * A page's frame drawn the unit's way (docs/plans/display.md; platform/op1/src/hal_op1.c), against the same frame
+ * drawn once into a whole-screen canvas, the yardstick (E160). The unit's way: the scene written down once as a list
+ * of its drawing calls (jim_list, jim/gfx.h; E164), one of two lists; a list word for word the one shown isn't played
+ * (E199); otherwise its calls are indexed by strip, and a strip whose calls are the shown frame's, which were the
+ * frame before it's, isn't played either (E201); the rest are played into the 20-row strip from the index (E389).
+ * The panel's two frames, drawn into in turn, are modelled (not timed) and each checked against the scene drawn whole,
+ * pixel for pixel. A line a page:
+ *   os frame | PAGE | whole N | E201 strips kept N (strips kept A of B, frames not played C, a frame played D, of it
+ *   indexed and compared E (indexed F), panel pixels differing 0)
+ * Each row says what its page's record must read (the bar's crumbs, "synth / gears"; the tape's takes) and whether it
+ * moves: a page not reached fails the program, so a row can't go on measuring some other page.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md): the
  * whole-screen canvas would be in cached SDRAM on the unit, the strip is in L1.
@@ -19,6 +24,7 @@
 #include "jim/input.h"
 #include "jim/os.h"
 #include "jim/platform/sim.h"
+#include "jim/ui.h"
 
 #define W 320
 #define H 160
@@ -27,140 +33,80 @@
 
 static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
 static jim_rgb565 screen[W * H] __attribute__((aligned(4)));
-static jim_rgb565 played[W * H] __attribute__((aligned(4)));
-static uint16_t words[32768];
-static jim_list list;
-static uint32_t frame_cycles, frames_drawn, write_cycles, words_max, calls_max, differ;
-/* 1: one canvas, the whole screen; 2: written down once, the list played into 8 strips; 3: as 2, the unit's way since
- * E199: two lists, and a list word for word the last one played isn't played again */
-static int whole;
+static int whole; /* 1: one canvas, the whole screen; 0: the unit's way */
+static uint32_t frame_cycles, frames_drawn;
 static uint16_t pair_words[2][32768];
 static jim_list pair[2];
 static int pair_at, pair_shown;
-static uint32_t frames_same;
-/* 4: as 3, and E201's strips kept (hal_op1.c): a strip whose calls are the shown frame's, which were the frame before
- * it's, isn't played: the panel's two frames, drawn into in turn, are modelled (not timed) and each checked against
- * the scene drawn whole */
 static jim_rgb565 panel[2][W * H];
 static int panel_back;
 static uint8_t strip_kept[H / STRIP];
 static jim_list_bands pair_bands[2];
-static uint32_t strips_kept, panel_differ, index_cycles, make_cycles; /* 4: the strips indexed and compared */
-static uint32_t moved_cycles, moved_frames; /* 3 and 4: the frames played (moving), alone */
+static uint32_t frames_same, strips_kept, panel_differ, index_cycles, make_cycles; /* the strips indexed and compared */
+static uint32_t moved_cycles, moved_frames; /* the frames played (moving), alone */
 
 static uint32_t draw_frame(void)
 {
     const uint32_t f0 = jim_cycles();
-    if (whole == 4) {
-        jim_list *const now = &pair[pair_at], *const shown = &pair[pair_at ^ 1];
-        const jim_canvas rec = jim_list_canvas(now, pair_words[pair_at], 32768u, W, H);
-        jim_os_draw(&rec);
-        int same = pair_shown && jim_list_same(now, shown);
-        const uint32_t i0 = jim_cycles();
-        if (!same) {
-            jim_list_bands_make(now, &pair_bands[pair_at], STRIP, H / STRIP);
-        }
-        index_cycles += jim_cycles() - i0;
-        make_cycles += jim_cycles() - i0;
-        write_cycles += jim_cycles() - f0;
-        uint8_t kept_now[H / STRIP] = { 0 };
-        int played_strips = 0;
-        uint32_t untimed = 0;
-        for (int s = 0; s < H / STRIP && !same; s++) {
-            const uint32_t c0 = jim_cycles();
-            kept_now[s] = (uint8_t)(pair_shown && jim_list_band_same(now, &pair_bands[pair_at], shown,
-                                                                    &pair_bands[pair_at ^ 1], s));
-            index_cycles += jim_cycles() - c0;
-            if (kept_now[s] && strip_kept[s]) {
-                strips_kept++;
-                continue;
-            }
-            played_strips++;
-            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-            jim_list_play_band(now, &pair_bands[pair_at], s, &c); /* E389: as the unit, from the index */
-            const uint32_t t = jim_cycles(); /* not timed: the strip into the panel's frame */
-            for (int i = 0; i < W * STRIP; i++) {
-                panel[panel_back][s * STRIP * W + i] = strip[i];
-            }
-            untimed += jim_cycles() - t;
-        }
-        same |= !played_strips;
-        frames_same += (uint32_t)same;
-        if (!same) {
-            pair_shown = !now->overflow;
-            pair_at ^= 1;
-            for (int s = 0; s < H / STRIP; s++) {
-                strip_kept[s] = (uint8_t)(pair_shown && kept_now[s]);
-            }
-            const uint32_t t = jim_cycles(); /* not timed: the frame shown is the scene, pixel for pixel */
-            const jim_canvas b = { screen, W, H, W, 0, 0, 0 };
-            jim_os_draw(&b);
-            for (int i = 0; i < W * H; i++) {
-                panel_differ += panel[panel_back][i] != screen[i];
-            }
-            panel_back ^= 1;
-            untimed += jim_cycles() - t;
-        }
-        const uint32_t d = jim_cycles() - f0 - untimed;
-        frame_cycles += d;
-        moved_cycles += same ? 0u : d;
-        moved_frames += (uint32_t)!same;
-        frames_drawn++;
-        return 0;
-    }
-    if (whole == 3) {
-        const jim_canvas rec = jim_list_canvas(&pair[pair_at], pair_words[pair_at], 32768u, W, H);
-        jim_os_draw(&rec);
-        const int same = pair_shown && jim_list_same(&pair[pair_at], &pair[pair_at ^ 1]);
-        write_cycles += jim_cycles() - f0;
-        frames_same += (uint32_t)same;
-        if (!same) {
-            for (int s = 0; s < H / STRIP; s++) {
-                const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-                jim_list_play(&pair[pair_at], &c);
-            }
-            pair_shown = !pair[pair_at].overflow;
-            pair_at ^= 1;
-        }
-        const uint32_t d = jim_cycles() - f0;
-        frame_cycles += d;
-        moved_cycles += same ? 0u : d;
-        moved_frames += (uint32_t)!same;
-        frames_drawn++;
-        return 0;
-    }
-    if (whole == 1) {
+    if (whole) {
         const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
         jim_os_draw(&c);
-    } else if (whole == 2) {
-        const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], W, H);
-        jim_os_draw(&rec);
-        write_cycles += jim_cycles() - f0;
-        for (int s = 0; s < H / STRIP; s++) {
-            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-            jim_list_play(&list, &c);
-        }
-        const uint32_t f1 = jim_cycles();
-        /* not timed: the list played whole is the frame drawn whole, pixel for pixel */
-        const jim_canvas a = { played, W, H, W, 0, 0, 0 }, b = { screen, W, H, W, 0, 0, 0 };
-        jim_list_play(&list, &a);
-        jim_os_draw(&b);
-        for (int i = 0; i < W * H; i++) {
-            differ += played[i] != screen[i];
-        }
-        differ += (uint32_t)list.overflow;
-        words_max = list.used > words_max ? list.used : words_max;
-        calls_max = list.calls > calls_max ? list.calls : calls_max;
-        frame_cycles += f1 - f0;
+        frame_cycles += jim_cycles() - f0;
         frames_drawn++;
         return 0;
-    } else {
-        for (int s = 0; s < H / STRIP; s++) {
-            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-            jim_os_draw(&c);
-        }
     }
-    frame_cycles += jim_cycles() - f0;
+    jim_list *const now = &pair[pair_at], *const shown = &pair[pair_at ^ 1];
+    const jim_canvas rec = jim_list_canvas(now, pair_words[pair_at], 32768u, W, H);
+    jim_os_draw(&rec);
+    int same = pair_shown && jim_list_same(now, shown);
+    const uint32_t i0 = jim_cycles();
+    if (!same) {
+        jim_list_bands_make(now, &pair_bands[pair_at], STRIP, H / STRIP);
+    }
+    index_cycles += jim_cycles() - i0;
+    make_cycles += jim_cycles() - i0;
+    uint8_t kept_now[H / STRIP] = { 0 };
+    int played_strips = 0;
+    uint32_t untimed = 0;
+    for (int s = 0; s < H / STRIP && !same; s++) {
+        const uint32_t c0 = jim_cycles();
+        kept_now[s] = (uint8_t)(pair_shown && jim_list_band_same(now, &pair_bands[pair_at], shown,
+                                                                &pair_bands[pair_at ^ 1], s));
+        index_cycles += jim_cycles() - c0;
+        if (kept_now[s] && strip_kept[s]) {
+            strips_kept++;
+            continue;
+        }
+        played_strips++;
+        const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
+        jim_list_play_band(now, &pair_bands[pair_at], s, &c); /* E389: as the unit, from the index */
+        const uint32_t t = jim_cycles(); /* not timed: the strip into the panel's frame */
+        for (int i = 0; i < W * STRIP; i++) {
+            panel[panel_back][s * STRIP * W + i] = strip[i];
+        }
+        untimed += jim_cycles() - t;
+    }
+    same |= !played_strips;
+    frames_same += (uint32_t)same;
+    if (!same) {
+        pair_shown = !now->overflow;
+        pair_at ^= 1;
+        for (int s = 0; s < H / STRIP; s++) {
+            strip_kept[s] = (uint8_t)(pair_shown && kept_now[s]);
+        }
+        const uint32_t t = jim_cycles(); /* not timed: the frame shown is the scene, pixel for pixel */
+        const jim_canvas b = { screen, W, H, W, 0, 0, 0 };
+        jim_os_draw(&b);
+        for (int i = 0; i < W * H; i++) {
+            panel_differ += panel[panel_back][i] != screen[i];
+        }
+        panel_back ^= 1;
+        untimed += jim_cycles() - t;
+    }
+    const uint32_t d = jim_cycles() - f0 - untimed;
+    frame_cycles += d;
+    moved_cycles += same ? 0u : d;
+    moved_frames += (uint32_t)!same;
     frames_drawn++;
     return 0;
 }
@@ -329,68 +275,65 @@ static void run(uint32_t *now, unsigned steps)
     }
 }
 
-/* FRAMES frames of what is on screen, each a full redraw, time moving between: in strips, then whole. */
-static void page(const char *label, uint32_t *now)
+static int failed;
+
+/* 1 when the frame's record has `name` and its value starts with `value`. */
+static int shows(const char *name, const char *value)
 {
-    uint32_t cycles[5], list_written = 0, e199_written = 0, e199_same = 0, e199_frames = 0;
-    words_max = calls_max = differ = frames_same = 0;
-    strips_kept = panel_differ = 0;
-    uint32_t e199_moved = 0;
-    pair_shown = 0;
-    for (whole = 0; whole < 5; whole++) {
-        if (whole == 3) { /* the list's figures, before the two lists' */
-            list_written = write_cycles / frames_drawn;
-        }
-        if (whole == 4) { /* E199's, before E201's */
-            e199_written = write_cycles / frames_drawn;
-            e199_same = frames_same;
-            e199_frames = frames_drawn;
-            e199_moved = moved_frames ? moved_cycles / moved_frames : 0u;
-            pair_shown = 0;
-            for (int f = 0; f < 3; f++) { /* not counted: the two frames before a strip can be kept */
-                run(now, 1);
-                jim_hal_present();
-            }
-            frames_same = strips_kept = index_cycles = make_cycles = 0;
-        }
-        frame_cycles = frames_drawn = write_cycles = moved_cycles = moved_frames = 0;
-        for (uint32_t f = 0; f < FRAMES; f++) {
-            run(now, 1);
-            jim_hal_present(); /* drawn, whether or not the shell thought it changed */
-        }
-        cycles[whole] = frame_cycles / frames_drawn;
+    const jim_ui_item *at = jim_ui_find(name);
+    const char *a = at ? at->value : "";
+    while (*value && *a == *value) {
+        a++;
+        value++;
+    }
+    if (*value) {
+        jim_sim_puts("os frame: the page isn't the row's: ");
+        jim_sim_puts(name);
+        jim_sim_puts(" is \"");
+        jim_sim_puts(at ? at->value : "(not there)");
+        jim_sim_puts("\"\n");
+    }
+    return !*value;
+}
+
+/* FRAMES frames of what is on screen, each a full redraw, time moving between: whole, then the unit's way. The page
+ * must be the row's: the bar's crumbs start with `crumbs`, and (if given) the record's `name` with `value`, read from
+ * the frames drawn whole; a `moving` page must have a frame played. If not, the program says so and fails. */
+static void page(const char *label, const char *crumbs, const char *name, const char *value, int moving,
+                 uint32_t *now)
+{
+    whole = 1;
+    frame_cycles = frames_drawn = 0;
+    for (uint32_t f = 0; f < FRAMES; f++) {
+        run(now, 1);
+        jim_hal_present(); /* drawn, whether or not the shell thought it changed */
+    }
+    const uint32_t whole_cycles = frame_cycles / frames_drawn;
+    if (!shows("bar.crumbs", crumbs) || (name && !shows(name, value))) {
+        jim_sim_puts("os frame: \"");
+        jim_sim_puts(label);
+        jim_sim_puts("\" not measured\n");
+        failed = 1;
+        return;
     }
     whole = 0;
+    pair_shown = 0;
+    for (int f = 0; f < 3; f++) { /* not counted: the two frames before a strip can be kept */
+        run(now, 1);
+        jim_hal_present();
+    }
+    frames_same = strips_kept = panel_differ = index_cycles = make_cycles = 0;
+    frame_cycles = frames_drawn = moved_cycles = moved_frames = 0;
+    for (uint32_t f = 0; f < FRAMES; f++) {
+        run(now, 1);
+        jim_hal_present();
+    }
     jim_sim_puts("os frame | ");
     jim_sim_puts(label);
-    jim_sim_puts(" | 8 strips ");
-    jim_sim_put_u32(cycles[0]);
     jim_sim_puts(" | whole ");
-    jim_sim_put_u32(cycles[1]);
-    jim_sim_puts(" | list ");
-    jim_sim_put_u32(cycles[2]);
-    jim_sim_puts(" (written ");
-    jim_sim_put_u32(list_written);
-    jim_sim_puts(", calls ");
-    jim_sim_put_u32(calls_max);
-    jim_sim_puts(", bytes ");
-    jim_sim_put_u32(words_max * 2u);
-    jim_sim_puts(", pixels differing ");
-    jim_sim_put_u32(differ);
-    jim_sim_puts(") | list over strips, per cent ");
-    jim_sim_put_u32(cycles[0] ? cycles[2] / (cycles[0] / 100u) : 0u);
-    jim_sim_puts(" | E199 two lists ");
-    jim_sim_put_u32(cycles[3]);
-    jim_sim_puts(" (written and compared ");
-    jim_sim_put_u32(e199_written);
-    jim_sim_puts(", not played ");
-    jim_sim_put_u32(e199_same);
-    jim_sim_puts(" of ");
-    jim_sim_put_u32(e199_frames);
-    jim_sim_puts(", a frame played ");
-    jim_sim_put_u32(e199_moved);
-    jim_sim_puts(") | E201 strips kept ");
-    jim_sim_put_u32(cycles[4]);
+    jim_sim_put_u32(whole_cycles);
+    jim_sim_puts(" | E201 strips kept ");
+    jim_sim_put_u32(frame_cycles / frames_drawn);
     jim_sim_puts(" (strips kept ");
     jim_sim_put_u32(strips_kept);
     jim_sim_puts(" of ");
@@ -406,6 +349,10 @@ static void page(const char *label, uint32_t *now)
     jim_sim_puts("), panel pixels differing ");
     jim_sim_put_u32(panel_differ);
     jim_sim_puts(")\n");
+    if (panel_differ || (moving && !moved_frames)) {
+        jim_sim_puts(panel_differ ? "os frame: the panel isn't the scene\n" : "os frame: nothing moved on a moving page\n");
+        failed = 1;
+    }
 }
 
 int main(void)
@@ -423,39 +370,30 @@ int main(void)
     jim_os_start(W, H, (jim_rect){ 0, 0, 317, 147 }, 0);
     uint32_t now = 0;
     run(&now, 8);
-    page("gears, at rest", &now);
+    press("synth", &now); /* the shell starts on the tape */
+    page("gears, at rest", "synth / gears", 0, 0, 0, &now);
     static const char *const keys[] = { "c4", "d4", "e4", "f4#", "g4", "a4", "b4", "c5" };
     for (unsigned k = 0; k < 8; k++) {
         key(keys[k], 1);
     }
     run(&now, 2);
-    page("gears, eight keys held (turning)", &now);
-    /* a take on the tape: record + play with the keys held, two seconds, stop, back to the start */
-    press("tape", &now);
-    key("rec", 1);
-    press("play", &now);
-    key("rec", 0);
-    run(&now, 50);
-    press("stop", &now);
+    page("gears, eight keys held (turning)", "synth / gears", 0, 0, 1, &now);
     for (unsigned k = 0; k < 8; k++) {
         key(keys[k], 0);
     }
+    /* The tape as it is with no storage (this HAL has none): empty and still. A take, and the tape rolling, need the
+     * song on a storage (E303: the tape records only once its table is read), which this program hasn't: those two
+     * rows measured this same still page for a while, and are gone until a bench has a storage. */
+    press("tape", &now);
     run(&now, 40);
-    page("tape, a take, stopped", &now);
-    key("stop", 1);
-    press("left", &now);
-    key("stop", 0);
-    press("play", &now);
-    page("tape, rolling", &now);
-    press("stop", &now);
-    run(&now, 40);
+    page("tape, empty, stopped", "multitrack / tape", "tape.transport", "stop", 0, &now);
     press("mixer", &now);
-    page("mixer", &now);
+    page("mixer", "master / mixer", 0, 0, 0, &now);
     press("drum", &now);
     key("c4", 1);
     key("e4", 1);
     run(&now, 1);
-    page("drum synth, two keys held", &now);
+    page("drum synth, two keys held", "drum / drumsynth", 0, 0, 0, &now);
     key("c4", 0);
     key("e4", 0);
     /* FWFFT on the synth, its page (tests/ui/fwfft.jss): a chord's spectrum moving back */
@@ -469,6 +407,6 @@ int main(void)
     key("e4", 1);
     key("g4", 1);
     run(&now, 30);
-    page("fwfft, a chord (moving)", &now);
-    return 0;
+    page("fwfft, a chord (moving)", "synth / 1/1 FWFFT", 0, 0, 1, &now);
+    return failed;
 }

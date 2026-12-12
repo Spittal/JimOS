@@ -1,5 +1,7 @@
 # The screen drawn whole: one draw a frame, only the changes sent
 
+> **Note (2026-12-12).** `bench_os_draw` (the strips alone) is removed; `bench_os_frame` measures a page's frame the unit's way (two lists, strips kept) against the frame drawn whole, and no longer the superseded ways (direct strips, one list, E199 alone). The figures below stand as measured then.
+
 > **Note (2026-12-09; ADR 0020, section 3).** `JIM_FLAG_KEEPS_SCREEN` below was planned as a descriptor flag and
 > isn't built. Modules have no flags now (a type and capabilities: docs/modules.md, "The manifest by type"), so
 > it would come another way.

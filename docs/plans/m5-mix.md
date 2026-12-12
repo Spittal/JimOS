@@ -1,5 +1,7 @@
 # M5, the Mix lane: the mixer and album
 
+> **Note (2026-12-12).** `bench_mixer` and `bench_recorder` are removed (E404): their cost is `jimos module bench modules/mixer` and `modules/recorder`. The figures below stand as measured then.
+
 > **Moved (2026-12-09).** `process_tracks` is gone: a tape and a mixer use their plain `process()` and reach the
 > tracks through the tracks service, the recorder the album through the album service (E285; docs/modules.md,
 > "The services"). Mixer mode's T2 is no longer the EQ: it is the type `master`, empty until the owner

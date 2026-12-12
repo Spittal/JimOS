@@ -1,5 +1,7 @@
 # M5: Effects and LFO (the Effects and LFO lane)
 
+> **Note (2026-12-12).** `bench_effect` is removed (E404): an effect's cost is `jimos module bench modules/<name>`. The figures below stand as measured then.
+
 **Status:** a plan, 2026-12-02; the owner's answers are in ADR 0009. Built: the delay, the reverb and the LFO
 module (E107); the LFO's routing waits for the host.
 Lane: `modules/delay`, `modules/reverb`, `modules/lfo`, their tests, benches and sessions (m5-stock-parity.md).

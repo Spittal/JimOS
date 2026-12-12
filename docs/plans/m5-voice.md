@@ -1,5 +1,7 @@
 # M5, Voice lane: the envelope and play mode
 
+> **Note (2026-12-12).** `bench_engine` is removed (E404): the shared voice alone is `bench_voice`, an instrument's cost is `jimos module bench`. The figures below stand as measured then.
+
 > **Moved (2026-12-09, E283; ADR 0020, section 3).** The voice bank is no longer the shell's, sent to the synth as
 > `JIM_EVENT_VOICE` under `JIM_FLAG_VOICE`. It is the synth channel's **expression**: the core's state behind the
 > `expression` service, which an instrument reads (`jim_expression_reader`, `jim_voices_follow`) and an expression
