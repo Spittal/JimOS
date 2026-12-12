@@ -15742,3 +15742,21 @@ measured here.
 other endpoints' out on this unit (E386). They are cleared and cost an entry each, only while streaming. A start
 of frame is now and then taken twice (the interrupt inside the render's serve): the wait's measure ignores it.
 
+## E391: The free space kept right as pages are written, not counted again after each (2026-12-11, perf lane; the audit's 16)
+
+**The audit's finding 16.** The storage's free space includes its dead pages, counted over every block's record
+(0.56 ms on the unit, E308) and kept until a block changes. Every page written changes two things (the page is
+live, its block has one more page written), so while recording the count was made again once a page, by whichever
+of the main loop's askers came first (the modules' tick, the song's step: both ask every pass, for `ready` and the
+change count). A stereo recording writes about 86 pages a second: about 48 ms of every second.
+
+**Changed (`platform/op1/src/yaffs_fs.c`):** those two changes (`live_add`, the page counter after a program) move
+the kept count by the block's own difference (`dead_of`, the same rule `jim_fs_stats_of` counts by) and leave it
+valid. Every other change (a block's state, an erase, the mount, the collector's sums) still drops it, and the next
+asker counts again.
+
+**Checked:** `tests/test_yaffs.c`'s `space_check` (E308's: the kept figure against a count of every block, more
+than 10,000 times through writes, deletes, renames, the collector, power cuts and worn blocks) passes, and fails
+when the step is made wrong by one on purpose. `scripts/emu-yaffs-write.sh` and `scripts/emu-store-yaffs.sh` pass.
+**Not measured on the unit:** the report has no figure for it (the count ran inside other stages).
+

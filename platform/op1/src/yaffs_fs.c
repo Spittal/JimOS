@@ -143,13 +143,34 @@ JIM_COLD static void set_state(jim_fs *fs, uint32_t b, uint32_t state)
     fs->space_ok = 0;
 }
 
+/* A block's dead pages, as jim_fs_stats_of counts them. */
+static uint32_t dead_of(const jim_fs_block *k)
+{
+    if ((k->state & B_STATE) != B_USED && (k->state & B_STATE) != B_RETIRE) {
+        return 0;
+    }
+    const uint32_t usable = k->used > DATA_PAGES ? DATA_PAGES : k->used;
+    return usable > k->live ? usable - k->live : 0u;
+}
+
+/* E391: the two changes every page written makes (a page live, the block's pages written one more) keep the dead
+ * pages' count right as they go, where each used to drop it: the count read every block's record again, 0.56 ms on
+ * the unit, once a page while recording. `before`: dead_of(k) before the change. Any other change still drops it. */
+static void space_step(jim_fs *fs, const jim_fs_block *k, uint32_t before)
+{
+    if (fs->space_ok) {
+        fs->space_dead += dead_of(k) - before;
+    }
+}
+
 JIM_COLD static void live_add(jim_fs *fs, uint32_t addr, int delta)
 {
     const uint32_t b = addr >> 6;
     if (addr && b >= FIRST && b < BLOCKS) {
         jim_fs_block *k = &fs->blocks[b];
+        const uint32_t before = dead_of(k);
         k->live = (uint16_t)(delta < 0 && k->live == 0 ? 0 : (int)k->live + delta);
-        fs->space_ok = 0;
+        space_step(fs, k, before);
     }
 }
 
@@ -761,8 +782,11 @@ JIM_COLD static int put(jim_fs *fs, jim_yaffs_tags *t, const uint8_t *data, int 
     jim_yaffs_put32(e + 4, t->chunk);
     jim_yaffs_put32(e + 8, t->bytes);
     fs->cur_page++;
-    fs->blocks[b].used = (uint8_t)fs->cur_page;
-    fs->space_ok = 0;
+    {
+        const uint32_t before = dead_of(&fs->blocks[b]);
+        fs->blocks[b].used = (uint8_t)fs->cur_page;
+        space_step(fs, &fs->blocks[b], before);
+    }
     *addr = b << 6 | p;
     return 2;
 }
