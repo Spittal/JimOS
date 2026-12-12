@@ -19,8 +19,6 @@ typedef struct jim_op1_panel_result {
                              script here ('B', 'C'), or as none it can identify ('?') */
     uint16_t codec;       /* the codec's register 0, as read (TE-BOOT's board check) */
     uint8_t codec_read;   /* that read's jim_twi_status: 0 = read */
-    uint8_t by_owner;     /* 1: the probe identified no variant and the driver went on in the owner-confirmed
-                             variant's script (jim_op1_panel_init's `confirmed`) */
 } jim_op1_panel_result;
 
 /*
@@ -34,22 +32,8 @@ typedef struct jim_op1_panel_result {
  * First the board check TE-BOOT makes: the codec's register 0. Nonzero: the
  * SAMSUNG script, whose video streams `frame` (op1_display.h's layout for
  * 'S') from its RGB_START step on; zero: the parallel-bus family.
- *
- * `confirmed`: 0 for images meant for any unit. 'A' only in an image built for
- * a unit whose owner confirmed it has variant A (SAFETY.md S7 item 5, S8): a
- * probe that identifies nothing then continues in A's script (by_owner = 1);
- * a probe that names another variant still stops it. 'S' for the Samsung
- * panel: a codec read that fails then plays the SAMSUNG script (by_owner = 1);
- * a codec that answers 0 stops it.
  */
-uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const uint16_t *frame);
-
-/*
- * Slow motion, for diagnostics: `ms` more at every pause of the script (so
- * every step only comes later than TE-BOOT's), letting a person time which
- * step changes the screen. Call before jim_op1_panel_init; 0 is normal.
- */
-void jim_op1_panel_slow_motion(uint32_t ms);
+uint32_t jim_op1_panel_init(jim_op1_panel_result *result, const uint16_t *frame);
 
 /* After the Samsung script ('S'): the stock firmware's port G pin functions (E23: PORTG_MUX 0x0550, PORTG_FER
  * 0x8FFC), which hand SPORT0's pins to the codec (SAFETY.md S8, E43). Returns 0, or 1 (and changes nothing) for
@@ -60,14 +44,6 @@ int jim_op1_panel_audio_pins(char script);
  * does (SAFETY.md S8, E52; likely the audio section's power or clock). Returns 0, or 1 (and changes nothing) for
  * another script or when PG1 is not a GPIO. */
 int jim_op1_panel_audio_power(char script);
-
-/*
- * Codec signal, for diagnostics: when the Samsung script is chosen, pause
- * first 10 s if the codec read answered (nonzero), 30 s if it failed (the
- * owner's word chose the script). A codec that answers 0 stops the script, so
- * the panel never lights. The time the panel lights shows which happened.
- */
-void jim_op1_panel_codec_signal(int on);
 
 /*
  * While the Samsung panel's video streams: clears the DMA's frame-done status,
@@ -82,15 +58,6 @@ void jim_op1_panel_video_service(void);
  * frame command (memory write) on the bus, then the pins to the PPI.
  */
 void jim_op1_panel_frame_start(void);
-
-/*
- * Variant A only (the script has a frame command): one frame written by the
- * CPU over the panel's bus instead of the PPI, for diagnostics: the frame
- * command, then `count` pixels in the order the PPI would send them, each as
- * its high byte, then its low byte, with RS high. Returns 0, or 1 if the
- * played script has no frame command. Leaves the bus pins as GPIO.
- */
-int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count);
 
 /*
  * The Samsung path's video (E169: two frames). Stream `frame` from the video's next frame on: 0 done, 1 not now (the

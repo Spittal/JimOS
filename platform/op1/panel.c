@@ -139,22 +139,6 @@ static const step script[] __attribute__((section(".sdram_rodata.panel_script"))
 #define STEPS (sizeof script / sizeof script[0])
 #define NONE 0xFFFFFFFFu
 
-/* jim_op1_panel_slow_motion: added to every pause (only ever longer than TE-BOOT's). */
-static uint32_t extra_pause_ms;
-
-void jim_op1_panel_slow_motion(uint32_t ms)
-{
-    extra_pause_ms = ms;
-}
-
-/* jim_op1_panel_codec_signal: a pause after the codec read whose length tells how the read went. */
-static int codec_signal;
-
-void jim_op1_panel_codec_signal(int on)
-{
-    codec_signal = on;
-}
-
 /* The played script's FRAME_CMD word, if it has one: sent before each frame. */
 static uint16_t frame_cmd;
 static int has_frame_cmd;
@@ -542,7 +526,7 @@ static uint32_t switch_to(uint32_t from, uint32_t at, uint32_t to)
     return to + (at - from);
 }
 
-uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const uint16_t *frame)
+uint32_t jim_op1_panel_init(jim_op1_panel_result *result, const uint16_t *frame)
 {
     uint32_t ids = 0;
     uint16_t answer[16];
@@ -550,33 +534,23 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
     result->twi_failed = 0;
     result->variant = 0;
     result->script = VARIANT_DEFAULT;
-    result->by_owner = 0;
     has_frame_cmd = 0;
     /*
      * The board check TE-BOOT makes first (E24): the codec's register 0. Nonzero:
      * the Samsung panel, its own script. Zero: the parallel-bus family, chosen by
-     * the panel probes. A failed read is that family too, as for TE-BOOT, unless
-     * the owner confirmed the Samsung panel.
+     * the panel probes. A failed read is that family too, as for TE-BOOT.
      */
     uint16_t codec = 0;
     const jim_twi_status read = jim_op1_twi_read_codec(&codec);
     result->codec = codec;
     result->codec_read = (uint8_t)read;
     uint32_t from = script_start(VARIANT_DEFAULT);
-    if ((read == JIM_TWI_OK && codec != 0) || (read != JIM_TWI_OK && confirmed == VARIANT_SAMSUNG)) {
+    if (read == JIM_TWI_OK && codec != 0) {
         from = script_start(VARIANT_SAMSUNG);
         result->script = VARIANT_SAMSUNG;
-        result->by_owner = read != JIM_TWI_OK;
         if (!frame) {
             return 1;
         }
-        /* Codec signal (diagnostics): the panel lights 10 s later if the codec answered, 30 s if not. */
-        for (uint32_t ms = 0; ms < (codec_signal ? (read == JIM_TWI_OK ? 10000u : 30000u) : 0u); ms++) {
-            jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
-        }
-    } else if (confirmed == VARIANT_SAMSUNG) {
-        result->variant = '?'; /* the codec says this is not a Samsung-panel board: the owner's word is wrong */
-        return 1;
     }
     if (from == NONE) {
         return 1;
@@ -616,7 +590,7 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
             bus_pins();
             break;
         case WAIT_MS:
-            for (uint32_t ms = 0; ms < s->count + extra_pause_ms; ms++) {
+            for (uint32_t ms = 0; ms < s->count; ms++) {
                 jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
             }
             break;
@@ -680,16 +654,10 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
              * Fail closed (E19): past this probe TE-BOOT's paths part, and only a
              * variant identified by its answer may go on. The default panel has no
              * positive test (its real answers are unknown), and an unreadable answer
-             * would look the same, so the DEFAULT script stops here, unless the
-             * image was built for a variant the owner confirmed (SAFETY.md S8):
-             * then it continues in that variant's script, recorded in by_owner.
+             * would look the same, so the DEFAULT script stops here (SAFETY.md S8).
              */
-            if (!confirmed) {
-                result->variant = '?';
-                return result->steps;
-            }
-            named = confirmed;
-            result->by_owner = 1;
+            result->variant = '?';
+            return result->steps;
         }
         if (named && named != result->script) {
             /* Another variant: its script, if it has one and agrees so far; else stop here. */
@@ -739,34 +707,6 @@ void jim_op1_panel_frame_start(void)
     PORTG_FER = PORTG_FER | WR;
     PORTGIO_CLEAR = FS;
     __asm__ volatile("SSYNC;");
-}
-
-int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count)
-{
-    if (!has_frame_cmd) {
-        return 1;
-    }
-    /*
-     * The bus back to GPIO as before each PPI frame, then the frame command and
-     * the pixels as its parameters with RS high, as the script's memory clear
-     * writes them (CMD_PARAMS, PARAM_RUN): each pixel's high byte, then its low
-     * byte (the display command set's order for 16-bit colour on an 8-bit bus).
-     */
-    PORTF_FER = 0;
-    PORTFIO_DIR = 0xFFFFu;
-    PORTFIO = 0;
-    PORTG_FER = PORTG_FER & ~BUS;
-    PORTGIO_DIR = PORTGIO_DIR | BUS;
-    PORTGIO_SET = BUS;
-    sync_wait(EDGE);
-    open_command(frame_cmd);
-    for (uint32_t i = 0; i < count; i++) {
-        param((uint16_t)(pixels[i] >> 8));
-        param((uint16_t)(pixels[i] & 0xFFu));
-    }
-    end_command();
-    sync_wait(GAP);
-    return 0;
 }
 
 void jim_op1_panel_video_service(void)

@@ -1006,7 +1006,7 @@ static int __attribute__((noinline)) start(void)
     } else {
         static jim_op1_clocks clocks;
         jim_op1_clocks_as_te_boot(&clocks); /* 400 MHz core (E21) */
-        if (jim_op1_panel_init(&panel, 0, frame) != 0) {
+        if (jim_op1_panel_init(&panel, frame) != 0) {
             return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
         }
     }
