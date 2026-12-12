@@ -64,6 +64,7 @@
 #define USB_INT0_IAR_SHIFT ((52u - 48u) * 4u) /* SIC_IAR6 holds peripherals 48-55, 4 bits each */
 #define USB_IVG 10u
 #define GLOBINTR_USB_INT0 0x0001u
+#define GLOBINTR_TX_INT0 0x0004u /* E384: USB_INTRTX's to USB_INT0 too (Figure 26-38); only EP0's is enabled (USB_INTRTXE) */
 
 #define CSR0_RXPKTRDY 0x0001u
 #define CSR0_TXPKTRDY 0x0002u
@@ -745,6 +746,26 @@ static void audio_select(int on)
     __asm__ volatile("STI %0;" : : "d"(mask));
 }
 
+/* E384: the address the host set, taken as soon as SET_ADDRESS's status stage is done (EP0's interrupt, bit 0 of
+ * USB_INTRTX, routed to USB_INT0 with the common ones: HRM rev 1.2 p26-102, Figure 26-38; p26-100: USB_FADDR). The
+ * host speaks to the new address a few milliseconds later; taken once a main-loop pass, a pass of 7 ms or more lost
+ * the enumeration (E376: a run from RAM that never came back), and a heavy frame is longer than that. Nothing else of
+ * the control endpoint moves here: a request waits for the main loop, the controller answering NAK meanwhile.
+ * Neither register is indexed (USB_INDEX is the main loop's). */
+static volatile uint8_t pending_address, address;
+static void ep0_address(void)
+{
+    if (USB_INTRTX & 1u) {
+        USB_INTRTX = 1u; /* write 1 to clear: EP0's alone */
+        if (pending_address) {
+            address = pending_address;
+            pending_address = 0;
+            USB_FADDR = address;
+        }
+        __asm__ volatile("SSYNC;");
+    }
+}
+
 /* The handler's work, out of line: GCC 14's Blackfin back end fails (an internal error in leaf_function_p) on an
  * interrupt handler that calls nothing (2026-12-07). */
 static void __attribute__((noinline)) usb_common(void)
@@ -778,6 +799,7 @@ static void __attribute__((noinline)) usb_common(void)
 
 static void __attribute__((interrupt_handler)) usb_interrupt(void)
 {
+    ep0_address();
     usb_common();
 }
 
@@ -799,8 +821,13 @@ void jim_hal_audio_between(void); /* jim/hal.h's, which this library's include p
 #define BETWEEN_LEVELS(p) (((p) & 0x7FC0u) == 1u << 11 || ((p) & 0x7FC0u) == 1u << 14)
 void jim_hal_audio_between(void)
 {
-    if (interrupt_on && BETWEEN_LEVELS(IPEND) && (USB_INTRUSB & INTRUSB_SOF)) {
-        usb_common();
+    if (interrupt_on && BETWEEN_LEVELS(IPEND)) {
+        if (pending_address) {
+            ep0_address(); /* E384: not left waiting the whole render */
+        }
+        if (USB_INTRUSB & INTRUSB_SOF) {
+            usb_common();
+        }
     }
 }
 
@@ -812,7 +839,7 @@ void jim_op1_usb_interrupt_start(void)
     interrupt_on = 1;
     EVT10 = (uint32_t)usb_interrupt;
     SIC_IAR6 = (SIC_IAR6 & ~(0xFu << USB_INT0_IAR_SHIFT)) | (USB_IVG - 7u) << USB_INT0_IAR_SHIFT;
-    USB_GLOBINTR = GLOBINTR_USB_INT0;
+    USB_GLOBINTR = GLOBINTR_USB_INT0 | GLOBINTR_TX_INT0;
     USB_INTRUSBE = (uint16_t)(USB_INTRUSBE | INTRUSB_SOF);
     __asm__ volatile("SSYNC;");
     SIC_IMASK1 = SIC_IMASK1 | 1u << USB_INT0_BIT;
@@ -877,7 +904,6 @@ static uint16_t common_take(void)
     return usb;
 }
 
-static uint8_t pending_address;
 static uint8_t audio_alternate, audio_in_alternate;
 
 /* Anomaly 05000483 (silicon 0.2): a core read of one endpoint's FIFO interrupted by code touching another's is
@@ -898,7 +924,6 @@ static void fifo_read(volatile uint16_t *fifo, uint8_t *to, unsigned count, unsi
     }
     __asm__ volatile("STI %0;" : : "d"(mask));
 }
-static uint8_t address;
 
 void jim_op1_usb_set_string(int index, const char *text)
 {
@@ -1545,14 +1570,21 @@ void jim_op1_usb_poll(void)
             screen_reset();
         }
     }
-    const uint16_t tx = USB_INTRTX;
-    if (tx) {
-        USB_INTRTX = tx; /* write 1 to clear, as TE-BOOT */
-        if ((tx & 1u) && pending_address) {
-            /* EP0's interrupt after SET_ADDRESS was acknowledged: its status stage is done. */
-            address = pending_address;
-            pending_address = 0;
-            USB_FADDR = address;
+    if (interrupt_on) {
+        const uint16_t tx = USB_INTRTX & (uint16_t)~1u; /* E384: EP0's bit is the interrupt's (ep0_address) */
+        if (tx) {
+            USB_INTRTX = tx;
+        }
+    } else {
+        const uint16_t tx = USB_INTRTX;
+        if (tx) {
+            USB_INTRTX = tx; /* write 1 to clear, as TE-BOOT */
+            if ((tx & 1u) && pending_address) {
+                /* EP0's interrupt after SET_ADDRESS was acknowledged: its status stage is done. */
+                address = pending_address;
+                pending_address = 0;
+                USB_FADDR = address;
+            }
         }
     }
     midi_poll();

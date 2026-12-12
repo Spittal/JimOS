@@ -15545,3 +15545,28 @@ it writes there (`B_FREE` at a mount, erased when taken; yaffs_fs.c), and never 
 start. So a program's block is in the driver's table of sixteen unless sixteen other erases came between its own
 and its last page: the collector's erased blocks waiting their turn, at most. The read that is left is rare, and it
 is the check that a page is blank: it stays by the core.
+
+## E384: The address the host sets is taken in USB's interrupt: a slow main loop no longer loses the enumeration (2026-12-11, perf lane)
+
+E376 left it open: the control endpoint is served once a main-loop pass, and so was the new address after
+SET_ADDRESS. The host speaks to the new address a few milliseconds after the status stage; a pass of 7 ms or more
+answered too late, and the run from RAM never came back on USB.
+
+**The change** (platform/op1/src/usb.c): endpoint 0's interrupt (bit 0 of USB_INTRTX, the only one enabled in
+USB_INTRTXE) is routed to USB_INT0 beside the common ones (USB_GLOBINTR 0x0005: HRM rev 1.2 p26-102, Figure 26-38),
+and the handler, `ep0_address`, clears that bit (write 1 to clear, p26-103) and writes USB_FADDR (p26-100) when an
+address is pending. Also between two modules in a render (`jim_hal_audio_between`), which doesn't let the interrupt
+in. Nothing else of the control endpoint moves: a request still waits for the main loop, the controller answering
+NAK meanwhile, which the host allows for seconds. Neither register is indexed; no FIFO is touched.
+
+**On the unit** (jimos-os-nostore from RAM with every pass made 25 ms longer, a local change not committed):
+
+| | the computer |
+|---|---|
+| before | never configured it: "not configured 15 s after a run from RAM: connecting again", "still not configured: restarting into the installed image" at 30 s |
+| after | "MIDI configured by the host" at 1.0 s; the log read through it (slowly: a request a pass) |
+
+**Found on the way, not this change's:** `scripts/emu-midi.sh` fails with or without it ("configuration: 255 bytes"
+where it expects 110: the descriptor has grown since the test was written).
+**Not done:** the dry run of the normal image with this build: another session was changing the tree (a module being
+removed) and the build was broken meanwhile; `scripts/check.sh` passed on this change before that.
