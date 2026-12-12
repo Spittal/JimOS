@@ -42,6 +42,9 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 - **The unit has one holder at a time.** Every `--target device` command takes or renews the unit's claim, and
   is refused while another agent holds it. `jimos device status` shows who has it. Don't break someone else's
   claim. Without the unit, work in the simulator and hand a device check to the Platform lane.
+- **Nothing on the unit is kept until JimOS 1.0.0** (the owner, 2026-12-11: "nothing here I want to keep"): a
+  tape, a recording, a setting or a preset on the unit may be made, changed or erased for a test without asking.
+  SAFETY.md is untouched by this: TE-BOOT, the chips' limits, bad blocks and the copy procedure stand as written.
 
 ## Commands
 
