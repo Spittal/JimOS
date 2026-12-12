@@ -16,7 +16,6 @@
 #include "jim/engines/gears.h"
 #include "jim/engines/hottub.h"
 #include "jim/engines/sampler.h"
-#include "jim/engines/sine.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/toad.h"
 #include "jim/expression_host.h"
@@ -79,7 +78,7 @@ static void bench(const jim_module *m)
 
 int main(void)
 {
-    static const jim_module *const instruments[] = { &jim_engine_sine,   &jim_engine_gears,  &jim_engine_sink,
+    static const jim_module *const instruments[] = { &jim_engine_gears,  &jim_engine_sink,
                                                      &jim_engine_hottub, &jim_engine_bricks, &jim_engine_belt,
                                                      &jim_engine_toad,   &jim_engine_collage, &jim_engine_fabric,
                                                      &jim_engine_sampler };

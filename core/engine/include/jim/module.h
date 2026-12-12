@@ -1271,7 +1271,7 @@ struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
 typedef struct jim_module {
     uint32_t abi_version;
     uint32_t kind;             /* jim_module_kind */
-    const char *id;            /* reverse-DNS, stable forever: "org.jimos.sine" */
+    const char *id;            /* reverse-DNS, stable forever: "org.jimos.gears" */
     const char *name;          /* shown on screen */
     uint32_t state_size;       /* bytes the host must provide. The host may move the state between process() calls
                                 * (into fast memory: ADR 0013), so it holds no pointers into itself; one that does

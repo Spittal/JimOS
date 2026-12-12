@@ -353,7 +353,7 @@ SYNTH = r'''/*
  *
  * Its envelope is its own. To play by the channel's expression instead (T2: the envelope, play mode, glide, velocity,
  * the voices, per-note expression), as JimOS's instruments do (docs/modules.md, "The services", expression;
- * modules/sine is the shortest):
+ * modules/collage is the shortest):
  *   - module.json: "expression" in "capabilities";
  *   - the state: a jim_voices (jim/dsp/voice.h), a jim_expression_reader, and per voice its oscillator;
  *   - init: jim_voices_init, then jim_expression_open(&s->style, config->expression);

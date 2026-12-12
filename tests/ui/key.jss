@@ -5,7 +5,7 @@
 # What a note started, its note-off ends, whatever was turned meanwhile.
 # Goldens: golden/key.png, key-a-minor-pent.png, looked at.
 
-instrument synth sine
+instrument synth bricks
 press synth
 down shift
 press seq

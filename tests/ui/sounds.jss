@@ -14,21 +14,21 @@ press synth
 
 expect ui bar.crumbs == synth / gears
 expect ui encoder.enc1 == 33                # blue: gears' shape, the saw
-press s2                                    # sound 2: never picked, so the channel's first factory preset (gears has none: sine's)
+press s2                                    # sound 2: never picked, so the channel's first factory preset (gears has none: bricks')
 expect log sound 2
-expect ui bar.crumbs == synth / 2 sine: bell
-expect ui encoder.enc1 == 79                # bell: level 26000
-turn enc1 5                                 # edited
-expect ui encoder.enc1 == 84
+expect ui bar.crumbs == synth / 2 bricks: tower
+expect ui encoder.enc1 == 0                 # tower: algorithm 0
+turn enc1 1                                 # edited
+expect ui encoder.enc1 == 20
 expect screen golden/sounds-2.png
 press s1                                    # back to sound 1, as it was
 expect ui bar.crumbs == synth / gears
 expect ui encoder.enc1 == 33
 press s2                                    # sound 2 kept its edit
-expect ui bar.crumbs == synth / 2 sine: bell
-expect ui encoder.enc1 == 84
+expect ui bar.crumbs == synth / 2 bricks: tower
+expect ui encoder.enc1 == 20
 press s5                                    # sound 5: the fourth preset
-expect ui bar.crumbs == synth / 5 sine: swell
+expect ui bar.crumbs == synth / 5 bricks: bass
 
 # Each sound keeps its own effects
 press s2
@@ -52,15 +52,15 @@ press t1
 down shift
 press s5
 up shift
-expect ui bar.crumbs == synth / sound 5 / sine
-expect ui right.current == swell
+expect ui bar.crumbs == synth / sound 5 / bricks
+expect ui right.current == bass
 expect screen golden/sounds-browser.png
 press s2                                    # a number key while browsing: the browser follows
-expect ui bar.crumbs == synth / sound 2 / sine
-expect ui right.current == bell
+expect ui bar.crumbs == synth / sound 2 / bricks
+expect ui right.current == tower
 press enc1
 press enc1
-expect ui bar.crumbs == synth / 2 sine: bell
+expect ui bar.crumbs == synth / 2 bricks: tower
 
 # Drum mode has its own eight: kits (the simple view off again: the drum synth draws its own screen)
 down shift
@@ -76,4 +76,4 @@ expect ui bar.crumbs == drum / 4 drumsynth: boomy
 press f3
 expect ui drumsynth.pitch == 42 hz
 press synth                                 # the synth's sound is where it was
-expect ui bar.crumbs == synth / 2 sine: bell
+expect ui bar.crumbs == synth / 2 bricks: tower

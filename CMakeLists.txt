@@ -37,7 +37,6 @@ add_subdirectory(scenarios)       # shared test and benchmark inputs
 # The built-in modules, one folder each as a module developer's (docs/modules.md): sources, include/, module.json and
 # tests/ (jim_module_test, cmake/jim_module.cmake; the tests are made in tests/CMakeLists.txt, after the platform).
 include(cmake/jim_module.cmake)
-add_subdirectory(modules/sine)    # instruments
 add_subdirectory(modules/gears)   # the subtractive synth with backlash (E154)
 add_subdirectory(modules/belt)    # the granular synth (prototype)
 add_subdirectory(modules/toad)    # the formant synth (prototype)
@@ -91,7 +90,7 @@ add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
 # effects, the note effects, the inputs, the rest). No module is linked into an image.
 set(JIM_DEFAULT_MODULES
-    gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler playstyle drumstyle
+    gears bricks sampler belt toad collage fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
     input_mic input_line input_usb input_radio library lfo follower tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text

@@ -1,17 +1,18 @@
 # Per-note expression (E314): an MPE controller's stream over USB MIDI, as jim/module.h's midi service says the core
 # takes it. A plain stream plays as ever; once the controller declares a lower zone, each member channel is one note
-# with its own bend and pressure. sine is the instrument that plays them (the shared voices, jim/dsp/voice.h). The
+# with its own bend and pressure. bricks is the instrument that plays them (the shared voices, jim/dsp/voice.h). The
 # expression page shows and sets the two settings they play by (E325).
 # Run: jimos test. No golden: the sound is measured (expect audio pitch, expect audio peak).
 
 press synth
 down shift
-press t1                                         # the engines (E335): sine, the expression as it is
+press t1                                         # the engines (E335): bricks, the expression as it is
 up shift
 turn enc4 1
-expect ui list.selected == sine
+expect ui list.selected == bricks
 press enc4
-expect log engine: sine
+expect log engine: bricks
+turn enc2 -100                                   # depth 0: no modulation, its carriers plain sines (a clean pitch)
 
 # A plain stream: a note, and the pitch bend bends the whole instrument by the expression's bend range (2 semitones)
 midi 90 3c 64

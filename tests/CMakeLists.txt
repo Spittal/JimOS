@@ -19,7 +19,7 @@ set(JIM_TESTS
     test_os_tiles:jim_os
     test_graph:jim_os,jim_engine_eq,jim_engine_drive
     test_storage_page:jim_os
-    test_sound_format:jim_os,jim_engine_gears,jim_engine_sine,jim_engine_drumsynth
+    test_sound_format:jim_os,jim_engine_gears,jim_engine_bricks,jim_engine_drumsynth
     test_clock:jim_os
     test_state:jim_os
     test_signal:jim_os
@@ -32,7 +32,7 @@ set(JIM_TESTS
     test_services:jim_os
     test_mpe:jim_os
     test_modstore:jim_os
-    test_relocate:jim_engine_gears,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_engine_chef,jim_engine_halo,jim_ui,jim_os
+    test_relocate:jim_engine_gears,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_engine_chef,jim_engine_halo,jim_ui,jim_os
 )
 
 # Shards in the Blackfin simulator: test:K builds K programs, test_s0 .. test_s(K-1), each running every K-th RUN
@@ -40,7 +40,7 @@ set(JIM_TESTS
 # K comes from each function's simulator time (one function per shard, 14 at a time, 2026-12-04), chosen so a long
 # function shares its shard with short ones only. One function can't be split, and these set the floor: test_eq's
 # golden_and_block_size_invariance (about 105 s), test_engine_gears' golden and play modes (about a minute each, as Sub's were), the golden or
-# block-size test of engine_sine, delay, reverb and drive (about 74 s each), endless's tempo_and_random (42 s).
+# block-size test of delay, reverb and drive (about 74 s each), endless's tempo_and_random (42 s).
 # A module's own tests give theirs in its folder (jim_module_test's SHARDS_BFIN, cmake/jim_module.cmake).
 set(JIM_TEST_SHARDS_BFIN
     test_clock:4

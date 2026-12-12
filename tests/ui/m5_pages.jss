@@ -353,5 +353,5 @@ expect ui bar.mode == album
 press tempo
 press s3
 press synth
-expect ui bar.crumbs == synth / 3 sine: soft keys
+expect ui bar.crumbs == synth / 3 bricks: e.piano
 press s1

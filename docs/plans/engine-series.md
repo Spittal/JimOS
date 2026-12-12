@@ -21,7 +21,7 @@ series fills those gaps and gives Sub and the cluster idea screens of their own.
 | **Gears** | subtractive (Sub, renamed) | D-Synth, roughly (also the Field's Dimension) |
 | **Collage** | oscillator cluster | Cluster |
 | Sampler | sample player | sampler (stays utilitarian) |
-| Sine | test tone | none (stays a test module) |
+| ~~Sine~~ | test tone | removed (2026-12-11: it was only ever a test) |
 
 What that means for recreating the stock engines:
 - **Gears and Collage overlap D-Synth and Cluster.** Either they *are* our versions of those, or the recreations must

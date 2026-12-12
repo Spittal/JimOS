@@ -98,9 +98,9 @@ jim_sim_test_jmod(status 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/status_privil
 list(APPEND jim_sim_test_jmods ${jim_sim_test_status_9.0.0})
 jim_sim_test_jmod(drive 4.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_privileged.json)
 list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_4.0.0})
-# For tests/ui/expression.jss (E283): the sine under a manifest that doesn't declare "expression".
-jim_sim_test_jmod(sine 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/sine_own_style.json)
-list(APPEND jim_sim_test_jmods ${jim_sim_test_sine_9.0.0})
+# For tests/ui/expression.jss (E283): bricks under a manifest that doesn't declare "expression".
+jim_sim_test_jmod(bricks 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/bricks_own_style.json)
+list(APPEND jim_sim_test_jmods ${jim_sim_test_bricks_9.0.0})
 set(seed_old ${CMAKE_CURRENT_BINARY_DIR}/seed-old.bin)
 set(seed_new ${CMAKE_CURRENT_BINARY_DIR}/seed-new.bin)
 set(old_files ${jim_sim_test_drive_1.0.0} ${jim_sim_test_delay_1.0.0} ${jim_sim_test_chef_1.0.0} ${jim_sim_test_eq_1.0.0})

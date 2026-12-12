@@ -6,7 +6,7 @@
 # 5-6 (blue and green), a blue click back. What a note started, its note-off ends, whatever was turned meanwhile.
 # Goldens: golden/chord.png, chord-shift.png, chord-page2.png, looked at.
 
-instrument synth sine
+instrument synth gears
 press synth
 down shift
 press seq                                       # the sequencers

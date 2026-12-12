@@ -972,7 +972,7 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   - Up to 16 notes with ids sound at once; one more ends the oldest.
   - Every message is still in the queue as it arrived, whatever the core made of it.
   - An instrument plays the events through the shared voices ("Per-note expression", under `expression` below).
-    `sine` does; an instrument that doesn't takes the notes as plain ones and ignores the rest.
+    JimOS's own instruments do; an instrument that doesn't takes the notes as plain ones and ignores the rest.
 - **Reading.** `state->received` counts every message since start and `state->queue` holds the last
   `JIM_MIDI_QUEUE` (64). A `jim_midi_reader` is your place in it: `jim_midi_open` at `init` (you start from what
   arrives after), then `jim_midi_read` until it returns 0. Every module has its own reader and sees every message,

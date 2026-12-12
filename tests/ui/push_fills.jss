@@ -46,7 +46,7 @@ down c4
 wait 300ms
 expect audio active
 up c4
-module load build:jmod/org.jimos.sine.jmod
+module load build:jmod/org.jimos.bricks.jmod
 wait 200ms
-expect log module: loaded org.jimos.sine (sim), isolated
+expect log module: loaded org.jimos.bricks (sim), isolated
 expect ui bar.crumbs == synth / gears

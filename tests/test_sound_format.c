@@ -1,7 +1,7 @@
 /* The JimOS sound file (core/os/src/sound.h, docs/plans/m5-presets.md): exact bytes, round trips of every factory
  * preset, and every way a file is refused. */
 #include "jim/engines/drumsynth.h"
-#include "jim/engines/sine.h"
+#include "jim/engines/bricks.h"
 #include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -555,7 +555,7 @@ static void test_drum_env(void)
 
 static void test_factory_presets(void)
 {
-    const jim_module *const modules[] = { &jim_engine_gears, &jim_engine_sine, &jim_engine_drumsynth };
+    const jim_module *const modules[] = { &jim_engine_gears, &jim_engine_bricks, &jim_engine_drumsynth };
     for (unsigned i = 0; i < 3; i++) {
         const jim_module *m = modules[i];
         for (int p = -1; p < (int)m->preset_count; p++) { /* -1: init */
@@ -603,7 +603,7 @@ static void test_expression_module(void)
         }
     }
     a.expression[0] = 0;
-    jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_engine_sine, 0);
+    jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_engine_bricks, 0);
     CHECK_EQ_I(b.has_voice, 1);
     CHECK_EQ_I(b.voice_count, JIM_EXPRESSION_SYNTH_SETTINGS);
     CHECK_EQ_I(b.voice[0], jim_state_style_initial(0, 0));

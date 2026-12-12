@@ -1,7 +1,7 @@
 /*
  * jimos-render: render an engine through a scenario to a WAV file.
  *
- *   jimos-render [scenario] [out.wav] [engine] [INDEX=VALUE...]   defaults: chords, jimos.wav, sine; each INDEX=VALUE
+ *   jimos-render [scenario] [out.wav] [engine] [INDEX=VALUE...]   defaults: chords, jimos.wav, gears; each INDEX=VALUE
  *   sets a parameter at the first frame
  *
  * The audio is bit-identical to what the Blackfin build computes.
@@ -11,7 +11,6 @@
 
 #include <string.h>
 
-#include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/toad.h"
 #include "jim/engines/bricks.h"
@@ -28,7 +27,7 @@ int main(int argc, char **argv)
 {
     const char *scenario_name = argc > 1 ? argv[1] : "chords";
     const char *out_path = argc > 2 ? argv[2] : "jimos.wav";
-    const char *engine_name = argc > 3 ? argv[3] : "sine";
+    const char *engine_name = argc > 3 ? argv[3] : "gears";
 
     const jim_scenario *scenario = jim_scenario_find(scenario_name);
     if (!scenario) {
@@ -37,7 +36,7 @@ int main(int argc, char **argv)
     }
 
     static const struct { const char *name; const jim_module *engine; } engines[] = {
-        { "sine", &jim_engine_sine }, { "gears", &jim_engine_gears }, { "toad", &jim_engine_toad }, { "collage", &jim_engine_collage },
+        { "gears", &jim_engine_gears }, { "toad", &jim_engine_toad }, { "collage", &jim_engine_collage },
         { "sink", &jim_engine_sink }, { "hottub", &jim_engine_hottub },
         { "bricks", &jim_engine_bricks },
     };
@@ -48,7 +47,7 @@ int main(int argc, char **argv)
         }
     }
     if (!engine) {
-        fprintf(stderr, "unknown engine '%s' (try: sine, gears, toad, collage)\n", engine_name);
+        fprintf(stderr, "unknown engine '%s' (try: gears, toad, collage, sink, hottub, bricks)\n", engine_name);
         return 2;
     }
     void *state = aligned_alloc(engine->state_align < sizeof(void *) ? sizeof(void *) : engine->state_align,

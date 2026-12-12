@@ -24,7 +24,7 @@ static uint64_t state[4096 / 8];
 /* what is installed, as the system service gives it: the core's copies (E288) */
 #define M(n, k, f, bytes) { .name = n, .kind = (k), .runs = JIM_SYSTEM_ISOLATED, .state_size = (bytes) } /* f: none */
 static const jim_system_installed mods[] = {
-    M("gears", JIM_MODULE_SYNTH, 0, 1500),     M("sine", JIM_MODULE_SYNTH, 0, 400),
+    M("gears", JIM_MODULE_SYNTH, 0, 1500),
     M("sampler", JIM_MODULE_SYNTH, 0, 2200),   M("belt", JIM_MODULE_SYNTH, 0, 3000),
     M("toad", JIM_MODULE_SYNTH, 0, 1532),      M("collage", JIM_MODULE_SYNTH, 0, 2600),
     M("fabric", JIM_MODULE_SYNTH, 0, 9000),    M("drumsynth", JIM_MODULE_DRUM, 0, 1800),

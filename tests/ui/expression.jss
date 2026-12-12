@@ -92,14 +92,14 @@ expect ui bar.crumbs == synth / voice
 expect ui voice.attack == 12 ms
 expect ui voice.sustain == 0%
 
-# An instrument that doesn't declare "expression" (the sine under such a manifest): T2 says it plays its own way
-store put build:jmod/test/sine-9.0.0.jmod modules/org.jimos.sine.jmod
+# An instrument that doesn't declare "expression" (bricks under such a manifest): T2 says it plays its own way
+store put build:jmod/test/bricks-9.0.0.jmod modules/org.jimos.bricks.jmod
 wait 1500ms
-instrument synth sine
+instrument synth bricks
 press t2
 expect ui bar.crumbs == synth / expression
 expect ui empty == no expression
-expect ui empty.hint.0 == sine plays its own way
+expect ui empty.hint.0 == bricks plays its own way
 expect screen golden/expression-own.png
 down c4
 wait 2s

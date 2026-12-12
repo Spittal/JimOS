@@ -2,7 +2,6 @@
 #include "device_measure.h"
 
 #include "jim/dsp/osc_sine.h"
-#include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/scenarios.h"
 
@@ -14,7 +13,6 @@ typedef struct measure_case {
 
 /* Lightest first: if a heavy case misbehaves on the device, the light ones are already in. */
 static const measure_case cases[JIM_MEASURE_CASES] = {
-    { &jim_engine_sine, &jim_scenario_stress16, 16 },
     { &jim_engine_gears, &jim_scenario_held1, 1 },
     { &jim_engine_gears, &jim_scenario_held4, 4 },
     { &jim_engine_gears, &jim_scenario_held8, 8 },

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.bricks",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 1,
+  "name": "bricks",
+  "description": "Bricks, its manifest not declaring the expression, for tests/ui/expression.jss: it plays its own way.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

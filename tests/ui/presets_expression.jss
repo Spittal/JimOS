@@ -13,7 +13,7 @@ expect ui voice.attack == 4.8 ms
 turn enc1 10
 expect ui voice.attack == 12 ms
 
-# Shift + T1: the engines, gears in use; sine chosen swaps the engine alone
+# Shift + T1: the engines, gears in use; bricks chosen swaps the engine alone
 down shift
 press t1
 up shift
@@ -25,10 +25,10 @@ down help
 expect ui hint.3 == 1: sound | shift: this list
 up help
 turn enc4 1
-expect ui list.selected == sine
+expect ui list.selected == bricks
 press enc4
-expect log engine: sine
-expect ui bar.crumbs == synth / sine
+expect log engine: bricks
+expect ui bar.crumbs == synth / bricks
 press t2
 expect ui bar.crumbs == synth / voice
 expect ui voice.attack == 12 ms                  # the envelope kept
@@ -42,13 +42,13 @@ press enc1
 press t2
 expect ui voice.attack == 4.8 ms
 
-# Shift + 1: sound 1 again, whole: sine, and its envelope
+# Shift + 1: sound 1 again, whole: bricks, and its envelope
 down shift
 press s1
 up shift
 press enc1
 press enc1
-expect ui bar.crumbs == synth / sine
+expect ui bar.crumbs == synth / bricks
 press t2
 expect ui voice.attack == 12 ms
 

@@ -6,7 +6,6 @@
  * cache or SDRAM latency: an instruction-level estimate, not a bound
  * (docs/architecture.md, "What simulator cycle counts mean").
  */
-#include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/platform/sim.h"
 #include "jim/runtime/runner.h"
@@ -121,9 +120,6 @@ int main(void)
 {
     /* Eight voices (the owner, ADR 0009): the 16-note scenarios of E9 would steal half of them. */
     static const bench_case cases[] = {
-        { &jim_engine_sine, &jim_scenario_held8, 8 },
-        { &jim_engine_sine, &jim_scenario_sustain8, 8 },
-        { &jim_engine_sine, &jim_scenario_glide8, 8 },
         { &jim_engine_gears, &jim_scenario_held1, 1 },
         { &jim_engine_gears, &jim_scenario_held4, 4 },
         { &jim_engine_gears, &jim_scenario_unison4, 4 },

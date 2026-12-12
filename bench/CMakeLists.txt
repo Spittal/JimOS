@@ -1,5 +1,5 @@
 jim_add_sim_executable(bench_engine bench_engine.c)
-target_link_libraries(bench_engine PRIVATE jim_engine_sine jim_engine_gears
+target_link_libraries(bench_engine PRIVATE jim_engine_gears
                       jim_runtime jim_scenarios)
 add_test(NAME bench_engine COMMAND bench_engine)
 set_tests_properties(bench_engine PROPERTIES LABELS bench)
@@ -52,7 +52,7 @@ set_tests_properties(bench_gfx PROPERTIES LABELS bench)
 
 # M1.6 device measurement, simulator half: the same core the Opus 2 plugin runs.
 jim_add_sim_executable(bench_device_mirror bench_device_mirror.c device_measure.c sine_mix_variants.S)
-target_link_libraries(bench_device_mirror PRIVATE jim_engine_sine jim_engine_gears
+target_link_libraries(bench_device_mirror PRIVATE jim_engine_gears
                       jim_runtime jim_scenarios)
 add_test(NAME bench_device_mirror COMMAND bench_device_mirror)
 set_tests_properties(bench_device_mirror PROPERTIES LABELS bench)
@@ -146,7 +146,7 @@ set_tests_properties(bench_bricks PROPERTIES LABELS bench)
 
 # Every instrument on the shared voice, eight notes held, the same way (E326); see bench_instruments.c.
 jim_add_sim_executable(bench_instruments bench_instruments.c)
-target_link_libraries(bench_instruments PRIVATE jim_engine_sine jim_engine_gears jim_engine_sink jim_engine_hottub
+target_link_libraries(bench_instruments PRIVATE jim_engine_gears jim_engine_sink jim_engine_hottub
                       jim_engine_bricks jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric
                       jim_engine_sampler gcc)
 add_test(NAME bench_instruments COMMAND bench_instruments)

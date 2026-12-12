@@ -28,7 +28,7 @@ module memory, given to the core by the platform:
 | Share | Bytes | For |
 |---|---|---|
 | multitrack | 5568 | no region fits it now: the tape's state is in cached SDRAM (it costs what it did in L1, E156) |
-| synth's source | 1792 | toad (1776), belt (1764), Gears (1760), the sampler (1592, E161), sine (880): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292), and 112 more for the notes' own expression (E326) |
+| synth's source | 1792 | toad (1776), belt (1764), Gears (1760), the sampler (1592, E161): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292), and 112 more for the notes' own expression (E326) |
 | drum's source | 1216 | drumsynth (1184: each voice's dynamic envelope, E163), drumsampler (under it: its drawing data in bulk, E162) |
 | mixer | 768 | mixer (748) |
 | shared | about 3.5 KB | the tape's tracks for the mixer, effects, sequencers, modulators, the clock, the recorder |

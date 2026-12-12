@@ -15,7 +15,7 @@ up shift
 press enc4
 press enc4
 expect ui bar.crumbs == synth / 1/1 lfo
-# sound 2 from a preset: sine's bell (gears has none while prototyped) (the browser keeps where it came from)
+# sound 2 from a preset: bricks' tower (gears has none while prototyped) (the browser keeps where it came from)
 press s2
 down shift
 press t1
@@ -23,7 +23,7 @@ up shift
 press enc4
 turn enc4 1
 press enc4
-expect ui bar.crumbs == synth / 2 sine: bell
+expect ui bar.crumbs == synth / 2 bricks: tower
 press s3
 # the tape: three semitones up
 press tape
