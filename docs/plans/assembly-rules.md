@@ -12,9 +12,9 @@ Assembly can break the compiled C around it and still pass its own tests:
 - a hardware loop left armed, or a changed rounding mode (`ASTAT`'s `RND_MOD`), changes what later C computes;
 - stack nobody counted breaks the stack limit ([audio-stack.md](audio-stack.md)).
 
-We keep these rules by hand today, and keep them well: `core/dsp/src/bfin/q31_mul_q15_block.S` documents the calling
-convention, uses `I0` circularly and sets `L0` back to 0 before returning, and is tested bit for bit against its C
-version (`tests/test_fixed.c`), as `sine_mix.S` is (`tests/test_osc_sine.c`). This plan writes the rules down and has a
+We keep these rules by hand today, and keep them well: `core/dsp/src/bfin/fft_pass.S` (the one kernel left; the two
+before it were removed unused, 2026-12-12) documents the calling convention and its registers, leaves every `L`
+register zero, and is tested bit for bit against its C version (`tests/test_fft.c`). This plan writes the rules down and has a
 script check them, before module files (ADR 0016) bring assembly we didn't write.
 
 ## The rules
@@ -22,7 +22,7 @@ script check them, before module files (ADR 0016) bring assembly we didn't write
 Each routine in `core/dsp/src/bfin/` (and, later, a module's own):
 
 1. **Declares itself** in a comment line the checker reads:
-   `@jim-asm symbol=q31_mul_q15_block_bfin stack=8 reference=q31_mul_q15_block_portable test=tests/test_fixed.c`.
+   `@jim-asm symbol=jim_fft_stage_half_bfin stack=8 reference=jim_fft_stage_half_portable test=tests/test_fft.c`.
    `stack` is the most it pushes below its caller's SP, a multiple of 4.
 2. **Has a C reference that defines it.** The routine computes exactly what the reference does for every input its
    precondition admits; the named test compares them bit for bit in the Blackfin simulator

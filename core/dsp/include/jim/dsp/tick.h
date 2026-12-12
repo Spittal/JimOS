@@ -43,15 +43,6 @@ static inline uint32_t jim_tick_phase(uint32_t tick_fraction, uint32_t frames_pe
     return jim_tick_mul_hi_round(tick_fraction, frames_per_tick_q16);
 }
 
-/* Frames from the block's first to the first frame of the next tick: 1 or more. It falls inside a block of `n` frames
- * when the result is below `n`. */
-static inline uint32_t jim_tick_frames_to_next(uint32_t tick_fraction, uint32_t frames_per_tick_q16)
-{
-    const uint32_t phase = jim_tick_phase(tick_fraction, frames_per_tick_q16);
-    const uint32_t left = phase < frames_per_tick_q16 ? frames_per_tick_q16 - phase : 1u;
-    return (left + 0xFFFFu) >> 16;
-}
-
 /*
  * A module's reader of the clock, for a sequencer: the ticks that start in each block, at their frames, each reported
  * once whatever the block sizes. Without a host clock (config.clock null: no clock slot yet) it keeps its own, at 120

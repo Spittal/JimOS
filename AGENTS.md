@@ -117,8 +117,8 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
   module the way the unit does (E404; module code on the unit runs 1.1 to 1.25 times its cycles, E398). The core's own
   cost: the benchmarks in `bench/`, against `bench/baseline/core-sim.json` (`jimos perf sim --only core`, `perf diff`).
   Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model: compiled code in L1 matched
-  the device within 1% (E11), a hand-written kernel ran 18% over, so measure new assembly kernels on the device
-  (docs/architecture.md, "What simulator cycle counts mean"). `bench/` holds the core's benchmarks only: a module is
+  the device within 1% (E11), a hand-written kernel ran 18% over, so measure new assembly kernels on the device, in a
+  `jimos-os-synths` image read with `jimos perf capture` (E398, E373; docs/architecture.md, "What simulator cycle counts mean"). `bench/` holds the core's benchmarks only: a module is
   never given a file there.
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - **Shared state is read, not written** (docs/architecture.md, principle 6): a module reads the core's state and asks

@@ -18,14 +18,12 @@ memcpy
 memset
 
 [jim/dsp/fixed.h] Q31 and Q15 fixed point: multiplies, saturation, the soft clipper, crossfades (inline)
-q31_mul_q15_block_bfin        # the block multiply's Blackfin kernel, called by the inline q31_mul_q15_block
 
 [jim/dsp/osc_sine.h] the sine oscillator: a phase accumulator and a table, a note's phase increment
 jim_note_to_increment
-jim_sine_mix_block_bfin       # the Blackfin kernel behind the inline jim_sine_mix_block
 jim_sine_table
 
-[jim/dsp/osc_blep.h] the band-limited sawtooth (polyBLEP, two- and four-point; the rest inline)
+[jim/dsp/osc_blep.h] the band-limited sawtooth (polyBLEP; the rest inline)
 jim_blep_norm_for
 
 [jim/dsp/svf.h] the state-variable filter (zero-delay feedback): its design from a pitch and a resonance; low- and band-pass from one step (inline)

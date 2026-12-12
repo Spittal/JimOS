@@ -732,6 +732,64 @@ static void test_same(void)
     CHECK(jim_list_same(&a, &b)); /* empty, both */
 }
 
+/* The oracle for jim_list_band_same: 1 when `a` and `b` give the same pixels in rows y0..y1-1, by a plain walk of both
+ * lists (only the calls a canvas of those rows plays, and every clip, compared in order). It reads the list's words
+ * as core/gfx/src/list.c lays them out: a call is its kind, its length in words, its first row and the row after its
+ * last, then its arguments. */
+enum { L_CLIP = 1, L_IMAGE = 4 };
+enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
+
+/* The next drawing call at or after `w` that a canvas of rows top..bottom-1 plays (jim_list_play's test), `end` if
+ * none, 0 if the words aren't a list's. A clip passed on the way is kept in `*clip` (its four words): the clip a
+ * call is played in matters, a clip with no call after it in the rows doesn't. */
+static const uint16_t *next_in_rows(const uint16_t *w, const uint16_t *end, int top, int bottom, const uint16_t **clip)
+{
+    for (; w < end; w += w[W_WORDS]) {
+        if (w[W_WORDS] < W_HEAD || w[W_WORDS] > (uint32_t)(end - w)) {
+            return 0;
+        }
+        if (w[W_KIND] == L_CLIP) {
+            *clip = w + W_HEAD;
+        } else if ((int16_t)w[W_Y1] > top && (int16_t)w[W_Y0] < bottom) {
+            return w;
+        }
+    }
+    return w;
+}
+
+static int list_same_rows(const jim_list *a, const jim_list *b, int y0, int y1)
+{
+    if (a->overflow || b->overflow) {
+        return 0;
+    }
+    const uint16_t *p = a->words, *q = b->words, *const pe = p + a->used, *const qe = q + b->used;
+    const uint16_t *pc = 0, *qc = 0; /* the clips the calls are played in (none yet: the canvas's own) */
+    for (;;) {
+        p = next_in_rows(p, pe, y0, y1, &pc);
+        q = next_in_rows(q, qe, y0, y1, &qc);
+        if (!p || !q) {
+            return 0;
+        }
+        if (p == pe || q == qe) {
+            return p == pe && q == qe;
+        }
+        if (!pc != !qc || (pc && (pc[0] != qc[0] || pc[1] != qc[1] || pc[2] != qc[2] || pc[3] != qc[3]))) {
+            return 0;
+        }
+        const uint32_t n = p[W_WORDS];
+        if (p[W_KIND] == L_IMAGE || n > (uint32_t)(qe - q)) {
+            return 0; /* an image's pixels are read through a pointer when played: they may have changed */
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            if (p[i] != q[i]) {
+                return 0;
+            }
+        }
+        p += n;
+        q += n;
+    }
+}
+
 /* E201: two frames that differ in some rows: the same in a strip exactly when the strip's pixels are, judged by the
  * calls the strip plays. */
 static void moved_scene(const jim_canvas *c, int at, jim_rgb565 colour, int clip_x)
@@ -787,14 +845,14 @@ static void test_same_rows(void)
             for (int i = 0; i < W * 20; i++) {
                 equal &= strip_a[i] == strip_b[i];
             }
-            const int same = jim_list_same_rows(&a, &b, y, y + 20);
+            const int same = list_same_rows(&a, &b, y, y + 20);
             CHECK(!same || equal); /* never says same where the pixels differ */
             /* and finds the same strips away from the change (next to it, a stroke's rows reach a pixel past its
              * pixels: a strip it doesn't light is played anyway) */
             const int changed = k == 0 ? 0 : k == 3 ? y == 140 : k == 4 ? (y == 20 || y == 80 || y == 100)
                                                                          : (y == 40 || y == 60);
             CHECK(changed || same);
-            CHECK_EQ_I(jim_list_same_rows(&b, &a, y, y + 20), same);
+            CHECK_EQ_I(list_same_rows(&b, &a, y, y + 20), same);
             CHECK_EQ_I(jim_list_band_same(&a, &ia, &b, &ib, y / 20), same); /* the index: the same answer */
             CHECK_EQ_I(jim_list_band_same(&b, &ib, &a, &ia, y / 20), same);
             strips_same += same;
@@ -808,8 +866,8 @@ static void test_same_rows(void)
     const jim_canvas ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
     jim_fill(&ra, 0, 0, 10, 10, JIM_WHITE);
     jim_image(&ra, picture, 2, 10, 50, 2, 2);
-    CHECK(!jim_list_same_rows(&a, &a, 40, 60));
-    CHECK(jim_list_same_rows(&a, &a, 0, 20));
+    CHECK(!list_same_rows(&a, &a, 40, 60));
+    CHECK(list_same_rows(&a, &a, 0, 20));
     static jim_list_bands ia;
     jim_list_bands_make(&a, &ia, 20, H / 20);
     CHECK(!jim_list_band_same(&a, &ia, &a, &ia, 2));

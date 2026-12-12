@@ -225,57 +225,6 @@ int jim_list_same(const jim_list *a, const jim_list *b)
     return 1;
 }
 
-/* The next drawing call at or after `w` that a canvas of rows top..bottom-1 plays (jim_list_play's test), `end` if
- * none, 0 if the words aren't a list's. A clip passed on the way is kept in `*clip` (its four words): the clip a
- * call is played in matters, a clip with no call after it in the rows doesn't. */
-static const uint16_t *next_in_rows(const uint16_t *w, const uint16_t *end, int top, int bottom, const uint16_t **clip)
-{
-    for (; w < end; w += w[W_WORDS]) {
-        if (w[W_WORDS] < W_HEAD || w[W_WORDS] > (uint32_t)(end - w)) {
-            return 0;
-        }
-        if (w[W_KIND] == L_CLIP) {
-            *clip = w + W_HEAD;
-        } else if ((int16_t)w[W_Y1] > top && (int16_t)w[W_Y0] < bottom) {
-            return w;
-        }
-    }
-    return w;
-}
-
-LIST_COLD int jim_list_same_rows(const jim_list *a, const jim_list *b, int y0, int y1)
-{
-    if (a->overflow || b->overflow) {
-        return 0;
-    }
-    const uint16_t *p = a->words, *q = b->words, *const pe = p + a->used, *const qe = q + b->used;
-    const uint16_t *pc = 0, *qc = 0; /* the clips the calls are played in (none yet: the canvas's own) */
-    for (;;) {
-        p = next_in_rows(p, pe, y0, y1, &pc);
-        q = next_in_rows(q, qe, y0, y1, &qc);
-        if (!p || !q) {
-            return 0;
-        }
-        if (p == pe || q == qe) {
-            return p == pe && q == qe;
-        }
-        if (!pc != !qc || (pc && (pc[0] != qc[0] || pc[1] != qc[1] || pc[2] != qc[2] || pc[3] != qc[3]))) {
-            return 0;
-        }
-        const uint32_t n = p[W_WORDS];
-        if (p[W_KIND] == L_IMAGE || n > (uint32_t)(qe - q)) {
-            return 0; /* an image's pixels are read through a pointer when played: they may have changed */
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (p[i] != q[i]) {
-                return 0;
-            }
-        }
-        p += n;
-        q += n;
-    }
-}
-
 void jim_list_bands_make(const jim_list *list, jim_list_bands *out, int band_h, int bands)
 {
     bands = bands < 0 ? 0 : bands > JIM_LIST_BANDS ? JIM_LIST_BANDS : bands;

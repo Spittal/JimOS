@@ -277,30 +277,4 @@ static inline q31 q31_crossfade(q31 a, q31 b, q31 mix)
     return q31_add_sat(q31_add_sat(a, half), half);
 }
 
-/* ---- Block operations. ---- */
-
-/* out[n] = q31_mul_q15(in[n], gain) for n < frames. out may equal in. */
-static inline void q31_mul_q15_block_portable(q31 *out, const q31 *in, q15 gain, uint32_t frames)
-{
-    for (uint32_t n = 0; n < frames; n++) {
-        out[n] = q31_mul_q15_portable(in[n], gain);
-    }
-}
-
-#if JIM_DSP_BFIN_FAST_PATHS
-/* src/bfin/q31_mul_q15_block.S; requires gain != Q15_MIN. */
-void q31_mul_q15_block_bfin(q31 *out, const q31 *in, q15 gain, uint32_t frames);
-#endif
-
-static inline void q31_mul_q15_block(q31 *out, const q31 *in, q15 gain, uint32_t frames)
-{
-#if JIM_DSP_BFIN_FAST_PATHS
-    if (gain != Q15_MIN) {
-        q31_mul_q15_block_bfin(out, in, gain, frames);
-        return;
-    }
-#endif
-    q31_mul_q15_block_portable(out, in, gain, frames);
-}
-
 #endif

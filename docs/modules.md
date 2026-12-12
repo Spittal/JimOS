@@ -451,7 +451,7 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/module.h` | the contract: the descriptor, events, actions, the config, the services' tables, `JIM_COLD` |
 | `jim/dsp/fixed.h` | `q31`/`q15`, saturating add and multiply, `q31_soft_clip`, `q31_crossfade`, `JIM_INLINE` (inline) |
 | `jim/dsp/osc_sine.h` | the sine oscillator: a phase accumulator, a table, a note's phase increment |
-| `jim/dsp/osc_blep.h` | the band-limited sawtooth (polyBLEP, two- and four-point) and its level for an increment |
+| `jim/dsp/osc_blep.h` | the band-limited sawtooth (polyBLEP) and its level for an increment |
 | `jim/dsp/svf.h` | the zero-delay-feedback state-variable filter: design from a pitch and a damping, `jim_svf_step`, `jim_svf_lowpass` |
 | `jim/dsp/env.h` | the ADSR envelope at control rate (gate on and off, one tick at a time; inline) |
 | `jim/dsp/drum_env.h` | the drum channel's dynamic envelope, for a drum source |

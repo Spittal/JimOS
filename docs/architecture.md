@@ -141,9 +141,11 @@ Measured on an OP-1 (E11, M1.6), same instructions, data in L1, warm cache:
   a block on top (7-9K for the sub engine inside TE's audio interrupt).
 
 Practical consequence: simulator figures are trustworthy for compiled code
-kept in L1. Every hand-written assembly kernel needs a device measurement
-(bench/device_measure.c through the Opus plugin), because stalls are
-invisible here.
+kept in L1. Every hand-written assembly kernel needs a device measurement,
+because stalls are invisible here: run it on the unit in a real workload (a
+`jimos-os-synths` image, E398) and read the unit's own report with
+`jimos perf capture` (E373). Today's one kernel is the FFT's stages
+(`core/dsp/src/bfin/fft_pass.S`).
 
 ## Decisions
 

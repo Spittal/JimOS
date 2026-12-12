@@ -230,60 +230,6 @@ static void test_crossfade(void)
     }
 }
 
-#define BLOCK_MAX 41u
-
-/* The block kernel (assembly on Blackfin) against the portable loop. */
-static int block_matches(q15 gain, uint32_t frames, int in_place, uint32_t *seed)
-{
-    q31 in[BLOCK_MAX + 2], fast[BLOCK_MAX + 2], slow[BLOCK_MAX + 2];
-    for (uint32_t n = 0; n < frames + 2; n++) {
-        uint32_t r = lcg(seed);
-        /* Mostly random, sometimes the extremes. */
-        in[n] = (r & 7u) == 0 ? Q31_MIN : (r & 7u) == 1 ? Q31_MAX : (q31)lcg(seed);
-        fast[n] = slow[n] = (q31)lcg(seed);
-    }
-    if (in_place) {
-        for (uint32_t n = 1; n <= frames; n++) {
-            fast[n] = slow[n] = in[n];
-        }
-        q31_mul_q15_block(fast + 1, fast + 1, gain, frames);
-        q31_mul_q15_block_portable(slow + 1, slow + 1, gain, frames);
-    } else {
-        q31_mul_q15_block(fast + 1, in + 1, gain, frames);
-        q31_mul_q15_block_portable(slow + 1, in + 1, gain, frames);
-    }
-    for (uint32_t n = 0; n < frames + 2; n++) {
-        if (fast[n] != slow[n]) {
-            test_print("     mismatch: gain ");
-            test_print_int(gain);
-            test_print(" frames ");
-            test_print_int(frames);
-            test_print(in_place ? " in place\n" : "\n");
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static void test_mul_block_matches_portable(void)
-{
-    uint32_t seed = 5;
-    for (unsigned g = 0; g < COUNT(edge_q15); g++) {
-        for (uint32_t frames = 0; frames <= BLOCK_MAX; frames++) {
-            if (!block_matches(edge_q15[g], frames, (int)(frames & 1u), &seed)) {
-                CHECK(0);
-                return;
-            }
-        }
-    }
-    for (int i = 0; i < 2000; i++) {
-        if (!block_matches((q15)(lcg(&seed) >> 16), lcg(&seed) % (BLOCK_MAX + 1), i & 1, &seed)) {
-            CHECK(0);
-            return;
-        }
-    }
-}
-
 static void test_q31_to_q15(void)
 {
     CHECK_EQ_I(q31_to_q15(Q31_MAX), Q15_MAX);
@@ -306,6 +252,5 @@ int main(void)
     RUN(test_fast_paths_match);
     RUN(test_soft_clip);
     RUN(test_crossfade);
-    RUN(test_mul_block_matches_portable);
     return test_summary();
 }

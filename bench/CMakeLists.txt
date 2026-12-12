@@ -9,13 +9,6 @@ jim_add_sim_executable(bench_gfx bench_gfx.c)
 add_test(NAME bench_gfx COMMAND bench_gfx)
 set_tests_properties(bench_gfx PROPERTIES LABELS bench)
 
-# M1.6 device measurement, simulator half: the same core the Opus 2 plugin runs.
-jim_add_sim_executable(bench_device_mirror bench_device_mirror.c device_measure.c sine_mix_variants.S)
-target_link_libraries(bench_device_mirror PRIVATE jim_engine_gears
-                      jim_runtime jim_scenarios)
-add_test(NAME bench_device_mirror COMMAND bench_device_mirror)
-set_tests_properties(bench_device_mirror PROPERTIES LABELS bench)
-
 # The core's audio path (ADR 0008): the slot graph around near-free modules, one and two channels; see bench_os_audio.c.
 jim_add_sim_executable(bench_os_audio bench_os_audio.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
 target_link_libraries(bench_os_audio PRIVATE jim_os)

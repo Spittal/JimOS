@@ -210,7 +210,7 @@ Nothing changes in the modules being modulated.
 - **`bench/bench_effect.c`:** a bulk buffer for the delay and the reverb, and their rows (cycles a stereo frame,
   % of the budget, simulator); a row for the LFO's `modulate`.
 - **A device check** for the Platform lane, written in the experiment entry: a delay and a reverb on the synth and
-  the master with a chord held; the per-mille meters (E99); `bench_effect` on the unit (`bench/device_measure.c`)
+  the master with a chord held; the per-mille meters (E99); the effects' cost on the unit (`jimos perf capture`, E373)
   to replace the SDRAM guesses; `ppi` stays 0800.
 - **Sessions in `tests/ui/`:** adding each effect and its listed bars; hold and freeze; the LFO's page. Goldens
   looked at; audio rendered with `jimos-sim --wav`, checked with `tools/audio_stats.py` and by ear.

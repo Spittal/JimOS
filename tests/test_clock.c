@@ -50,12 +50,6 @@ static void test_fraction_round_trip(void)
                 CHECK_EQ_I(jim_tick_phase(p->tick_fraction, p->frames_per_tick_q16), phase);
                 failures++;
             }
-            /* and the next tick is where the reference puts it */
-            const uint32_t want = (length - phase + 0xFFFFu) >> 16;
-            if (jim_tick_frames_to_next(p->tick_fraction, p->frames_per_tick_q16) != want) {
-                CHECK_EQ_I(jim_tick_frames_to_next(p->tick_fraction, p->frames_per_tick_q16), want);
-                failures++;
-            }
         }
     }
 }
@@ -112,90 +106,38 @@ static void test_no_drift(void)
     CHECK_EQ_I(c.phase, 0);
 }
 
-/*
- * A module's view: at each chunk's start it reads the published clock; a tick newer than the last it saw started at
- * the chunk's frame 0, and the next starts jim_tick_frames_to_next frames in, if that's inside the chunk. The ticks and
- * their frames hashed; the same at any chunk size, and every tick at the reference's frame. A tempo change at
- * `change_at` (a multiple of every chunk size) to `bpm2`.
- */
-static uint32_t module_view(uint16_t bpm, uint16_t bpm2, uint32_t change_at, uint32_t frames, uint32_t chunk,
-                            int check_reference)
-{
-    jim_clock_counter c;
-    jim_clock_init(&c, bpm, 4);
-    uint32_t hash = TEST_HASH_START, seen = 0, count = 0;
-    for (uint32_t done = 0; done < frames;) {
-        if (done == change_at) {
-            jim_clock_set_tempo(&c, bpm2);
-        }
-        const uint32_t n = frames - done < chunk ? frames - done : chunk;
-        const jim_clock *p = jim_clock_publish(&c);
-        int32_t at[2] = { -1, -1 };
-        uint32_t ticks[2];
-        int k = 0;
-        if (p->tick != seen) {
-            ticks[k] = p->tick;
-            at[k++] = 0;
-            seen = p->tick;
-        }
-        const uint32_t next = jim_tick_frames_to_next(p->tick_fraction, p->frames_per_tick_q16);
-        if (next < n) {
-            ticks[k] = p->tick + 1u;
-            at[k++] = (int32_t)next;
-            seen = p->tick + 1u;
-        }
-        for (int i = 0; i < k; i++) {
-            const int32_t frame = (int32_t)(done + (uint32_t)at[i]);
-            hash = test_hash_stereo(hash, (const int32_t *)&ticks[i], &frame, 1);
-            if (check_reference) { /* tick t starts at the first frame whose position reaches t * L */
-                const uint64_t length = p->frames_per_tick_q16;
-                const uint64_t want = ((uint64_t)ticks[i] * length + 0xFFFFu) >> 16;
-                if ((uint64_t)frame != want) {
-                    CHECK_EQ_I(frame, want);
-                    return 0;
-                }
-            }
-            count++;
-        }
-        jim_clock_advance(&c, n);
-        done += n;
-    }
-    CHECK(count > 0);
-    return hash;
-}
-
-static void test_block_size_invariance(void)
-{
-    static const uint16_t tempos[][2] = { { 12000, 12000 }, { 4000, 30000 }, { 30000, 4000 }, { 13333, 9917 } };
-    for (unsigned t = 0; t < sizeof tempos / sizeof tempos[0]; t++) {
-        const uint32_t frames = 448u * 400u, change = 448u * 200u; /* 448: a multiple of 1, 7 and 64 */
-        const int constant = tempos[t][0] == tempos[t][1];
-        const uint32_t h64 = module_view(tempos[t][0], tempos[t][1], change, frames, 64, constant);
-        CHECK_EQ_I(module_view(tempos[t][0], tempos[t][1], change, frames, 7, constant), h64);
-        CHECK_EQ_I(module_view(tempos[t][0], tempos[t][1], change, frames, 1, constant), h64);
-    }
-}
-
 /* jim_tick_read (a sequencer's reader): the same ticks at the same frames at any block size, with the host's clock
- * or its own 120 BPM one; at 120 BPM both agree. */
-static uint32_t reader_view(uint16_t bpm, uint32_t frames, uint32_t block, int own)
+ * or its own 120 BPM one; at 120 BPM both agree. A tempo change at `change_at` (a multiple of every block size) to
+ * `bpm2`; with `check_reference` (a constant tempo) every tick at the first frame whose position reaches it. */
+static uint32_t reader_view(uint16_t bpm, uint16_t bpm2, uint32_t change_at, uint32_t frames, uint32_t block, int own,
+                            int check_reference)
 {
     jim_clock_counter c;
     jim_clock_init(&c, bpm, 4);
     jim_tick_reader r = { 0 };
     uint32_t hash = TEST_HASH_START, count = 0;
     for (uint32_t done = 0; done < frames;) {
+        if (done == change_at) {
+            jim_clock_set_tempo(&c, bpm2);
+        }
         const uint32_t n = frames - done < block ? frames - done : block;
         uint32_t ticks[8], at[8], k;
+        const jim_clock *p = jim_clock_publish(&c);
         if (own) {
             k = jim_tick_read_own(&r, n, ticks, at, 8);
         } else {
-            const jim_clock *p = jim_clock_publish(&c);
             k = jim_tick_read(&r, p->tick, p->tick_fraction, p->frames_per_tick_q16, n, ticks, at, 8);
         }
         for (uint32_t i = 0; i < k; i++) {
             const int32_t frame = (int32_t)(done + at[i]);
             hash = test_hash_stereo(hash, (const int32_t *)&ticks[i], &frame, 1);
+            if (check_reference) {
+                const uint64_t want = ((uint64_t)ticks[i] * p->frames_per_tick_q16 + 0xFFFFu) >> 16;
+                if ((uint64_t)frame != want) {
+                    CHECK_EQ_I(frame, want);
+                    return 0;
+                }
+            }
             count++;
         }
         jim_clock_advance(&c, n);
@@ -210,14 +152,22 @@ static void test_reader(void)
     const uint32_t frames = 44100u * 4u;
     static const uint16_t tempos[] = { 4000, 12000, 13333, 30000 };
     for (unsigned t = 0; t < 4; t++) {
-        const uint32_t h = reader_view(tempos[t], frames, 64, 0);
-        CHECK_EQ_I(reader_view(tempos[t], frames, 1, 0), h);
-        CHECK_EQ_I(reader_view(tempos[t], frames, 7, 0), h);
-        CHECK_EQ_I(reader_view(tempos[t], frames, 512, 0), h);
+        const uint32_t h = reader_view(tempos[t], tempos[t], 0, frames, 64, 0, 1);
+        CHECK_EQ_I(reader_view(tempos[t], tempos[t], 0, frames, 1, 0, 1), h);
+        CHECK_EQ_I(reader_view(tempos[t], tempos[t], 0, frames, 7, 0, 1), h);
+        CHECK_EQ_I(reader_view(tempos[t], tempos[t], 0, frames, 512, 0, 1), h);
     }
-    const uint32_t h = reader_view(12000, frames, 64, 0);
-    CHECK_EQ_I(reader_view(12000, frames, 64, 1), h);
-    CHECK_EQ_I(reader_view(12000, frames, 13, 1), h);
+    const uint32_t h = reader_view(12000, 12000, 0, frames, 64, 0, 0);
+    CHECK_EQ_I(reader_view(12000, 12000, 0, frames, 64, 1, 0), h);
+    CHECK_EQ_I(reader_view(12000, 12000, 0, frames, 13, 1, 0), h);
+    /* a tempo change half way: still the same at any block size */
+    static const uint16_t changes[][2] = { { 4000, 30000 }, { 30000, 4000 }, { 13333, 9917 } };
+    for (unsigned t = 0; t < 3; t++) {
+        const uint32_t f = 448u * 400u, change = 448u * 200u; /* 448: a multiple of 1, 7 and 64 */
+        const uint32_t h64 = reader_view(changes[t][0], changes[t][1], change, f, 64, 0, 0);
+        CHECK_EQ_I(reader_view(changes[t][0], changes[t][1], change, f, 7, 0, 0), h64);
+        CHECK_EQ_I(reader_view(changes[t][0], changes[t][1], change, f, 1, 0, 0), h64);
+    }
 }
 
 /* A sequencer's place on the grid (jim_tick_grid_place) against the plain arithmetic with division, for every step
@@ -341,7 +291,6 @@ int main(void)
     RUN(test_rates);
     RUN(test_fraction_round_trip);
     RUN(test_no_drift);
-    RUN(test_block_size_invariance);
     RUN(test_reader);
     RUN(test_tempo_change);
     RUN(test_locate);
