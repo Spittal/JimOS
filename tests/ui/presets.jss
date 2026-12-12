@@ -19,7 +19,7 @@ press s1
 up shift
 expect ui columns.active == left
 expect ui left.selected == gears
-expect ui left.rows == 8                   # gears, bricks, sampler, belt, toad, collage, fabric, sink (hottub below)
+expect ui left.rows == 9                   # gears, bricks, sampler, belt, toad, collage, fabric, sink, hottub
 expect ui left.1 == bricks
 expect ui right.rows == 2                   # init, save new preset (gears is in play; no presets while prototyped)
 expect ui right.0 == init

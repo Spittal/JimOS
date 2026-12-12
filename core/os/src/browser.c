@@ -15,7 +15,7 @@
 #define USERS_MAX 32 /* user presets listed for an engine */
 #define FACTORY_MAX 16
 #define ROWS_MAX (1 + FACTORY_MAX + USERS_MAX + 1)
-#define ENGINES_MAX 8
+#define ENGINES_MAX 16 /* a channel's instruments: audio.c's INSTRUMENTS (8 hid the ninth synth: the column scrolls) */
 #define EXT ".jsnd"
 
 enum { ROW_INIT, ROW_FACTORY, ROW_USER, ROW_SAVE };
