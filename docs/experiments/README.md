@@ -15452,3 +15452,27 @@ cycles more). For the heaviest setup that is about 20 per mille of the audio's t
 of one tick's start a chunk holds only up to 215 BPM at 128 frames (the tempo goes to 300: 91.9 frames a tick), so
 faster tempos would keep 64; modulators run once a chunk, 345 times a second where they run 689; a sequencer's notes
 land on a 2.9 ms grid where it is 1.45 ms; the working buffers in L1 double; every session's audio changes.
+
+## E381: 0.1.8: the NAND waits' fix, four windows, the performance work (2026-12-11, perf lane)
+
+`JIM018.OP1` (package sha256 b75d46b5…, image sha256 b2cc8472…; gate passed), the `jimos-os-empty` image. **Made
+ready, not installed: the copy to the unit is the owner's to ask for.** Since 0.1.7: E374 to E378 (the isolated calls'
+lookup, word-wise memory routines, the store's spin without a storage, large fills, the driver's sixteen kept
+blocks), E379 (four windows a module) and E380 (the NAND driver's waits test once more before giving up). The status
+page's version expectations and `status-system.png` changed with the version (looked at).
+
+**Checks:** `scripts/check.sh --device --full` and `jimos test` pass. As E379 changed the data CPLBs' layout, the
+milestone's runs from RAM too, each over the installed 0.1.7:
+
+| image | the next start's log |
+|---|---|
+| jimos-os-hangtest | "no clean restart: hung, or power", 0 s in |
+| jimos-os-nmitest | "watchdog NMIs: 2" at 10 s, restarted at 13 s |
+| jimos-os-crashtest | "misaligned data access", 5 s in |
+| jimos-os-stalltest | "the audio stopped for 2 s", 6 s in |
+| jimos-os-bursttest | 20 "burst on" lines, each `amgctl 01F2`, `ppi 00080800`; the panel not watched by eye |
+
+**Not done: the dry run with the storage.** Every run from RAM over 0.1.7 starts with the controller stuck (E380),
+so 0.1.8 has not mounted on the unit; jimos-os has run from RAM today without it (started, USB configured, 0 late).
+**After the install:** the log's "store:" lines (none "between passes", none "a read by the core"), then
+`jimos-os-nandread` from RAM and `tools/nand_dump.py` for the survey of the 309 marked blocks (read only).
