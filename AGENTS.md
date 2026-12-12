@@ -102,9 +102,9 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
 
 ## Rules for code
 
-- **Layers:** dsp ← engine ← runtime / scenarios / engines ← platform. Check with
-  `tools/check_layers.py`. Engines never include other engines, the runtime or a platform.
-- **Portable code** (core, engines, scenarios) is freestanding C17: only
+- **Layers:** dsp ← engine ← engines ← platform. Check with
+  `tools/check_layers.py`. Engines never include other engines, the tests' runner or a platform.
+- **Portable code** (core, engines) is freestanding C17: only
   `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h`, `stdalign.h`. No heap, no
   floating point, no 64-bit multiplies in DSP paths (they become `__muldi3` calls).
 - **Fixed point** goes through `jim/dsp/fixed.h`. New operations need exact

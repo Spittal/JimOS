@@ -26,18 +26,6 @@ static const jim_event chords[] = {
     OFF(3000, 81), OFF(3000, 83), OFF(3000, 84), OFF(3000, 86), OFF(3000, 88), OFF(3000, 89),
 };
 
-static const jim_event stress16[] = {
-    ON(0, 40), ON(0, 43), ON(0, 47), ON(0, 50), ON(0, 52), ON(0, 55), ON(0, 59), ON(0, 62),
-    ON(0, 64), ON(0, 67), ON(0, 71), ON(0, 74), ON(0, 76), ON(0, 79), ON(0, 83), ON(0, 86),
-};
-
-/* Sixteen held notes from C6 to D#7: the oscillators' worst case, since band
- * limiting does its work near each waveform step and high notes have more. */
-static const jim_event high16[] = {
-    ON(0, 84), ON(0, 85), ON(0, 86), ON(0, 87), ON(0, 88), ON(0, 89), ON(0, 90), ON(0, 91),
-    ON(0, 92), ON(0, 93), ON(0, 94), ON(0, 95), ON(0, 96), ON(0, 97), ON(0, 98), ON(0, 99),
-};
-
 /* The shared voice's play modes (jim/dsp/voice.h): the expression's settings 4-7 are play mode (0 poly, 10922
  * mono, 21845 legato, 32767 unison), glide, unison detune and bend range. */
 
@@ -72,40 +60,13 @@ static const jim_event bend[] = {
     STOP(3000),
 };
 
-/* Eight held notes all gliding (the longest glide, each from the note before; the first from a note let go at once)
- * for the whole run: every voice's pitch moves every tick, the cost of glide and bend. */
-static const jim_event glide8[] = {
-    VOICE(0, 5, 32767), ON(0, 90), OFF(0, 90),
-    ON(0, 40), ON(0, 43), ON(0, 47), ON(0, 50), ON(0, 52), ON(0, 55), ON(0, 59), ON(0, 62),
-};
-
-/* Eight notes held at full sustain: the envelope steady after its attack, every voice's cheapest path. */
-static const jim_event sustain8[] = {
-    VOICE(0, 2, 32767),
-    ON(0, 40), ON(0, 43), ON(0, 47), ON(0, 50), ON(0, 52), ON(0, 55), ON(0, 59), ON(0, 62),
-};
-
-/* Unison on one held note: four voices. */
-static const jim_event unison4[] = { VOICE(0, 4, 32767), ON(0, 45) };
-
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 const jim_scenario jim_scenario_chords = { "chords", chords, COUNT(chords), MS(4000) };
-const jim_scenario jim_scenario_stress16 = { "stress16", stress16, COUNT(stress16), MS(1000) };
-/* The first N notes of stress16: cost against voice count. */
-const jim_scenario jim_scenario_held1 = { "held1", stress16, 1, MS(1000) };
-const jim_scenario jim_scenario_held4 = { "held4", stress16, 4, MS(1000) };
-const jim_scenario jim_scenario_held8 = { "held8", stress16, 8, MS(1000) };
-const jim_scenario jim_scenario_high16 = { "high16", high16, COUNT(high16), MS(1000) };
-/* The last 8 notes of high16: the worst case for eight voices. */
-const jim_scenario jim_scenario_high8 = { "high8", high16 + 8, 8, MS(1000) };
 const jim_scenario jim_scenario_mono_glide = { "mono-glide", mono_glide, COUNT(mono_glide), MS(4000) };
 const jim_scenario jim_scenario_legato = { "legato", legato, COUNT(legato), MS(3000) };
 const jim_scenario jim_scenario_unison = { "unison", unison, COUNT(unison), MS(4500) };
 const jim_scenario jim_scenario_bend = { "bend", bend, COUNT(bend), MS(4000) };
-const jim_scenario jim_scenario_glide8 = { "glide8", glide8, COUNT(glide8), MS(1000) };
-const jim_scenario jim_scenario_sustain8 = { "sustain8", sustain8, COUNT(sustain8), MS(1000) };
-const jim_scenario jim_scenario_unison4 = { "unison4", unison4, COUNT(unison4), MS(1000) };
 
 static int same(const char *a, const char *b)
 {
@@ -118,12 +79,8 @@ static int same(const char *a, const char *b)
 
 const jim_scenario *jim_scenario_find(const char *name)
 {
-    static const jim_scenario *const all[] = { &jim_scenario_chords, &jim_scenario_stress16, &jim_scenario_held1,
-                                                &jim_scenario_held4, &jim_scenario_held8,
-                                                &jim_scenario_high16, &jim_scenario_high8,
-                                                &jim_scenario_mono_glide, &jim_scenario_legato,
-                                                &jim_scenario_unison, &jim_scenario_bend, &jim_scenario_glide8,
-                                                &jim_scenario_unison4, &jim_scenario_sustain8 };
+    static const jim_scenario *const all[] = { &jim_scenario_chords, &jim_scenario_mono_glide, &jim_scenario_legato,
+                                                &jim_scenario_unison, &jim_scenario_bend };
     for (size_t i = 0; i < COUNT(all); i++) {
         if (same(all[i]->name, name)) {
             return all[i];

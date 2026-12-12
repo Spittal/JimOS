@@ -64,8 +64,8 @@
                                      |
                                   core/os  ------------------+
                                 /    |    \                  |
-                         core/ui  core/hal  core/runtime   scenarios
-                              \    |            |             |
+                         core/ui  core/hal                   |
+                              \    |                         |
                               core/gfx      modules/* -- core/engine
                                                 \           |
                                                  +---- core/dsp
@@ -75,13 +75,11 @@
 |---|---|---|
 | `core/dsp` | Fixed-point types and operations, oscillators, tables | itself |
 | `core/engine` | The engine ABI: descriptor, events, parameters | dsp |
-| `core/runtime` | The runner: applies events at exact frames, splits blocks | dsp, engine |
-| `scenarios` | Named event timelines shared by renders, tests, benchmarks | dsp, engine |
 | `modules/<name>` | One instrument each; never another engine | dsp, engine |
 | `core/gfx` | Drawing: canvas, rectangles, the 5x7 font, formatting | itself |
 | `core/hal` | The hardware layer's interface (`jim/hal.h`, implemented by each platform) and the control names (`jim/input.h`) | gfx |
 | `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([ui-kit.md](plans/ui-kit.md)) | gfx, hal |
-| `core/os` | The JimOS core: platforms drive it through `jim/os.h` (ADR 0006) | dsp, engine, runtime, gfx, hal, ui |
+| `core/os` | The JimOS core: platforms drive it through `jim/os.h` (ADR 0006) | dsp, engine, gfx, hal, ui |
 | `platform/*` | Everything target-specific | anything |
 
 Portable modules may use only freestanding headers: `stdint.h`, `stddef.h`,
@@ -95,8 +93,10 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
 
 - **Modules own no memory.** They declare `state_size` and `state_align`; the host
   places the state (in L1 when it fits) and zeroes it.
-- **The host owns time.** The runner splits process calls so every event lands on
-  its exact frame. Modules only ever see event, process, event, process. A test
+- **The host owns time.** It splits process calls so every event lands on
+  its exact frame (the core's audio path; in a module's tests the runner, test
+  support in `tests/support/runner` with its scenarios, the named event
+  timelines the golden renders share). Modules only ever see event, process, event, process. A test
   proves output is identical for any block size.
 - **Q31 stereo, 44.1 kHz, in and out.** process() reads its input (null when the
   slot has none; a synth ignores it) and overwrites its outputs; in place is allowed.

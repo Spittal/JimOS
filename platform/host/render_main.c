@@ -31,7 +31,7 @@ int main(int argc, char **argv)
 
     const jim_scenario *scenario = jim_scenario_find(scenario_name);
     if (!scenario) {
-        fprintf(stderr, "unknown scenario '%s' (try: chords, stress16)\n", scenario_name);
+        fprintf(stderr, "unknown scenario '%s' (chords, mono-glide, legato, unison, bend)\n", scenario_name);
         return 2;
     }
 

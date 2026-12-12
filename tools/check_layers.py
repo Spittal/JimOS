@@ -23,14 +23,12 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 def module_of_file(path: str) -> str | None:
     parts = path.split("/")
     if parts[0] == "core" and len(parts) > 1:
-        return parts[1]                      # dsp, engine, runtime, gfx, hal, ui, os
+        return parts[1]                      # dsp, engine, gfx, hal, ui, os
     if parts[0] == "modules" and len(parts) > 2 and parts[2] == "tests":
         return None                          # a module's own tests (docs/modules.md): host and simulator, as tests/
     if parts[0] == "modules" and len(parts) > 1:
         return f"modules/{parts[1]}"
-    if parts[0] == "scenarios":
-        return "scenarios"
-    return None                              # platform, tests, bench, tools: unrestricted
+    return None                              # platform, tests (the runner and scenarios too), bench, tools: unrestricted
 
 
 def module_of_include(header: str) -> str | None:
@@ -38,8 +36,8 @@ def module_of_include(header: str) -> str | None:
         return "dsp"
     if header == "jim/module.h":
         return "engine"
-    if header.startswith("jim/runtime/"):
-        return "runtime"
+    if header.startswith("jim/runtime/") or header == "jim/scenarios.h":
+        return "test support"                # tests/support/runner: never part of the core or a module
     if header in ("jim/gfx.h", "jim/path.h", "jim/iso.h", "jim/spline.h"):
         return "gfx"
     if header in ("jim/hal.h", "jim/input.h"):
@@ -48,8 +46,6 @@ def module_of_include(header: str) -> str | None:
         return "ui"
     if header == "jim/os.h":
         return "os"
-    if header == "jim/scenarios.h":
-        return "scenarios"
     match = re.match(r"jim/engines/(\w+)\.h$", header)
     if match:
         return f"modules/{match.group(1)}"
@@ -62,12 +58,10 @@ def allowed(module: str) -> set[str]:
     base = {
         "dsp": {"dsp"},
         "engine": {"dsp", "engine"},
-        "runtime": {"dsp", "engine", "runtime"},
-        "scenarios": {"dsp", "engine", "scenarios"},
         "gfx": {"gfx"},
         "hal": {"gfx", "hal"},
         "ui": {"gfx", "hal", "ui"},
-        "os": {"dsp", "engine", "runtime", "gfx", "hal", "ui", "os"},
+        "os": {"dsp", "engine", "gfx", "hal", "ui", "os"},
     }
     if module.startswith("modules/"):
         # A module may draw its own screen with the UI kit (ADR 0007's draw, M4); never the platform or the core.

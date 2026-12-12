@@ -1403,8 +1403,8 @@ In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_
 run on the host with `ctest --preset host`, and for the Blackfin in its instruction simulator (`./jimos module test
 modules/<dir> --device`; `SHARDS_BFIN K` splits a long one).
 
-A test that needs another module, or the OS's runtime and scenarios (drive's tests render through gears), builds only
-in the tree.
+A test that needs another module, or the tree's runner and scenarios (`tests/support/runner`: drive's tests render
+through gears), builds only in the tree.
 
 ## The rules
 

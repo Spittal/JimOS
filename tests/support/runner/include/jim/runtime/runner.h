@@ -1,10 +1,10 @@
 /*
  * Runner: drives one engine through a timeline of events.
  *
- * The runner owns the timing contract of jim/module.h: it splits render
- * calls so every event lands on its exact frame. The same runner serves the
- * offline renderer, the tests, the benchmarks and (later) the device's audio
- * interrupt, so all of them hear identical results.
+ * The runner keeps the timing contract of jim/module.h as a host must: it splits render calls so every event lands on
+ * its exact frame. Test support (tests/support/runner), not part of the OS, whose own host is core/os's audio path:
+ * it serves the module tests' golden renders, the offline renderer (jimos-render) and the unit's hello image, so
+ * all of them hear identical results.
  */
 #ifndef JIM_RUNTIME_RUNNER_H
 #define JIM_RUNTIME_RUNNER_H

@@ -32,8 +32,7 @@ enable_testing()
 # tools/check_layers.py enforces the same rule on #include lines.
 add_subdirectory(core/dsp)        # fixed-point DSP, no dependencies
 add_subdirectory(core/engine)     # the module ABI (header only, ADR 0007)
-add_subdirectory(core/runtime)    # drives engines through event timelines
-add_subdirectory(scenarios)       # shared test and benchmark inputs
+add_subdirectory(tests/support/runner) # test support: one engine through an event timeline, without the core
 # The built-in modules, one folder each as a module developer's (docs/modules.md): sources, include/, module.json and
 # tests/ (jim_module_test, cmake/jim_module.cmake; the tests are made in tests/CMakeLists.txt, after the platform).
 include(cmake/jim_module.cmake)
