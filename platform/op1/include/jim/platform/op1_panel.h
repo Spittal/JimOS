@@ -51,28 +51,6 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
  */
 void jim_op1_panel_slow_motion(uint32_t ms);
 
-/* What the SPI controller received while the Samsung script sent its packets (E30): the panel's
- * data-out, if it is wired to the processor, or the line's idle level. */
-typedef struct jim_op1_panel_spi {
-    uint32_t packets;   /* packets sent whole */
-    uint8_t rx_or;      /* every byte received, OR-ed */
-    uint8_t rx_and;     /* and AND-ed (0xFF before any) */
-    uint16_t stat_last; /* SPI_STAT after the last packet's last byte */
-    uint8_t rx_last[3]; /* the last packet's three received bytes */
-} jim_op1_panel_spi;
-
-void jim_op1_panel_spi_seen(jim_op1_panel_spi *out);
-
-/* The GPIO ports' levels, for diagnostics (E33). Turns on PG0's input buffer first, as TE-BOOT and
- * the stock firmware have it (PG0, likely the power switch); writes nothing else. */
-typedef struct jim_op1_panel_pins_seen {
-    uint16_t f, g, h;                /* PORTxIO: an input reads its pin only if its INEN bit is on */
-    uint16_t f_inen, g_inen, h_inen;
-    uint16_t g_dir, h_dir;
-} jim_op1_panel_pins_seen;
-
-void jim_op1_panel_pins(jim_op1_panel_pins_seen *out);
-
 /* After the Samsung script ('S'): the stock firmware's port G pin functions (E23: PORTG_MUX 0x0550, PORTG_FER
  * 0x8FFC), which hand SPORT0's pins to the codec (SAFETY.md S8, E43). Returns 0, or 1 (and changes nothing) for
  * any other script: no stock reading exists for those boards. */

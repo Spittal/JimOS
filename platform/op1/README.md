@@ -1,22 +1,49 @@
 # platform/op1: the device
 
-The device platform. What exists:
+JimOS on the OP-1's ADSP-BF524: the drivers behind `jim/hal.h`, the main loop,
+and the images built from them. The core (`core/`) reaches hardware only
+through this directory.
 
-- `twi_allowlist.def`: every I²C write the device platform may ever make
-  (SAFETY.md, rule S4). The guarded driver, `twi.c`, is the only code that
-  touches the I²C controller, and it refuses anything not in this list.
-- `panel_sequence.def`: the only panel controller writes the device platform
-  may ever make, in order (SAFETY.md, rule S8), from TE-BOOT's own sequence.
-  One script per panel variant (the default 400x200 panel and variant A,
-  320x156), each TE-BOOT's whole panel bus traffic for it, generated from a
-  pin-level trace of TE-BOOT in op1emu (M2.1; ADR 0021). The guarded driver, `panel.c`,
-  plays exactly these, switching script where TE-BOOT's probe names the
-  variant; `twi.c`, the guarded I²C driver, sends only allowlisted writes.
-  `tools/check_safety.py` checks both files; a change to how they are played
-  is checked on the unit with the owner (SAFETY.md S8).
-- **The hello image** (E14): `op1.ld` (memory layout), `src/crt0.S`,
-  `src/op1_display.c` (sends PPI frames as TE-BOOT does, at the variant's size) and
-  `src/hello.c`, built as `build/bfin-sim/platform/op1/jimos-hello.ldr`
-  by `tools/mkldr.py`. It powers up the panel with `panel.c` first (M2.1),
-  and sends no frame if its script stopped. The first-flash checklist (S7)
-  comes before it reaches a unit.
+## The guarded drivers (SAFETY.md)
+
+| File | Rule | What it alone may touch |
+|---|---|---|
+| `twi.c` | S4 | The I²C controller. Writes only the triples in `twi_allowlist.def`, reads only those in `twi_reads.def`; anything else is refused. |
+| `panel.c` | S8 | GPIO ports F, G and H, the SPI controller, the pin functions. Plays only the scripts in `panel_sequence.def` (TE-BOOT's own traffic, from a pin-level trace of it in op1emu; ADR 0021), and fails closed on a panel it can't identify. |
+| `src/nand_read.c`, `src/nand_write.c` | S3 | The NAND controller. Blocks 0–131 are never programmed or erased; the storage area (132–4095) only as well-formed YAFFS2 pages. |
+| `src/rtc.c` | S11 | The real-time clock: the date and time, set when the owner asks. |
+
+`tools/check_safety.py` (in `scripts/check.sh`) enforces the boundaries. A change to how the panel or I²C start-up
+is played is run first on the unit with the owner; a change to the NAND driver's checks needs the owner's approval
+(S3, S8).
+
+## The rest
+
+- `op1.ld`, `src/crt0.S`, `src/mem.c`: the memory layout and start-up.
+- `src/os_main.c`: start-up and the main loop; USB's developer commands (S5).
+- `src/hal_op1.c`, `src/op1_display.c`, `src/audio_op1.c`, `src/codec.c`: `jim/hal.h` on the unit: the screen, the
+  audio interrupt, the codec.
+- `src/usb.c`, `src/ramrun.c`, `src/restart.c`: USB (the log, MIDI, audio, the screen stream, disk mode), an image
+  run from RAM, the restart through the watchdog.
+- `src/yaffs_fs.c`, `src/yaffs_format.c`, `src/store_nand.c`, `src/store_usb.c`, `src/disk*.c`: the storage
+  (ADR 0011): the filesystem, its files over USB, disk mode.
+- `src/isolate.c`, `src/isolate_entry.S`, `src/isolate_ops.c`, `src/cache.c`: isolated modules in user mode (S10,
+  ADR 0019), the caches and the CPLB tables.
+- `src/crash.c`, `src/crash_entry.S`, `src/log_ring.c`: the crash record and the log.
+- `src/keys.c`, `src/leds.c`, `src/volume.c`, `src/gauge.c`, `src/accel.c`, `src/radio.c`, `src/bulk.c`: the keys
+  and encoders, the LEDs, the volume, the battery gauge, the accelerometer, the FM receiver, the big memory.
+
+## Images
+
+`CMakeLists.txt` builds each as `build/bfin-sim/platform/op1/<name>.ldr` (`tools/mkldr.py`):
+
+- `jimos-os`: the product, carrying the default modules as files. `jimos-os-empty` carries none;
+  `jimos-os-nostore` never mounts the storage.
+- The safety-net images, run from RAM at milestones (docs/first-flash.md): `jimos-os-hangtest`, `-nmitest`,
+  `-crashtest`, `-stalltest`, `-bursttest`.
+- Measuring and test images, run from RAM: `jimos-os-isolatetest` (S10's fence), `-load` and `-synths` (the audio's
+  cost), `-nandread` (the NAND read raw, `tools/nand_dump.py`).
+
+An image reaches a unit only as a released package (`tools/mkpkg.py`, S2, S5), or run from RAM by `./jimos run`,
+which builds it, runs `tools/check_safety.py` and checks its package first. The procedure for a new unit:
+[docs/first-flash.md](../../docs/first-flash.md).

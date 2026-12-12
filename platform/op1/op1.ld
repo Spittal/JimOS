@@ -128,7 +128,6 @@ SECTIONS
         *usb.c.obj(.text .text.*)
         *codec.c.obj(.text .text.*)
         *op1_display.c.obj(.text .text.*)
-        *screen_text.c.obj(.text .text.*)
         *isolate_test.c.obj(.text .text.*) /* E220: the isolation test's modules run from here, as a module file's do */
         . = ALIGN(32);
         ___text_sdram_end = .;
@@ -221,7 +220,6 @@ SECTIONS
         *usb.c.obj(.rodata .rodata.*)
         *codec.c.obj(.rodata .rodata.*)
         *op1_display.c.obj(.rodata .rodata.*)
-        *screen_text.c.obj(.rodata .rodata.*)
         *isolate_test.c.obj(.rodata .rodata.*) /* E220 */
         *libjim_os.a:isolate.c.obj(.rodata .rodata.*) /* E220: the stopped module's words, main loop only */
         *libjim_os.a:log.c.obj(.rodata .rodata.*) /* ADR 0020: the log service's lines, main loop only */

@@ -1,19 +1,15 @@
-# JimOS images for the OP-1's processor. No tool in this repository writes an
-# image to a device (SAFETY.md S5).
+# JimOS images for the OP-1's processor. An image reaches a unit only as a released package (tools/mkpkg.py), or run
+# from RAM by `jimos run`, which checks it the same way (SAFETY.md S2, S5).
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
 add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/isolate.c src/isolate_entry.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
-
-add_library(jim_op1_screen OBJECT src/screen_text.c)
-target_include_directories(jim_op1_screen PRIVATE include)
-target_link_libraries(jim_op1_screen PRIVATE jim_gfx)
 
 # jim_op1_image(name source... [LIBS lib...]): an image linked with the platform and
 # converted to name.ldr by tools/mkldr.py. To hardware only through mkpkg.py or
 # jimos run (SAFETY.md S2, S5).
 function(jim_op1_image name)
     cmake_parse_arguments(IMG "" "" "SOURCES;LIBS" ${ARGN})
-    add_executable(${name} ${IMG_SOURCES} $<TARGET_OBJECTS:jim_platform_op1> $<TARGET_OBJECTS:jim_op1_screen>)
+    add_executable(${name} ${IMG_SOURCES} $<TARGET_OBJECTS:jim_platform_op1>)
     target_include_directories(${name} PRIVATE include src)
     target_link_libraries(${name} PRIVATE ${IMG_LIBS} jim_gfx gcc)
     target_link_options(${name} PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
@@ -23,9 +19,6 @@ function(jim_op1_image name)
                 $<TARGET_FILE:${name}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.ldr
         VERBATIM)
 endfunction()
-
-# jimos-hello (E14): boots, draws, and renders the gears engine (Sub's, until E154).
-jim_op1_image(jimos-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runtime jim_scenarios)
 
 # ADR 0018: no jimos-os image links a module (the owner, 2026-12-08: "ZERO built-in modules"). The core and the names
 # module files may import (core/os/exports.def); the modules are files, the image's default set a payload (below).
@@ -151,21 +144,6 @@ jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/radio.c src/hal_op1.c 
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
-# Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
-# jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
-jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
-# jimos-diag-slow (E28): the same in slow motion, 8 s more at every pause: which step changes the screen?
-jim_op1_image(jimos-diag-slow SOURCES src/diag_panel.c)
-target_compile_definitions(jimos-diag-slow PRIVATE JIM_DIAG_SLOW_MS=8000)
-# jimos-diag-codec (E29): the codec's answer, told by when the panel lights (10 s, 30 s, or never).
-jim_op1_image(jimos-diag-codec SOURCES src/diag_panel.c)
-target_compile_definitions(jimos-diag-codec PRIVATE JIM_DIAG_CODEC_SIGNAL=1)
-# jimos-diag-usb (E30): the same, then everything it found as USB string descriptors.
-jim_op1_image(jimos-diag-usb SOURCES src/diag_panel.c)
-target_compile_definitions(jimos-diag-usb PRIVATE JIM_DIAG_USB=1)
-# jimos-diag-ruler (E31): the same, drawing a ruler over the whole video frame: which part does the panel show?
-jim_op1_image(jimos-diag-ruler SOURCES src/diag_panel.c)
-target_compile_definitions(jimos-diag-ruler PRIVATE JIM_DIAG_USB=1 JIM_DIAG_RULER=1)
 
 # L1 instruction memory is full (M4.2: 47.3 of 48 KB at -O3). The code off the audio and drawing paths is compiled
 # for size: start-up (clocks, the panel's script, the codec's set-up), USB, the I2C driver and what it polls every
@@ -174,7 +152,7 @@ target_compile_definitions(jimos-diag-ruler PRIVATE JIM_DIAG_USB=1 JIM_DIAG_RULE
 set_source_files_properties(
     src/clocks.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c
     src/os_main.c src/radio.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c
-    src/leds.c src/crash.c src/screen_text.c
+    src/leds.c src/crash.c
     PROPERTIES COMPILE_OPTIONS -Os)
 # E375: memcpy and memset are on the drawing path and the audio path's: for speed, and never turned into calls to
 # themselves (GCC's loop-pattern pass would).

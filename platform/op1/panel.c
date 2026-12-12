@@ -354,12 +354,13 @@ static void spi_pins(void)
 
 /* JIM_PANEL_SPI: one 3-byte packet, each byte started by a read of SPI_RDBR (TIMOD 0) and waited for. */
 /* What the SPI controller received during the packets (the panel's data-out line, if wired; E30). */
-static jim_op1_panel_spi spi_seen = { 0, 0, 0xFFu, 0, { 0, 0, 0 } };
-
-void jim_op1_panel_spi_seen(jim_op1_panel_spi *out)
-{
-    *out = spi_seen;
-}
+static struct {
+    uint32_t packets;   /* packets sent whole */
+    uint8_t rx_or;      /* every byte received, OR-ed */
+    uint8_t rx_and;     /* and AND-ed (0xFF before any) */
+    uint16_t stat_last; /* SPI_STAT after the last packet's last byte */
+    uint8_t rx_last[3]; /* the last packet's three received bytes */
+} spi_seen = { 0, 0, 0xFFu, 0, { 0, 0, 0 } };
 
 int jim_op1_panel_audio_pins(char played)
 {
@@ -391,23 +392,6 @@ int jim_op1_panel_audio_power(char played)
     PORTGIO_SET = 0x0002u;
     __asm__ volatile("SSYNC;");
     return 0;
-}
-
-void jim_op1_panel_pins(jim_op1_panel_pins_seen *out)
-{
-    /* PG0's input buffer on, as TE-BOOT and the stock firmware leave it (their only input, E33); nothing else. */
-    if (!(PORTGIO_INEN & 0x0001u)) {
-        PORTGIO_INEN = PORTGIO_INEN | 0x0001u;
-        __asm__ volatile("SSYNC;");
-    }
-    out->f = PORTFIO;
-    out->g = PORTGIO;
-    out->h = PORTHIO;
-    out->f_inen = PORTFIO_INEN;
-    out->g_inen = PORTGIO_INEN;
-    out->h_inen = PORTHIO_INEN;
-    out->g_dir = PORTGIO_DIR;
-    out->h_dir = PORTHIO_DIR;
 }
 
 static void spi_received(int i, uint16_t value)
