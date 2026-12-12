@@ -7,6 +7,13 @@ set(JIM_TEST_MODULES
     "tone|tone|synth|expression|test.tone|tone|"
     "tone2|tone|synth|expression|test.tone2|tone 2|"
     "tone_own|tone|synth||test.tone.own|tone own|"   # the same instrument without the capability "expression"
+    "tone3|tone|synth|expression|test.tone3|tone 3|"
+    "tone4|tone|synth|expression|test.tone4|tone 4|"
+    "tone5|tone|synth|expression|test.tone5|tone 5|"
+    "tone6|tone|synth|expression|test.tone6|tone 6|"
+    "tone7|tone|synth|expression|test.tone7|tone 7|"
+    "tone8|tone|synth|expression|test.tone8|tone 8|"
+    "tone9|tone|synth|expression|test.tone9|tone 9|"
     "hit|hit|drum|expression|test.hit|hit|"
     "hit2|hit|drum|expression|test.hit2|hit 2|"
     "style|style|synth-expression|expression|test.style|style|"
@@ -33,11 +40,14 @@ set(JIM_TEST_MODULES
 
 # The sets of them a simulator session starts with (`boot seed NAME`: seed-NAME.bin beside jimos-sim), each in the
 # order its lists show: "tests", one of each kind a place needs and a second of the kinds with lists; "tests-two",
-# for each fixed place two to choose between (tests/live/places).
+# for each fixed place two to choose between (tests/live/places); "tests-many", nine instruments for one channel (a
+# column longer than the screen).
 set(JIM_TEST_SEED_tests tone tone2 hit hit2 style drumstyle gain gain2 octave ramp feed feed2 reel disc count card
     desk tick)
 set(JIM_TEST_SEED_tests-two reel reel2 desk desk2 disc disc2 tick tick2 style style2 drumstyle drumstyle2 tone tone2
     hit hit2 feed feed2)
+set(JIM_TEST_SEED_tests-many tone tone2 tone3 tone4 tone5 tone6 tone7 tone8 tone9 hit style drumstyle reel desk tick disc
+    feed)
 
 set(jim_test_jmods)
 foreach(row IN LISTS JIM_TEST_MODULES)
@@ -115,7 +125,7 @@ endforeach()
 
 if(JIM_TARGET STREQUAL "host")
     set(seeds)
-    foreach(seed tests tests-two)
+    foreach(seed tests tests-two tests-many)
         set(files)
         foreach(name IN LISTS JIM_TEST_SEED_${seed})
             list(APPEND files ${jim_test_jmod_${name}})

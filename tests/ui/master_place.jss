@@ -5,8 +5,9 @@
 # Run: jimos test.
 
 # Nothing installed for the place: T2 says so, and how to add one; its list is the same page
+boot seed tests                             # the core's test modules (tests/modules)
 press mixer
-expect ui bar.crumbs == master / mixer
+expect ui bar.crumbs == master / desk
 press t2
 expect ui bar.crumbs == master
 expect ui empty == no masters installed
@@ -35,5 +36,5 @@ up help
 press t4                                         # the master's modulators
 expect ui bar.crumbs == master / no modulators
 press t1
-expect ui bar.crumbs == master / mixer
+expect ui bar.crumbs == master / desk
 expect no log source: eq                         # nothing puts the EQ anywhere

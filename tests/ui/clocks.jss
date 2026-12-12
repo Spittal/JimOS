@@ -1,17 +1,18 @@
 # The clocks list (E336; the owner, 2026-12-10: "a shift + tempo list chooses the clock module, like every other
 # place"): shift + the tempo key, from any mode, lists the clock modules after "none", the one in use marked; an
 # orange click uses the row's and opens its page, a blue click goes back. "none" empties the place, and the tempo
-# key's page says how to choose one; chosen again, JimOS's clock is back with the tempo as it was. (A second clock is
+# key's page says how to choose one; chosen again, the clock is back with the tempo as it was. (A second clock is
 # `jimos module new NAME --kind clock`; none is in the tree.)
 # Run: jimos test.
 
+boot seed tests                             # the core's test modules (tests/modules)
 press tempo
-expect ui bar.crumbs == tempo / tempo
-expect ui metronome.tempo == 120.0
+expect ui bar.crumbs == tempo / tick
+expect ui encoder.enc1 == 120.0
 turn enc1 5
-expect ui metronome.tempo == 125.0
+expect ui encoder.enc1 == 125.0
 down help
-expect ui hint.5 == tempo: tap | shift: clocks   # the tempo key, as its own mark
+expect ui hint.2 == shift+tempo: clocks          # the tempo key's list, said by the core
 up help
 
 down shift                                       # shift + tempo: the clocks
@@ -20,7 +21,7 @@ up shift
 expect ui bar.crumbs == multitrack / clocks      # the mode's, as every list
 expect ui list.rows == 2
 expect ui row.0 == none
-expect ui list.selected == tempo
+expect ui list.selected == tick
 expect ui list.value == in use
 down help
 expect ui hint.3 == tempo: its page | shift: this list
@@ -42,8 +43,8 @@ expect ui bar.crumbs == synth / clocks
 expect ui list.selected == none
 expect ui list.value == in use
 
-turn enc4 1                                      # JimOS's clock again: the tempo is the core's, as it was left
-expect ui list.selected == tempo
+turn enc4 1                                      # the clock again: the tempo is the core's, as it was left
+expect ui list.selected == tick
 press enc4
-expect ui bar.crumbs == tempo / tempo
-expect ui metronome.tempo == 125.0
+expect ui bar.crumbs == tempo / tick
+expect ui encoder.enc1 == 125.0

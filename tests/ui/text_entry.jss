@@ -4,17 +4,18 @@
 # shift + left deletes, shift + right inserts a space (the endless sequencer's own pair); an orange click finishes, a
 # blue click cancels. Run: jimos test. Golden: golden/text-entry*.png, looked at.
 
+boot seed tests                             # the core's test modules (tests/modules)
 press synth
 down shift
 press s1
 up shift
-press enc4                                  # gears' presets
+press enc4                                  # tone's presets
 turn enc4 10                                # down to "save new preset"
 press enc4                                  # a name is asked for, the automatic one first
 expect no ui columns.active
 expect ui text.title == name the new preset
-expect ui text == GEARS 01
-expect ui text.cursor == 8                  # after its last letter
+expect ui text == TONE 01
+expect ui text.cursor == 7                  # after its last letter
 expect ui text.choosing == none
 expect ui text.lit == yes
 expect ui bar.back == blue
@@ -26,10 +27,10 @@ expect ui text.lit == no                    # the cursor flashes
 press c4
 expect audio active
 press left
-expect ui text.cursor == 7
+expect ui text.cursor == 6
 expect ui text.lit == yes                   # lit again at each key
 press right
-expect ui text.cursor == 8
+expect ui text.cursor == 7
 
 # Shift + left deletes back to nothing; once empty, an orange click does nothing
 down shift
@@ -99,7 +100,7 @@ up help
 # An orange click saves under the name, kept inside the file; the file's own name in small letters (the store's rule)
 press enc4
 expect log saved WARM PAD
-expect store sounds/synth/org.jimos.gears/warm pad.jsnd
+expect store sounds/synth/test.tone/warm pad.jsnd
 expect ui right.selected == WARM PAD
 expect ui right.current == WARM PAD
 expect ui right.user == yes
@@ -107,13 +108,13 @@ expect ui right.user == yes
 # Read anew from the store (back to the engines and in again): the name inside the file
 press enc1
 press enc4
-expect ui right.1 == WARM PAD
+expect ui right.4 == WARM PAD                # after the three built in
 
 # The same name again: " 02" added, as the store's file would be the same
 turn enc4 1
 expect ui right.selected == save new preset
 press enc4
-expect ui text == GEARS 01
+expect ui text == TONE 01
 down shift
 press left
 press left
@@ -141,13 +142,13 @@ turn enc1 4
 expect ui text == WARM PAD
 press enc4
 expect log saved WARM PAD 02
-expect store sounds/synth/org.jimos.gears/warm pad 02.jsnd
+expect store sounds/synth/test.tone/warm pad 02.jsnd
 
 # A blue click cancels: nothing saved, back to the list
 turn enc4 5                                 # the last row ("warm pad 02" sorts before "warm pad")
 press enc4
-expect ui text == GEARS 01
+expect ui text == TONE 01
 press enc1
 expect no ui text
 expect ui right.selected == save new preset
-expect no store sounds/synth/org.jimos.gears/gears 01.jsnd
+expect no store sounds/synth/test.tone/tone 01.jsnd
