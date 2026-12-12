@@ -105,15 +105,15 @@ static void set_param(collage_state *s, uint8_t index, q15 value)
 {
     const int32_t v = value < 0 ? 0 : value;
     switch (index) {
-    case PARAM_COUNT: s->count = (q15)v; s->renorm = true; break;
-    case PARAM_SPREAD: s->spread = (q15)v; s->renorm = true; break;
+    case PARAM_COUNT: s->renorm |= s->count != (q15)v; s->count = (q15)v; break;
+    case PARAM_SPREAD: s->renorm |= s->spread != (q15)v; s->spread = (q15)v; break;
     case PARAM_MOVES: s->moves = (q15)v; break;
     case PARAM_ENERGY: s->energy = (q15)v; break;
     case PARAM_WIDTH: s->width = (q15)v; place(s); break;
     case PARAM_CHORD: {
         const int32_t c = (v * 3 + 16383) / 32767;
+        s->renorm |= s->chord != (uint8_t)(c > 3 ? 3 : c);
         s->chord = (uint8_t)(c > 3 ? 3 : c);
-        s->renorm = true;
         break;
     }
     case PARAM_BRIGHT:
@@ -386,9 +386,12 @@ static void render_voice(const collage_state *s, voice *v, q31 *restrict left, q
     /* a constant kind a call: the compiler makes each wave's loop (what wave() chose a sample at a time) */
     if (!moves) {
         render_oscs(s, v, WAVE_SINE, 0, n, fading, last, l, r, frames);
-    } else if (moves < 16384) {
+    } else if (moves < 16383) {
         render_oscs(s, v, WAVE_SINE_SAW, (q15)(moves * 2), n, fading, last, l, r, frames);
-    } else if (moves == 16384) { /* the square's share is 0: the saw alone, the same sample */
+    } else if (moves <= 16384) {
+        /* the middle: the saw alone. 16384 is the same sample as either side's formula; 16383 is what the core sends
+         * for the middle step (50 of 100: E399), where the sine's share is 1 / 32768: 90 dB down, and the whole
+         * sine-and-saw loop to make it */
         render_oscs(s, v, WAVE_SAW, 0, n, fading, last, l, r, frames);
     } else {
         render_oscs(s, v, WAVE_SAW_SQUARE, (q15)((moves - 16384) * 2), n, fading, last, l, r, frames);

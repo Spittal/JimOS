@@ -5,7 +5,7 @@
  *   note-ons  the block the eight notes start in (their note ons are in handle_event, timed with it)
  *   held      blocks 128-327, every voice held: the headline figure
  * A plain stream, no per-note expression: the case where playing expression must cost nothing (E314, E326). The
- * parameters are each instrument's initial ones; belt and the sampler have nothing recorded (their voices run, their
+ * parameters are each instrument's initial ones as the core sends them (core_value(), E399: on a whole step); belt and the sampler have nothing recorded (their voices run, their
  * reads are of silence). Simulator cycles: an instruction-level estimate with no cache, SDRAM or stall model
  * (docs/architecture.md, "What simulator cycle counts mean").
  */
@@ -28,6 +28,23 @@ static uint64_t state[4096 / 8];
 static uint64_t bulk[(1100u * 1024u) / 8u]; /* the largest bulk_size of them: belt's and the sampler's, about 1 MB */
 static q31 left[BLOCK], right[BLOCK];
 
+/* An initial value as the core sends it to a fresh module (core/os/src/audio.c: starting_values, send_values,
+ * jim_audio_value_q15): on a whole shown step (0 .. 100), a choice on its own value. Not the declared number: the
+ * middle, 16384, arrives as 16383, and an engine with a quicker path for one exact value may never take it (E399). */
+static q15 core_value(const jim_module *m, unsigned p)
+{
+    const int shown = (m->params[p].initial * 100 + Q15_MAX / 2) / Q15_MAX * 10; /* 0 .. 1000, a step of 10 */
+    unsigned n = 0;
+    while (m->choices[p] && m->choices[p][n]) {
+        n++;
+    }
+    if (n >= 2u) {
+        const int i = (shown * (int)(n - 1u) + 500) / 1000;
+        return (q15)(i * Q15_MAX / (int)(n - 1u));
+    }
+    return (q15)(shown * Q15_MAX / 1000);
+}
+
 static void bench(const jim_module *m)
 {
     if (m->state_size > sizeof state || m->bulk_size > sizeof bulk) {
@@ -43,6 +60,12 @@ static void bench(const jim_module *m)
     jim_module_config config = { .max_frames = BLOCK, .bulk = m->bulk_size ? bulk : 0, .bulk_bytes = m->bulk_size,
                                  .expression = &style.service };
     m->init(state, &config);
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) { /* as send_values: named, not endless */
+        if (m->params[p].name && !(m->endless & (1u << p))) {
+            const jim_event e = { .type = JIM_EVENT_PARAM, .param = (uint8_t)p, .value = core_value(m, p) };
+            m->handle_event(state, &e);
+        }
+    }
     static const uint8_t chord[8] = { 48, 52, 55, 60, 64, 67, 71, 72 };
     const uint32_t start = jim_cycles();
     for (unsigned k = 0; k < 8u; k++) {

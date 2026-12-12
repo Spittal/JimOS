@@ -16285,45 +16285,48 @@ long`: over 400,000 cycles in a call of 64 frames) and unloaded; the channel fal
 **Not valid in this image:** the screen's columns (the report tool prints them; the page is mostly not drawn while
 nothing changes). The pages' frame times with notes held are E389's table.
 
-## E399: Collage: eight notes at 41 % where they were stopped; a gap between the unit and the simulator left open (2026-12-12, perf lane)
+## E399: Collage: eight notes at 24 % where they were stopped; the benchmark set its values unlike the core (2026-12-12, perf lane)
 
 **The owner's note stands** (2026-12-10: Collage and Toad are to be reworked, their Blackfin tests skipped), so
 this is the least that keeps Collage playing until then, not a tuning of it.
 
-**The change** (`modules/collage/collage.c`): the voice is rendered an oscillator at a time into the scratch
-instead of a frame at a time across the oscillators (the phase and step in registers, one table); an oscillator's
-sample is 16 bits and its two pans 16 x 16 products instead of 32 x 32; the oscillators' ratios, a property of
-the settings, are made once a control tick for all voices, and only when a voice sounds.
+**The change** (`modules/collage/collage.c`, two commits): the voice is rendered an oscillator at a time into the
+scratch instead of a frame at a time across the oscillators (the phase and step in registers, one table); an
+oscillator's sample is 16 bits and its two pans 16 x 16 products instead of 32 x 32; the oscillators' ratios, a
+property of the settings, are made once a control tick for all voices, and only when a voice sounds. Then the
+finding below: the saw alone is rendered for the wave setting 16383 as for 16384, and a setting's event that
+changes nothing no longer asks for the norms afresh.
 
 **The sound changes, on purpose:** the goldens are new (`0xa44727ea`, `0x598ae5dd`). The original and the new
 rendered at seven settings (defaults, sine, a mix, square, eight oscillators, eight square, a fade) and
 subtracted: the difference is 94 to 98 dB under full scale, 1 to 2 steps of a 16-bit file; levels and peaks the
-same, no clip (`tools/audio_stats.py`). Not listened to on the unit (the owner asleep, the volume down).
+same, no clip (`tools/audio_stats.py`). At 16383 the sine's share that is no longer made was 1 / 32768 of the
+sample: 90 dB down. Not listened to on the unit (the owner asleep, the volume down).
 
-**Simulator** (`bench_instruments`, eight held, cycles a block of 32): 161,648 to 50,934; the block with the
-note-ons 209,645 to 99,210. **The unit** (E398's image, the engine's share per mille at rest / one / eight):
-21 / 125 / stopped before; **22 / 86 / 408** after, no block late, not stopped.
+**The finding: the benchmark did not run what the unit runs.** After the first commit the simulator said 175 per
+mille for eight notes and the unit 408, 2.3 times, where every other synth is 1.1 to 1.25. Seven one-engine unit
+runs went into the wrong places first (the stack, the memory windows, the data cache, the output buffer, the
+norms: each tried, none it; removing the saw's oscillators changed nothing on the unit, which was the clue). The
+cause: **the core puts a fresh module's values on whole shown steps** (`starting_values`, `send_values`: 0 to 100)
+and sends them as events, so the middle, declared 16384, arrives as 16383. Collage's quick path was for exactly
+16384 (the saw alone); at 16383 it made a sine and a saw for every sample and mixed them 32766 to 1. The simulator
+benchmark sent no events and timed the quick path, which no unit ever took. The same was true of the original:
+part of why it was stopped.
 
-**The gap, not explained.** The simulator says 175 per mille for eight notes; the unit says 408, 2.3 times,
-where every other synth is 1.1 to 1.25. What was measured on the way (one-engine images, each a unit run):
+**So `bench_instruments` now sends every instrument its values as the core does** (`core_value()`). Of the nine
+only Collage's figure moves (175 to 201 with this change in: its other values land on steps too); the others are
+as E398's table.
 
-| variant | simulator, cycles a block | unit, eight notes, per mille |
+| | simulator, cycles a block of 32 (eight held) | unit: at rest / one / eight, per mille |
 |---|---|---|
-| this change | 50,934 | 408 |
-| oscillators in groups of four (same sound) | 50,707 | 568 |
-| oscillators in pairs, ratios made lazily (same sound) | 54,302 | 573 |
-| no oscillator rendered at all (silence into the final pass) | 22,268 | 458 |
-| the same, the scratch in the state instead of on the stack | | 463 |
-| no voice rendered at all | 8,187 | 49 |
+| the original | 161,648 (the quick path, never taken on a unit) | 21 / 125 / stopped |
+| an oscillator at a time, 16 bits | 50,934 (the same path); 85,142 at 16383 | 22 / 86 / 408 |
+| and the saw alone at 16383 | 58,391 (values as the core's): 201 per mille | **22 / 62 / 236** |
 
-So on the unit nearly all of a voice's cost, about 50 per mille (about 450 cycles a frame of a voice), is in
-`render_voice`'s last pass (the scratch cleared, then each frame scaled by the envelope and added to the output),
-which the simulator counts at about 55 cycles a frame; the oscillators cost little. Ruled out: the stack (the
-table's fifth row), the memory windows and the data cache (the report's `dmiss` shows no window miss and no rise
-while Collage plays), a store followed by a load of the same word (tried, no change). The `.jmod`'s loop was read:
-a hardware loop of 32-bit multiplies, `q31_mul_q31`'s 16 x 16 products and saturating adds, nothing odd to the
-eye. **Not found.** Whoever reworks Collage should measure its mixing pass on the unit first, and a second module
-showing the same gap would make it the core's business (the compiler's 32-bit multiply sequence in SDRAM code is
-the next suspect, untested).
+The unit is now 1.17 times the simulator, as the others. No block late.
 
-**Checks:** `scripts/check.sh --device` passes; `jimos module check modules/collage` passes with the new goldens.
+**For every module** (docs to follow with the rework): a path chosen by one exact value of a parameter must be
+tested with the value the core sends, not the declared one; and a simulator figure 2 times off the unit's meant
+the two were not running the same thing, not that the hardware was slow.
+
+**Checks:** `scripts/check.sh --device` passes; `jimos module check modules/collage` passes.
