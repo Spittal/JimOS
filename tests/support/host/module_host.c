@@ -377,3 +377,153 @@ void jim_host_clock_advance(uint32_t frames)
 {
     jim_clock_advance(&clock_alone, frames);
 }
+
+/* ---- the core's transport alone ---- */
+
+#define ALONE_WHO 7u /* the module under test, as `changed_by` names it */
+
+static jim_state_work alone_work;
+static jim_transport_status alone_state;
+static unsigned alone_asked[JIM_HOST_ASKS];
+static int32_t alone_last[JIM_HOST_ASKS];
+
+/* What the reducer decided, into the state the module reads; the ticks and their length stay the test's. */
+static void alone_follow(void)
+{
+    const jim_transport_status *w = &alone_work.state;
+    alone_state.tempo_x100 = w->tempo_x100;
+    alone_state.rate_q16 = w->rate_q16;
+    alone_state.armed = w->armed;
+    alone_state.recording = w->recording;
+    alone_state.clock.running = w->clock.running;
+    alone_state.clock.beats_per_bar = w->clock.beats_per_bar;
+    alone_state.changed_by = w->changed_by;
+    alone_state.groove = w->groove;
+}
+
+static const jim_transport_service alone_module, alone_other;
+
+/* A request: refused as the core's table refuses it, else counted (the module's) and through the reducer at once. */
+static int alone_ask(const jim_transport_service *t, int ok, jim_host_ask what, uint8_t type, int32_t value)
+{
+    if (!ok) {
+        return -1;
+    }
+    if (t == &alone_module) {
+        alone_asked[what]++;
+        alone_last[what] = value;
+    }
+    const jim_action a = { type, t->who, 0, value };
+    jim_state_reduce(&alone_work, &a);
+    alone_work.locate = 0; /* no clock here to move: the ticks are the test's */
+    alone_follow();
+    return 0;
+}
+
+static int alone_set_tempo(const jim_transport_service *t, uint32_t bpm_x100)
+{
+    return alone_ask(t, bpm_x100 <= 0x7FFFFFFFu, JIM_HOST_ASK_TEMPO, JIM_ACTION_SET_TEMPO, (int32_t)bpm_x100);
+}
+
+static int alone_set_meter(const jim_transport_service *t, uint32_t beats)
+{
+    return alone_ask(t, beats >= 1u && beats <= 16u, JIM_HOST_ASK_METER, JIM_ACTION_SET_METER, (int32_t)beats);
+}
+
+static int alone_set_rate(const jim_transport_service *t, uint32_t rate_q16)
+{
+    return alone_ask(t, rate_q16 >= 1u && rate_q16 <= 0x7FFFFFFFu, JIM_HOST_ASK_RATE, JIM_ACTION_SET_RATE,
+                     (int32_t)rate_q16);
+}
+
+static int alone_start(const jim_transport_service *t)
+{
+    return alone_ask(t, 1, JIM_HOST_ASK_START, JIM_ACTION_START, 0);
+}
+
+static int alone_stop(const jim_transport_service *t)
+{
+    return alone_ask(t, 1, JIM_HOST_ASK_STOP, JIM_ACTION_STOP, 0);
+}
+
+static int alone_arm(const jim_transport_service *t, int on)
+{
+    return alone_ask(t, 1, JIM_HOST_ASK_ARM, JIM_ACTION_ARM, on != 0);
+}
+
+static int alone_record(const jim_transport_service *t, int on)
+{
+    return alone_ask(t, 1, JIM_HOST_ASK_RECORD, JIM_ACTION_RECORD, on != 0);
+}
+
+static int alone_locate(const jim_transport_service *t, uint32_t frames)
+{
+    return alone_ask(t, frames <= 0x7FFFFFFFu, JIM_HOST_ASK_LOCATE, JIM_ACTION_LOCATE, (int32_t)frames);
+}
+
+static int alone_set_groove(const jim_transport_service *t, uint32_t type, int amount)
+{
+    return alone_ask(t, type < JIM_GROOVE_TYPES && amount >= -100 && amount <= 100, JIM_HOST_ASK_GROOVE,
+                     JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(type, amount));
+}
+
+static const jim_transport_service alone_module = { &alone_state, ALONE_WHO, alone_set_tempo, alone_set_meter,
+                                                    alone_set_rate, alone_start, alone_stop, alone_arm,
+                                                    alone_record, alone_locate, alone_set_groove };
+static const jim_transport_service alone_other = { &alone_state, 0, alone_set_tempo, alone_set_meter,
+                                                   alone_set_rate, alone_start, alone_stop, alone_arm,
+                                                   alone_record, alone_locate, alone_set_groove };
+
+const jim_transport_service *jim_host_transport_alone(const jim_clock *clock)
+{
+    jim_state_init(&alone_work);
+    alone_work.state.tempo_x100 = clock && clock->bpm_x100 ? clock->bpm_x100 : JIM_CLOCK_BPM_START;
+    alone_work.state.clock.beats_per_bar = clock && clock->beats_per_bar ? clock->beats_per_bar : 4u;
+    alone_state = (jim_transport_status){ 0 };
+    if (clock) {
+        alone_state.clock.tick = clock->tick;
+        alone_state.clock.tick_fraction = clock->tick_fraction;
+        alone_state.clock.frames_per_tick_q16 = clock->frames_per_tick_q16;
+        alone_state.clock.bpm_x100 = clock->bpm_x100;
+        alone_state.grid_q16 = clock->frames_per_tick_q16;
+    }
+    alone_follow();
+    jim_host_asked_forget();
+    return &alone_module;
+}
+
+const jim_transport_service *jim_host_transport_other(void)
+{
+    return &alone_other;
+}
+
+const jim_transport_status *jim_host_transport_alone_state(void)
+{
+    return &alone_state;
+}
+
+void jim_host_transport_clock(uint32_t tick, uint32_t tick_fraction, uint32_t frames_per_tick_q16)
+{
+    alone_state.clock.tick = tick;
+    alone_state.clock.tick_fraction = tick_fraction;
+    alone_state.clock.frames_per_tick_q16 = frames_per_tick_q16;
+}
+
+unsigned jim_host_asked(jim_host_ask what, int32_t *last)
+{
+    if ((unsigned)what >= JIM_HOST_ASKS) {
+        return 0;
+    }
+    if (last && alone_asked[what]) {
+        *last = alone_last[what];
+    }
+    return alone_asked[what];
+}
+
+void jim_host_asked_forget(void)
+{
+    for (unsigned i = 0; i < JIM_HOST_ASKS; i++) {
+        alone_asked[i] = 0;
+        alone_last[i] = 0;
+    }
+}

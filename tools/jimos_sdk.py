@@ -11,6 +11,10 @@ usage:
                            simulator's half, a ctest a type); and one of this tree's modules (modules/metronome)
                            copied out beside it, built and tested there with the SDK alone: its C tests (the module
                            host among them) and its session against its goldens
+  jimos sdk check --all    the measure of "a module copied out of this repository builds and passes its tests with
+                           the SDK alone" (docs/plans/modules-equal.md): EVERY folder of modules/ copied out beside a
+                           freshly exported SDK, built and tested there with it alone; a table of which pass, and why
+                           each of the others doesn't. About a minute; not in scripts/check.sh. 1 if any fails
 
 What DIR holds:
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
@@ -30,7 +34,8 @@ What DIR holds:
                             this JimOS as a simulator's module file (jmod/ID.jmod): a module's sessions run here, and
                             the module host installs another module from jmod/ (jim_host_install)
   test/support/             the test support a module's tests include as "support/...": test.h (CHECK, RUN, the golden
-                            hash) and its runner, module_checks.h, expression.h, transport_quiet.h, note_runner.h,
+                            hash) and its runner, module_checks.h, expression.h, transport_quiet.h, input_service.h,
+                            note_runner.h,
                             signal.h (the generated test signal), module_host.h (the core around a module), and
                             moved.c (the moved-state check `jimos-module build` runs)
   test/include/             the engine runner and its scenarios ("jim/runtime/runner.h", "jim/scenarios.h")
@@ -70,10 +75,9 @@ HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", 
 TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
-# (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), state_host.h (the core's reducer, by its private
-# header: a module's test asks the module host instead), test_io_sim.c (the Blackfin simulator's output).
-SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expression.h", "module_checks.h",
-           "note_runner.h", "module_host.h", "moved.c"]
+# (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
+SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "input_service.h", "expression.h",
+           "module_checks.h", "note_runner.h", "module_host.h", "moved.c"]
 # Exported when it is there: the effects' generated test signal (docs/plans/modules-equal.md, phase 3) lands with its
 # own branch; until then an SDK simply has none.
 SUPPORT_WHEN_THERE = ["signal.h"]
@@ -315,12 +319,73 @@ def check() -> int:
     return 0
 
 
+def check_all() -> int:
+    """Every module of modules/, copied out beside an SDK exported afresh into a temporary folder outside the tree:
+    `jimos-module build` (the manifest, the moved-state check, both module files), then `jimos-module test` (its
+    tests/test_*.c, then its sessions against its goldens). A table: the module, passed or failed, what ran or the
+    step that failed with its first telling line. The whole output of each failure goes to stderr after the table."""
+    import tempfile
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    began = time.monotonic()
+    names = sorted(p.parent.name for p in (ROOT / "modules").glob("*/module.json"))
+
+    def one(name: str) -> tuple[str, bool, str, str]:
+        src = ROOT / "modules" / name
+        folder = work / name
+        shutil.copytree(src, folder, ignore=shutil.ignore_patterns("build", "*.actual.png"))
+        text = ""
+        for step in ("build", "test"):
+            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), step, str(folder)],
+                                  capture_output=True, text=True, cwd=work)
+            text = done.stdout + done.stderr
+            if done.returncode:
+                lines = [line.strip() for line in text.splitlines() if line.strip()]
+                telling = [line for line in lines if "error" in line.lower() or "fail" in line.lower()
+                           or "refused" in line.lower() or "undefined" in line.lower()]
+                why = (telling or lines or ["no output"])[0]
+                return name, False, f"{step}: {why[:150]}", text
+        ran = [line for line in text.splitlines() if line.endswith(": passed")]
+        c_tests = len(list((src / "tests").glob("test_*.c")))
+        sessions = len(list((src / "tests" / "ui").glob("*.jss")))
+        if len(ran) != c_tests + sessions:
+            return name, False, f"test: {len(ran)} of its {c_tests + sessions} tests and sessions ran", text
+        if not ran:
+            return name, True, "built; it has no tests in its folder", ""
+        return name, True, f"built; {c_tests} C test{'s' if c_tests != 1 else ''}" + \
+            (f", {sessions} session{'s' if sessions != 1 else ''}" if sessions else ""), ""
+
+    with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-all-") as tmp:
+        work = Path(tmp).resolve()
+        if ROOT in work.parents:
+            return fail(f"the temporary folder {work} is inside the tree: the check must run outside it")
+        status = export(work / "sdk")
+        if status:
+            return status
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+            results = list(pool.map(one, names))
+    width = max(len(n) for n in names)
+    for name, ok, said, _ in results:
+        print(f"  {name:<{width}}  {'pass' if ok else 'FAIL'}  {said}")
+    failed = [r for r in results if not r[1]]
+    untested = [r[0] for r in results if r[1] and "no tests" in r[2]]
+    for name, _, said, text in failed:
+        sys.stderr.write(f"\n---- {name}, copied out: {said}\n{text[-3000:]}\n")
+    say(f"{len(results) - len(failed)} of {len(results)} modules, copied out, built and passed their tests with the "
+        f"SDK alone ({time.monotonic() - began:.0f} s)"
+        + (f"; with no test in its folder: {', '.join(untested)}" if untested else ""))
+    return 1 if failed else 0
+
+
 def main(args: list[str]) -> int:
     if not args or any(a in ("-h", "--help", "help") for a in args):
         print(__doc__)
         return 0 if args else 2
+    if args == ["check", "--all"]:
+        return check_all()
     if any(a.startswith("-") for a in args[1:]):  # `export --help` once made an SDK in a folder called --help
-        return fail(f"no option {next(a for a in args[1:] if a.startswith('-'))}: export [DIR] | path | check")
+        return fail(f"no option {next(a for a in args[1:] if a.startswith('-'))}: export [DIR] | path | "
+                    "check [--all]")
     if args[0] == "export" and len(args) <= 2:
         return export(Path(args[1]).resolve() if len(args) == 2 else DEFAULT)
     if args[0] == "check" and len(args) == 1:
@@ -328,7 +393,7 @@ def main(args: list[str]) -> int:
     if args[0] == "path" and len(args) == 1:
         print(ensure())
         return 0
-    return fail(f"usage: jimos sdk export [DIR] | path\n{__doc__}")
+    return fail(f"usage: jimos sdk export [DIR] | path | check [--all]\n{__doc__}")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@
  * GOLDEN_SCRIPT and say why in the commit message.
  */
 #include "jim/engines/arp.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
 #include "support/note_runner.h"
 #include "support/test.h"
 
@@ -278,6 +280,81 @@ static void test_ids(void)
     CHECK(notes >= 8);
 }
 
+/* ---- its page: drawn, and read back through the UI kit's record (what `expect ui` sees) ---- */
+
+static jim_rgb565 pixels[320 * 160];
+
+/* A fresh one with the transport's state as the core starts it (120 BPM in 4/4, no ticks). */
+static void page_start(void)
+{
+    static jim_transport_status song;
+    static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    song = (jim_transport_status){ .tempo_x100 = 12000, .rate_q16 = 65536, .clock = { .beats_per_bar = 4 } };
+    const jim_module_config config = { .max_frames = 64, .transport = &transport };
+    jim_engine_arp.init(state, &config);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+}
+
+static void page_send(uint8_t type, uint8_t note, uint8_t param, q15 value)
+{
+    const jim_event e = { .type = type, .note = note, .velocity = type == JIM_EVENT_KEY ? 1 : 100, .param = param,
+                          .value = value };
+    jim_engine_arp.handle_event(state, &e);
+}
+
+/* Its picture, where the core's blocks leave it room. */
+static void page_draw(void)
+{
+    for (int i = 0; i < 320 * 160; i++) {
+        pixels[i] = 0;
+    }
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
+    jim_ui_begin();
+    jim_engine_arp.visual(state, &c, 6, 2, 314, 66);
+}
+
+static int shows(const char *name, const char *want)
+{
+    const jim_ui_item *item = jim_ui_find(name);
+    const char *got = item ? item->value : "(none)";
+    if (!jim_str_equal(got, want)) {
+        test_print("     ");
+        test_print(name);
+        test_print(": got ");
+        test_print(got);
+        test_print(", wanted ");
+        test_print(want);
+        test_print("\n");
+        return 0;
+    }
+    return 1;
+}
+
+static void test_page(void)
+{
+    page_start();
+    page_send(JIM_EVENT_PARAM, 0, JIM_ARP_PARAM_MODE, 16383); /* each */
+    page_send(JIM_EVENT_PARAM, 0, JIM_ARP_PARAM_TYPE, 21844); /* +7 +9 -5 */
+    page_send(JIM_EVENT_NOTE_ON, 60, 0, 0);
+    page_send(JIM_EVENT_NOTE_ON, 64, 0, 0);
+    page_send(JIM_EVENT_NOTE_ON, 67, 0, 0);
+    page_draw();
+    CHECK(shows("arp.notes", "12"));
+    CHECK(shows("arp.step", "1/16"));
+    CHECK(shows("arp.mode", "each"));
+    CHECK(shows("arp.type", "+7 +9 -5"));
+    CHECK(shows("arp.length", "12 ticks"));
+    CHECK(shows("arp.dash", "skip"));
+    CHECK(shows("arp.swing", "50%"));
+    CHECK(shows("arp.hold", "off"));
+    char block[16]; /* a block's words and gauge: 12 ticks is the 12th of 64 */
+    CHECK_EQ_I(jim_engine_arp.show(state, JIM_ARP_PARAM_LENGTH, block, sizeof block), 174);
+    CHECK(jim_str_equal(block, "12 ticks"));
+}
+
 int main(void)
 {
     RUN_HOST(test_chord);
@@ -288,5 +365,6 @@ int main(void)
     RUN_HOST(test_edges);
     RUN_HOST(test_groove);
     RUN_HOST(test_ids);
+    RUN(test_page);
     return test_summary();
 }

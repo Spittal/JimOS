@@ -8,6 +8,7 @@
  * render and listen before changing it on purpose, and say why in the commit message.
  */
 #include "jim/engines/metronome.h"
+#include "jim/gfx.h"
 #include "jim/manifest.h"
 #include "support/module_host.h"
 #include "support/test.h"
@@ -231,6 +232,50 @@ static void test_click_toggle(void)
     CHECK(peak(88200, 1764) > peak(22050, 1764) * 3 / 2); /* the bar's first, at the level kept */
 }
 
+/* Its page (the tempo key), as the core draws it, read back through the UI kit's record (what `expect ui` sees): the
+ * tempo, the meter and the click's state follow what was turned, and play. */
+static int shows(const char *name, const char *want)
+{
+    const char *got = jim_host_ui(name);
+    got = got ? got : "(none)";
+    if (!jim_str_equal(got, want)) {
+        test_print("     ");
+        test_print(name);
+        test_print(": got ");
+        test_print(got);
+        test_print(", wanted ");
+        test_print(want);
+        test_print("\n");
+        return 0;
+    }
+    return 1;
+}
+
+static void test_page(void)
+{
+    const script nothing = { 0, 0 };
+    run_on(&nothing, 64, 64, 1);
+    CHECK(shows("metronome.bpm", "120.0"));
+    CHECK(shows("metronome.meter", "4/4"));
+    CHECK(shows("metronome.click", "click: play"));
+    static const jim_event events[] = {
+        TURN(0, JIM_METRONOME_PARAM_FINE, -15),
+        PARAM(0, JIM_METRONOME_PARAM_METER, 6553),
+        KEY(64, JIM_MKEY_PLAY), /* the shell's, for the play key */
+    };
+    const script s = { events, 3 };
+    run_on(&s, 128, 64, 1);
+    CHECK_EQ_I(landed()->tempo_x100, 11850);
+    CHECK_EQ_I(landed()->clock.beats_per_bar, 3);
+    CHECK(shows("metronome.bpm", "118.5"));
+    CHECK(shows("metronome.meter", "3/4"));
+    CHECK(shows("metronome.click", "click on"));
+    const jim_event off = PARAM(0, JIM_METRONOME_PARAM_LEVEL, 0);
+    jim_host_event(&jim_engine_metronome, &off);
+    (void)landed();
+    CHECK(shows("metronome.click", "click off"));
+}
+
 int main(void)
 {
     RUN(test_tempo);
@@ -238,5 +283,6 @@ int main(void)
     RUN(test_click);
     RUN(test_click_toggle);
     RUN(test_groove);
+    RUN(test_page);
     return test_summary();
 }

@@ -4,6 +4,8 @@
  * purpose, look at the events first (print them), then update GOLDEN_SCRIPT and say why in the commit message.
  */
 #include "jim/engines/endless.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
 #include "support/note_runner.h"
 #include "support/test.h"
 
@@ -359,6 +361,93 @@ static void test_ids(void)
     CHECK(made >= 4);
 }
 
+/* ---- its page: drawn, and read back through the UI kit's record (what `expect ui` sees) ---- */
+
+static jim_rgb565 pixels[320 * 160];
+
+/* A fresh one with the transport's state as the core starts it (120 BPM in 4/4, no ticks). */
+static void page_start(void)
+{
+    static jim_transport_status song;
+    static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    song = (jim_transport_status){ .tempo_x100 = 12000, .rate_q16 = 65536, .clock = { .beats_per_bar = 4 } };
+    const jim_module_config config = { .max_frames = 64, .transport = &transport };
+    jim_engine_endless.init(state, &config);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+}
+
+static void page_send(uint8_t type, uint8_t note, uint8_t param, q15 value)
+{
+    const jim_event e = { .type = type, .note = note, .velocity = type == JIM_EVENT_KEY ? 1 : 100, .param = param,
+                          .value = value };
+    jim_engine_endless.handle_event(state, &e);
+}
+
+/* Its picture, where the core's blocks leave it room. */
+static void page_draw(void)
+{
+    for (int i = 0; i < 320 * 160; i++) {
+        pixels[i] = 0;
+    }
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
+    jim_ui_begin();
+    jim_engine_endless.visual(state, &c, 6, 2, 314, 66);
+}
+
+static int shows(const char *name, const char *want)
+{
+    const jim_ui_item *item = jim_ui_find(name);
+    const char *got = item ? item->value : "(none)";
+    if (!jim_str_equal(got, want)) {
+        test_print("     ");
+        test_print(name);
+        test_print(": got ");
+        test_print(got);
+        test_print(", wanted ");
+        test_print(want);
+        test_print("\n");
+        return 0;
+    }
+    return 1;
+}
+
+static void test_page(void)
+{
+    page_start();
+    page_draw();
+    CHECK(shows("endless.steps", "0/128"));
+    CHECK(shows("endless.state", "empty"));
+    CHECK(shows("endless.step", "1/16"));
+    static const uint8_t tune[] = { 60, 62, 64, 65, 67, 69, 71, 72, 71, 67, 64, 62 };
+    for (unsigned i = 0; i < sizeof tune; i++) {
+        page_send(JIM_EVENT_NOTE_ON, tune[i], JIM_NOTE_SHIFT, 0);
+        if (i == 7) {
+            page_send(JIM_EVENT_KEY, 0, JIM_MKEY_RIGHT, 0); /* C5 held two steps */
+        }
+        page_send(JIM_EVENT_NOTE_OFF, tune[i], JIM_NOTE_SHIFT, 0);
+    }
+    page_send(JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_SWING, 19661);
+    page_send(JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_PATTERN, 8192); /* the 3rd: x... */
+    page_send(JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_HOLD, Q15_MAX);
+    page_draw();
+    CHECK(shows("endless.steps", "13/128"));
+    CHECK(shows("endless.swing", "65%"));
+    CHECK(shows("endless.pattern", "x..."));
+    CHECK(shows("endless.hold", "on"));
+    CHECK(shows("endless.state", "stopped"));
+    char block[16]; /* a block's words and gauge: swing 65% is 600 of 1000 along 50-75% */
+    CHECK_EQ_I(jim_engine_endless.show(state, JIM_ENDLESS_PARAM_SWING, block, sizeof block), 600);
+    CHECK(jim_str_equal(block, "65%"));
+    jim_engine_endless.show(state, JIM_ENDLESS_PARAM_CRANK, block, sizeof block);
+    CHECK(jim_str_equal(block, "1 of 13"));
+    page_send(JIM_EVENT_NOTE_ON, 62, 0, 0);
+    page_draw();
+    CHECK(shows("endless.state", "d4 playing"));
+}
+
 int main(void)
 {
     RUN(test_record_and_play);
@@ -371,5 +460,6 @@ int main(void)
     RUN_HOST(test_chord_tie);
     RUN_HOST(test_groove);
     RUN_HOST(test_ids);
+    RUN(test_page);
     return test_summary();
 }

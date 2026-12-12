@@ -1,7 +1,7 @@
 /*
  * A transport service (ADR 0020, E257) for a test or a benchmark that only wants a module to read a clock: its state
  * is the test's to set, its requests are taken and do nothing. A test that wants the requests carried out uses
- * state_host.h's host_transport, which runs the core's reducer.
+ * the module host's transport alone (module_host.h: jim_host_transport_alone), which runs the core's reducer.
  *
  *     static jim_transport_status song;
  *     static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);

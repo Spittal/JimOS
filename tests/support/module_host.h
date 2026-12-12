@@ -106,4 +106,56 @@ void jim_host_clock_tempo(uint16_t bpm_x100); /* taken at the next publish */
 const jim_clock *jim_host_clock_publish(void);
 void jim_host_clock_advance(uint32_t frames);
 
+/* ---- the core's transport alone ----
+ * For a test that calls its module itself (as the clock alone, above) and wants its transport requests carried out
+ * as the core carries them out: a transport service for the module's config whose every request is checked as the
+ * core's table checks it and decided by the core's own reducer at once (a tempo asked puts the rate back to 1, a
+ * rate is kept within its range, stop ends recording), the state following. The clock's ticks stay the test's: no
+ * time passes here, and a LOCATE moves nothing (the test puts the ticks where the core would, with
+ * jim_host_transport_clock). One a program; it is not the transport of the core above.
+ *
+ *     const jim_module_config config = { .max_frames = 64, .transport = jim_host_transport_alone(&clock) };
+ *     jim_engine_hum.init(state, &config);
+ *     ... its events, its process() ...
+ *     CHECK_EQ_I(jim_host_asked(JIM_HOST_ASK_START, 0), 1);             // it asked the transport to run, once
+ *     jim_transport_tempo(jim_host_transport_other(), 9000);            // someone else sets a tempo
+ *     CHECK_EQ_I(jim_host_transport_alone_state()->rate_q16, 65536);
+ */
+
+/* The requests of jim/module.h's transport service, in its table's order. */
+typedef enum jim_host_ask {
+    JIM_HOST_ASK_TEMPO,  /* set_tempo: BPM x100 */
+    JIM_HOST_ASK_METER,  /* set_meter: beats a bar */
+    JIM_HOST_ASK_RATE,   /* set_rate: Q16 */
+    JIM_HOST_ASK_START,  /* start */
+    JIM_HOST_ASK_STOP,   /* stop */
+    JIM_HOST_ASK_ARM,    /* arm: 0 or 1 */
+    JIM_HOST_ASK_RECORD, /* record: 0 or 1 */
+    JIM_HOST_ASK_LOCATE, /* locate: frames from the song's start */
+    JIM_HOST_ASK_GROOVE, /* set_groove: the type x 256 + the amount's low byte */
+    JIM_HOST_ASKS
+} jim_host_ask;
+
+/* The transport at the core's start with `clock` as the clock heard (its ticks, their length, its bpm_x100 the tempo,
+ * its beats a bar; null: 120 BPM in 4/4, no ticks), stopped, nothing asked yet. The table for the module under
+ * test's config: what it asks is carried out and counted (jim_host_asked). */
+const jim_transport_service *jim_host_transport_alone(const jim_clock *clock);
+
+/* The same transport for someone else's requests: the core's own `who` (0), as the shell asks for a key (play: start;
+ * rec held and a note: record) or another module would. Carried out the same way, not counted. */
+const jim_transport_service *jim_host_transport_other(void);
+
+/* Its state, as the module reads it. */
+const jim_transport_status *jim_host_transport_alone_state(void);
+
+/* The clock's ticks, the test's to move: where the song is and how long a tick is heard (Q16 frames; with a rate of
+ * 2, half the tempo's). The core does this before each chunk. */
+void jim_host_transport_clock(uint32_t tick, uint32_t tick_fraction, uint32_t frames_per_tick_q16);
+
+/* How many requests of this kind the module under test has made (taken ones: a refused request is not counted)
+ * since jim_host_transport_alone or jim_host_asked_forget; the last one's value in *last (untouched with none; null:
+ * not wanted). */
+unsigned jim_host_asked(jim_host_ask what, int32_t *last);
+void jim_host_asked_forget(void);
+
 #endif

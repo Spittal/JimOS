@@ -26,9 +26,7 @@ set(JIM_TESTS
     test_clock:jim_os
     test_state:jim_os
     test_signal:jim_os
-    test_time_screens:jim_engine_metronome,jim_engine_endless,jim_engine_arp,jim_ui,jim_os
-    test_drum_env:jim_engine_drumsampler,jim_engine_drumsynth,jim_ui
-    test_inputs:jim_engine_input_mic,jim_engine_input_line,jim_engine_input_usb,jim_engine_input_radio,jim_os
+    test_drum_env:jim_dsp
     test_modfile:jim_os
     test_isolate:jim_os
     test_log_service:jim_gfx,jim_dsp
@@ -102,11 +100,8 @@ function(jim_make_test name source deps shards labels)
     endforeach()
 endfunction()
 
-# Tests of more than one module, or of the core, labelled with each module they test (`jimos module test`).
+# A test here labelled with a module it tests (`jimos module test`): none. A module's tests are in its folder.
 set(JIM_TEST_MODULE_LABELS
-    test_inputs:input_mic,input_line,input_usb,input_radio
-    test_drum_env:drumsampler,drumsynth
-    test_time_screens:metronome,endless,arp
 )
 
 foreach(spec IN LISTS JIM_TESTS)

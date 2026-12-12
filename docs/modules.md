@@ -1546,6 +1546,7 @@ from an exported SDK.
 | `support/module_checks.h` | `jim_test_descriptor`, `jim_test_named`: what every test asks of its descriptor |
 | `support/expression.h` | `jim_test_pressure_swells`: per-note expression in an instrument |
 | `support/transport_quiet.h` | `JIM_TRANSPORT_QUIET`: a transport service whose requests do nothing |
+| `support/input_service.h` | `jim_test_input`: an input service whose requests are counted and land in a state the test sets |
 | `support/note_runner.h` | a note effect run in chunks on the core's clock (`note_run_go`) |
 | `support/signal.h` | the generated test signal an effect's golden renders |
 | `jim/runtime/runner.h`, `jim/scenarios.h` | one module through a timeline of events; the shared scenarios |
@@ -1553,8 +1554,7 @@ from an exported SDK.
 | `support/module_host.h` | the module host: the core around your module (below) |
 
 The core's own test support stays in the tree and is not for a module's test: the 64-bit reference of the
-fixed-point sweeps, the NAND in memory, the HAL with nothing behind it, and `state_host.h` (the core's reducer by its
-private header).
+fixed-point sweeps, the NAND in memory and the HAL with nothing behind it.
 
 **The module host** (`support/module_host.h`) is for a test that needs the core around its module: the real core in
 the test's process, with no hardware. The test never includes a header of the core or links it by name.
@@ -1574,10 +1574,20 @@ the test's process, with no hardware. The test never includes a header of the co
 | `jim_host_transport()` | the transport as modules read it |
 | `jim_host_ui("name")` | the screen drawn, then that record's value, as `expect ui` reads it |
 | `jim_host_clock_start`, `_tempo`, `_publish`, `_advance` | the core's clock alone, for a test that calls its module itself |
+| `jim_host_transport_alone(&clock)` | the core's transport alone: a service for a module the test calls itself |
+| `jim_host_transport_other()` | the same transport for someone else's request (a key's, another module's) |
+| `jim_host_transport_alone_state()` | its state, as the module reads it |
+| `jim_host_transport_clock(tick, fraction, length)` | its ticks, the test's to move |
+| `jim_host_asked(JIM_HOST_ASK_LOCATE, &last)` | how many requests of a kind the module made; the last one's value |
+| `jim_host_asked_forget()` | the count from here |
+
+The transport alone carries each request out with the core's reducer at once (a tempo asked puts the rate back to 1,
+stop ends recording) and counts what the module under test asked: `jim_transport_tempo(jim_host_transport_other(),
+9000)` is a tempo set by someone else.
 
 `modules/metronome/tests/test_metronome.c` runs a clock's module in it; `modules/mixer/tests/test_mixer.c` installs
-a tape beside its mixer. In a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir>
-jim_module_host)`.
+a tape beside its mixer; `modules/tape/tests/test_tape.c` calls its module itself and takes the transport alone. In
+a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_module_host)`.
 
 **Sessions** are in the folder too: `tests/ui/*.jss`, their goldens beside them in `tests/ui/golden/`.
 `jimos-module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
