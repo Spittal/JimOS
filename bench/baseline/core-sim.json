@@ -1,5 +1,5 @@
 {
- "label": "10af0d9b",
+ "label": "59d033db",
  "metrics": {
   "audio_out: audio out | the volume at rest | block mean": {
    "max": 4032.0,
@@ -337,328 +337,436 @@
    "min": 78.5,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | a frame played": {
+  "os_frame: os frame | a list (the effects list) | a frame played": {
    "max": 0.0,
    "mean": 0.0,
    "min": 0.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | frames not played": {
+  "os_frame: os frame | a list (the effects list) | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | strips kept": {
+   "max": 27427.0,
+   "mean": 27427.0,
+   "min": 27427.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a list (the effects list) | whole": {
+   "max": 72821.0,
+   "mean": 72821.0,
+   "min": 72821.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | a frame played": {
+   "max": 41973.0,
+   "mean": 41973.0,
+   "min": 41973.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | frames not played": {
+   "max": 5.0,
+   "mean": 5.0,
+   "min": 5.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | indexed": {
+   "max": 3649.0,
+   "mean": 3649.0,
+   "min": 3649.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | of": {
+   "max": 64.0,
+   "mean": 64.0,
+   "min": 64.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | of it indexed and compared": {
+   "max": 9203.0,
+   "mean": 9203.0,
+   "min": 9203.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | strips kept": {
+   "max": 33321.0,
+   "mean": 33321.0,
+   "min": 33321.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | strips kept #2": {
+   "max": 21.0,
+   "mean": 21.0,
+   "min": 21.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, rolling (moving) | whole": {
+   "max": 91668.0,
+   "mean": 91668.0,
+   "min": 91668.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | a frame played": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | strips kept": {
+   "max": 27910.0,
+   "mean": 27910.0,
+   "min": 27910.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | a multitrack's page, stopped | whole": {
+   "max": 91426.0,
+   "mean": 91426.0,
+   "min": 91426.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | a frame played": {
+   "max": 163095.0,
+   "mean": 163095.0,
+   "min": 163095.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | frames not played": {
+   "max": 3.0,
+   "mean": 3.0,
+   "min": 3.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | indexed": {
+   "max": 5296.0,
+   "mean": 5296.0,
+   "min": 5296.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | of it indexed and compared": {
+   "max": 12198.0,
+   "mean": 12198.0,
+   "min": 12198.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | strips kept": {
+   "max": 68795.0,
+   "mean": 68795.0,
+   "min": 68795.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | an effect's page, a chord held | whole": {
+   "max": 128848.0,
+   "mean": 128848.0,
+   "min": 128848.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | a frame played": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | strips kept": {
+   "max": 27869.0,
+   "mean": 27869.0,
+   "min": 27869.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone (a mixer's page) | whole": {
+   "max": 107777.0,
+   "mean": 107777.0,
+   "min": 107777.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | a frame played": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | strips kept": {
+   "max": 32782.0,
+   "mean": 32782.0,
+   "min": 32782.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks alone, two keys held (a drum's page) | whole": {
+   "max": 115087.0,
+   "mean": 115087.0,
+   "min": 115087.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | a frame played": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | frames not played": {
+   "max": 4.0,
+   "mean": 4.0,
+   "min": 4.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | indexed": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | of": {
+   "max": 32.0,
+   "mean": 32.0,
+   "min": 32.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | of it indexed and compared": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | panel pixels differing": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | strips kept": {
+   "max": 50263.0,
+   "mean": 50263.0,
+   "min": 50263.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | strips kept #2": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, at rest | whole": {
+   "max": 164959.0,
+   "mean": 164959.0,
+   "min": 164959.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, eight keys held | a frame played": {
+   "max": 0.0,
+   "mean": 0.0,
+   "min": 0.0,
+   "n": 1
+  },
+  "os_frame: os frame | blocks and a picture, eight keys held | frames not played": {
    "max": 8.0,
    "mean": 8.0,
    "min": 8.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | indexed": {
+  "os_frame: os frame | blocks and a picture, eight keys held | indexed": {
    "max": 0.0,
    "mean": 0.0,
    "min": 0.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | of": {
+  "os_frame: os frame | blocks and a picture, eight keys held | of": {
    "max": 64.0,
    "mean": 64.0,
    "min": 64.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | of it indexed and compared": {
+  "os_frame: os frame | blocks and a picture, eight keys held | of it indexed and compared": {
    "max": 0.0,
    "mean": 0.0,
    "min": 0.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | panel pixels differing": {
+  "os_frame: os frame | blocks and a picture, eight keys held | panel pixels differing": {
    "max": 0.0,
    "mean": 0.0,
    "min": 0.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | strips kept": {
-   "max": 94238.0,
-   "mean": 94238.0,
-   "min": 94238.0,
+  "os_frame: os frame | blocks and a picture, eight keys held | strips kept": {
+   "max": 50272.0,
+   "mean": 50272.0,
+   "min": 50272.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | strips kept #2": {
+  "os_frame: os frame | blocks and a picture, eight keys held | strips kept #2": {
    "max": 0.0,
    "mean": 0.0,
    "min": 0.0,
    "n": 1
   },
-  "os_frame: os frame | drum synth, two keys held | whole": {
-   "max": 195622.0,
-   "mean": 195622.0,
-   "min": 195622.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | a frame played": {
-   "max": 1131866.0,
-   "mean": 1131866.0,
-   "min": 1131866.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | frames not played": {
-   "max": 4.0,
-   "mean": 4.0,
-   "min": 4.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | indexed": {
-   "max": 41449.0,
-   "mean": 41449.0,
-   "min": 41449.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | of": {
-   "max": 64.0,
-   "mean": 64.0,
-   "min": 64.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | of it indexed and compared": {
-   "max": 47295.0,
-   "mean": 47295.0,
-   "min": 47295.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | panel pixels differing": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | strips kept": {
-   "max": 882046.0,
-   "mean": 882046.0,
-   "min": 882046.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | strips kept #2": {
-   "max": 14.0,
-   "mean": 14.0,
-   "min": 14.0,
-   "n": 1
-  },
-  "os_frame: os frame | fwfft, a chord (moving) | whole": {
-   "max": 1036610.0,
-   "mean": 1036610.0,
-   "min": 1036610.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | a frame played": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | frames not played": {
-   "max": 4.0,
-   "mean": 4.0,
-   "min": 4.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | indexed": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | of": {
-   "max": 32.0,
-   "mean": 32.0,
-   "min": 32.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | of it indexed and compared": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | panel pixels differing": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | strips kept": {
-   "max": 880226.0,
-   "mean": 880226.0,
-   "min": 880226.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | strips kept #2": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, at rest | whole": {
-   "max": 1409285.0,
-   "mean": 1409285.0,
-   "min": 1409285.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | a frame played": {
-   "max": 1704456.0,
-   "mean": 1704456.0,
-   "min": 1704456.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | frames not played": {
-   "max": 4.0,
-   "mean": 4.0,
-   "min": 4.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | indexed": {
-   "max": 49069.0,
-   "mean": 49069.0,
-   "min": 49069.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | of": {
-   "max": 64.0,
-   "mean": 64.0,
-   "min": 64.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | of it indexed and compared": {
-   "max": 51358.0,
-   "mean": 51358.0,
-   "min": 51358.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | panel pixels differing": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | strips kept": {
-   "max": 1291011.0,
-   "mean": 1291011.0,
-   "min": 1291011.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | strips kept #2": {
-   "max": 12.0,
-   "mean": 12.0,
-   "min": 12.0,
-   "n": 1
-  },
-  "os_frame: os frame | gears, eight keys held (turning) | whole": {
-   "max": 1408718.0,
-   "mean": 1408718.0,
-   "min": 1408718.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | a frame played": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | frames not played": {
-   "max": 4.0,
-   "mean": 4.0,
-   "min": 4.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | indexed": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | of": {
-   "max": 32.0,
-   "mean": 32.0,
-   "min": 32.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | of it indexed and compared": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | panel pixels differing": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | strips kept": {
-   "max": 77823.0,
-   "mean": 77823.0,
-   "min": 77823.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | strips kept #2": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | mixer | whole": {
-   "max": 165379.0,
-   "mean": 165379.0,
-   "min": 165379.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | a frame played": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | frames not played": {
-   "max": 4.0,
-   "mean": 4.0,
-   "min": 4.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | indexed": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | of": {
-   "max": 32.0,
-   "mean": 32.0,
-   "min": 32.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | of it indexed and compared": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | panel pixels differing": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | strips kept": {
-   "max": 171800.0,
-   "mean": 171800.0,
-   "min": 171800.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | strips kept #2": {
-   "max": 0.0,
-   "mean": 0.0,
-   "min": 0.0,
-   "n": 1
-  },
-  "os_frame: os frame | tape, empty, stopped | whole": {
-   "max": 199277.0,
-   "mean": 199277.0,
-   "min": 199277.0,
+  "os_frame: os frame | blocks and a picture, eight keys held | whole": {
+   "max": 164968.0,
+   "mean": 164968.0,
+   "min": 164968.0,
    "n": 1
   },
   "path: path | 100 numbers in digits (jim_decimal) | cycles": {
