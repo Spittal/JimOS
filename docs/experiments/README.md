@@ -16330,3 +16330,32 @@ tested with the value the core sends, not the declared one; and a simulator figu
 the two were not running the same thing, not that the hardware was slow.
 
 **Checks:** `scripts/check.sh --device` passes; `jimos module check modules/collage` passes.
+
+## E400: Fabric: eight notes 33 % to 23 % at its first position, 31 % between frames; the same samples (2026-12-12, perf lane)
+
+Second of the synths (E398's method). Fabric's voice loop read three oscillators a frame, each from two frames of
+a table at two samples (three interpolations), mixed them and wrote the output: 293 instructions a frame in one
+loop, half its values kept on the stack (the `.jmod`'s listing).
+
+**The change** (`modules/fabric/fabric.c`), the arithmetic and its order kept, so every sample is the same (the
+module's hashes, which sweep every table, the position, bend, spread, width, drift and fold, are unchanged):
+1. **An oscillator at a time** into the span's two sums on the stack (256 bytes, a control tick), then the fold,
+   the level and the output in their own loops.
+2. **One frame alone when the position is on a frame exactly** (the blend's fraction 0: the initial position
+   with no drift; the blend then gives the first frame's value whatever the second holds): one interpolation an
+   oscillator instead of three. The core sends 0 for the first step, so this path is the one a fresh Fabric takes
+   (E399's lesson checked: `bench_instruments` sends the core's values).
+
+| eight notes held | simulator, cycles a block of 32 | unit, per mille: at rest / one / eight |
+|---|---|---|
+| before | 80,421 (277 per mille) | 19 / 66 / 332 |
+| an oscillator at a time (between frames: the worst case) | 78,406 (270) | 19 / 63 / 313 |
+| and one frame alone (the initial position) | 57,205 (197) | **18 / 50 / 229** |
+
+The unit gained more than the simulator from the first step (6 % against 2.5 %): less of the stack in the loop.
+No block late. **Looked at and left:** the interpolations as 16 x 16 products (a table's neighbours differ by more
+than 16 bits hold, so each would lose a bit: the sound changed for about 6 %); a guard sample a frame so the
+neighbour needs no wrap (the tables' layout, for about 5 instructions a read). The loop is now about 50
+instructions a read, three 32-bit multiplies of 3 cycles each among them (PRM 2-45: `Dreg *= Dreg`, multicycle).
+
+**Checks:** `jimos module check modules/fabric` and `scripts/check.sh --device` pass.

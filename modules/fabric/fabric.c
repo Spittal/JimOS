@@ -241,12 +241,15 @@ static void handle_event(void *state, const jim_event *event)
 
 /* One oscillator's sample, Q15: the phase bent, then read from two frames, each between two samples, blended. */
 static inline int32_t read(const int16_t *a, const int16_t *b, uint32_t ff, jim_phase p, uint32_t bend, uint32_t k1,
-                           uint32_t k2)
+                           uint32_t k2, bool one)
 {
     const uint32_t p16 = p >> 16;
     const uint32_t q = p16 < bend ? (p16 * k1) << 4 : 0x80000000u + (((p16 - bend) * k2) << 4);
     const uint32_t i = q >> 24, j = (i + 1u) & (FABRIC_LENGTH - 1u), fr = (q >> 8) & 0xFFFFu;
     const int32_t x = a[i] + (((a[j] - a[i]) * (int32_t)fr) >> 16);
+    if (one) { /* ff is 0: the blend below gives x exactly */
+        return x;
+    }
     const int32_t y = b[i] + (((b[j] - b[i]) * (int32_t)fr) >> 16);
     return x + (((y - x) * (int32_t)ff) >> 16);
 }
@@ -258,6 +261,47 @@ static inline int32_t fold(int32_t x, int32_t gain_q13)
     return u < 65536u ? (int32_t)u - 32768 : 98304 - (int32_t)u;
 }
 
+/* A voice's oscillators over a span, one at a time (its phase and step in registers, the two frames and the bend the
+ * loop's only others), into the span's two sums. `one`: the position is on a frame exactly (ff is 0, as at the
+ * initial position with no drift), so that frame alone is read: a constant where it is called, each its own loops. */
+JIM_INLINE void render_oscs(const fabric_state *s, voice *v, const int16_t *a, const int16_t *b, uint32_t ff, bool one,
+                            bool sides, int32_t *restrict l, int32_t *restrict r, uint32_t frames)
+{
+    const uint32_t bend = s->bend, k1 = s->k1, k2 = s->k2;
+    jim_phase p = v->phase[0];
+    uint32_t inc = v->inc[0];
+    for (uint32_t n = 0; n < frames; n++, p += inc) {
+        l[n] = read(a, b, ff, p, bend, k1, k2, one);
+    }
+    v->phase[0] = p;
+    if (!sides) {
+        return;
+    }
+    /* up leans left and down right as the width opens; centred, each at half its gain on both */
+    const int32_t wide = (s->width * s->side_gain) >> 16; /* each side's lean, Q15 (half the width) */
+    const int32_t near = ((s->side_gain >> 1) + wide) >> 1, far = ((s->side_gain >> 1) - wide) >> 1;
+    const int32_t norm = s->norm;
+    p = v->phase[1];
+    inc = v->inc[1];
+    for (uint32_t n = 0; n < frames; n++, p += inc) {
+        const int32_t up = read(a, b, ff, p, bend, k1, k2, one), c = l[n] << 14;
+        l[n] = c + up * near;
+        r[n] = c + up * far;
+    }
+    v->phase[1] = p;
+    p = v->phase[2];
+    inc = v->inc[2];
+    for (uint32_t n = 0; n < frames; n++, p += inc) {
+        const int32_t down = read(a, b, ff, p, bend, k1, k2, one);
+        l[n] = (((l[n] + down * far) >> 14) * norm) >> 15;
+        r[n] = (((r[n] + down * near) >> 14) * norm) >> 15;
+    }
+    v->phase[2] = p;
+}
+
+/* E400: an oscillator at a time into the span's two sums, then the level and the output: the same arithmetic in the
+ * same order as a frame at a time across the three (the hash in tests/ is unchanged), which ran 293 instructions a
+ * frame with half its values kept on the stack. A span is a control tick at most (TICK frames). */
 static void render_voice(const fabric_state *s, voice *v, q31 *restrict left, q31 *restrict right, uint32_t frames)
 {
     uint32_t f0 = s->frame_q16 >> 16, ff = s->frame_q16 & 0xFFFFu;
@@ -267,38 +311,31 @@ static void render_voice(const fabric_state *s, voice *v, q31 *restrict left, q3
     }
     const int16_t *a = fabric_frame(s->tables, s->table, (int)f0, v->level_index);
     const int16_t *b = fabric_frame(s->tables, s->table, (int)f0 + 1, v->level_index);
-    const uint32_t bend = s->bend, k1 = s->k1, k2 = s->k2;
-    const int32_t gain = 8192 + ((s->fold * 3) >> 2);           /* Q13: 1 .. 4 */
-    const int32_t wide = (s->width * s->side_gain) >> 16;        /* each side's lean, Q15 (half the width) */
-    const int32_t side_l1 = ((s->side_gain >> 1) + wide), side_r1 = ((s->side_gain >> 1) - wide);
+    const bool sides = s->spread > 0, folding = s->fold > 0;
+    int32_t l[TICK], r[TICK];
+    if (ff == 0) {
+        render_oscs(s, v, a, b, 0, true, sides, l, r, frames);
+    } else {
+        render_oscs(s, v, a, b, ff, false, sides, l, r, frames);
+    }
+    const int32_t *restrict rr = sides ? r : l;
+    if (folding) {
+        const int32_t gain = 8192 + ((s->fold * 3) >> 2); /* Q13: 1 .. 4 */
+        for (uint32_t n = 0; n < frames; n++) {
+            const int32_t x = l[n], y = rr[n]; /* both read before either is written: rr may be l */
+            l[n] = fold(x, gain);
+            r[n] = fold(y, gain);
+        }
+        rr = r;
+    }
     q31 level = v->level;
     const q31 step = v->level_step;
-    jim_phase p0 = v->phase[0], p1 = v->phase[1], p2 = v->phase[2];
-    const uint32_t i0 = v->inc[0], i1 = v->inc[1], i2 = v->inc[2];
-    const q15 gl = v->pan_l, gr = v->pan_r, norm = s->norm;
-    const bool sides = s->spread > 0, folding = s->fold > 0;
+    const q15 gl = v->pan_l, gr = v->pan_r;
     for (uint32_t n = 0; n < frames; n++, level += step) {
-        int32_t c = read(a, b, ff, p0, bend, k1, k2), l = c, r = c;
-        p0 += i0;
-        if (sides) {
-            const int32_t up = read(a, b, ff, p1, bend, k1, k2), down = read(a, b, ff, p2, bend, k1, k2);
-            p1 += i1;
-            p2 += i2;
-            /* up leans left and down right as the width opens; centred, each at half its gain on both */
-            l = ((((c << 14) + up * (side_l1 >> 1) + down * (side_r1 >> 1)) >> 14) * norm) >> 15;
-            r = ((((c << 14) + up * (side_r1 >> 1) + down * (side_l1 >> 1)) >> 14) * norm) >> 15;
-        }
-        if (folding) {
-            l = fold(l, gain);
-            r = fold(r, gain);
-        }
-        const q31 ql = q31_mul_q31((q31)(l * gl) << 1, level), qr = q31_mul_q31((q31)(r * gr) << 1, level);
+        const q31 ql = q31_mul_q31((q31)(l[n] * gl) << 1, level), qr = q31_mul_q31((q31)(rr[n] * gr) << 1, level);
         left[n] = q31_add_sat(left[n], ql);
         right[n] = q31_add_sat(right[n], qr);
     }
-    v->phase[0] = p0;
-    v->phase[1] = p1;
-    v->phase[2] = p2;
     v->level = level;
 }
 
