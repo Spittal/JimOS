@@ -128,6 +128,12 @@ never touched.
     it (free, all dead, or the checkpoint TE-BOOT writes).
   - **Never a bad block:** a block marked bad (spare byte 0 of pages 0 or 1 not 0xFF) is never erased or
     programmed. A block whose program or erase fails is marked bad as the data sheet says, and left.
+    **One exception, the owner's, 2026-12-11 (E380, E382, E383):** the 41 blocks JimOS marked between 2026-12-03
+    and 2026-12-11 through a fault in its own waits (the chip had not failed them) may each be erased once, by a
+    test image run from RAM whose driver carries their numbers (148 to 307; no number comes from outside it). It
+    erases a block only if both its marks are still as the survey found them (00h on pages 0 and 1: JimOS's; the
+    marks from before JimOS are on page 0 alone), reads every byte back blank, and marks it again if the erase
+    fails. The image is never installed, and no installed image carries the routine.
   - **TE-BOOT's files are never removed or rewritten:** `/OP1_vdk.ldr` (its installer's copy of the firmware) and
     `/samsung.dat` (opened at every COM start). The driver refuses them.
   - **A reserve of free blocks** (`JIM_YAFFS_RESERVE`) always stays, so TE-BOOT's installer and its own garbage
