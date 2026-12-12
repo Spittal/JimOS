@@ -16617,3 +16617,45 @@ Blackfin tests: 676 CPU-seconds before, 341 after (each program alone under `bfi
 
 **A flake seen once:** `ui_live` timed out at 1,010 s in one `--device` run with the machine loaded, and passed in
 0.42 s in the next.
+
+## E407: Every module equal, phases 4 and 5: the core tests the core, a module's tests are its own (2026-12-12, perf lane)
+
+The rest of docs/plans/modules-equal.md. Three branches, merged one at a time. On the last merged tree:
+`scripts/check.sh`, `jimos test` (38 of 38), `jimos sdk check --all` (44 of 44) and `scripts/check.sh --device --full`
+pass. Nothing was run on the unit.
+
+**The core's test modules** (`tests/modules/`, 14 sources, 1,124 lines, ids `test.<name>`): tone (synth), hit (drum),
+reel (tape), desk (mixer), disc (recorder), tick (clock), gain (effect), octave (note), ramp (modulator), feed
+(input), style (expression), trim (master), count and card (utilities, on blocks and with its own screen), built in
+sets for the simulator (`boot seed tests`, `tests-two`, `tests-many`, `tests-old`, `tests-new`). Never bundled, never
+on a unit. `test_graph`, `test_sound_format` (its file CRC 0xF1145581 to 0xE2116868: the ids in it are test ids),
+`test_modfile`, `test_modstore`, `test_ui` and `bench_os_frame` link or name no real module. The frame benchmark's
+rows are the test modules' pages (the baseline 188 to 206 keys: 54 `os_frame` keys naming real modules gone, 72 new;
+no other key changed): it measures the core's frame; a module's screen is `jimos module bench`.
+
+**The device run is the core's.** A module's Blackfin tests run in `scripts/check.sh --device` only if its folder
+asks (`DEVICE_CHECK` in `jim_module_test`; eight small ones do). Measured, `check_device.py build/bfin-sim 14 --full`:
+153 programs 1,856 CPU-seconds before, 54 programs 303 after (39.5 s real). `--modules` adds every module's.
+
+**A module's C tests in its folder.** The tape's test is on the module host ("the core's transport alone": requests
+carried out by the core's reducer, the module's counted); `state_host.h` is gone. `test_inputs.c` and
+`test_time_screens.c` are split by module; `test_drum_env.c` keeps the arithmetic of `jim/dsp/drum_env.h` and links
+no module. No hash changed.
+
+**A module's sessions in its folder, among the test modules.** 59 sessions moved to `modules/<name>/tests/ui/` with
+their goldens and data; a module's session runs with its module installed first and the `tests` set behind it (the
+SDK carries that set's simulator files). `tests/ui` keeps the core's 38. About sixty goldens were made again, each
+looked at: where a real synth was the sound, tone's square is now (levels, spectra and waveforms differ; the pages
+are the same). The simulator names no module (`instrument` takes an id, `module load self`, `boot seed bundled`).
+Four sessions load one other real module and say why: the sampler's and the drum sampler's input sessions and the
+library's (a sample handed over), the mixer's stereo session (the tape's linked pairs).
+
+**The proofs.** Gears' initial cutoff 14000 to 20000: before phase 5, gears' test and 20 sessions failed, 19 of them
+other modules'; after, `test_engine_gears` and `ui_module_gears` only. The tape's page moved 2 pixels:
+`ui_module_tape` only. No core test in either.
+
+**The SDK alone.** `jimos sdk check --all`: every module copied out of the tree, built and tested (its C tests and
+its sessions) with the SDK alone: 37 of 44 at first (`jim/iso.h` and `jim/spline.h` not exported; two service calls
+missing from the stack list), 44 of 44 now, 26 s. arp, delay, drive, eq and reverb have a C test and no session.
+
+**Found, not fixed:** chef's high-mid meter reads 2 for ever in silence after a loud square at +30 dB.
