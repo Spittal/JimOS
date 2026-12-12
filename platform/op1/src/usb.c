@@ -27,6 +27,7 @@
 #define USB_INTRRXE REG(0x014)
 #define USB_INTRUSB REG(0x018)
 #define USB_INTRUSBE REG(0x01C)
+#define USB_FRAME REG(0x020) /* E390: the last start of frame's number, 11 bits (HRM rev 1.2 p26-109); read only here */
 #define USB_INDEX REG(0x024)
 #define USB_GLOBINTR REG(0x02C)
 #define USB_GLOBAL_CTL REG(0x030)
@@ -342,6 +343,15 @@ static int restart_asked;
 static int interrupt_on;
 static volatile uint16_t common_events;
 static volatile uint32_t sof_count, sof_cycles;
+/* E390: the start of frame interrupts only while something is paced by it (a stream to or from the computer, the
+ * screen's): 8000 a second at high speed otherwise, each an interrupt's entry and exit for a count. Whether a
+ * computer is there, and the count the report prints, come from the frame number the controller keeps (USB_FRAME),
+ * read once a main-loop pass. */
+static int sof_on;            /* USB_INTRUSBE's SOF bit, as the main loop set it */
+static uint32_t sof_idle_at;  /* cycles: when nothing last wanted it */
+static uint32_t frames_seen;  /* frames (1 ms each, at either speed) by USB_FRAME's steps */
+static uint16_t frame_was;
+static void sof_update(void);
 static volatile uint32_t sof_gap_max; /* E361: the longest time between two starts of frame served, in cycles */
 
 /* One or two packets into endpoint 6's FIFO, as many as it has room for (p26-14: FIFO_NOT_EMPTY says whether one
@@ -534,6 +544,7 @@ static void audio_in_select(int on)
     in_integral = 0;
     in_streaming = on && interrupt_on;
     __asm__ volatile("STI %0;" : : "d"(mask));
+    sof_update(); /* E390: paced from now */
 }
 
 static void screen_load(void);
@@ -744,6 +755,7 @@ static void audio_select(int on)
     audio_acc = 0;
     audio_streaming = on && interrupt_on;
     __asm__ volatile("STI %0;" : : "d"(mask));
+    sof_update(); /* E390: paced from now */
 }
 
 /* E384: the address the host set, taken as soon as SET_ADDRESS's status stage is done (EP0's interrupt, bit 0 of
@@ -786,10 +798,10 @@ static void __attribute__((noinline)) usb_common(void)
 {
     const uint16_t got = USB_INTRUSB;
     USB_INTRUSB = got; /* write 1 to clear (p26-107) */
-    if (got & INTRUSB_SOF) {
+    if ((got & INTRUSB_SOF) && sof_on) { /* E390: the bit stays up while its interrupt is off; nothing is paced then */
         sof_count = sof_count + 1u;
         const uint32_t now = jim_op1_cycles(), gap = now - sof_cycles;
-        if (gap > sof_gap_max && sof_count > 1u) {
+        if (gap > sof_gap_max && sof_count > 1u && (int32_t)gap > 0) { /* E390: not one taken twice (below zero) */
             sof_gap_max = gap;
         }
         sof_cycles = now;
@@ -839,7 +851,7 @@ void jim_hal_audio_between(void)
         if (pending_address) {
             ep0_address(); /* E384: not left waiting the whole render */
         }
-        if (USB_INTRUSB & INTRUSB_SOF) {
+        if (sof_on && (USB_INTRUSB & INTRUSB_SOF)) { /* E390: only while the start of frame paces something */
             usb_common();
         }
     }
@@ -854,8 +866,7 @@ void jim_op1_usb_interrupt_start(void)
     EVT10 = (uint32_t)usb_interrupt;
     SIC_IAR6 = (SIC_IAR6 & ~(0xFu << USB_INT0_IAR_SHIFT)) | (USB_IVG - 7u) << USB_INT0_IAR_SHIFT;
     USB_GLOBINTR = GLOBINTR_USB_INT0 | GLOBINTR_TX_INT0;
-    USB_INTRUSBE = (uint16_t)(USB_INTRUSBE | INTRUSB_SOF);
-    __asm__ volatile("SSYNC;");
+    __asm__ volatile("SSYNC;"); /* E390: the start of frame's enable is sof_update()'s */
     SIC_IMASK1 = SIC_IMASK1 | 1u << USB_INT0_BIT;
     uint32_t mask;
     __asm__ volatile("CLI %0;" : "=d"(mask));
@@ -878,16 +889,37 @@ int jim_op1_usb_vbus(uint16_t *dev_ctl)
     return (int)(raw >> DEV_CTL_VBUS_SHIFT & 3u);
 }
 
+/* E390: frames since the start, by the controller's frame number (a thousand a second with a computer there, at full
+ * and at high speed; none without one), counted by the main loop's poll: the same with the interrupt off. */
 uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles)
 {
-    uint32_t mask;
-    __asm__ volatile("CLI %0;" : "=d"(mask));
-    const uint32_t n = sof_count, at = sof_cycles;
-    __asm__ volatile("STI %0;" : : "d"(mask));
     if (at_cycles) {
-        *at_cycles = at;
+        *at_cycles = sof_cycles;
     }
-    return n;
+    return frames_seen;
+}
+
+/* The start of frame's interrupt on while something is paced by it, off 50 ms after nothing is (a screen copy in
+ * steps ends within a frame's time). Main loop; the enable register is written nowhere else once USB has started. */
+static void sof_update(void)
+{
+    if (!interrupt_on) {
+        return;
+    }
+    const int want = audio_streaming || in_streaming || screen_on;
+    const uint32_t now = jim_op1_cycles();
+    if (want) {
+        sof_idle_at = now;
+    }
+    const int on = want || (sof_on && now - sof_idle_at < 50u * JIM_OP1_CYCLES_PER_MS);
+    if (on != sof_on) {
+        uint32_t mask;
+        __asm__ volatile("CLI %0;" : "=d"(mask));
+        USB_INTRUSBE = on ? (uint16_t)(USB_INTRUSBE | INTRUSB_SOF) : (uint16_t)(USB_INTRUSBE & (uint16_t)~INTRUSB_SOF);
+        sof_on = on;
+        sof_count = 0; /* the longest wait (E361) counts from the second one served */
+        __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+    }
 }
 
 uint32_t jim_op1_usb_sof_gap_take(void)
@@ -1085,6 +1117,7 @@ static void setup(const uint8_t *p)
         uint32_t mask; /* E188: the screen stream on (value 1) or off; a frame half sent is dropped */
         __asm__ volatile("CLI %0;" : "=d"(mask));
         screen_on = value == 1u && interrupt_on;
+        sof_update(); /* E390 */
         screen_reset();
         USB_EP7_TXCSR = TXCSR_FLUSH;
         USB_EP7_TXCSR = TXCSR_FLUSH;
@@ -1600,6 +1633,12 @@ void jim_op1_usb_poll(void)
                 USB_FADDR = address;
             }
         }
+    }
+    { /* E390 */
+        const uint16_t frame = USB_FRAME & 0x07FFu;
+        frames_seen += (uint16_t)(frame - frame_was) & 0x07FFu;
+        frame_was = frame;
+        sof_update();
     }
     midi_poll();
     disk_poll();

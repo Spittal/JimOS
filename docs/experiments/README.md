@@ -15706,3 +15706,39 @@ would need a second strip in L1 (12.8 KB; L1 has none to give). The list written
 
 ## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
 
+## E390: USB's start of frame interrupts only while something is paced by it (2026-12-11, perf lane; the audit's 14)
+
+**The audit's finding 14.** On a computer at high speed the start of frame interrupted 7,000 to 8,000 times a second
+(`usb: starts of frame a second 7062`) whether or not anything streamed: an interrupt's entry and exit, a cycle
+stamp and a count each time. Three things read the count: whether a computer is there (hal_op1.c, every 100 ms),
+whether the main loop may idle (os_main.c), and the report.
+
+**Changed (`platform/op1/src/usb.c`, os_main.c's label):**
+
+- The interrupt's enable (`USB_INTRUSBE`'s SOF bit, written as before, by one function now) is on while audio
+  streams to or from the computer or the screen is streamed, and goes off 50 ms after none does. A stream's start
+  turns it on in the same call. With it off the render's serve between modules (E343) does nothing either.
+- The count the three readers use is the controller's frame number (`USB_FRAME`, HRM rev 1.2 p26-109: the last
+  start of frame's number, 11 bits; read only), its steps added up once a main-loop pass: 1000 a second with a
+  computer there at either speed, none without one. The report says `usb: frames a second N`.
+- `longest wait us` (E361) is of the starts of frame while they interrupt; 0 otherwise.
+
+**On the unit (images from RAM, 0.1.8 installed):**
+
+| | before | after |
+|---|---|---|
+| at rest, 32 s: the report | starts of frame a second 7063 | frames a second 1000; no start of frame interrupt |
+| MIDI configured by the host | 0.27 s | 0.27 s |
+| the screen streamed, a moving page (help held), 8 s | 127 frames (the installed image) | 126 frames |
+| the unit's sound and screen recorded by the computer, 8 s | - | 10,053 packets out, 0 underruns, 10,021 in, 0 dropped; longest wait 581 us |
+| `jimos do`, `jimos log`, `jimos screenshot` | work | work |
+
+**The gain is not in the report's figures** (the render's share is the render's alone; the screen was still): it is
+the 7,000 interrupts a second that no longer happen. The audit put them at 0.6 to 1 % of the processor; not
+measured here.
+
+**Seen on the way:** while a stream runs, each packet sent on its endpoint raises USB's interrupt too (`tx others
+12004` in 9 s of audio): E384 routed the transmit interrupts to it, and `USB_INTRTXE` (0x0001) does not keep the
+other endpoints' out on this unit (E386). They are cleared and cost an entry each, only while streaming. A start
+of frame is now and then taken twice (the interrupt inside the render's serve): the wait's measure ignores it.
+

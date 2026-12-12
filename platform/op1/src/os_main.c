@@ -1445,14 +1445,15 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
         }
     }
     static uint32_t sof_logged_at, sof_was;
-    if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
+    if (now_ms - sof_logged_at >= 10000u) { /* frames a second by the controller's frame number: 1000 with a computer
+                                             * there, at either speed (E390; it was the start of frame's interrupts) */
         const uint32_t sof = jim_op1_usb_sof_count(0);
         if (sof_logged_at) {
             char line[96], n[12];
-            jim_str_copy(line, sizeof line, "starts of frame a second ");
+            jim_str_copy(line, sizeof line, "frames a second ");
             jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
             jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, ", longest wait us "); /* E361 */
+            jim_str_append(line, sizeof line, ", longest wait us "); /* E361: of a start of frame, while they interrupt */
             jim_decimal(n, (int32_t)(jim_op1_usb_sof_gap_take() / 400u));
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, ", tx others "); /* E386 */
