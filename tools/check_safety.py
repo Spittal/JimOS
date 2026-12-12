@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Code that is (or may become) part of a device image.
-DEVICE_DIRS = ("core/", "modules/", "engines/", "platform/", "scenarios/", "bench/")
+DEVICE_DIRS = ("core/", "modules/", "platform/", "scenarios/", "bench/")
 DEVICE_SUFFIXES = (".c", ".h", ".S", ".s", ".ld", ".def", ".inc")
 
 OTP_MMR = (0xFFC03600, 0xFFC036FF)
