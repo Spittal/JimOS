@@ -378,8 +378,9 @@ jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned by
         } else if ((TWI_FIFO_STAT >> 2) & 3u) {
             out[got++] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
             start = jim_op1_cycles();
-        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT) {
-            result = JIM_TWI_TIMEOUT;
+        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT && !((TWI_FIFO_STAT >> 2) & 3u) &&
+                   !(TWI_INT_STAT & MERR)) {
+            result = JIM_TWI_TIMEOUT; /* E383: looked once more when the time is up, as wait_for does (E190) */
         }
     }
     if (result == JIM_TWI_OK) {
@@ -446,8 +447,9 @@ jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned
             TWI_XMT_DATA8 = data[sent++];
             __asm__ volatile("SSYNC;");
             start = jim_op1_cycles();
-        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT) {
-            result = JIM_TWI_TIMEOUT;
+        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT && (TWI_FIFO_STAT & 3u) == 3u &&
+                   !(TWI_INT_STAT & MERR)) {
+            result = JIM_TWI_TIMEOUT; /* E383: looked once more when the time is up */
         }
     }
     if (result == JIM_TWI_OK) {
