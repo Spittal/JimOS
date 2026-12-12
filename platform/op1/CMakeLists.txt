@@ -32,12 +32,28 @@ list(APPEND JIM_OS_IMAGE_LIBS jim_op1_isolate_ops)
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c
     src/store_usb.c src/disk.c src/disk_scsi.c src/disk_mode.c)
+# What every jimos-os image is built from, besides the platform and the storage.
+set(JIM_OS_SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+    src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c)
+
+# jim_os_image(name [NO_SEED] [SOURCES source...] [DEFINES definition...]): a jimos-os image: the core behind the
+# OP-1's jim/hal.h, the storage, and the default modules' payload (below) unless NO_SEED.
+function(jim_os_image name)
+    cmake_parse_arguments(OS "NO_SEED" "" "SOURCES;DEFINES" ${ARGN})
+    set(seed $<TARGET_OBJECTS:jim_os_seed_payload>)
+    if(OS_NO_SEED)
+        set(seed)
+    endif()
+    jim_op1_image(${name} SOURCES ${JIM_OS_SOURCES} ${OS_SOURCES} ${JIM_OS_NAND_SOURCES} ${seed} LIBS ${JIM_OS_IMAGE_LIBS})
+    if(OS_DEFINES)
+        target_compile_definitions(${name} PRIVATE ${OS_DEFINES})
+    endif()
+endfunction()
 
 # jimos-os-empty (ADR 0018): jimos-os carrying no module files: it seeds nothing and starts with what the storage's
 # modules folder holds (none on a fresh unit: "no modules installed"). Built first: mkjmod measures every module's stack
 # against it (the same core as every jimos-os image). A normal image otherwise, to package and install as any.
-jim_op1_image(jimos-os-empty SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
-              LIBS ${JIM_OS_IMAGE_LIBS})
+jim_os_image(jimos-os-empty NO_SEED)
 
 # ADR 0018: the default set (JIM_DEFAULT_MODULES, the root CMakeLists.txt), each a .jmod made by tools/mkjmod.py from
 # its library (build/bfin-sim/jmod/<id>.jmod: `jimos module install` or `push` one), then one payload (tools/mkseed.py:
@@ -69,76 +85,49 @@ set_source_files_properties(${JIM_OS_SEED_ASM} PROPERTIES GENERATED TRUE OBJECT_
 add_library(jim_os_seed_payload OBJECT ${JIM_OS_SEED_ASM})
 add_dependencies(jim_os_seed_payload jim_os_seed)
 # Every jimos-os image below carries it (the test images too: jimos-os-load, without storage, runs from it), but
-# jimos-os-isolatetest (E250): no payload, no storage.
-set(JIM_OS_NAND_SOURCES_NO_PAYLOAD ${JIM_OS_NAND_SOURCES})
-list(APPEND JIM_OS_NAND_SOURCES $<TARGET_OBJECTS:jim_os_seed_payload>)
+# jimos-os-isolatetest (E250, NO_SEED): no payload, no storage.
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
-jim_op1_image(jimos-os SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
-              LIBS ${JIM_OS_IMAGE_LIBS})
-
-# jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
-# installed image. A release check. Never installed.
-jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
-
-# jimos-os-nmitest (E95): jimos-os that stops feeding the watchdog; its first three NMIs are counted (logged), the fourth
-# restarts the unit through the cache-off path. A release check (docs/experiments E95). Never installed.
-jim_op1_image(jimos-os-nmitest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
-
-# jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
-# installed.
-jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
-# jimos-os-isolatetest (E220, ADR 0019): isolated calls measured on the unit, and bad modules (an MMR read, a write
-# outside, an endless loop from the audio path and the main loop, CYCLES moved, a bus error) stopped while the rest
-# plays on. Run from RAM only, never installed. E250: it carries no module files and never mounts the storage
-# (JIM_DIAG_NO_STORE), so a run leaves the unit's files as they were (E237's runs seeded them); modules are pushed
-# into it (`jimos module push`: isolated, or privileged if its manifest says so: the tape, the mixer and the kinds that need it).
-jim_op1_image(jimos-os-isolatetest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/isolate_test.c ${JIM_OS_NAND_SOURCES_NO_PAYLOAD} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-isolatetest PRIVATE JIM_TEST_ISOLATE=1 JIM_DIAG_NO_STORE=1)
+jim_os_image(jimos-os)
 # jimos-os-nostore: jimos-os that never mounts the storage (no setup restored, no library): an installed image to come
 # back to when something on the drive stops start-up, and from which a RAM run's crash record can be read.
-jim_op1_image(jimos-os-nostore SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
+jim_os_image(jimos-os-nostore DEFINES JIM_DIAG_NO_STORE=1)
+
+# The safety nets (docs/first-flash.md): release checks, run from RAM, never installed.
+# jimos-os-hangtest (E45, E95): hangs after start-up: the watchdog's NMI must restart it into the installed image.
+jim_os_image(jimos-os-hangtest DEFINES JIM_TEST_HANG=1)
+# jimos-os-nmitest (E95): stops feeding the watchdog; its first three NMIs are counted (logged), the fourth restarts
+# the unit through the cache-off path.
+jim_os_image(jimos-os-nmitest DEFINES JIM_TEST_NMI=1)
+# jimos-os-crashtest (E69): makes a misaligned read 5 s after start, to test the crash report.
+jim_os_image(jimos-os-crashtest DEFINES JIM_TEST_CRASH=1)
+# jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
+jim_os_image(jimos-os-stalltest DEFINES JIM_TEST_CRASH=2)
+# jimos-os-bursttest (E103): its main loop hammers SDRAM with scattered core accesses: with the bus giving DMA
+# priority, the panel's video must still never underrun.
+jim_os_image(jimos-os-bursttest DEFINES JIM_TEST_BURST=1)
+
+# Measuring and test images, run from RAM only, never installed.
+# jimos-os-isolatetest (E220, ADR 0019): isolated calls measured on the unit, and bad modules (an MMR read, a write
+# outside, an endless loop from the audio path and the main loop, CYCLES moved, a bus error) stopped while the rest
+# plays on. E250: it carries no module files and never mounts the storage (JIM_DIAG_NO_STORE), so a run leaves the
+# unit's files as they were (E237's runs seeded them); modules are pushed into it (`jimos module push`: isolated, or
+# privileged if its manifest says so).
+jim_os_image(jimos-os-isolatetest NO_SEED SOURCES src/isolate_test.c DEFINES JIM_TEST_ISOLATE=1 JIM_DIAG_NO_STORE=1)
 # jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
-# the drum's arpeggiator holding): the audio's worst case, measured from RAM with notes from `jimos do` (docs/memory.md).
-jim_op1_image(jimos-os-load SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-load PRIVATE JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1)
+# the drum's arpeggiator holding): the audio's worst case, measured with notes from `jimos do` (docs/memory.md).
+jim_os_image(jimos-os-load DEFINES JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1)
 # jimos-os-synths (E398): jimos-os-nostore that plays every synth engine in turn, as the simulator's bench_instruments
 # had it (E326; now `jimos module bench`: at rest, one note, the chord of eight), each phase said in the log: the
-# engines' cost on the unit, the same way every time (tools/synths_report.py reads it out). Run from RAM only.
-jim_op1_image(jimos-os-synths SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-synths PRIVATE JIM_DIAG_NO_STORE=1 JIM_DIAG_SYNTHS=1)
+# engines' cost on the unit, the same way every time (tools/synths_report.py reads it out).
+jim_os_image(jimos-os-synths DEFINES JIM_DIAG_NO_STORE=1 JIM_DIAG_SYNTHS=1)
 set(JIM_SYNTHS_ONLY "" CACHE STRING "jimos-os-synths: one engine's id only (a quick run), or empty: all of them")
 if(JIM_SYNTHS_ONLY)
   target_compile_definitions(jimos-os-synths PRIVATE JIM_DIAG_SYNTHS_ONLY="${JIM_SYNTHS_ONLY}")
 endif()
-# jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
-jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
-
-# jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
-# DMA priority, the panel's video must still never underrun. A release check. Never installed.
-jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=1)
-
 # jimos-os-nandread (M6 stage 4, E119): jimos-os that also logs the NAND's ID and the application area's blocks, and
-# answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run). Run from RAM.
-jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
-              LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
+# answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run).
+jim_os_image(jimos-os-nandread DEFINES JIM_TEST_NAND=1)
 
 # L1 instruction memory is full (M4.2: 47.3 of 48 KB at -O3). The code off the audio and drawing paths is compiled
 # for size: start-up (clocks, the panel's script, the codec's set-up), USB, the I2C driver and what it polls every
