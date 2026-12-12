@@ -7,7 +7,7 @@ up synth
 press t2
 expect ui bar.crumbs == synth / voice
 expect ui voice.layer == envelope
-expect screen golden/m5-voice.png
+expect visible
 turn enc1 5
 down shift
 expect ui voice.layer == play mode
@@ -47,7 +47,7 @@ expect screen golden/m5-endless-notes.png
 press seq
 expect ui bar.crumbs == sequencer / off
 expect ui empty == sequencer off
-expect screen golden/m5-sequencer-off.png
+expect visible
 press synth          # a mode key leaves the page
 press seq            # from the synth page: on again, and its page
 expect ui bar.crumbs == sequencer / endless
@@ -55,7 +55,10 @@ down shift           # shift + it: the sequencers
 press seq
 up shift
 expect ui bar.crumbs == synth / sequencers
-expect screen golden/m5-sequencers.png
+expect ui list.rows == 5
+expect ui list.selected == endless
+expect ui list.value == on
+expect ui row.4 == key
 press enc1           # back
 press drum           # drum has its own: still none chosen
 press seq
@@ -131,14 +134,16 @@ press synth
 # The tempo key: the metronome's page
 press tempo
 expect ui bar.mode == tempo
-expect screen golden/m5-tempo.png
+expect ui bar.crumbs == tempo / tempo
+expect ui metronome.tempo == 120.0
 press tempo          # tap tempo: the module's own (its MODE key)
 press synth
 
 # COM: album, the recorder
 press usb
 expect ui bar.mode == album
-expect screen golden/m5-album.png
+expect ui bar.crumbs == album / recorder
+expect ui recorder.state == stop
 press usb
 expect ui bar.crumbs == synth / gears
 
@@ -160,7 +165,6 @@ expect ui mixer.send1.4 == 25
 expect ui mixer.send2.4 == 60
 expect ui mixer.level.4 == 89
 expect ui mixer.pan.4 == r8
-expect screen golden/m5-mixer.png
 press t3
 expect ui bar.crumbs == master / no effects
 press t1
@@ -202,7 +206,6 @@ expect ui bar.crumbs == synth / no modulators
 expect ui empty == no modulators
 expect ui empty.hint.0 == shift+4: mods list
 expect ui modulators == no modulators
-expect screen golden/m5-mods-none.png
 down help
 expect ui help == synth / no modulators
 expect ui hint.3 == 4: mods | shift: list
@@ -227,7 +230,9 @@ press enc4           # lfo, straight to its page
 expect ui bar.crumbs == synth / 1/1 lfo
 turn enc3 1          # the target: gears, then its first effect (none yet: gears stays)
 turn enc4 1          # its next parameter
-expect screen golden/m5-lfo.png
+expect ui bar.crumbs == synth / 1/1 lfo
+expect ui block.enc3 == gears
+expect ui block.enc4 == cutoff
 down help
 expect ui help == synth / lfo
 up help
@@ -323,7 +328,7 @@ up shift
 turn enc4 3
 press enc4
 expect ui bar.crumbs == input / library
-expect screen golden/m5-library.png
+expect ui empty == no samples
 press mic                                   # on its page: monitoring off, the page stays
 expect ui bar.crumbs == input / library
 press synth

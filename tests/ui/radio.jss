@@ -77,7 +77,10 @@ expect ui bar.crumbs == input / fm radio
 
 down help
 expect ui help == input / fm radio
-expect screen golden/radio-help.png
+expect ui hint.0 == blue turn: tuning | shift: fine tuning
+expect ui hint.1 == green turn: seek
+expect ui hint.2 == white turn: gain
+expect ui hint.3 == the fm receiver, 64 to 108 mhz
 up help
 
 # white: the input's gain, asked of the input service (E246)

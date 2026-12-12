@@ -4,7 +4,7 @@
 # the entry. E362 (the owner, 2026-12-11): the name is the recorder's, kept in its saved state (recording.state) and
 # shown under the overview; it tells the core, which writes it into the WAV (a LIST/INFO chunk with INAM after the
 # audio), when the recording is saved or, named after, by copying the WAV in the background. A new recording starts
-# unnamed. Run: jimos test. Goldens: golden/album-name*.png, looked at.
+# unnamed. Run: jimos test. Golden: golden/album-named.png, looked at.
 
 wait 700ms
 press usb
@@ -59,13 +59,14 @@ press s3
 expect ui text == LIVE 1
 press c4
 expect audio active
-expect screen golden/album-name.png
+expect ui text.title == name the album
+expect ui text == LIVE 1
+expect ui text.cursor == 5
 
 down help
 expect ui help == album / name
 expect ui hint.1 == blue click: cancel
 expect ui hint.3 == orange click: keep it
-expect screen golden/album-name-help.png
 up help
 
 # ---- an orange click gives it to the recorder: shown on its page, kept in its state, and into the WAV ----

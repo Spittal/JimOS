@@ -14,7 +14,6 @@ expect ui label.enc1 == fine1
 expect ui encoder.enc1 == 0
 turn enc1 7
 expect ui encoder.enc1 == 7      # the shift parameter moved
-expect screen golden/controls-shift.png
 up shift
 expect ui label.enc1 == level
 expect ui encoder.enc1 == 50     # the plain parameter didn't

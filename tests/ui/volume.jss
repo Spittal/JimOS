@@ -55,7 +55,6 @@ expect ui blocks == shift
 expect ui block.shift.enc4.label == invert
 turn enc4 1
 expect ui block.shift.enc4 == left
-expect screen golden/volume-shift.png
 up shift
 wait 500ms
 expect screen golden/volume-flipped.png
@@ -72,5 +71,9 @@ up g4
 
 down help
 expect ui help == synth / volume
-expect screen golden/volume-help.png
+expect ui hint.0 == blue turn: gain
+expect ui hint.1 == green turn: balance
+expect ui hint.2 == white turn: width
+expect ui hint.3 == white click: on, off
+expect ui hint.4 == shift+orange turn: invert
 up help

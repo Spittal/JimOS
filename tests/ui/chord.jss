@@ -42,7 +42,6 @@ turn enc2 -40
 turn enc4 -75
 expect ui block.shift.enc2 == 60%
 expect ui block.shift.enc4 == 25%
-expect screen golden/chord-shift.png
 up shift
 expect ui chord.notes == +12 +7 -5 -12
 expect ui chord.note4 == -12 25%

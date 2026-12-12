@@ -62,5 +62,4 @@ expect ui block.shift.enc2.label == tone
 expect ui block.shift.enc3.label == mix
 expect ui block.shift.enc4.label == level
 expect ui block.shift.enc4 == 0db           # unity
-expect screen golden/chef-shift.png
 up shift

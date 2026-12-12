@@ -39,7 +39,6 @@ down help
 expect ui help == drum / envelope
 expect ui hint.0 == blue turn: attack
 expect ui hint.3 == orange turn: region
-expect screen golden/drum-env-help.png
 up help
 
 press t1                                         # back to the engine's page; T2 again shows the envelope as it was

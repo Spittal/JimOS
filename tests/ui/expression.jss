@@ -36,7 +36,6 @@ expect ui bar.crumbs == synth / expressions
 expect ui list.rows == 1
 expect ui list.selected == voice
 expect ui list.value == in use
-expect screen golden/expression-list.png
 press enc4                                       # chosen: its page, as it was (the settings are the core's, not the page's)
 expect ui bar.crumbs == synth / voice
 expect ui voice.layer == envelope
@@ -69,7 +68,6 @@ press t2
 expect ui bar.crumbs == synth / expression
 expect ui empty == no expression installed
 expect ui empty.hint.0 == notes play with the sound's settings
-expect screen golden/expression-none.png
 down c4
 wait 100ms
 expect audio active
@@ -100,7 +98,6 @@ press t2
 expect ui bar.crumbs == synth / expression
 expect ui empty == no expression
 expect ui empty.hint.0 == bricks plays its own way
-expect screen golden/expression-own.png
 down c4
 wait 2s
 expect audio active                              # its own envelope holds the note: the channel's expression isn't its

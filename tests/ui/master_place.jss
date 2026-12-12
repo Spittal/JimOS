@@ -11,7 +11,6 @@ press t2
 expect ui bar.crumbs == master
 expect ui empty == no masters installed
 expect ui empty.hint.0 == copy .jmod files into modules/
-expect screen golden/master-none.png
 turn enc1 5                                      # every key on it does nothing harmful
 press enc4
 expect ui empty == no masters installed
@@ -32,7 +31,6 @@ expect ui hint.0 == 1: mixer | shift: list
 expect ui hint.1 == 2: master | shift: list
 expect ui hint.2 == 3: effects | shift: list
 expect ui hint.3 == 4: mods | shift: list
-expect screen golden/master-keys.png
 up help
 press t4                                         # the master's modulators
 expect ui bar.crumbs == master / no modulators

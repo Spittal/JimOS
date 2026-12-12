@@ -7,7 +7,8 @@ press tape
 up shift
 expect ui bar.crumbs == multitrack / multitracks
 expect ui list.selected == tape
-expect screen golden/m5-multitracks.png
+expect ui list.rows == 1
+expect ui list.value == in use
 down help
 expect ui help == multitrack / multitracks
 expect ui hint.3 == tape: the tape | shift: this list

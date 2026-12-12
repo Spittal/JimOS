@@ -67,7 +67,10 @@ expect screen golden/sampler-edited.png
 down help
 expect ui help == synth / sampler
 expect ui hint.0 == blue turn: start | shift: start fine
-expect screen golden/sampler-help.png
+expect ui hint.1 == green turn: end | shift: end fine
+expect ui hint.2 == white turn: loop | shift: loop start
+expect ui hint.3 == orange turn: tune | shift: fine tune
+expect ui hint.4 == orange click: sample | shift: reverse
 up help
 
 press mic                                        # the sampling page

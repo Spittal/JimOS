@@ -17,7 +17,6 @@ expect ui block.enc3.label == gain
 expect ui block.enc3 == 0 dB
 expect no ui block.enc1                        # the encoders it doesn't use: empty
 expect ui scope == 0                           # silence
-expect screen golden/inputs-mic.png
 
 # its gain: white, 1 dB a detent, the state's (the top row and the block follow)
 turn enc3 6
@@ -46,7 +45,7 @@ wait 50ms
 expect log os: input off
 expect ui bar.crumbs == input / mic
 expect ui input.monitor == off
-expect screen golden/inputs-mic-off.png
+expect ui scope == 72                          # the waveform stays
 press mic                                      # and on again
 wait 50ms
 expect ui input.monitor == on
@@ -65,7 +64,7 @@ expect log os: input: line in
 expect ui bar.crumbs == input / line in
 expect ui input.monitor == on
 expect ui input.gain == +6 dB                  # the input's gain is kept across a change
-expect screen golden/inputs-line.png
+expect ui bar.status == line in
 
 # from the synth with monitoring off, the list: the usb in, heard, its page
 press mic

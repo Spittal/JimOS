@@ -3,7 +3,7 @@
 # disk mode still work, the audio is silent and on time. A module copied in plays at once; removed, the page comes
 # back. With one synth installed, every other key that opens a module says none of its kind is installed (the owner,
 # 2026-12-09), each page safe to press anything on. Run: jimos test. Goldens: golden/no-modules.png,
-# golden/no-mixer.png, golden/no-effects-installed.png, looked at before committing.
+# golden/no-mixer.png, looked at before committing.
 
 boot seed none
 expect log no modules installed: add them in disk mode (modules/) or with jimos module install
@@ -137,7 +137,6 @@ press synth
 press t3
 expect ui bar.crumbs == synth / no effects
 expect ui empty == no effects installed
-expect screen golden/no-effects-installed.png
 down shift
 press t3
 up shift

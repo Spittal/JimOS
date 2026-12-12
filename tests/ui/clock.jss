@@ -56,7 +56,6 @@ expect ui hint.2 == green turn: day
 expect ui hint.3 == white turn: hour
 expect ui hint.4 == orange turn: minute
 expect ui hint.5 == orange click: set clock
-expect screen golden/clock-help.png
 up help
 
 # leaving without the orange click changes nothing

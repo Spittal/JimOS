@@ -35,7 +35,9 @@ expect screen golden/drumsynth-hat-edited.png
 down help
 expect ui help == drum / drumsynth         # its controls, left to right (ui-kit.md help conventions)
 expect ui hint.0 == blue turn: pitch | shift: colour
-expect screen golden/drumsynth-help.png
+expect ui hint.1 == green turn: decay | shift: shape
+expect ui hint.2 == white turn: sweep | shift: choke
+expect ui hint.3 == orange turn: noise | shift: drive
 up help
 
 press tape                              # the keyboard keeps playing the drumsynth (the instrument chosen last)

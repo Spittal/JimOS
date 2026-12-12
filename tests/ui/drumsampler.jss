@@ -86,7 +86,10 @@ expect ui drumsampler.page == kit
 
 down help
 expect ui help == drum / drumsampler
-expect screen golden/drumsampler-help.png
+expect ui hint.0 == blue turn: pitch | shift: direction
+expect ui hint.3 == orange turn: play mode | shift: level
+expect ui hint.4 == orange click: sample | shift: cut at hits
+expect ui hint.9 == 2: envelope | shift: list
 up help
 
 # Sampling into the drum sampler (M5; the owner, 2026-12-03: does it work?): a fresh drum sampler, the mic key's

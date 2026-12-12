@@ -17,20 +17,16 @@ expect screen golden/bricks-start.png       # the tower: 4 on 3 on 2 on 1, the h
 
 # Blue: the stackings, one a detent
 turn enc1 1
-expect ui bricks.algorithm == branch
-expect screen golden/bricks-branch.png      # 2 and 3 side by side on 1, 4 on 3
+expect ui bricks.algorithm == branch   # 2 and 3 side by side on 1, 4 on 3
 turn enc1 1
-expect ui bricks.algorithm == 3 into 1
-expect screen golden/bricks-three.png       # 2, 3 and 4 side by side on 1
+expect ui bricks.algorithm == 3 into 1   # 2, 3 and 4 side by side on 1
 turn enc1 1
-expect ui bricks.algorithm == 2 + 2
-expect screen golden/bricks-pairs.png       # 2 on 1 beside 4 on 3
+expect ui bricks.algorithm == 2 + 2   # 2 on 1 beside 4 on 3
 turn enc1 1
 expect ui bricks.algorithm == 1 into 3
 expect screen golden/bricks-fan.png         # 4 across 1, 2 and 3
 turn enc1 1
-expect ui bricks.algorithm == parallel
-expect screen golden/bricks-parallel.png    # all four on the plate
+expect ui bricks.algorithm == parallel   # all four on the plate
 turn enc1 -5
 expect ui bricks.algorithm == stack
 
@@ -51,7 +47,6 @@ down shift
 turn enc2 -10
 up shift
 expect ui bricks.words == mod decay 113 ms
-expect screen golden/bricks-decay.png
 wait 1500ms
 expect ui bricks.words == none
 

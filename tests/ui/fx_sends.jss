@@ -52,7 +52,7 @@ expect ui bar.crumbs == master / fx send 1
 expect ui list.selected == none
 turn enc4 3                       # none, drive, eq, delay
 expect ui list.selected == delay
-expect screen golden/fx-sends-choose.png
+expect ui list.rows == 12
 press enc4                        # delay on send 1: its page
 expect ui bar.crumbs == fx send 1 / delay
 expect screen golden/fx-sends-delay.png

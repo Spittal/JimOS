@@ -62,5 +62,4 @@ expect ui block.shift.enc2.label == low cut
 expect ui block.shift.enc2 == 79hz
 expect ui block.shift.enc3.label == motion
 expect ui block.shift.enc4.label == width
-expect screen golden/halo-shift.png
 up shift

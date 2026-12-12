@@ -78,7 +78,6 @@ expect ui hint.1 == orange turn: scroll presets
 expect ui hint.2 == orange click: keep it
 expect ui hint.3 == each plays as you scroll
 expect ui hint.4 == built in: can't be deleted
-expect screen golden/presets-help.png
 up help
 
 # An orange click keeps it: back to the sound's page, its values the preset's

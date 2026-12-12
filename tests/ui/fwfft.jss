@@ -60,7 +60,7 @@ expect ui block.shift.enc4 == off
 turn enc4 30
 expect ui block.shift.enc4 == 89ms           # on average
 wait 500ms
-expect screen golden/fwfft-shift.png
+expect ui block.shift.enc1 == robot           # still the shift layer
 turn enc1 -50
 turn enc2 -40
 turn enc3 -15

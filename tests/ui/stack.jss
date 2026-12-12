@@ -10,7 +10,7 @@ turn enc4 4
 press enc4                       # the utilities
 expect ui list.rows == 3            # the safe-area finder, the stack, the clock (E278)
 expect ui list.selected == safe area
-expect screen golden/utilities.png
+expect ui row.2 == clock
 turn enc4 1
 expect ui list.selected == stack
 press enc4

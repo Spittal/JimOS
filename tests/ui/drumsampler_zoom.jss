@@ -30,12 +30,12 @@ down shift
 turn enc3 -6                                     # six fine steps back: the out point moves, the view following it
 up shift
 wait 50ms
-expect screen golden/drumsampler-zoom-fine-moved.png
+expect ui drumsampler.out == 0.32 s
+expect ui drumsampler.view == 0.31 s - 0.32 s
 
 wait 2s                                          # 1.5 s without a turn: the whole again
 expect ui drumsampler.zoom == off
 expect ui drumsampler.view == whole
-expect screen golden/drumsampler-zoom-back.png
 
 turn enc3 5                                      # white: out, coarse
 expect ui drumsampler.zoom == coarse

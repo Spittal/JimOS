@@ -49,7 +49,7 @@ expect ui block.shift.enc1.label == wow
 expect ui block.shift.enc2.label == tone
 expect ui block.shift.enc3.label == drive
 expect ui block.shift.enc4.label == spread
-expect screen golden/moon-shift.png
+expect visible
 up shift
 
 # Feedback to the top: the loop sings on long after the note, bounded

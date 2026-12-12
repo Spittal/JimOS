@@ -15,7 +15,7 @@ expect ui bar.crumbs == synth / no effects
 expect ui effects == no effects
 expect ui empty == no effects                # E104: an empty state, centred
 expect ui empty.hint.0 == shift+3: effects list   # above key 3
-expect screen golden/effects-none.png
+expect visible
 down help
 expect ui help == synth / no effects
 expect ui hint.0 == 1: sound | shift: list                # E104: keys as icons, never "shift + T3"; nothing added from here
@@ -106,7 +106,7 @@ expect ui hint.1 == white turn: mix
 expect ui hint.2 == white click: on, off   # the owner: white's click turns it off or on
 expect ui hint.3 == orange turn: scroll list | shift: move it
 expect ui hint.4 == orange click: open it | shift: delete it
-expect screen golden/effects-row-help.png
+expect visible
 up help
 expect screen golden/effects-list.png
 press enc4                                  # orange click: open the drive

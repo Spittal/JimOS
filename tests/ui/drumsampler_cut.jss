@@ -43,7 +43,10 @@ expect ui drumsampler.page == cut
 
 down help
 expect ui help == drum / drumsampler
-expect screen golden/drumsampler-cut-help.png
+expect ui hint.0 == blue click: cancel
+expect ui hint.1 == orange turn: sensitivity
+expect ui hint.2 == orange click: apply | shift: cancel
+expect ui hint.3 == mic: cancel
 up help
 
 press enc1                                       # blue click: cancel, the kit as it was (24 parts)
