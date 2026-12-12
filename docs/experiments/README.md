@@ -15568,6 +15568,7 @@ NAK meanwhile, which the host allows for seconds. Neither register is indexed; n
 
 **Found on the way, not this change's:** `scripts/emu-midi.sh` fails with or without it ("configuration: 255 bytes"
 where it expects 110: the descriptor has grown since the test was written).
+**E386: this change hung the unit at the first note sent to the computer; fixed there.**
 **Not done:** the dry run of the normal image with this build: another session was changing the tree (a module being
 removed) and the build was broken meanwhile; `scripts/check.sh` passed on this change before that.
 
@@ -15628,3 +15629,30 @@ take more L1 for cells. drawing.md's advice stands: a wide line of many pieces i
 side.
 
 **On the unit: owed**, with E377's (a page of large fills and a wide stroke, `display: play` before and after).
+
+## E386: E384's interrupt hung the unit at the first note sent to the computer; it clears every transmit bit now (2026-12-11, perf lane)
+
+**Found measuring E385 on the unit.** Two images run from RAM (main at E385, and the same with the older filler)
+both stopped 18 s in, the moment `jimos do` played the first note: the log's last line `MIDI: queued 1 sent 0`, the
+crash record "no clean restart (a hang)", the main loop at `jim_op1_usb_poll+0x2f0`: the instruction after the MIDI
+endpoint's packet is handed to the controller. The watchdog restarted into the installed 0.1.8 each time (which is
+before E384 and has no such fault).
+
+**The cause, as far as the unit shows it:** E384 routed the transmit interrupts to USB_INT0 (`USB_GLOBINTR` bit 2)
+and its handler cleared EP0's bit of `USB_INTRTX` alone. `USB_INTRTXE` is 0x0001, and by the manual's Figure 26-2
+another endpoint's bit should then not raise the interrupt; on the unit the first packet sent on the MIDI endpoint
+did, and with its bit never cleared the interrupt asked again without end. (E384's own test sent no note; its entry
+says the normal image's run was not done. That run would have found this.)
+
+**Changed (`platform/op1/src/usb.c`):** the handler reads `USB_INTRTX` and clears every bit that is up (write 1 to
+clear, HRM rev 1.2 p26-103). Nothing reads the other endpoints' bits (the main loop only cleared them). It counts
+the times another endpoint's bit was up: `usb: ... tx others N` in the 10 s line.
+
+**On the unit (run from RAM, 0.1.8 installed):** `tap synth`, three notes, a note held 3 s: no restart, the log
+running on past 40 s, `tx others 1`, `MIDI configured by the host` at 0.28 s. `MIDI: queued 8 sent 2`: the
+computer takes the first packet and no more with nothing listening; the installed 0.1.8 shows the same (`queued 6
+sent 2`), so that is not this change.
+
+**Open:** why the count is 1 and not one a packet (after the first packet the computer takes none, so no second
+one completed), and whether the enable really fails to mask it: a MIDI listener on the computer would show both.
+

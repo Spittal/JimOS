@@ -46,6 +46,7 @@ uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles);
 /* E361: the longest time between two starts of frame served since the last take, in cycles (400 a microsecond): how
  * long the isochronous endpoints waited at worst (their two packets hold 2 ms). */
 uint32_t jim_op1_usb_sof_gap_take(void);
+uint32_t jim_op1_usb_tx_others(void); /* E386: other endpoints' transmit bits seen up in USB's interrupt */
 /* E277: the level on the cable's power wire as the controller's PHY reads it (USB_OTG_DEV_CTL's VBUS1-0, HRM
  * p26-132): 0 below session end, 1 above it, 2 above session valid, 3 above VBUS valid (a cable with power); -1
  * before jim_op1_usb_start (the PHY still in reset). The whole register in *dev_ctl if given. A read, nothing else. */

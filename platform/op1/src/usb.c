@@ -753,17 +753,31 @@ static void audio_select(int on)
  * the control endpoint moves here: a request waits for the main loop, the controller answering NAK meanwhile.
  * Neither register is indexed (USB_INDEX is the main loop's). */
 static volatile uint8_t pending_address, address;
+static volatile uint32_t tx_others; /* E386: times another endpoint's bit was up when the interrupt came */
 static void ep0_address(void)
 {
-    if (USB_INTRTX & 1u) {
-        USB_INTRTX = 1u; /* write 1 to clear: EP0's alone */
-        if (pending_address) {
+    /* E386: every bit that is up is cleared, not EP0's alone. With only EP0's cleared, the first packet sent on
+     * another endpoint (a note to the computer) hung the unit: the main loop stood just after it until the
+     * watchdog, as when the interrupt asks again without end. Nothing reads the other bits (the main loop only
+     * cleared them), so they are cleared here whether or not they raised it; tx_others counts them. */
+    const uint16_t tx = USB_INTRTX;
+    if (tx) {
+        USB_INTRTX = tx; /* write 1 to clear (p26-103) */
+        if (tx & (uint16_t)~1u) {
+            tx_others++;
+        }
+        if ((tx & 1u) && pending_address) {
             address = pending_address;
             pending_address = 0;
             USB_FADDR = address;
         }
         __asm__ volatile("SSYNC;");
     }
+}
+
+uint32_t jim_op1_usb_tx_others(void)
+{
+    return tx_others;
 }
 
 /* The handler's work, out of line: GCC 14's Blackfin back end fails (an internal error in leaf_function_p) on an
