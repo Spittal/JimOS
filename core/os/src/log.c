@@ -22,11 +22,7 @@
 #include "jim/modfile.h"
 #include "jim/os.h"
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop's (the audio path only queues): SDRAM */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 #define LOG_MODULES 48u /* modules (by id) given a table since start: more than load at once, ids never reused */
 #define AUDIO_LINES 8u  /* lines the audio path may queue between two main-loop passes (a power of two) */

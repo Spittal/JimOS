@@ -6,11 +6,7 @@
 #include "jim/module.h"
 #include "jim/os.h"
 
-#if defined(__bfin__)
-#define MEM_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 */
-#else
-#define MEM_DATA
-#endif
+#include "sdram.h"
 
 /* The roles' shares (docs/memory.md): each sized for the biggest in-tree module of the role, rounded to the arena's
  * 32 bytes; big shares only where a role's memory is too big to share well (the multitrack's tracks) or would take
@@ -36,7 +32,7 @@ static struct {
     uint8_t fast_count, big_count, carved;
     jim_arena fast_pool[REGIONS], big_pool[REGIONS]; /* what is left of each region: shared */
     jim_arena share_fast[JIM_MEM_ROLES], share_big[JIM_MEM_ROLES];
-} mem MEM_DATA;
+} mem MAIN_LOOP_DATA;
 static uint8_t mem_ready; /* L1 .bss, zeroed at start: `mem` (SDRAM, not zeroed) set */
 
 JIM_COLD void jim_mem_reset(void)

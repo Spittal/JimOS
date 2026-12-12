@@ -123,8 +123,14 @@ static void checks_and_refusals(void)
     put32(file + 100, 3); /* the name an empty string */
     seal(n);
     CHECK(jim_modfile_check(file, n, &f) != 0);
-    CHECK(jim_modfile_folder(JIM_MODULE_SYNTH)[0] == 's' && jim_modfile_folder(JIM_MODULE_EFFECT)[0] == 'e' &&
-          jim_modfile_folder(0) == 0 && jim_modfile_folder(15) == 0);
+    n = minimal();
+    put32(file + 20, 0); /* no kind, and one past the last */
+    seal(n);
+    CHECK(jim_modfile_check(file, n, &f) != 0);
+    n = minimal();
+    put32(file + 20, JIM_MODULE_MASTER + 1u);
+    seal(n);
+    CHECK(jim_modfile_check(file, n, &f) != 0);
 }
 
 /* ---- E250: the code's check (jim_modfile_scan), on files made here: the opcodes are the manual's (PRM rev 2.2,

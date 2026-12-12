@@ -63,9 +63,10 @@ void jim_os_scenes(uint16_t out[JIM_OS_SCENES]);
 void jim_os_set_scenes(const uint16_t in[JIM_OS_SCENES]);
 
 /*
- * Sound (E48). The platform chooses the instrument and gives its state memory (state_size bytes, aligned as
- * the engine says), before jim_os_start; the core plays it from the keyboard (f3 is MIDI 53; left and right
- * shift by octaves) with the four encoders as its parameters in synth mode.
+ * Sound (E48). The core plays the modules installed (ADR 0018: the files in the storage's modules/, modules.h)
+ * from the keyboard (f3 is MIDI 53; left and right shift by octaves), the four encoders their parameters. A
+ * platform or a test may put one in a slot itself, with its state memory (state_size bytes, aligned as the module
+ * says), before jim_os_start.
  *
  * The platform pulls audio: jim_os_audio renders `frames` (at most JIM_OS_AUDIO_MAX) stereo Q31 frames at
  * 44.1 kHz. Input reaches it through a single-producer, single-consumer queue, so jim_os_audio may run in an

@@ -176,9 +176,5 @@ const char *jim_modfile_link(const uint8_t *file, const jim_modfile_info *info, 
  * of the block's end: only for a file with JIM_MODFILE_DATA_APART. `data` null: as jim_modfile_link. */
 const char *jim_modfile_link_apart(const uint8_t *file, const jim_modfile_info *info, void *block, void *data,
                                    const jim_export *exports, uint32_t count, const jim_module **module);
-/* CRC-32 (IEEE 802.3, zlib's) of `bytes` at `p`, as the file's header keeps it (of bytes 16 to the end). */
-uint32_t jim_modfile_crc32(const void *p, uint32_t bytes);
-/* The folder of the modules folder a kind's files go in ("synth", "effect"...), or null. */
-const char *jim_modfile_folder(uint32_t kind);
 
 #endif

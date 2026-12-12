@@ -22,6 +22,7 @@
 
 #include "audio.h"
 #include "browser.h"
+#include "bytes.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/store.h"
@@ -34,13 +35,13 @@
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 
-static uint8_t file[LIVE_MAX] JIM_OS_SLOW;
-static uint8_t scratch[JIM_STATE_MAX] JIM_OS_SLOW;
-static jim_sound one JIM_OS_SLOW;
+static uint8_t file[LIVE_MAX] MAIN_LOOP_DATA;
+static uint8_t scratch[JIM_STATE_MAX] MAIN_LOOP_DATA;
+static jim_sound one MAIN_LOOP_DATA;
 /* E359: the master snapshot not in use (M1 or M2) as a sound file, and a file being made; 0 bytes: none yet */
-static uint8_t other_master[JIM_SOUND_MAX] JIM_OS_SLOW;
-static uint8_t master_file[JIM_SOUND_MAX] JIM_OS_SLOW;
-static uint32_t other_bytes JIM_OS_SLOW;
+static uint8_t other_master[JIM_SOUND_MAX] MAIN_LOOP_DATA;
+static uint8_t master_file[JIM_SOUND_MAX] MAIN_LOOP_DATA;
+static uint32_t other_bytes MAIN_LOOP_DATA;
 
 /* The master's chain into `one`: a placeholder module "master" first (its format asks for one), then its effects and
  * its modulators. */
@@ -147,7 +148,7 @@ JIM_COLD static uint32_t mix_chain(uint32_t h, jim_unit unit, unsigned from)
  * save. */
 /* The signature's parts, for the log: which one moved (a setup saved again and again with nothing touched). */
 enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 10, PART_ORIGINS, PARTS };
-static uint32_t parts[PARTS] JIM_OS_SLOW;
+static uint32_t parts[PARTS] MAIN_LOOP_DATA;
 _Static_assert(PART_MASTER - PART_PLACES == PLACE_COUNT, "a part for each place kept");
 
 JIM_COLD static uint32_t signature(void)
@@ -161,7 +162,7 @@ JIM_COLD static uint32_t signature(void)
         uint32_t h = mix(0x811C9DC5u, &now, sizeof now);
         h = mix_chain(h, unit, 0u);
         int16_t voice[JIM_EXPRESSION_MAX];
-        static jim_play_shapes shapes JIM_OS_SLOW; /* E292: its curve and tuning (big: not on the stack) */
+        static jim_play_shapes shapes MAIN_LOOP_DATA; /* E292: its curve and tuning (big: not on the stack) */
         jim_os_voice_bank(unit, voice, &shapes.curve, &shapes.tuning);
         h = mix(h, voice, sizeof voice);
         if (unit == JIM_UNIT_SYNTH) {
@@ -216,19 +217,6 @@ JIM_COLD static uint32_t signature(void)
     return mix(0x811C9DC5u, part, sizeof part);
 }
 
-JIM_COLD static void put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-JIM_COLD static uint32_t get32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 /* The file, made now: its length, or -1. */
 JIM_COLD static int32_t make(void)
 {
@@ -245,7 +233,7 @@ JIM_COLD static int32_t make(void)
         if (n < 0) {
             return -1;
         }
-        put32(file + at + 2u, (uint32_t)n);
+        jim_put32(file + at + 2u, (uint32_t)n);
         at += 6u + (uint32_t)n;
     }
     for (unsigned i = 0; i < PLACE_COUNT; i++) {
@@ -272,7 +260,7 @@ JIM_COLD static int32_t make(void)
             n = jim_sound_encode(&one, file + at + 8u, LIVE_MAX - at - 12u);
             n = n < 0 ? 0 : n; /* can't be kept: kept empty */
         }
-        put32(file + at + 4u, (uint32_t)n);
+        jim_put32(file + at + 4u, (uint32_t)n);
         at += 8u + (uint32_t)n;
     }
     { /* the master's chain */
@@ -283,7 +271,7 @@ JIM_COLD static int32_t make(void)
         const int32_t n = jim_sound_encode(&one, file + at + 5u, LIVE_MAX - at - 9u);
         if (n > 0) {
             file[at] = 'M';
-            put32(file + at + 1u, (uint32_t)n);
+            jim_put32(file + at + 1u, (uint32_t)n);
             at += 5u + (uint32_t)n;
         }
     }
@@ -325,14 +313,14 @@ JIM_COLD static int32_t make(void)
     }
     file[at++] = 'N'; /* E359: which master snapshot is in use, and the other's file */
     file[at++] = live.master_now;
-    put32(file + at, other_bytes);
+    jim_put32(file + at, other_bytes);
     at += 4u;
     for (uint32_t i = 0; i < other_bytes; i++) {
         file[at++] = other_master[i];
     }
     file[at++] = 'W'; /* the mode on screen */
     file[at++] = (uint8_t)jim_os_mode_now();
-    put32(file + at, jim_sound_crc32(file, at));
+    jim_put32(file + at, jim_crc32(file, at));
     return (int32_t)(at + 4u);
 }
 
@@ -382,7 +370,7 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
 JIM_COLD static void restore(uint32_t bytes)
 {
     if (bytes < 9u || file[0] != 'J' || file[1] != 'L' || file[2] != 'I' || file[3] != 'V' ||
-        get32(file + bytes - 4u) != jim_sound_crc32(file, bytes - 4u)) {
+        jim_get32(file + bytes - 4u) != jim_crc32(file, bytes - 4u)) {
         jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is damaged: starting fresh");
         return;
     }
@@ -394,7 +382,7 @@ JIM_COLD static void restore(uint32_t bytes)
     uint32_t at = 5;
     while (at < end) {
         if (file[at] == 'N' && end - at >= 6u) { /* E359: the master snapshots */
-            const uint32_t n = get32(file + at + 2u);
+            const uint32_t n = jim_get32(file + at + 2u);
             if (n > end - at - 6u || n > sizeof other_master) {
                 break;
             }
@@ -416,7 +404,7 @@ JIM_COLD static void restore(uint32_t bytes)
             jim_os_restore_mode(file[at + 1u]);
             at += 2u;
         } else if (file[at] == 'C' && end - at >= 6u) {
-            const uint32_t n = get32(file + at + 2u);
+            const uint32_t n = jim_get32(file + at + 2u);
             if (n > end - at - 6u) {
                 break;
             }
@@ -426,7 +414,7 @@ JIM_COLD static void restore(uint32_t bytes)
             const jim_unit unit = (jim_unit)file[at + 1u];
             const unsigned place = file[at + 2u];
             const int on = file[at + 3u];
-            const uint32_t n = get32(file + at + 4u);
+            const uint32_t n = jim_get32(file + at + 4u);
             if (n > end - at - 8u || (unsigned)unit >= JIM_UNITS) {
                 break;
             }
@@ -465,7 +453,7 @@ JIM_COLD static void restore(uint32_t bytes)
             }
             at += 8u + n;
         } else if (file[at] == 'M' && end - at >= 5u) {
-            const uint32_t n = get32(file + at + 1u);
+            const uint32_t n = jim_get32(file + at + 1u);
             if (n > end - at - 5u) {
                 break;
             }

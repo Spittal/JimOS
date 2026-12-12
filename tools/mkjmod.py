@@ -71,10 +71,8 @@ SECTIONS = (".text", ".rodata", ".data", ".bss")
 # one: a setting a type gains takes a bit here (bits 2-7 are free) and a key in TYPES.
 SETTING_BITS: dict[str, tuple[int, bool]] = {}
 PRIVILEGED = 0x1  # the requests word (offset 40), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
-# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): no kind and no flag (E285: the tape, the
-# mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
-# isolated; one that declares "privileged" is warned about.
-PRIVILEGED_KINDS = ()
+# Every kind runs isolated (E285: the tape, the mixer and the recorder, on the tracks and album services; E288: the
+# utilities). Every module should ship isolated; one that declares "privileged" is warned about.
 # E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
 # constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
 # at least DATA_GAP bytes after the constants' end, and every reference lands on its symbol's side of the data's
@@ -894,15 +892,10 @@ def changing_of(capabilities: list[str]) -> list[str]:
     return [c for c in capabilities if c in CHANGING]
 
 
-def needs_privileges(kind: str) -> bool:
-    """Whether a module of this kind can't run isolated (jim_isolate_unsupported)."""
-    return kind in PRIVILEGED_KINDS
-
-
 def privileged_warning(manifest: dict | None, kind: str) -> str | None:
     """A module that declares privileges its kind doesn't need: a warning, never a refusal (the owner,
     2026-12-09: as a container's privileged mode, highly advised against when not needed)."""
-    if (manifest or {}).get("privileged") is True and not needs_privileges(kind):
+    if (manifest or {}).get("privileged") is True:
         return (f'"privileged": true, but its kind ({kind}) can run isolated: leave it out unless you must '
                 "(privileged, a fault in the module restarts the unit instead of stopping the module, and nothing "
                 "fences it: docs/modules.md)")

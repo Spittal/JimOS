@@ -158,7 +158,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    error a handler or a DMA caused while a module's call was open counts as the module's: they can't be told apart.
    A module's own windows are real memory, so its CPLBs already keep it from causing one; this closes the case all
    the same. The async banks' instruction CPLBs lost their user bit: a jump there is a protection exception.
-8. **Every kind runs isolated** (E285, E286, E288); `jim_isolate_unsupported` refuses none. Until then a tape, a
+8. **Every kind runs isolated** (E285, E286, E288); the loader refuses none. Until then a tape, a
    mixer, a recorder and a utility couldn't: their core interfaces handed them pointers into the core's state.
    - **The tracks and the album are services** (ADR 0020: `tracks`, `album`), states the module reads. The
      eight-argument `process_tracks` and the flags `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM` and `JIM_FLAG_LIVE_LOAD` are

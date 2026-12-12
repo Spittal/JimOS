@@ -16,11 +16,7 @@
 #include "jim/ui.h"
 #include "jim/ui_work.h"
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop and the audio path's isolated calls: SDRAM */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 #define POSTS 16u        /* requests a call may make (its services'), as the core's own queue a context */
 #define TEXT 64u         /* show()'s text, at most */
@@ -950,16 +946,6 @@ JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const vo
 
 /* ---- the loader's ---- */
 
-JIM_COLD const char *jim_isolate_unsupported(const jim_module *m)
-{
-    /* E285: a multitrack, a mixer and a recorder run isolated (the tracks and the album are services; their big
-     * memory is lent). E288: a utility too (its state is its own memory while its page is open; what is installed
-     * comes as the system service's copies). No kind and no flag is left that needs privileges: a module declares
-     * "privileged" only for what no service gives yet, and says why (docs/modules.md). */
-    (void)m;
-    return 0;
-}
-
 static void clear(void *p, uint32_t bytes)
 {
     uint8_t *b = p;
@@ -970,7 +956,9 @@ static void clear(void *p, uint32_t bytes)
 
 JIM_COLD int jim_isolate_open(const jim_module *m, const void *block, uint32_t block_bytes, const char **why)
 {
-    const char *no = jim_isolate_unsupported(m);
+    /* Every kind runs isolated (E285: the tape, the mixer and the recorder, on the tracks and album services; E288:
+     * a utility): a module declares "privileged" only for what no service gives yet, and says why (docs/modules.md). */
+    const char *no = 0;
     unsigned slot = JIM_ISOLATED_MAX;
     for (unsigned i = 0; i < JIM_ISOLATED_MAX && slot == JIM_ISOLATED_MAX && !no; i++) {
         slot = !recs[i].open ? i : JIM_ISOLATED_MAX;

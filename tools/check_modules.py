@@ -120,9 +120,6 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
             bad('privileged_reason without "privileged": true')
     if descriptor is not None and isinstance(m.get("kind"), str):
         mk = mkjmod()
-        if mk.needs_privileges(m["kind"]) and m.get("privileged") is not True:
-            bad(f'its kind ({m["kind"]}) can\'t run isolated (jim_isolate_unsupported): the unit refuses it '
-                'without "privileged": true')
         warning = mk.privileged_warning(m, m["kind"])
         if warning:
             WARNINGS.append(f"{where}: warning: {warning}")

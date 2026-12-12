@@ -232,11 +232,7 @@ JIM_COLD int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *h
 
 /* ---- disk mode's page ---- */
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (set at use) */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 JIM_COLD static void kb_line(char *out, int max, const char *a, uint32_t kb, const char *b, uint32_t kb2)
 {

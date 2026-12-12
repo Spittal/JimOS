@@ -24,7 +24,7 @@ int jim_audio_send(jim_slot slot, const jim_event *event);
 int jim_audio_send_to(jim_unit unit, unsigned place, const jim_event *event);
 /* A source's module (null if none), by jim_slot. */
 const jim_module *jim_audio_module(jim_slot slot);
-/* A place's state, for its module's draw (reading) or idle (ABI 3, writable), from the main loop; null if empty. */
+/* A place's state, for its module's draw (reading) or idle (writable), from the main loop; null if empty. */
 const void *jim_audio_slot_state(jim_unit unit, unsigned place);
 void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 /* The values (0..JIM_OS_VALUE_MAX) the screen shows for a place's eight parameters; null if the place is empty. */
@@ -53,16 +53,16 @@ int jim_audio_loading(jim_unit unit, const char **sample);
 /* 1 while a put is still on its way into the graph (a sample read a piece a pass, a module waiting for its role's big
  * share): what the setup reads now is not yet what was asked for (live.c's baseline, E147). */
 int jim_audio_settling(void);
-/* The input channel heard (the mic key, tape.md T8). */
-/* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
- * is full. And the transport's state as published, a consistent copy. Main loop. */
-int jim_audio_post(uint8_t type, int32_t value);
+/* E281: whether a module hears the platform's input in its process(): an instrument whose manifest declares the
+ * capability "input" (a sampler). */
+int jim_audio_hears_input(const jim_module *e);
 /* E283: a channel's whole expression asked for (a sound loaded): 0, or -1 (try again next pass). Main loop. */
 int jim_audio_expression_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes);
 /* E292: the synth channel's curve, or its tuning, asked for (the expression service; main loop): staged for the
  * reducer and posted. The shape is one jim_curve_ok or jim_tuning_ok passed. 0, or -1 (the queue is full). */
 int jim_audio_play_curve(const jim_curve *curve);
 int jim_audio_play_tuning(const jim_tuning *tuning);
+/* The transport's state as published, a consistent copy. Main loop. */
 void jim_audio_state(jim_transport_status *out);
 /* E246: the input channel's state as published (the core's own: state.h), a consistent copy. Main loop. */
 void jim_audio_input(jim_input_state *out);
@@ -77,8 +77,8 @@ int jim_audio_take(int32_t *id);
 const jim_motion *jim_audio_motion(void);
 /* A SET_SAFE_AREA landed since the last call (main loop): 1 and its value (the last one), or 0. */
 int jim_audio_safe_area(int32_t *value);
-/* A service's request (services.c): an action (state.h's), from the main loop or the audio path. 0, or -1 (not one,
- * or the queue is full). _from: with who asked (a module's `who`: the transport's changed_by; 0 the core). */
+/* ADR 0012: an action for the reducer (JIM_ACTION_*, or state.h's host types), from the shell's keys or a service's
+ * request (services.c), in the main loop or on the audio path. 0, or -1 (not one, or the queue is full). _from: with who asked (a module's `who`: the transport's changed_by; 0 the core). */
 int jim_audio_request(uint8_t type, int32_t value);
 int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from);
 /* E212: the last radio tune or seek (JIM_ACTION_HOST_RADIO_*) the reducer let through since the last call (its type
@@ -87,7 +87,7 @@ int jim_audio_radio_request(uint8_t *type, int32_t *value);
 /* E278: a TIME_SET the reducer let through since the last call: 1 and its value (jim/date.h's packed time; the last
  * one), or 0. Main loop. */
 int jim_audio_time_set(int32_t *value);
-/* ABI 7 amendment: every module installed, each once (config.installed); how many. Main loop. */
+/* Every module installed, each once (config.installed); how many. Main loop. */
 unsigned jim_audio_installed(const jim_module *const **list);
 /* What a utility is given at init besides its services: the idle scratch, the sample library. Main loop. */
 void jim_audio_utility_config(jim_module_config *config);

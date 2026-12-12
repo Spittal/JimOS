@@ -9,16 +9,13 @@
 #include "album.h"
 
 #include "albumname.h"
+#include "bytes.h"
 #include "modules.h"
 #include "services.h"
 #include "jim/hal.h"
 #include "jim/store.h"
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 #define album_window jim_service_album
 /* album_load: a recording to read back at start (its length and overview first). */
@@ -68,18 +65,6 @@ JIM_COLD void jim_album_replaced(const jim_module *old, const jim_module *now)
 #define ALBUM_STATE_MAX 320u                 /* its bytes at most (the recorder's: 281) */
 #define ALBUM_TAIL_MAX 40u                   /* E362: the LIST chunk with the name: 38 bytes at most */
 
-JIM_COLD static void put32(uint8_t *at, uint32_t v)
-{
-    for (unsigned k = 0; k < 4u; k++) {
-        at[k] = (uint8_t)(v >> (8u * k));
-    }
-}
-
-JIM_COLD static uint32_t get32(const uint8_t *at)
-{
-    return (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
-}
-
 JIM_COLD static int is_tag(const uint8_t *at, const char *tag)
 {
     return at[0] == (uint8_t)tag[0] && at[1] == (uint8_t)tag[1] && at[2] == (uint8_t)tag[2] && at[3] == (uint8_t)tag[3];
@@ -101,8 +86,8 @@ JIM_COLD static uint32_t album_tail(uint8_t t[ALBUM_TAIL_MAX], const char *name)
     for (unsigned i = 0; i < 16u; i++) {
         t[i] = (uint8_t)tags[i];
     }
-    put32(t + 4, list);
-    put32(t + 16, inam);
+    jim_put32(t + 4, list);
+    jim_put32(t + 16, inam);
     for (uint32_t i = 0; i < padded; i++) {
         t[20u + i] = i < len ? (uint8_t)name[i] : 0u;
     }
@@ -122,9 +107,9 @@ JIM_COLD static int album_wav_name(char out[JIM_ALBUM_NAME_MAX + 1u], uint32_t d
     if (n < 12 || !is_tag(t, "LIST") || !is_tag(t + 8, "INFO")) {
         return 0; /* none: unnamed */
     }
-    const uint32_t list = get32(t + 4), end = list < (uint32_t)n - 8u ? 8u + list : (uint32_t)n;
+    const uint32_t list = jim_get32(t + 4), end = list < (uint32_t)n - 8u ? 8u + list : (uint32_t)n;
     for (uint32_t at = 12u; at + 8u <= end;) {
-        const uint32_t size = get32(t + at + 4u);
+        const uint32_t size = jim_get32(t + at + 4u);
         if (is_tag(t + at, "INAM")) {
             jim_album_name_clean(out, (const char *)(t + at + 8u), size < end - at - 8u ? size : end - at - 8u);
             return 0;
@@ -151,7 +136,7 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     if (wav != (int32_t)sizeof h) {
         return 0; /* no recording */
     }
-    const uint32_t data = get32(h + 40);
+    const uint32_t data = jim_get32(h + 40);
     if (album_wav_name(album_load.wav_name, data) == -2) { /* E362: the name it holds */
         return 1;
     }
@@ -307,7 +292,7 @@ JIM_COLD static void album_rename_step(int fed)
         album_rename.active = 1;
         album_rename.ending = 0;
         jim_str_copy(album_rename.name, sizeof album_rename.name, told);
-        album_rename.data = get32(h + 40);
+        album_rename.data = jim_get32(h + 40);
         album_rename.copied = album_rename.have = album_rename.at = album_rename.tail_at = 0;
         album_rename.tail_bytes = album_tail(album_rename.tail, album_rename.name);
         album_rename_log(JIM_LOG_INFO, "renaming the recording: ", album_rename.name);

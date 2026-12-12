@@ -6,16 +6,12 @@
 #include "jim/hal.h"
 #include "jim/ui.h"
 
-#if defined(__bfin__)
-#define SLOW __attribute__((section(".sdram"))) /* main loop only: SDRAM, zeroed at start */
-#else
-#define SLOW
-#endif
+#include "sdram.h"
 
 static struct {
     jim_ui_text entry;
     uint8_t open;
-} naming SLOW;
+} naming MAIN_LOOP_DATA;
 
 /* `text` as a name: what it begins with of the characters a name may hold (the entry's sets, a space; a module's may
  * have others), up to JIM_ALBUM_NAME_MAX, its spaces at either end trimmed. */

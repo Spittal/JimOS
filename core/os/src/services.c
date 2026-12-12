@@ -1,6 +1,6 @@
-/* The services (services.h; ADR 0020, section 2): the radio, the power, the time, the input, the output, the
- * transport, the screen and the system (and the requests of two of them that are capabilities of their own:
- * screen-set, time-set), each a state the core keeps current, requests the core checks and carries out, and a signal that follows its state.
+/* The services (services.h; ADR 0020, section 2; the list is jim/module.h's jim_module_config), each a state the
+ * core keeps current, requests the core checks and carries out, and a signal that follows its state. The requests
+ * of two of them are capabilities of their own: screen-set, time-set.
  *
  * Who may ask: a privileged module is called directly and holds the core's own table, whose requests post at once; an
  * isolated module holds the isolated table, whose requests only write its call's queue (isolate.c), and the core posts
@@ -27,6 +27,7 @@
 
 #include "albumname.h"
 #include "audio.h"
+#include "bytes.h"
 #include "signal.h"
 #include "state.h"
 #include "jim/date.h"
@@ -35,11 +36,7 @@
 #include "jim/modfile.h"
 #include "jim/os.h"
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* written by the main loop, read now and then: SDRAM, zeroed */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 #define RADIO_POLL_MS 100u  /* how often the receiver is asked while it is the input */
 #define POWER_POLL_MS 1000u /* the platform's battery facts the signals don't carry (low, USB power) */
@@ -110,21 +107,6 @@ static struct {
     uint32_t midi_dropped; /* the core's own messages that found no room (jim_services_midi_counted) */
 } sv MAIN_LOOP_DATA;
 
-/* "1.2.3" as major << 16 | minor << 8 | patch. */
-JIM_COLD static uint32_t version_number(const char *s)
-{
-    uint32_t v = 0, part = 0;
-    for (; *s; s++) {
-        if (*s == '.') {
-            v = v << 8 | (part & 255u);
-            part = 0;
-        } else if (*s >= '0' && *s <= '9') {
-            part = part * 10u + (uint32_t)(*s - '0');
-        }
-    }
-    return v << 8 | (part & 255u);
-}
-
 /* The states before the platform has said anything: the band's limits, a battery not known yet, no date. */
 JIM_COLD static void starting_values(void)
 {
@@ -135,8 +117,9 @@ JIM_COLD static void starting_values(void)
     jim_service_output.volume = -1;
     jim_service_output.load = -1;
     jim_service_screen = (jim_screen_status){ 0 };
+    const char *version = JIM_OS_VERSION;
     jim_service_system = (jim_system_status){ .os_version = JIM_OS_VERSION,
-                                              .os_version_number = version_number(JIM_OS_VERSION),
+                                              .os_version_number = jim_version_at(&version),
                                               .abi = JIM_MODULE_ABI_VERSION };
     jim_service_midi.listen = 0xFFFFu; /* E313: every channel is taken; the keys send on channel 1 */
     jim_service_midi.send_channel = 0;

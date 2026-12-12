@@ -1,6 +1,8 @@
 /* Storage for the core and the sample library (jim/store.h, ADR 0009). Main loop only: JIM_COLD. */
 #include "jim/store.h"
 
+#include "bytes.h"
+#include "sdram.h"
 #include "song.h"
 
 #include "jim/gfx.h"
@@ -110,13 +112,6 @@ JIM_COLD int jim_store_remove(const char *dir, const char *name)
 
 /* ---- the sample library (ADR 0011, E139): every audio file on the drive, where it is ---- */
 
-/* Main-loop data off L1: in SDRAM on the unit (not loaded, not zeroed: each written before it is read). */
-#if defined(__bfin__)
-#define SLOW __attribute__((section(".sdram")))
-#else
-#define SLOW
-#endif
-
 #define FILE_NAME_MAX 40u /* a file's own name, its extension included: longer ones are left out */
 /* A sample's id: the walk's count (21 bits) above its file's place in the index (10 bits: JIM_SAMPLES_FILES_MAX). */
 #define ID_FILE_BITS 10u
@@ -154,17 +149,17 @@ typedef struct lib_index {
 } lib_index;
 
 /* Two: the one shown, and the one a walk is building (shown when complete, so rows never vanish while it walks). */
-static lib_index indices[2] SLOW;
+static lib_index indices[2] MAIN_LOOP_DATA;
 static struct {
     char path[JIM_SAMPLE_PATH_MAX + 1u];
     uint32_t at;   /* the next entry to list */
     uint8_t phase; /* 0: its files; 1: its directories, each walked in turn */
-} stack[DEPTH] SLOW;
+} stack[DEPTH] MAIN_LOOP_DATA;
 static struct {
     char path[JIM_SAMPLE_PATH_MAX + 1u];
     sample_info info;
-} cache SLOW; /* the last sample read's header */
-static uint8_t scratch[PIECE] SLOW;
+} cache MAIN_LOOP_DATA; /* the last sample read's header */
+static uint8_t scratch[PIECE] MAIN_LOOP_DATA;
 
 static struct {
     uint8_t shown, have, walking, depth, dirty, cached;
@@ -752,14 +747,6 @@ JIM_COLD int32_t jim_samples_read(const char *path, uint32_t frame, void *into, 
     return (int32_t)(done * 2u);
 }
 
-JIM_COLD static void put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
 JIM_COLD int jim_samples_add(const void *frames, uint32_t bytes, char *path, uint32_t path_max)
 {
     char stem[16], file[JIM_STORE_NAME_MAX + 1u], probe_byte[4];
@@ -780,10 +767,10 @@ JIM_COLD int jim_samples_add(const void *frames, uint32_t bytes, char *path, uin
         uint8_t h[44] = { 'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
                           0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0, 0, 0 };
         bytes &= ~1u;
-        put32(h + 4, 36u + bytes);
-        put32(h + 24, JIM_SAMPLE_RATE);
-        put32(h + 28, JIM_SAMPLE_RATE * 2u);
-        put32(h + 40, bytes);
+        jim_put32(h + 4, 36u + bytes);
+        jim_put32(h + 24, JIM_SAMPLE_RATE);
+        jim_put32(h + 28, JIM_SAMPLE_RATE * 2u);
+        jim_put32(h + 40, bytes);
         char full[JIM_STORE_PATH_MAX + 1u];
         if (join(full, JIM_SAMPLES_DIR, file) || jim_hal_store_write(full, h, sizeof h, frames, bytes)) {
             return -1;

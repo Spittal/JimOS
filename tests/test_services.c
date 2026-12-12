@@ -1407,9 +1407,11 @@ static void system_only_with_the_capability(void)
     const jim_system_status *s = c.system->state;
     CHECK(s == &jim_service_system);
     CHECK(jim_str_equal(s->os_version, JIM_OS_VERSION));
-    CHECK_EQ_I(s->os_version_number, version_number(JIM_OS_VERSION));
-    CHECK_EQ_I(version_number("1.2.3"), 0x010203);
-    CHECK_EQ_I(version_number("0.10.255"), 0x000AFF);
+    const char *v = JIM_OS_VERSION, *v1 = "1.2.3", *v2 = " 0.10.255 x";
+    CHECK_EQ_I(s->os_version_number, jim_version_at(&v));
+    CHECK_EQ_I(jim_version_at(&v1), 0x010203);
+    CHECK_EQ_I(jim_version_at(&v2), 0x000AFF);
+    CHECK(v2[0] == ' ' && v2[1] == 'x'); /* left after it */
     CHECK_EQ_I(s->abi, JIM_MODULE_ABI_VERSION);
     CHECK(c.system->id == hum.id); /* its own id and its file's version */
     CHECK_EQ_I(c.system->version, 0x010203);

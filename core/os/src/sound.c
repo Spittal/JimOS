@@ -5,6 +5,7 @@
 #include "sound.h"
 
 #include "audio.h"
+#include "bytes.h"
 #include "modules.h"
 #include "state.h" /* E335: the expression's settings at their start */
 #include "jim/hal.h"
@@ -12,18 +13,6 @@
 
 static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
 #define HEADER 16u
-
-JIM_COLD uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    for (uint32_t i = 0; i < bytes; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
-}
 
 /* ---- writing ---- */
 
@@ -208,7 +197,7 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         return -1;
     }
     patch32(&w, 8, w.at - HEADER);
-    patch32(&w, 12, jim_sound_crc32(out + HEADER, w.at - HEADER));
+    patch32(&w, 12, jim_crc32(out + HEADER, w.at - HEADER));
     return (int32_t)w.at;
 }
 
@@ -309,7 +298,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     if (body > bytes - HEADER) {
         return JIM_SOUND_TRUNCATED;
     }
-    if (jim_sound_crc32(in + HEADER, body) != crc) {
+    if (jim_crc32(in + HEADER, body) != crc) {
         return JIM_SOUND_CORRUPT;
     }
     if (format != JIM_SOUND_FORMAT) {

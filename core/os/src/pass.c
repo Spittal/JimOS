@@ -4,11 +4,7 @@
 #include "jim/module.h"
 #include "jim/os.h"
 
-#if defined(__bfin__)
-#define PASS_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 */
-#else
-#define PASS_DATA
-#endif
+#include "sdram.h"
 
 #define STAGES 24u
 #define LONG_US 40000u /* a pass past this is logged: E179, drawing may fill two refreshes (33 ms) on its own */
@@ -26,7 +22,7 @@ static struct {
     const char *sum_name[STAGES];
     uint32_t sum[STAGES];
     uint32_t sums, sum_from;
-} pass PASS_DATA; /* SDRAM isn't zeroed at start: begun before used */
+} pass MAIN_LOOP_DATA; /* SDRAM isn't zeroed at start: begun before used */
 
 /* "N, stage n, ..." appended: the pass's time in us, then its stages of SHOWN_US or more. */
 JIM_COLD static void stages(char *line, int max, uint32_t total_us, const char *const *name, const uint32_t *cycles,
@@ -107,7 +103,7 @@ JIM_COLD void jim_os_pass_end(void)
 
 JIM_COLD void jim_os_pass_report(void)
 {
-    static char line[320] PASS_DATA; /* not on the stack: the platform's report calls this under its own buffers */
+    static char line[320] MAIN_LOOP_DATA; /* not on the stack: the platform's report calls this under its own buffers */
     const uint32_t per_us = jim_hal_cycles_hz() / 1000000u;
     if (per_us && pass.worst_count <= STAGES) {
         jim_str_copy(line, (int)sizeof line, "longest pass: us ");

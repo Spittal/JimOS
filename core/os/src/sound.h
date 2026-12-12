@@ -43,13 +43,7 @@
 #include "jim/module.h"
 #include "jim/os.h"
 
-/* Main-loop buffers off L1 (the core's state there is nearly full, E88): in SDRAM on the unit, zeroed at start with
- * the rest of .sdram (op1.ld, E188). */
-#if defined(__bfin__)
-#define JIM_OS_SLOW __attribute__((section(".sdram")))
-#else
-#define JIM_OS_SLOW
-#endif
+#include "sdram.h" /* its buffers are the main loop's */
 
 #define JIM_SOUND_FORMAT 2u /* 2: the expression's settings in one chunk, the header's format 32 bits */
 #define JIM_SOUND_MAX 4096u    /* a whole sound file, at most (2048 until the endless sequencer's chords, 2026-12-03) */
@@ -105,8 +99,6 @@ typedef struct jim_sound {
 int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t max);
 /* Reads a file into `sound`: JIM_SOUND_OK or a reason above. */
 int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t bytes);
-/* CRC-32 (IEEE, as zip and PNG), for the header and tests. */
-uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes);
 
 /* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). E335: for
  * an instrument that plays by the channel's expression, the expression's settings at their start (a preset is loaded

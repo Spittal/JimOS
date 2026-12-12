@@ -19,11 +19,7 @@
 #include "jim/gfx.h"
 #include "jim/hal.h"
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* the main loop's: SDRAM, zeroed */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 #define STEP 8192u
 #define STEP_URGENT 32768u

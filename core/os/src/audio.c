@@ -37,11 +37,7 @@
 #define INSTALLED 64u /* config.installed: every module given, each once */
 #define PENDING 8u /* removals waiting for the audio path to let go */
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 typedef struct {
     const jim_module *module;
@@ -183,7 +179,7 @@ static uint8_t track_count;
  * capability "input" (a sampler). The main loop's to write, when it sets the source; the audio path reads it (a byte: a source set a
  * block later than this is harmless, a synth ignores an input and a sampler takes none). */
 static uint8_t hears[JIM_UNITS];
-JIM_COLD static int hears_input(const jim_module *e)
+JIM_COLD int jim_audio_hears_input(const jim_module *e)
 {
     return e && (e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) &&
            (jim_os_module_declared(e) & JIM_MODFILE_CAP_INPUT) != 0;
@@ -309,12 +305,6 @@ int jim_audio_request(uint8_t type, int32_t value)
     return jim_audio_request_from(type, value, 0);
 }
 
-JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
-{
-    const jim_action a = { type, 0, 0, value };
-    return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
-}
-
 /* E283: a whole row of a channel's expression, left here by the main loop for the reducer
  * (JIM_ACTION_HOST_EXPRESSION_ALL): a sound loaded. Written again before the reducer took it: the later row wins, and
  * its own action follows. */
@@ -340,21 +330,21 @@ JIM_COLD int jim_audio_expression_all(unsigned channel, const q15 *values, unsig
         shapes_staged[JIM_SHAPES_SOUND] = shapes ? *shapes : jim_service_play_shapes;
     }
     __asm__ volatile("" ::: "memory");
-    return jim_audio_post(JIM_ACTION_HOST_EXPRESSION_ALL, (int32_t)channel);
+    return jim_audio_request(JIM_ACTION_HOST_EXPRESSION_ALL, (int32_t)channel);
 }
 
 JIM_COLD int jim_audio_play_curve(const jim_curve *curve)
 {
     shapes_staged[JIM_SHAPES_ASKED].curve = *curve;
     __asm__ volatile("" ::: "memory");
-    return jim_audio_post(JIM_ACTION_HOST_PLAY_CURVE, 0);
+    return jim_audio_request(JIM_ACTION_HOST_PLAY_CURVE, 0);
 }
 
 JIM_COLD int jim_audio_play_tuning(const jim_tuning *tuning)
 {
     shapes_staged[JIM_SHAPES_ASKED].tuning = *tuning;
     __asm__ volatile("" ::: "memory");
-    return jim_audio_post(JIM_ACTION_HOST_PLAY_TUNING, 0);
+    return jim_audio_request(JIM_ACTION_HOST_PLAY_TUNING, 0);
 }
 
 JIM_COLD void jim_audio_state(jim_transport_status *out)
@@ -877,7 +867,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     jim_module_call_init(e, s, &config);
     view[unit][0].module = e;
-    hears[unit] = (uint8_t)hears_input(e);
+    hears[unit] = (uint8_t)jim_audio_hears_input(e);
     view[unit][0].state = s;
     view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
     starting_values(unit, 0, e);
@@ -964,7 +954,7 @@ JIM_COLD unsigned jim_audio_catalogue(const jim_module *const **list)
     return jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, CATALOGUE);
 }
 
-/* ABI 7 amendment: what is installed (config.installed): the instruments, the catalogue, the modules in the fixed
+/* What is installed (config.installed): the instruments, the catalogue, the modules in the fixed
  * places, each once. Filled at each call; main loop. */
 JIM_COLD unsigned jim_audio_installed(const jim_module *const **list)
 {
@@ -1089,7 +1079,7 @@ JIM_COLD static void follow_input_gain(void)
     if (now.gain_half_db != applied_for) {
         applied_for = now.gain_half_db;
         const int r = jim_hal_input_gain(applied_for);
-        jim_audio_post(JIM_ACTION_HOST_GAIN_APPLIED, r < 0 ? 0 : r);
+        jim_audio_request(JIM_ACTION_HOST_GAIN_APPLIED, r < 0 ? 0 : r);
     }
 }
 
@@ -1240,7 +1230,7 @@ JIM_COLD static void prepare_load(const jim_module *e, void *state, const void *
         jim_hal_log(JIM_LOG_WARN, "module", "its sample isn't in the library");
     }
     *sample_bytes = got > 0 ? (uint32_t)got : 0u;
-    /* ABI 7 amendment: load() gets its saved state 8-byte aligned, as it may read it as its own struct (the unit faults
+    /* load() gets its saved state 8-byte aligned, as it may read it as its own struct (the unit faults
      * on a misaligned 32-bit read: SOUND22 crashed at start restoring a sampler's sound). A sound's state sits in its
      * file wherever the chunk fell: copied here when it isn't aligned. */
     static _Alignas(8) uint8_t aligned[STAGED_STATE_MAX] MAIN_LOOP_DATA;
@@ -1923,7 +1913,7 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     pending[slot].mark = head;
     view[unit][place].module = e;
     if (place == 0) {
-        hears[unit] = (uint8_t)hears_input(e);
+        hears[unit] = (uint8_t)jim_audio_hears_input(e);
     }
     view[unit][place].state = state;
     view[unit][place].bulk = bulk;
@@ -2124,7 +2114,7 @@ JIM_COLD const jim_module *jim_audio_module(jim_slot slot)
     return (unsigned)slot < JIM_SLOTS ? view[slot_unit(slot)][0].module : 0;
 }
 
-/* A place's state for its module's draw (reading) or idle (ABI 3), from the main loop. The view's, which is the audio
+/* A place's state for its module's draw (reading) or idle, from the main loop. The view's, which is the audio
  * path's once the queue is drained: until then the module may not have handled its latest events (E90). */
 JIM_COLD const void *jim_audio_slot_state(jim_unit unit, unsigned place)
 {

@@ -682,7 +682,7 @@ static void test_mixer_recorder_clock(void)
     }
     block();
     CHECK_EQ_I(now->changed_by, t->who);
-    jim_audio_post(JIM_ACTION_SET_TEMPO, 12000); /* back, for the tests after; the core's own: nobody's */
+    jim_audio_request(JIM_ACTION_SET_TEMPO, 12000); /* back, for the tests after; the core's own: nobody's */
     block();
     CHECK_EQ_I(now->changed_by, 0);
     CHECK_EQ_I(now->rate_q16, 65536); /* the OP-1's rule: a tempo set is a new grid */

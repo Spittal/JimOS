@@ -17,6 +17,7 @@
 
 #include "arena.h"
 #include "audio.h"
+#include "bytes.h"
 #include "memory.h"
 #include "services.h"
 #include "song.h"
@@ -113,11 +114,6 @@ static void set_why(char *why, uint32_t max, const char *text)
     if (why && max) {
         jim_str_copy(why, (int)max, text);
     }
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
 /* E343: the default between two modules' process(): nothing (jim/hal.h). The unit defines its own. */
@@ -445,10 +441,7 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     if (!no && !privileged) {
         const char *w = 0;
         if (jim_isolate_open(m, block, block ? f.block_bytes : 0u, &w) != 0) {
-            no = w; /* a module that can't run isolated must declare "privileged" in its manifest */
-            if (jim_isolate_unsupported(m)) {
-                say(JIM_LOG_INFO, f.id, ": it can't run isolated: ", "it needs \"privileged\": true in its module.json");
-            }
+            no = w;
         } else {
             isolating = 1;
         }
@@ -584,15 +577,15 @@ JIM_COLD void jim_os_module_payload(const void *payload, uint32_t bytes)
     if (!p || bytes < SEED_HEAD) {
         return;
     }
-    const uint32_t count = get32(p + 8);
-    if (get32(p) != SEED_MAGIC || get32(p + 4) != 1u || get32(p + 12) != bytes || count > SEED_MAX) {
+    const uint32_t count = jim_get32(p + 8);
+    if (jim_get32(p) != SEED_MAGIC || jim_get32(p + 4) != 1u || jim_get32(p + 12) != bytes || count > SEED_MAX) {
         jim_hal_log(JIM_LOG_ERROR, "module", "the image's default modules are damaged: none used");
         return;
     }
     uint32_t at = SEED_HEAD;
     for (uint32_t i = 0; i < count; i++) {
         jim_modfile_info f;
-        const uint32_t n = at + 12u <= bytes ? get32(p + at + 8u) : 0u;
+        const uint32_t n = at + 12u <= bytes ? jim_get32(p + at + 8u) : 0u;
         const char *no = n && n <= bytes - at ? jim_modfile_check(p + at, n, &f) : "cut short";
         if (no) {
             say(JIM_LOG_ERROR, "the image's default modules: ", no, ": none used");
@@ -603,7 +596,7 @@ JIM_COLD void jim_os_module_payload(const void *payload, uint32_t bytes)
     }
     pay.data = p;
     pay.count = count;
-    pay.key = get32(p + 16);
+    pay.key = jim_get32(p + 16);
 }
 
 static const uint8_t *pay_file(unsigned i)
@@ -613,23 +606,23 @@ static const uint8_t *pay_file(unsigned i)
 
 static uint32_t pay_bytes(unsigned i)
 {
-    return get32(pay_file(i) + 8);
+    return jim_get32(pay_file(i) + 8);
 }
 
 static uint32_t pay_crc(unsigned i)
 {
-    return get32(pay_file(i) + 12);
+    return jim_get32(pay_file(i) + 12);
 }
 
 static uint32_t pay_version(unsigned i)
 {
-    return get32(pay_file(i) + 48);
+    return jim_get32(pay_file(i) + 48);
 }
 
 static const char *pay_id(unsigned i)
 {
     const uint8_t *f = pay_file(i);
-    return (const char *)f + get32(f + 88) + get32(f + 96);
+    return (const char *)f + jim_get32(f + 88) + jim_get32(f + 96);
 }
 
 /* Where a payload's file goes: modules/<id>.jmod (one folder, the owner 2026-12-09: "you dump modules into the modules
@@ -646,10 +639,10 @@ static void pay_path(unsigned i, char *out)
 JIM_COLD static int back_to_file(const char *path)
 {
     uint8_t head[16];
-    if (jim_hal_store_read(path, 0, head, sizeof head) != (int32_t)sizeof head || get32(head) != JIM_MODFILE_MAGIC) {
+    if (jim_hal_store_read(path, 0, head, sizeof head) != (int32_t)sizeof head || jim_get32(head) != JIM_MODFILE_MAGIC) {
         return -1;
     }
-    const uint32_t bytes = get32(head + 8), crc = get32(head + 12);
+    const uint32_t bytes = jim_get32(head + 8), crc = jim_get32(head + 12);
     const uint8_t *file = 0;
     uint8_t *buffer = 0;
     for (unsigned i = 0; i < pay.count && !file; i++) {
@@ -704,32 +697,6 @@ static uint32_t hex_at(const char **s)
     }
 }
 
-static uint32_t number_at(const char **s)
-{
-    uint32_t v = 0;
-    for (; **s >= '0' && **s <= '9'; (*s)++) {
-        v = v * 10u + (uint32_t)(**s - '0');
-    }
-    return v;
-}
-
-/* "1.2.3" as the header's version (a byte each, major from bit 16). */
-static uint32_t version_at(const char **s)
-{
-    for (; **s == ' '; (*s)++) {
-    }
-    uint32_t v = number_at(s) << 16;
-    if (**s == '.') {
-        (*s)++;
-        v |= (number_at(s) & 255u) << 8;
-    }
-    if (**s == '.') {
-        (*s)++;
-        v |= number_at(s) & 255u;
-    }
-    return v;
-}
-
 JIM_COLD static void record_read(void)
 {
     rec.count = 0;
@@ -753,7 +720,7 @@ JIM_COLD static void record_read(void)
             }
             rec.e[rec.count].id[k] = 0;
             const char *s = line + k;
-            rec.e[rec.count].version = version_at(&s);
+            rec.e[rec.count].version = jim_version_at(&s); /* as the header's */
             rec.e[rec.count].crc = hex_at(&s);
             rec.count += k > 0;
         }
@@ -840,7 +807,7 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
         uint8_t head[16];
         const int32_t n = jim_hal_store_read(path, 0, head, sizeof head);
         const int present = n >= 0;
-        const uint32_t file_crc = n == (int32_t)sizeof head && get32(head) == JIM_MODFILE_MAGIC ? get32(head + 12) : 0u;
+        const uint32_t file_crc = n == (int32_t)sizeof head && jim_get32(head) == JIM_MODFILE_MAGIC ? jim_get32(head + 12) : 0u;
         const uint32_t crc = pay_crc(i), version = pay_version(i);
         int r = record_find(pay_id(i));
         int write = 0;
@@ -952,11 +919,11 @@ JIM_COLD static void apply_defaults(int first)
                 say(JIM_LOG_INFO, "none installed for ", places[i].name, ": left empty");
             }
         } else if (unit == JIM_UNIT_INPUT) {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE); /* its init asks for its own (E212) */
+            jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE); /* its init asks for its own (E212) */
             if (jim_os_put(unit, 0, m)) {
                 say(JIM_LOG_WARN, m->id, " refused at its place", "");
             } else {
-                jim_audio_post(JIM_ACTION_HOST_INPUT_SOURCE, 0); /* the list's first row */
+                jim_audio_request(JIM_ACTION_HOST_INPUT_SOURCE, 0); /* the list's first row */
                 char line[48]; /* not say(): `last` stays what the load said, for the developer's tools */
                 jim_str_copy(line, (int)sizeof line, "input: ");
                 jim_str_append(line, (int)sizeof line, m->name);
@@ -1076,9 +1043,9 @@ JIM_COLD static uint32_t next_file(void)
         pay_path(i, mods.path);
         uint8_t head[12];
         if (jim_hal_store_read(mods.path, 0, head, sizeof head) == (int32_t)sizeof head &&
-            get32(head) == JIM_MODFILE_MAGIC && get32(head + 8)) {
+            jim_get32(head) == JIM_MODFILE_MAGIC && jim_get32(head + 8)) {
             mods.claimed[i] = 1;
-            return get32(head + 8);
+            return jim_get32(head + 8);
         }
     }
     mods.phase = 1;
@@ -1138,7 +1105,7 @@ JIM_COLD static void scan_step(void)
         }
         if (mods.got == mods.bytes &&
             load_from(mods.buffer, mods.bytes, "disk", mods.path, 0, 0) < 0) {
-            remember_refused(mods.path, mods.bytes >= 16u ? get32(mods.buffer + 12) : 0u);
+            remember_refused(mods.path, mods.bytes >= 16u ? jim_get32(mods.buffer + 12) : 0u);
         }
         jim_mem_free(mods.buffer);
         mods.buffer = 0;
@@ -1154,7 +1121,7 @@ JIM_COLD static void scan_step(void)
         say(JIM_LOG_WARN, mods.path, " refused: ", "not a module file");
         return;
     }
-    const uint32_t crc = get32(head + 12);
+    const uint32_t crc = jim_get32(head + 12);
     for (unsigned i = 0; i < mods.count; i++) {
         loaded_t *l = &mods.loaded[i];
         if (l->disk && l->crc == crc && jim_str_equal(l->path, mods.path)) {
@@ -1165,14 +1132,14 @@ JIM_COLD static void scan_step(void)
     if (was_refused(mods.path, crc)) {
         return;
     }
-    const int host = get32(head) == JIM_MODFILE_MAGIC && (head[46] | head[47] << 8) == JIM_MODFILE_MACHINE_HOST;
+    const int host = jim_get32(head) == JIM_MODFILE_MAGIC && (head[46] | head[47] << 8) == JIM_MODFILE_MACHINE_HOST;
     if (bytes > (host ? JIM_MODFILE_HOST_MAX : JIM_MODFILE_MAX)) {
         say(JIM_LOG_WARN, mods.path, " refused: ", "too big for a module file");
         remember_refused(mods.path, crc);
         return;
     }
     for (unsigned i = 0; i < pay.count; i++) {
-        if (pay_crc(i) == crc && pay_bytes(i) == bytes && get32(head) == JIM_MODFILE_MAGIC) {
+        if (pay_crc(i) == crc && pay_bytes(i) == bytes && jim_get32(head) == JIM_MODFILE_MAGIC) {
             mods.first_from_image += !mods.ready;
             if (load_from(pay_file(i), bytes, "disk", mods.path, 0, 0) < 0) {
                 remember_refused(mods.path, crc);

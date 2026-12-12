@@ -5,6 +5,7 @@
 #include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
+#include "../core/os/src/bytes.h"
 #include "../core/os/src/sound.h"
 #include "../core/os/src/state.h"
 #include "support/test.h"
@@ -292,8 +293,8 @@ static int32_t encoded(void)
 static void test_crc32(void)
 {
     const uint8_t check[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
-    CHECK_EQ_I(jim_sound_crc32(check, 9), 0xCBF43926u); /* CRC-32's standard check value */
-    CHECK_EQ_I(jim_sound_crc32(check, 0), 0);
+    CHECK_EQ_I(jim_crc32(check, 9), 0xCBF43926u); /* CRC-32's standard check value */
+    CHECK_EQ_I(jim_crc32(check, 0), 0);
 }
 
 /* The format is frozen: these bytes are what JimOS writes, and must always read. */
@@ -321,7 +322,7 @@ static void test_exact_bytes(void)
     CHECK_EQ_I(file[86], 27);                /* the sample's path: its length, then it */
     CHECK(file[87] == 'c' && file[113] == 'w');
     CHECK_EQ_I(file[52 + 71], 0);            /* on */
-    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x3BCBAE34u); /* the whole file: changes only with the format */
+    CHECK_EQ_I(jim_crc32(file, (uint32_t)n), 0x3BCBAE34u); /* the whole file: changes only with the format */
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -434,7 +435,7 @@ static uint32_t chunk_at(int32_t n, const char *tag)
 /* `copy`, `n` bytes of it, with the header's CRC made right again (a test changed its body). */
 static void crc_again(int32_t n)
 {
-    const uint32_t crc = jim_sound_crc32(copy + 16, (uint32_t)n - 16u);
+    const uint32_t crc = jim_crc32(copy + 16, (uint32_t)n - 16u);
     copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
 }
 
@@ -524,7 +525,7 @@ static void test_drum_env(void)
     for (int32_t i = 8; i + 4 < n; i++) { /* the count byte made wrong: refused (the CRC fixed up to reach it) */
         if (file[i] == 'D' && file[i + 1] == 'E' && file[i + 2] == 'N' && file[i + 3] == 'V') {
             file[i + 8] = 5;
-            const uint32_t crc = jim_sound_crc32(file + 16, (uint32_t)n - 16u);
+            const uint32_t crc = jim_crc32(file + 16, (uint32_t)n - 16u);
             file[12] = (uint8_t)crc, file[13] = (uint8_t)(crc >> 8), file[14] = (uint8_t)(crc >> 16);
             file[15] = (uint8_t)(crc >> 24);
             CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_MALFORMED);
@@ -570,13 +571,13 @@ static void test_expression_module(void)
             }
             copy[i + 8] = 0; /* no id */
             const uint32_t body = (uint32_t)n - 16u;
-            const uint32_t crc = jim_sound_crc32(copy + 16, body);
+            const uint32_t crc = jim_crc32(copy + 16, body);
             for (int k = 0; k < 4; k++) {
                 copy[12 + k] = (uint8_t)(crc >> (8 * k));
             }
             CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
             copy[i + 8] = 16; /* longer than its chunk */
-            const uint32_t crc2 = jim_sound_crc32(copy + 16, body);
+            const uint32_t crc2 = jim_crc32(copy + 16, body);
             for (int k = 0; k < 4; k++) {
                 copy[12 + k] = (uint8_t)(crc2 >> (8 * k));
             }
@@ -626,7 +627,7 @@ static void test_refusals(void)
     copy[6] = 0;
     /* a chunk longer than the file, with a CRC that matches it */
     copy[20] = 200;
-    const uint32_t crc = jim_sound_crc32(copy + 16, (uint32_t)n - 16u);
+    const uint32_t crc = jim_crc32(copy + 16, (uint32_t)n - 16u);
     copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
 }
@@ -642,7 +643,7 @@ static void test_unknown_chunk(void)
     for (unsigned i = 0; i < 12; i++) {
         copy[n + (int32_t)i] = extra[i];
     }
-    const uint32_t total = (uint32_t)n + 12u, body = total - 16u, crc = jim_sound_crc32(copy + 16, body);
+    const uint32_t total = (uint32_t)n + 12u, body = total - 16u, crc = jim_crc32(copy + 16, body);
     copy[8] = (uint8_t)body, copy[9] = (uint8_t)(body >> 8), copy[10] = 0, copy[11] = 0;
     copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
     CHECK_EQ_I(jim_sound_decode(&b, copy, total), JIM_SOUND_MALFORMED);

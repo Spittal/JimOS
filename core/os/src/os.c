@@ -10,7 +10,8 @@
 #include "album.h"
 #include "albumname.h" /* E360 */
 #include "audio.h"
-#include "browser.h" /* Presets hook: Platform to take or redo */
+#include "sdram.h"
+#include "browser.h"
 #include "live.h"
 #include "log.h"
 #include "mpe.h"
@@ -62,7 +63,7 @@ static const char saver_logo[] = "JimOS"; /* what the record says it shows: the 
 #define SETTINGS 5 /* rows on the settings page */
 #define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
-#define ROW_UTILITIES 4 /* the utilities (ABI 7 amendment, the owner, 2026-12-07): an orange click opens their list */
+#define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
 #define UTILITIES 8u /* utilities listed at most */
 #define UTILITY_STATE_MAX 4096u /* the open utility's state, at most (MAIN_LOOP_DATA: SDRAM on the unit) */
 #define STORAGE_POLL_MS 250u /* the storage page asks the platform again (the unit's area mounting at start) */
@@ -75,7 +76,6 @@ enum { STACK_EFFECTS, STACK_MODS, STACKS };
 static struct {
     int width, height;
     int mode;
-    uint16_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
     uint8_t enc_held;                /* the encoders held down (bit per encoder): a turn then is a fine one */
     uint16_t scene[JIM_OS_SCENES];   /* E358: the mute scenes, a mask of tape tracks each (0: none chosen) */
     uint8_t scene_held;              /* the scene whose T key is held with shift (1-4), or 0 */
@@ -165,14 +165,7 @@ static struct {
     uint32_t signals_seen; /* ADR 0017: the signals' revision as last drawn */
 } os;
 
-/* The settings' storage page (the owner, 2026-12-04). Main loop only, so in SDRAM on the unit (L1 data is full; not
- * loaded: set at use, `open` at start). */
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram")))
-#else
-#define MAIN_LOOP_DATA
-#endif
-/* The pop-up's words (flash): main loop only, so in SDRAM on the unit too. */
+/* The pop-up's words (flash): main loop only, so in SDRAM on the unit (sdram.h). */
 static struct {
     char label[16], value[16];
 } popup_text MAIN_LOOP_DATA;
@@ -354,11 +347,10 @@ static const jim_module *mode_module(int mode)
     return jim_os_slot_module(mode_unit(mode), mode_place(mode));
 }
 
-/* The values the mode's bars show: its module's, or the blank bars of a mode with none. */
+/* The values the mode's bars show: its module's (null for a mode with none). */
 static uint16_t *mode_values(int mode)
 {
-    uint16_t *v = mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
-    return v ? v : os.blank;
+    return mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
 }
 
 static const void *mode_state(int mode)
@@ -393,7 +385,7 @@ static jim_module_key module_key(jim_key key)
 
 /* The mode's module, and the layer of its controls the encoders reach now: 0, or JIM_PARAM_SHIFT while shift is
  * held and the module has any shift parameter (the module ABI's layers). */
-/* ABI 6: the controls of the page a module shows now (its controls()), or its descriptor's. */
+/* The controls of the page a module shows now (its controls()), or its descriptor's. */
 static jim_controls controls_of(const jim_module *m, const void *state)
 {
     const jim_controls *c = m && m->controls && state ? jim_module_call_controls(m, state) : 0;
@@ -440,7 +432,7 @@ static jim_ui_key ui_key(unsigned mkey)
 }
 
 /* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
- * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its keys (ABI 5),
+ * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its keys,
  * then its `help` lines, notes on anything else. At most `max` lines. */
 static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
 {
@@ -531,10 +523,10 @@ static int step(int v, int delta, const char *const *choices, int fine)
 /* The owner (2026-12-09): an encoder with no click of its own, held down while it turns, turns finely (a tenth of
  * a step). Not in the help: the player finds it. A click a module declares (its tap) or the stack's white click
  * (on, off) keeps the encoder's turns whole. */
-static int fine_turn(const jim_module *m, const jim_controls *k, int p)
+static int fine_turn(const jim_controls *k, int p)
 {
     const int e = p % (int)JIM_PARAM_SHIFT;
-    if (!m || !((os.enc_held >> e) & 1) || (k->taps && k->taps[p]) || (e == 2 && on_stack(os.mode) >= 0)) {
+    if (!((os.enc_held >> e) & 1) || (k->taps && k->taps[p]) || (e == 2 && on_stack(os.mode) >= 0)) {
         return 0;
     }
     return 1;
@@ -955,14 +947,6 @@ static const char *source_name(void)
     return m ? m->name : "";
 }
 
-/* E281: whether a module hears the platform's input in its process(): an instrument whose manifest declares the
- * capability "input" (a sampler). */
-static int hears_input(const jim_module *m)
-{
-    return m && (m->kind == JIM_MODULE_SYNTH || m->kind == JIM_MODULE_DRUM) &&
-           (jim_os_module_declared(m) & JIM_MODFILE_CAP_INPUT) != 0;
-}
-
 /* The instrument on screen when it samples the input (it declares "input": a sampler, the drum sampler), or null. The
  * owner (2026-12-05): its input page is the input's own. With a platform's input (the mic, the line in...: a route),
  * its sampling page ("hold a key to sample"); with an input making its own sound (the library: JIM_ROUTE_NONE), that
@@ -970,7 +954,7 @@ static int hears_input(const jim_module *m)
 static const jim_module *sampling_instrument(void)
 {
     const jim_module *m = os.mode == MODE_SYNTH || os.mode == MODE_DRUM ? jim_os_slot_module(mode_channel(os.mode), 0) : 0;
-    return hears_input(m) ? m : 0;
+    return jim_audio_hears_input(m) ? m : 0;
 }
 
 /* The input for everything (the inputs list's row, E212): the catalogue's `source`-th input module in the input slot,
@@ -985,7 +969,7 @@ static int use_source(int source)
     }
     int now = source >= 0 && source < (int)n ? source : 0;
     if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now]) {
-        jim_audio_post(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE);
+        jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE);
         if (jim_os_put(JIM_UNIT_INPUT, 0, inputs[now]) != 0 && now != 0) {
             now = 0;
             if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[0]) {
@@ -993,7 +977,7 @@ static int use_source(int source)
             }
         }
     }
-    jim_audio_post(JIM_ACTION_HOST_INPUT_SOURCE, now); /* ADR 0012: the shared state says which */
+    jim_audio_request(JIM_ACTION_HOST_INPUT_SOURCE, now); /* ADR 0012: the shared state says which */
     char line[JIM_UI_VALUE_MAX];
     jim_str_copy(line, sizeof line, "input: ");
     jim_str_append(line, sizeof line, inputs[now]->name);
@@ -1107,7 +1091,7 @@ static void slot_list_choose(void)
         if (sampling && from_library) {
             os.input_choice = (uint8_t)(1u + os.list_row);
         } else {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1);
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 1);
         }
         return;
     }
@@ -1150,7 +1134,7 @@ static void __attribute__((noinline)) draw_slot_list(const jim_canvas *c)
 }
 
 /* A stack's row on its list: the name, a value ("off": white's click; "bypassed": the guard's; a modulator's
- * target), and a small bar per listed control in its encoder's colour (ABI 5: blue, green, white). */
+ * target), and a small bar per listed control in its encoder's colour (blue, green, white). */
 static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
 {
     const unsigned place = stack_place(s, unit, i);
@@ -1247,7 +1231,7 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
         jim_str_copy(title, sizeof title, stack_names[s].many);
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        for (unsigned k = 0; k < 3u; k++) { /* blue, green, white: each listed control (ABI 5) */
+        for (unsigned k = 0; k < 3u; k++) { /* blue, green, white: each listed control */
             const int lp = listed_param(m, k);
             if (lp >= 0) {
                 hints[n++] = jim_ui_enc_hint((jim_encoder)(JIM_ENCODER_1 + k), 0, m->params[lp].name, 0);
@@ -1283,7 +1267,7 @@ static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
     jim_ui_big(c, &p, popup_text.label);
 }
 
-/* The modules with settings (ABI 6 amendment, the owner 2026-12-04: "module settings exposed through the settings
+/* The modules with settings (the owner 2026-12-04: "module settings exposed through the settings
  * page"): each unit's source slot's module that declares some, after the settings page's own rows. Up to `max`. */
 static unsigned setting_modules(jim_unit *units, unsigned max)
 {
@@ -1329,10 +1313,6 @@ static void __attribute__((noinline)) param_block(jim_ui_block *b, char *text, c
                                                             "block.shift.enc1", "block.shift.enc2",
                                                             "block.shift.enc3", "block.shift.enc4" };
     *b = (jim_ui_block){ 0, 0, JIM_UI_GAUGE_NONE, 0, 0, 0, records[p] };
-    if (!m) { /* no module: blank blocks */
-        b->record = 0;
-        return;
-    }
     b->label = k->params[p].name;
     if (!b->label) { /* no name: unused, nothing shown (ADR 0020, section 4) */
         return;
@@ -1368,7 +1348,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
         param_block(&blocks[p], block_text[p], module, &k, p);
         shifted |= p >= (int)JIM_PARAM_SHIFT && blocks[p].label != 0;
     }
-    if (module && stack == STACK_MODS) { /* white and orange: the host's, the target and its parameter (ADR 0009) */
+    if (stack == STACK_MODS) { /* white and orange: the host's, the target and its parameter (ADR 0009) */
         const jim_unit u = mode_channel(os.mode);
         const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
         sync_target(u, mk);
@@ -1382,7 +1362,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
                                     (int16_t)(ok && tv ? tv[tp] : 0), VALUE_MAX, 0, "block.enc4" };
     }
     const int lay = layer(&k);
-    for (int e = 0; module && e < (int)JIM_ENCODERS; e++) { /* what the encoders reach now, as the bars recorded it */
+    for (int e = 0; e < (int)JIM_ENCODERS; e++) { /* what the encoders reach now, as the bars recorded it */
         const jim_ui_block *b = &blocks[lay + e];
         static const char *const values[JIM_ENCODERS] = { "encoder.enc1", "encoder.enc2", "encoder.enc3",
                                                           "encoder.enc4" };
@@ -1396,7 +1376,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
             jim_ui_note(values[e], has ? n : b->value, 0, 0, 0, 0);
         }
     }
-    const int visual = module && module->visual;
+    const int visual = module->visual != 0;
     const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, lay != 0, visual);
     if (visual) {
         jim_module_call_visual(module, mode_state(os.mode), c, r.x0, r.y0, r.x1, r.y1);
@@ -1594,7 +1574,7 @@ static void draw_scene(const jim_canvas *c)
         }
         return;
     }
-    if (os.settings && os.utility) { /* a utility's page (ABI 7 amendment) */
+    if (os.settings && os.utility) { /* a utility's page */
         draw_utility(c);
         return;
     }
@@ -1602,7 +1582,7 @@ static void draw_scene(const jim_canvas *c)
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    if (jim_browser_is_open()) { /* Presets hook: Platform to take or redo. The sound browser's page */
+    if (jim_browser_is_open()) { /* The sound browser's page */
         jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
         return;
     }
@@ -1692,7 +1672,7 @@ static void draw_scene(const jim_canvas *c)
         jim_str_copy(place, sizeof place, module->name);
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
-        /* Presets hook: Platform to take or redo. "gears: bass", "3 gears: bass" (the sound's number when it isn't 1) */
+        /* "gears: bass", "3 gears: bass" (the sound's number when it isn't 1) */
         const char *preset = jim_browser_current(unit);
         const int sound = (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) ? jim_sounds_current(unit) : 0;
         if (module && sound) {
@@ -1708,7 +1688,7 @@ static void draw_scene(const jim_canvas *c)
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode], place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
-               : input_now().monitor || hears_input(module) ? source_name() /* heard, or sampled */
+               : input_now().monitor || jim_audio_hears_input(module) ? source_name() /* heard, or sampled */
                                                             : 0);
     if (listing) {
         draw_stack_list(c, stack, unit);
@@ -1748,7 +1728,7 @@ static void draw_scene(const jim_canvas *c)
     if (os.help) {
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
-    } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
+    } else if (module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
         jim_module_call_draw(module, mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         draw_blocks(c, module, stack);
@@ -1765,14 +1745,11 @@ static void draw_scene(const jim_canvas *c)
         }
         if (has_effects(os.mode)) {
             n = shell_t_hints(hints, n, 40);
-        } else if (!module) {
-            hints[n++] = jim_ui_key_hint(JIM_UI_KEY_SYNTH, "synth", 0);
-            hints[n++] = jim_ui_key_hint(JIM_UI_KEY_DRUM, "drum", 0);
         }
         static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
         jim_str_copy(title, sizeof title, os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode]);
         jim_str_append(title, sizeof title, " / ");
-        jim_str_append(title, sizeof title, module ? module->name : "help");
+        jim_str_append(title, sizeof title, module->name);
         jim_ui_hints(c, title, hints, n, os.help_scroll);
     }
 }
@@ -1874,9 +1851,6 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     jim_ui_set_safe(safe);
     jim_ui_set_screen(width, height); /* the safe-area finder measures against it */
     os.mode = MODE_MULTITRACK; /* the owner (2026-12-09): "land on tape every time at start up" (or its empty page) */
-    for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-        os.blank[p] = VALUE_MAX / 2;
-    }
     for (int m = 0; m < MODE_COUNT; m++) {
         os.page[m] = PAGE_SOURCE;
     }
@@ -2028,7 +2002,7 @@ static void storage_refresh(int walk)
     storage.next = os.now_ms + STORAGE_POLL_MS;
 }
 
-/* ---- utilities (ABI 7 amendment, the owner, 2026-12-07): modules about the unit itself, in settings ---- */
+/* ---- utilities (the owner, 2026-12-07): modules about the unit itself, in settings ---- */
 
 /* The open utility's state: one at a time, given fresh each time it opens. Main loop only. A privileged utility's (and
  * any on a platform that isolates nothing) is the shell's, `utility_own` (SDRAM on the unit); an isolated one's is its
@@ -2222,7 +2196,7 @@ static void draw_utility(const jim_canvas *c)
     }
 }
 
-/* ABI 7 amendment: a SET_SAFE_AREA, applied (the pixels hidden on each side); one leaving too little is refused. */
+/* A SET_SAFE_AREA, applied (the pixels hidden on each side); one leaving too little is refused. */
 static void apply_safe_area(int32_t value)
 {
     const uint32_t v = (uint32_t)value;
@@ -2554,7 +2528,7 @@ static void play(jim_key key, int down)
             /* The owner (2026-12-04): rec held, then a key: recording starts with that note and carries on (until
              * stop), as rec + play does but at once. ADR 0012: asked of the state (RECORD), before the note goes, so
              * the note is on the take; the tape, seeing recording asked, records and rolls. */
-            jim_audio_post(JIM_ACTION_RECORD, 1); /* already recording: nothing changes */
+            jim_audio_request(JIM_ACTION_RECORD, 1); /* already recording: nothing changes */
         }
         os.held[k] = (uint8_t)note;
         os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
@@ -2616,10 +2590,10 @@ static int stack_key(jim_key key, int down)
     if (key == JIM_KEY_T1 || key == JIM_KEY_T3 || key == JIM_KEY_T4) {
         const int s = key == JIM_KEY_T4 ? STACK_MODS : STACK_EFFECTS;
         if (down) {
-            jim_browser_close(); /* Presets hook: Platform to take or redo. T1, T3 and T4 leave the browser */
+            jim_browser_close(); /* T1, T3 and T4 leave the browser */
         }
         if (down && key == JIM_KEY_T1 && os.shift && mode != MODE_MASTER) {
-            /* Presets hook: Platform to take or redo. Shift + T1 outside synth and drum (their engines: pages_key,
+            /* Shift + T1 outside synth and drum (their engines: pages_key,
              * E335): the sound browser */
             os.view = VIEW_PAGE;
             os.page[mode] = PAGE_SOURCE;
@@ -2826,7 +2800,7 @@ static int pages_key(jim_key key, int down)
 }
 
 /* Turns on a stack's list and what can be added (E100); 1 if it was one. Orange: the row (shift: moves it); blue,
- * green and white: the row's listed parameters (ABI 5). */
+ * green and white: the row's listed parameters. */
 static int stack_turn(const jim_input *event)
 {
     if (!has_effects(os.mode) || os.view == VIEW_PAGE || os.settings) {
@@ -2851,7 +2825,7 @@ static int stack_turn(const jim_input *event)
         }
     } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_4) {
         os.row = (unsigned)jim_ui_scroll((int)os.row, event->delta, (int)(count + 1u + send_rows(s, unit)));
-    } else if (os.view == VIEW_LIST && os.row < count) { /* blue, green, white: the row's listed controls (ABI 5) */
+    } else if (os.view == VIEW_LIST && os.row < count) { /* blue, green, white: the row's listed controls */
         const unsigned place = stack_place(s, unit, os.row);
         const jim_module *m = jim_os_slot_module(unit, place);
         uint16_t *values = jim_audio_values(unit, place);
@@ -3028,7 +3002,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
-    if (jim_browser_is_open() && !os.help && jim_browser_input(event, os.shift)) { /* Presets hook: Platform to take or redo */
+    if (jim_browser_is_open() && !os.help && jim_browser_input(event, os.shift)) {
         os.dirty = 1;
         return;
     }
@@ -3073,19 +3047,17 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         const jim_module *module = mode_module(os.mode);
         const jim_controls k = controls_of(module, mode_state(os.mode));
         const int p = layer(&k) + event->id; /* shift held: the shift layer's parameter */
-        if (module && !k.params[p].name) {
-            return; /* the module doesn't use this control */
+        if (!module || !k.params[p].name) {
+            return; /* nothing installed here, or the module doesn't use this control */
         }
-        if (module && (k.endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
+        if (k.endless & (1u << p)) { /* endless: the detents, no value kept (tape.md) */
             const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             return;
         }
         uint16_t *value = &mode_values(os.mode)[p];
-        *value = (uint16_t)step(*value, event->delta, module ? module->choices[p] : 0, fine_turn(module, &k, p));
-        if (module) {
-            send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
-        }
+        *value = (uint16_t)step(*value, event->delta, module->choices[p], fine_turn(&k, p));
+        send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         os.dirty = 1;
         return;
     }
@@ -3143,11 +3115,11 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             }
         }
         if (key == JIM_KEY_REC) {
-            jim_audio_post(JIM_ACTION_ARM, down);
+            jim_audio_request(JIM_ACTION_ARM, down);
         } else if (key == JIM_KEY_PLAY && down) {
-            jim_audio_post(JIM_ACTION_START, 0);
+            jim_audio_request(JIM_ACTION_START, 0);
         } else if (key == JIM_KEY_STOP && down && !os.shift) {
-            jim_audio_post(JIM_ACTION_STOP, 0);
+            jim_audio_request(JIM_ACTION_STOP, 0);
         }
         if (!(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
             os.dirty = 1;
@@ -3254,10 +3226,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
          * input is heard and so recorded (tape.md T8). Which input: shift + mic */
         const int on = input_now().monitor;
         if (on && os.over == OVER_INPUT) {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* ADR 0012 */
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* ADR 0012 */
             jim_hal_log(JIM_LOG_INFO, "os", "input off");
         } else if (!on) {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1);
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 1);
             jim_hal_log(JIM_LOG_INFO, "os", "input on");
         }
         jim_browser_close(); /* ADR 0009: its module's page ("no inputs installed" with none) */
@@ -3274,7 +3246,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_hal_log(now < 0 ? JIM_LOG_WARN : JIM_LOG_INFO, "os",
                     now < 0 ? "the master's snapshot doesn't fit: not flipped" : now ? "master M2" : "master M1");
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
-        jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
+        jim_browser_close(); /* A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
         if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
             close_utility();
@@ -3602,7 +3574,7 @@ void jim_os_tick(uint32_t now_ms)
     jim_os_pass_mark("shell");
     if (os.dirty) {
         const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
-        const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
+        const jim_module *module = mode_module(os.mode); /* its main-loop work, once before each frame */
         /* its screen: its own draw(), or the kit's blocks with its visual() and show() (E340: idle() before either);
          * E104: not under help, where its screen isn't drawn */
         if (module && module->idle && (module->draw || module->visual || module->show) && !os.asleep &&
@@ -3752,9 +3724,9 @@ static void follow_input(void)
         os.input_choice = 0;
         const jim_module *sampling = sampling_instrument();
         if (in.route == JIM_ROUTE_NONE || !sampling || os.over != OVER_INPUT) {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1); /* the library again: its page, heard */
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 1); /* the library again: its page, heard */
         } else { /* a platform's input: the sampler's own sampling page, as its mic key */
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0);
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 0);
             os.over = OVER_NONE;
             if (sampling->keys & JIM_MKEY_BIT(JIM_MKEY_MIC)) {
                 const jim_event ev = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)JIM_MKEY_MIC, 0 };
@@ -3778,7 +3750,7 @@ static void follow_input(void)
         } else if (take_sample(path) != 0) {
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
-            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* back to the instrument, its sample in it */
+            jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* back to the instrument, its sample in it */
             os.over = OVER_NONE;
             os.dirty = 1;
         }

@@ -91,8 +91,6 @@ void jim_isolate_close(const jim_module *m);
 /* How many modules are isolated, and whether `m` is (the entry points' test: modules.h). */
 extern volatile uint32_t jim_isolated_count;
 int jim_isolate_is(const jim_module *m);
-/* What the kind of `m` needs that an isolated module can't have yet: null, or why (E285: a utility alone). */
-const char *jim_isolate_unsupported(const jim_module *m);
 
 /* Whether `m`'s memory is its own (isolated, and the platform isolates): its states and bulk come from these. */
 int jim_isolate_has_memory(const jim_module *m);

@@ -17,11 +17,7 @@ _Static_assert(sizeof(JIM_MODSTORE_DIR) + ID_MAX + 1u + JIM_STORAGE_NAME_MAX <= 
                "data/<id>/<name> fits a path");
 _Static_assert(JIM_STORAGE_NAME_MAX == JIM_STORE_NAME_MAX, "a module's file name is the store's");
 
-#if defined(__bfin__)
-#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: off L1, and off the stack */
-#else
-#define MAIN_LOOP_DATA
-#endif
+#include "sdram.h"
 
 /* The path being worked on: one at a time (main loop only), kept off the caller's stack (a privileged module's
  * request runs on its callback's). */

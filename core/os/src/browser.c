@@ -1,7 +1,7 @@
 /*
  * Sounds 1-8 and the sound browser (browser.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD, so on the unit it
  * runs from SDRAM through the instruction cache (E95). Its buffers (two sounds, a file, the eight sounds of each
- * channel: about 45 KB) live in SDRAM too (JIM_OS_SLOW): L1's core state is nearly full.
+ * channel: about 45 KB) live in SDRAM too (MAIN_LOOP_DATA): L1's core state is nearly full.
  *
  * The user's presets are files in the store (jim/store.h): sounds/<synth|drum>/<module id>/<name>.jsnd.
  */
@@ -27,19 +27,19 @@ typedef struct origin {
     char name[JIM_NAME_MAX + 1u];
 } origin;
 
-/* SDRAM, not zeroed (JIM_OS_SLOW): each written before it is read; the per-channel ones once `ready` says so. */
-static jim_sound loading JIM_OS_SLOW;  /* a sound being loaded or kept */
-static jim_sound opened JIM_OS_SLOW;   /* the sound as the browser opened: what "save new preset" saves */
-static uint8_t file[JIM_SOUND_MAX] JIM_OS_SLOW;
-static char users[USERS_MAX][JIM_NAME_MAX + 1u] JIM_OS_SLOW;
-static uint8_t slots[2][JIM_SOUNDS][JIM_SOUND_MAX] JIM_OS_SLOW; /* sounds 1-8 not in play, as files */
-static uint16_t slot_bytes[2][JIM_SOUNDS] JIM_OS_SLOW;          /* 0: never picked */
-static origin slot_origin[2][JIM_SOUNDS] JIM_OS_SLOW;
-static origin came_from[2] JIM_OS_SLOW;
-static const char *left_names[ENGINES_MAX] JIM_OS_SLOW;
-static const char *right_names[ROWS_MAX] JIM_OS_SLOW;
-static uint8_t left_marks[ENGINES_MAX] JIM_OS_SLOW, right_marks[ROWS_MAX] JIM_OS_SLOW;
-static jim_ui_text naming JIM_OS_SLOW; /* E355: the new preset's name, while b.naming */
+/* SDRAM, not zeroed (MAIN_LOOP_DATA): each written before it is read; the per-channel ones once `ready` says so. */
+static jim_sound loading MAIN_LOOP_DATA;  /* a sound being loaded or kept */
+static jim_sound opened MAIN_LOOP_DATA;   /* the sound as the browser opened: what "save new preset" saves */
+static uint8_t file[JIM_SOUND_MAX] MAIN_LOOP_DATA;
+static char users[USERS_MAX][JIM_NAME_MAX + 1u] MAIN_LOOP_DATA;
+static uint8_t slots[2][JIM_SOUNDS][JIM_SOUND_MAX] MAIN_LOOP_DATA; /* sounds 1-8 not in play, as files */
+static uint16_t slot_bytes[2][JIM_SOUNDS] MAIN_LOOP_DATA;          /* 0: never picked */
+static origin slot_origin[2][JIM_SOUNDS] MAIN_LOOP_DATA;
+static origin came_from[2] MAIN_LOOP_DATA;
+static const char *left_names[ENGINES_MAX] MAIN_LOOP_DATA;
+static const char *right_names[ROWS_MAX] MAIN_LOOP_DATA;
+static uint8_t left_marks[ENGINES_MAX] MAIN_LOOP_DATA, right_marks[ROWS_MAX] MAIN_LOOP_DATA;
+static jim_ui_text naming MAIN_LOOP_DATA; /* E355: the new preset's name, while b.naming */
 
 /* L1: small, zeroed at start. */
 static uint8_t ready[2];

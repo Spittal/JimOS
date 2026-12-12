@@ -9,9 +9,9 @@
  * revision has moved since its last frame. So anything a signal feeds is on screen at the next frame, whoever
  * changed it, and no sender needs to know which page is showing.
  *
- * Effects are what a change does beyond the screen (the input jack choosing the line in, the output jack turning the
- * speaker off, the input's route switching the platform's input): registered at start, at most JIM_SIGNAL_EFFECTS in all. An effect may feed other signals or post
- * actions; it must not feed its own signal.
+ * Effects are what a change does beyond the screen (the output jack turning the speaker off, the speaker's switch,
+ * the input's route switching the platform's input): registered at start, at most JIM_SIGNAL_EFFECTS in all. An
+ * effect may feed other signals or post actions; it must not feed its own signal.
  *
  * Main loop only.
  */
