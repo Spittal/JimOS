@@ -7,6 +7,7 @@
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "jim/path.h"
+#include "album.h"
 #include "albumname.h" /* E360 */
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */

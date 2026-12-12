@@ -46,7 +46,7 @@ extern jim_tracks_status jim_service_tracks, jim_service_tracks_lent;
 extern jim_sends_status jim_service_sends, jim_service_sends_lent;
 /* The levels' (E356): the audio path's, written once a chunk while measured (audio.c's jim_audio_meter_levels). */
 extern jim_levels_status jim_service_levels;
-/* The album's (E285): the main loop's (audio.c's jim_audio_album). */
+/* The album's (E285): the main loop's (album.c). */
 extern jim_album_status jim_service_album;
 
 /* MIDI's (E313). The state: the ring of what arrived and the counts are the main loop's (jim_services_midi_in,

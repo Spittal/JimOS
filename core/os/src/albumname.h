@@ -1,7 +1,7 @@
 /*
  * The album's name (E360; E362, the owner, 2026-12-11). Inside core/os. The name is the recorder's: it keeps it in its
  * own state and tells the core (the album service's tell(); services.h's jim_services_album_told), which writes it into
- * the WAV (audio.c). The core only lends its text entry: asked by the recorder through the album service (name()), the
+ * the WAV (album.c). The core only lends its text entry: asked by the recorder through the album service (name()), the
  * UI kit's text entry (jim_ui_text, E355) opens over the album's page with the name told in it, or "ALBUM" while it has
  * none; the shell (os.c) routes input to it while the album's page shows, and draws it. An orange click gives the name
  * typed back to the recorder (the album service's `name`, `named` counted), a blue click leaves it as it was; a key

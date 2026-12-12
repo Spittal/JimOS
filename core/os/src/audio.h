@@ -45,9 +45,7 @@ void jim_audio_collect(void);
  * module's screen once its events have reached the module's state (E90). */
 uint32_t jim_audio_mark(void);
 int jim_audio_reached(uint32_t mark);
-/* Album's recording to storage when it ends (main loop; jim_os_tick calls it). */
-#define JIM_ALBUM_DIR "album"
-#define JIM_ALBUM_FILE "recording.wav"
+/* The album's main-loop pass (album.c's jim_album_step, with the recorder placed); jim_os_tick calls it. */
 void jim_audio_album(void);
 /* E139: whether `unit`'s new source is still having its sample read (the old one plays meanwhile): how far, 0-99, and
  * the sample's path; -1 if not. */
