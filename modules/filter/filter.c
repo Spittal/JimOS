@@ -21,7 +21,7 @@
  * step at a time; the mode and the mix glide per frame (1/128 of the way). The output is the same whatever the host's
  * block size: the control step counts frames in the state, and the shortcuts (no drive, wholly wet) are decided at a
  * step. Inside a step each side runs alone, replaying the same glides (as the drive's channels): one loop for both
- * spilled the Blackfin's registers (505 cycles a frame against 352 now, bench/bench_effect.c, simulator).
+ * spilled the Blackfin's registers (505 cycles a frame against 352 now, the effect benchmark then, simulator; now `jimos module bench filter`).
  *
  * Fixed point (jim/dsp/fixed.h): Q31 signal, no 64-bit arithmetic, no floats. exp2 and log2 here are small
  * approximations, for the controls and the picture only.

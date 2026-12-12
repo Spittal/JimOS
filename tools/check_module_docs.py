@@ -35,7 +35,8 @@ DOCS = (GUIDE, ROOT / "AGENTS.md")
 # names a guide uses as patterns, not as identifiers: `jim_*_service`, `jim_engine_<name>`, a prefix before "..."
 PATTERN = re.compile(r"[*<]|\.\.\.")
 VERBS = {
-    "jimos module": {"list", "info", "test", "check", "build", "new", "push", "install", "remove", "help"},
+    "jimos module": {"list", "info", "test", "check", "build", "bench", "new", "push", "install", "remove",
+                     "help"},
     "jimos-module": {"new", "build", "test", "push", "info"},
     "jimos sdk": {"export", "path", "check"},
 }

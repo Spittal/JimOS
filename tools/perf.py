@@ -16,8 +16,9 @@ usage:
   jimos perf capture RUN.json [--for SECONDS] [--after SECONDS] [--label TEXT]
         follow the unit's log for SECONDS (default 45: four reports), then as read
   jimos perf sim [--out RUN.json] [--build DIR] [--only core]
-        the cycle benchmark's figures from the last `scripts/check.sh --device` (--only core: the core's
-        benchmarks, not the modules')
+        the cycle benchmark's figures from the last `scripts/check.sh --device` (--only core: the ones the baseline,
+        bench/baseline/core-sim.json, keeps; bench/ holds the core's benchmarks only since E404: a module's figures
+        are `jimos module bench DIR --out RUN.json`, a run like these)
   jimos perf diff BEFORE.json AFTER.json [--all]
         both runs side by side, the change in per cent; without --all only the metrics that moved 1 % or more
 
@@ -44,7 +45,7 @@ GROWING = ("audio.rendered", "audio.late", "audio.dmiss", "audio.arena", "audio.
 LARGER = re.compile(r"(frames a second|idle per mille|least free|starts of frame|strips kept|display\.frames$|"
                     r"display\.same|kB/s|rendered)")
 CORE_BENCHES = ("bench_os_audio", "bench_os_audio_isolated", "bench_audio_out", "bench_os_draw", "bench_os_frame", "bench_gfx", "bench_path", "bench_voice",
-                "bench_time", "bench_mixer", "bench_tape", "bench_recorder", "bench_fft")
+                "bench_clock", "bench_fft")
 
 
 def option(args, name, default):

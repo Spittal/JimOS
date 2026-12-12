@@ -51,6 +51,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
 ./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR; install|remove|push --target device|sim (ADR 0018)
+./jimos module bench gears [--out run.json]   # what a module costs as the unit runs it: its .jmod in the core in the Blackfin simulator, every setting at each end, its screen (E404); DIR, ID or FILE.jmod
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos record out.mp4 --do "press drum; down c4; wait 1s; up c4"   # a video: the screen in a drawing of the unit, keys lit, the sound
@@ -111,11 +112,14 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
   (`tests/support/reference.h`).
 - **Golden hashes** change only on purpose: render and inspect the audio, then
   update the constant and explain why in the commit message.
-- **Performance claims** need a benchmark number from `bench/`. Simulator cycles
-  are an instruction-level estimate with no cache, SDRAM or stall model. On the
-  device (E11) compiled code in L1 matched them within 1%, a hand-written
-  kernel ran 18% over: say which kind a figure is, and measure new assembly
-  kernels on the device (docs/architecture.md, "What simulator cycle counts mean").
+- **Performance claims** need a measured number, and say which kind it is. A module's cost: the unit's meters
+  (`jimos perf capture` with it installed) decide; `jimos module bench` is the quick look, the simulator running the
+  module the way the unit does (E404; module code on the unit runs 1.1 to 1.25 times its cycles, E398). The core's own
+  cost: the benchmarks in `bench/`, against `bench/baseline/core-sim.json` (`jimos perf sim --only core`, `perf diff`).
+  Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model: compiled code in L1 matched
+  the device within 1% (E11), a hand-written kernel ran 18% over, so measure new assembly kernels on the device
+  (docs/architecture.md, "What simulator cycle counts mean"). `bench/` holds the core's benchmarks only: a module is
+  never given a file there.
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - **Shared state is read, not written** (docs/architecture.md, principle 6): a module reads the core's state and asks
   for changes; the core decides. Never give one kind of module a private pointer into the core
@@ -145,7 +149,8 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
    the unit: `./jimos module install modules/<name> --target device` (`push`: into RAM only, gone at power-off).
 3. Its tests in the folder, `tests/test_<name>.c` (golden hash plus block-size invariance), added with
    `jim_module_test` in its `CMakeLists.txt`; `./jimos module check modules/<name>` checks the manifest, the layering
-   and runs exactly its tests (`--device`: in the Blackfin simulator too). And a benchmark entry.
+   and runs exactly its tests (`--device`: in the Blackfin simulator too). Its cost: `./jimos module bench modules/<name>`
+   (every setting at each end, against isolation's budget; no file in `bench/`), then the unit's meters.
 4. Without a `draw()`, your page is the UI kit's blocks (docs/plans/ui-kit.md, "Blocks"): give it a picture with
    `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what each key you take does); `help`
    lines are notes on anything else, never "blue: cutoff" or "T3: ..." (docs/plans/ui-kit.md). Name every control

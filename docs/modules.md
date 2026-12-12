@@ -85,6 +85,10 @@ JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
 - To try it as an installed module, read at the simulator's start as the unit reads its own:
   `./jimos module install ~/hum --target sim --store DIR`, then `./jimos sim --store DIR`.
 
+**What it costs.** From the checkout too: `./jimos module bench ~/hum` loads its module file for the unit into JimOS in
+the Blackfin simulator and plays it at every setting's ends, against the budget the unit holds each call to ("What a
+module costs: `jimos module bench`", below). Nothing to write for it.
+
 **5. Build it for the unit, and run it there.**
 
 ```sh
@@ -1528,6 +1532,7 @@ modules/<dir>/
 ./jimos module test modules/gears        # exactly its tests on the host (--device: in the Blackfin simulator too)
 ./jimos module check modules/gears       # module.json against the descriptor, its layering, its tests (--device)
 ./jimos module build modules/gears       # its library for both targets, check, the stack, then the module file
+./jimos module bench modules/gears       # what it costs as the unit runs it ("What a module costs", below)
 ```
 
 `build` writes `build/modules/<id>-<version>.manifest.json` and `.descriptor.json`, then the `.jmod` with
@@ -1550,6 +1555,35 @@ To add one to the tree:
 2. Add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`. If it ships in the default set, also add its
    folder name to `JIM_DEFAULT_MODULES` there.
 3. Its library links only `jim_engine_api`, `jim_dsp` and, to draw, `jim_gfx` and `jim_ui` (`tools/check_layers.py`).
-4. Run `./jimos module check modules/<dir>`, then add a benchmark entry in `bench/` for an audio module.
+4. Run `./jimos module check modules/<dir>`, then `./jimos module bench modules/<dir>` for what it costs (below).
 
 The rest (memory by role, motion, the L1 budget) is in AGENTS.md's "Adding an engine".
+
+## What a module costs: `jimos module bench`
+
+`./jimos module bench DIR|ID|FILE.jmod [--out run.json]` (E404) measures a module the way the unit runs it, with
+nothing written for it: its module file (built here by mkjmod, or by the SDK for a folder outside this tree) is loaded
+into the core in the Blackfin simulator (bench/module_bench.c) as the unit loads a pushed one, isolated unless it is
+privileged, and put where its kind goes: a channel's source, an effect after a saw, the note effect, a modulator routed
+to the saw, the master's place, the tape (also recording and rolling), the mixer beside a tape lending eight tracks,
+the clock, the recorder. A utility has no place in the audio path. The core sends the values (on whole shown steps, as
+a fresh module gets them: E399), the notes (a chord of eight, velocity 100) and the audio, in the unit's 128-frame
+blocks. The cases: the initial values, each setting at each end (a choice: each value), every setting at 0, every one
+at the top, and an instrument's chord two octaves down and up. A line a case:
+
+```
+module bench | grind 32767 | chunk mean 118773 | chunk worst 119136 | cpu/1000 204 | budget/1000 297
+```
+
+`chunk` is its `process()` (a note effect's `notes()`, a modulator's `modulate()`) for one 64-frame chunk, timed as
+isolation times it; `budget/1000` is its worst call from the audio path (an event's too) against
+`JIM_ISOLATE_BUDGET_AUDIO` (400,000 cycles, each call: at 1000 the unit stops the module); `cpu/1000` is its share of
+the audio time, every audio-path call counted. The initial case also gives the core's own meter for its place
+(`meter/1000`, the figure the unit's log shows). Then its screen, where a mode key shows its page: a frame drawn as the
+unit draws it, and its `draw()` alone. It exits 1
+if a case is over the budget and says which cases are within 1.25 times of it: module code on the unit has run 1.1 to
+1.25 times the simulator's cycles (E398), so those are the cases to measure on the unit. `--out` keeps the figures as
+a run for `jimos perf diff`, before and after a change.
+
+The simulator is the quick look; the unit decides (`jimos perf capture` with the module installed). One bench runs at
+a time in a checkout (the program is built around the module file).

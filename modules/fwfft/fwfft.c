@@ -39,7 +39,7 @@
  *   out     dry + mix (wet - dry), the dry delayed as the wet is (320 frames, 7.3 ms: the frame, and half a hop for
  *           the work), so a half mix doesn't comb
  *
- * The cost is in the transforms (bench/bench_effect.c): the forward one with the bins' work runs on the frame's
+ * The cost is in the transforms (`jimos module bench fwfft`): the forward one with the bins' work runs on the frame's
  * boundary, the inverse half a hop later, so a 64-frame chunk carries one of the two, never both. Every frame's work
  * starts at a fixed frame count, not where a block happens to begin: the output is the same for any block size. The
  * mix glides per frame (1/128 of the way, as the drive's); the bins' controls change a frame at a time, and the

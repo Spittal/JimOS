@@ -2,7 +2,7 @@
  * Cycle benchmark for the core's clock (core/os/src/clock.c, docs/plans/m5-time.md), in the Blackfin simulator: its
  * publish and advance per 64-frame chunk (audio.c's CHUNK), over 2,000 chunks (2.9 s), mean and worst. The Time lane's
  * modules (endless, the arpeggiator, twin, the chord, the key, the metronome) are measured as every module is, by
- * `jimos module bench` (bench/module_bench.c, E403). Simulator cycles are an instruction-level estimate with no cache,
+ * `jimos module bench` (bench/module_bench.c, E404). Simulator cycles are an instruction-level estimate with no cache,
  * SDRAM or stall model (docs/architecture.md, "What simulator cycle counts mean"); this is compiled C.
  */
 #include "../core/os/src/clock.h"

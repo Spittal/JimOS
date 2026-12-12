@@ -73,7 +73,7 @@ target_link_libraries(bench_clock PRIVATE jim_os gcc)
 add_test(NAME bench_clock COMMAND bench_clock)
 set_tests_properties(bench_clock PROPERTIES LABELS bench)
 
-# Any module's cost as the unit runs it (E403): its .jmod loaded into the core, isolated, put where its kind goes and
+# Any module's cost as the unit runs it (E404): its .jmod loaded into the core, isolated, put where its kind goes and
 # swept through its settings; see module_bench.c. Not a test: `jimos module bench DIR|FILE.jmod` writes the module
 # file into module-bench/module_bench_file.h (tools/mkjmod.py cfile), builds this and runs it. Until then the header
 # holds no file and the program says so.

@@ -25,7 +25,7 @@
  * saturated as the tape saturates; the live sound is added in full Q31 (it no longer passes through the tape).
  *
  * Track by track over a chunk of 64 frames (accumulators in the state), so a track's gains stay in registers: about
- * 4x faster than frame by frame (bench_mixer). Gains move to a new level or pan over about 12 ms, a frame at a time,
+ * 4x faster than frame by frame (the mixer benchmark then; now `jimos module bench mixer`). Gains move to a new level or pan over about 12 ms, a frame at a time,
  * so turning makes no zipper noise and the result doesn't depend on the block size.
  *
  * Fixed point throughout; no 64-bit products, no division on the audio path (AGENTS.md).

@@ -15,7 +15,7 @@
  *   out    (x * (1 - mix) + w * mix) * level
  *
  * The clipper runs at the base rate, not oversampled: at high drive it aliases. That is the price of "simple"
- * (227 cycles a stereo frame, 2.5% of the audio budget: bench/bench_effect.c, a simulator estimate); an oversampled
+ * (227 cycles a stereo frame, 2.5% of the audio budget: the effect benchmark then, a simulator estimate; now `jimos module bench drive`); an oversampled
  * shaper is a later module, not this one.
  *
  * Every parameter glides to its new value with a one-pole smoother per sample (time constant 128 samples, about

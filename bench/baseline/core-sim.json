@@ -1,5 +1,5 @@
 {
- "label": "the core's benchmarks at acc3792f (after E396)",
+ "label": "the core's benchmarks at acc3792f (after E396); the module benchmarks' figures taken out, the core's clock's renamed (E404)",
  "metrics": {
   "audio_out: audio out | the volume at rest | block mean": {
    "max": 4032.0,
@@ -23,6 +23,18 @@
    "max": 39.4,
    "mean": 39.4,
    "min": 39.4,
+   "n": 1
+  },
+  "clock: time | clock publish + advance | chunk mean": {
+   "max": 169.0,
+   "mean": 169.0,
+   "min": 169.0,
+   "n": 1
+  },
+  "clock: time | clock publish + advance | worst": {
+   "max": 173.0,
+   "mean": 173.0,
+   "min": 173.0,
    "n": 1
   },
   "fft: complex fft 1024 | cycles": {
@@ -119,60 +131,6 @@
    "max": 35.52,
    "mean": 35.52,
    "min": 35.52,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | defaults | block mean": {
-   "max": 5184.0,
-   "mean": 5184.0,
-   "min": 5184.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | defaults | cycles/frame": {
-   "max": 81.0,
-   "mean": 81.0,
-   "min": 81.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | defaults | worst": {
-   "max": 5184.0,
-   "mean": 5184.0,
-   "min": 5184.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | gains moving | block mean": {
-   "max": 8427.0,
-   "mean": 8427.0,
-   "min": 8427.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | gains moving | cycles/frame": {
-   "max": 131.7,
-   "mean": 131.7,
-   "min": 131.7,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | gains moving | worst": {
-   "max": 10715.0,
-   "mean": 10715.0,
-   "min": 10715.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | levels and pans set | block mean": {
-   "max": 8428.0,
-   "mean": 8428.0,
-   "min": 8428.0,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | levels and pans set | cycles/frame": {
-   "max": 131.7,
-   "mean": 131.7,
-   "min": 131.7,
-   "n": 1
-  },
-  "mixer: mixer 8 tracks | levels and pans set | worst": {
-   "max": 10714.0,
-   "mean": 10714.0,
-   "min": 10714.0,
    "n": 1
   },
   "os_audio: core audio | one channel heard | block mean": {
@@ -1595,288 +1553,6 @@
    "max": 29760.0,
    "mean": 29760.0,
    "min": 29760.0,
-   "n": 1
-  },
-  "recorder: recorder | playing | block mean": {
-   "max": 3621.0,
-   "mean": 3621.0,
-   "min": 3621.0,
-   "n": 1
-  },
-  "recorder: recorder | playing | cycles/frame": {
-   "max": 56.6,
-   "mean": 56.6,
-   "min": 56.6,
-   "n": 1
-  },
-  "recorder: recorder | playing | worst": {
-   "max": 3622.0,
-   "mean": 3622.0,
-   "min": 3622.0,
-   "n": 1
-  },
-  "recorder: recorder | recording | block mean": {
-   "max": 5939.0,
-   "mean": 5939.0,
-   "min": 5939.0,
-   "n": 1
-  },
-  "recorder: recorder | recording | cycles/frame": {
-   "max": 92.8,
-   "mean": 92.8,
-   "min": 92.8,
-   "n": 1
-  },
-  "recorder: recorder | recording | worst": {
-   "max": 5967.0,
-   "mean": 5967.0,
-   "min": 5967.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | counting in, clicking | block mean": {
-   "max": 6806.0,
-   "mean": 6806.0,
-   "min": 6806.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | counting in, clicking | cycles/frame": {
-   "max": 106.4,
-   "mean": 106.4,
-   "min": 106.4,
-   "n": 1
-  },
-  "tape: tape 8 tracks | counting in, clicking | worst": {
-   "max": 66128.0,
-   "mean": 66128.0,
-   "min": 66128.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing | block mean": {
-   "max": 58909.0,
-   "mean": 58909.0,
-   "min": 58909.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing | cycles/frame": {
-   "max": 920.5,
-   "mean": 920.5,
-   "min": 920.5,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing | worst": {
-   "max": 58909.0,
-   "mean": 58909.0,
-   "min": 58909.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, four stereo pairs | block mean": {
-   "max": 77138.0,
-   "mean": 77138.0,
-   "min": 77138.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, four stereo pairs | cycles/frame": {
-   "max": 1205.3,
-   "mean": 1205.3,
-   "min": 1205.3,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, four stereo pairs | worst": {
-   "max": 77138.0,
-   "mean": 77138.0,
-   "min": 77138.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, its tracks lent | block mean": {
-   "max": 67944.0,
-   "mean": 67944.0,
-   "min": 67944.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, its tracks lent | cycles/frame": {
-   "max": 1061.7,
-   "mean": 1061.7,
-   "min": 1061.7,
-   "n": 1
-  },
-  "tape: tape 8 tracks | playing, its tracks lent | worst": {
-   "max": 67944.0,
-   "mean": 67944.0,
-   "min": 67944.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | block mean": {
-   "max": 119286.0,
-   "mean": 119286.0,
-   "min": 119286.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | cycles/frame": {
-   "max": 1863.9,
-   "mean": 1863.9,
-   "min": 1863.9,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording a stereo pair, its tracks lent | worst": {
-   "max": 122203.0,
-   "mean": 122203.0,
-   "min": 122203.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording | block mean": {
-   "max": 86621.0,
-   "mean": 86621.0,
-   "min": 86621.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording | cycles/frame": {
-   "max": 1353.5,
-   "mean": 1353.5,
-   "min": 1353.5,
-   "n": 1
-  },
-  "tape: tape 8 tracks | recording | worst": {
-   "max": 89464.0,
-   "mean": 89464.0,
-   "min": 89464.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | running down after stop | block mean": {
-   "max": 58838.0,
-   "mean": 58838.0,
-   "min": 58838.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | running down after stop | cycles/frame": {
-   "max": 919.4,
-   "mean": 919.4,
-   "min": 919.4,
-   "n": 1
-  },
-  "tape: tape 8 tracks | running down after stop | worst": {
-   "max": 58954.0,
-   "mean": 58954.0,
-   "min": 58954.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped | block mean": {
-   "max": 6019.0,
-   "mean": 6019.0,
-   "min": 6019.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped | cycles/frame": {
-   "max": 94.1,
-   "mean": 94.1,
-   "min": 94.1,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped | worst": {
-   "max": 60384.0,
-   "mean": 60384.0,
-   "min": 60384.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped, its tracks lent | block mean": {
-   "max": 7624.0,
-   "mean": 7624.0,
-   "min": 7624.0,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped, its tracks lent | cycles/frame": {
-   "max": 119.2,
-   "mean": 119.2,
-   "min": 119.2,
-   "n": 1
-  },
-  "tape: tape 8 tracks | stopped, its tracks lent | worst": {
-   "max": 69544.0,
-   "mean": 69544.0,
-   "min": 69544.0,
-   "n": 1
-  },
-  "time: time | arp notes(), 1/32T at 300 BPM | chunk mean": {
-   "max": 265.0,
-   "mean": 265.0,
-   "min": 265.0,
-   "n": 1
-  },
-  "time: time | arp notes(), 1/32T at 300 BPM | worst": {
-   "max": 541.0,
-   "mean": 541.0,
-   "min": 541.0,
-   "n": 1
-  },
-  "time: time | chord, six added: a note on and off a chunk | chunk mean": {
-   "max": 3669.0,
-   "mean": 3669.0,
-   "min": 3669.0,
-   "n": 1
-  },
-  "time: time | chord, six added: a note on and off a chunk | worst": {
-   "max": 3670.0,
-   "mean": 3670.0,
-   "min": 3670.0,
-   "n": 1
-  },
-  "time: time | clock publish + advance | chunk mean": {
-   "max": 169.0,
-   "mean": 169.0,
-   "min": 169.0,
-   "n": 1
-  },
-  "time: time | clock publish + advance | worst": {
-   "max": 173.0,
-   "mean": 173.0,
-   "min": 173.0,
-   "n": 1
-  },
-  "time: time | endless notes(), 1/32T at 300 BPM | chunk mean": {
-   "max": 305.0,
-   "mean": 305.0,
-   "min": 305.0,
-   "n": 1
-  },
-  "time: time | endless notes(), 1/32T at 300 BPM | worst": {
-   "max": 827.0,
-   "mean": 827.0,
-   "min": 827.0,
-   "n": 1
-  },
-  "time: time | key: a note on and off a chunk | chunk mean": {
-   "max": 638.0,
-   "mean": 638.0,
-   "min": 638.0,
-   "n": 1
-  },
-  "time: time | key: a note on and off a chunk | worst": {
-   "max": 721.0,
-   "mean": 721.0,
-   "min": 721.0,
-   "n": 1
-  },
-  "time: time | metronome process, clicking at 300 BPM | chunk mean": {
-   "max": 1955.0,
-   "mean": 1955.0,
-   "min": 1955.0,
-   "n": 1
-  },
-  "time: time | metronome process, clicking at 300 BPM | worst": {
-   "max": 5126.0,
-   "mean": 5126.0,
-   "min": 5126.0,
-   "n": 1
-  },
-  "time: time | twin notes(), both sequencers, 1/32T at 300 BPM | chunk mean": {
-   "max": 430.0,
-   "mean": 430.0,
-   "min": 430.0,
-   "n": 1
-  },
-  "time: time | twin notes(), both sequencers, 1/32T at 300 BPM | worst": {
-   "max": 1567.0,
-   "mean": 1567.0,
-   "min": 1567.0,
    "n": 1
   },
   "voice: a 32-bit division, for comparison": {

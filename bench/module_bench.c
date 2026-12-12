@@ -1,5 +1,5 @@
 /*
- * jimos module bench (E403): any module's cost, measured the way the unit runs it, in the Blackfin simulator. Not a
+ * jimos module bench (E404): any module's cost, measured the way the unit runs it, in the Blackfin simulator. Not a
  * benchmark of one module: the module is a module file (.jmod, built for the unit) put into this program by
  * `jimos module bench` (tools/jimos_module.py: mkjmod's cfile, module_bench_file.h), and this program is the core.
  *
@@ -14,10 +14,10 @@
  * The cases: its initial values; each parameter at each end (a choice: each of its values) with the rest initial;
  * every parameter at 0, every one at the top; an instrument's chord two octaves down and up; the tape rolling and
  * recording. A line a case:
- *   module bench | CASE | call mean M | call worst W | cpu/1000 C | budget/1000 B [| meter/1000 U]
- * call: one of its audio-path calls (a 64-frame chunk's process, notes or modulate, and its events), from the
- * isolation's own timing: what the unit holds against JIM_ISOLATE_BUDGET_AUDIO (budget/1000: the worst call's share
- * of it; isolation stops a module at 1000). cpu/1000: its share of the audio time. meter: the core's own CPU meter for
+ *   module bench | CASE | chunk mean M | chunk worst W | cpu/1000 C | budget/1000 B [| meter/1000 U]
+ * chunk: its process (notes, modulate) for one 64-frame chunk, from the isolation's own timing. budget/1000: its worst
+ * call from the audio path (an event's too) against JIM_ISOLATE_BUDGET_AUDIO, as the unit holds each call to it
+ * (isolation stops a module at 1000). cpu/1000: its share of the audio time, every audio-path call counted. meter: the core's own CPU meter for
  * its place, as the unit's log shows it (`jimos perf capture`), for the initial case only (a second of audio). Then its screen, where a mode key shows its page: a
  * frame as the unit draws it (written down as a list, played into 8 strips of 20 rows), and its draw() alone.
  *
@@ -50,7 +50,9 @@ static uint32_t now_ms;
 /* ---- the isolation: calls made directly, timed (the unit's platform switches mode around them: E253) ---- */
 
 static int in_render;
-static uint32_t audio_calls, audio_total, audio_worst, draw_calls, draw_total;
+static const jim_module *module; /* the one measured */
+/* audio: every call from the audio path (its events too), held to the budget; chunk: its process, notes or modulate */
+static uint32_t audio_total, audio_worst, chunk_calls, chunk_total, chunk_worst, draw_calls, draw_total;
 
 static uint32_t iso_call(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
                          uint32_t flags, jim_isolate_end *end)
@@ -65,9 +67,14 @@ static uint32_t iso_call(void *domain, const void *fn, const uint32_t *args, uin
     end->ret = ((six)(uintptr_t)fn)(a[0], a[1], a[2], a[3], a[4], a[5]);
     const uint32_t spent = jim_cycles() - t0;
     if (budget == JIM_ISOLATE_BUDGET_AUDIO) {
-        audio_calls++;
         audio_total += spent;
         audio_worst = spent > audio_worst ? spent : audio_worst;
+        if (module && (fn == (const void *)module->process || fn == (const void *)module->notes ||
+                       fn == (const void *)module->modulate)) {
+            chunk_calls++;
+            chunk_total += spent;
+            chunk_worst = spent > chunk_worst ? spent : chunk_worst;
+        }
     } else if (flags & JIM_ISOLATE_DRAW) {
         draw_calls++;
         draw_total += spent;
@@ -89,7 +96,7 @@ static void iso_close(void *domain)
 }
 
 /* Pages from a pool, given back and taken again: each case puts the module afresh, with the same sizes. */
-#define POOL_BYTES (20u << 20)
+#define POOL_BYTES (12u << 20)
 #define PAGES_MAX 256u
 static _Alignas(4096) uint8_t pool[POOL_BYTES];
 static struct {
@@ -323,11 +330,15 @@ int jim_hal_battery_percent(void)
     return -1;
 }
 
-void jim_hal_log(jim_log_level level, const char *module, const char *text)
+void jim_hal_log(jim_log_level level, const char *from, const char *text)
 {
-    (void)level;
-    (void)module;
-    (void)text; /* quiet: the figures are the output */
+    if (level >= JIM_LOG_WARN) { /* why something was refused or stopped; the rest is quiet: the figures are the output */
+        jim_sim_puts("log: ");
+        jim_sim_puts(from);
+        jim_sim_puts(": ");
+        jim_sim_puts(text);
+        jim_sim_puts("\n");
+    }
 }
 
 
@@ -451,9 +462,14 @@ static void press(const char *name)
 static const uint8_t synth_chord[8] = { 48, 52, 55, 60, 64, 67, 71, 72 }; /* C3 to C5 (bench_instruments, E326) */
 static const uint8_t drum_chord[8] = { 36, 38, 40, 41, 43, 45, 47, 48 };   /* eight of the drum's 24 keys */
 
+/* MIDI plays the instrument chosen last (jim_os_midi): the drum's or the synth's mode key first. */
 static void notes(const jim_module *m, int on, int shift)
 {
-    const uint8_t *chord = m->kind == JIM_MODULE_DRUM || m->kind == JIM_MODULE_DRUM_EXPRESSION ? drum_chord : synth_chord;
+    const int drum = m->kind == JIM_MODULE_DRUM || m->kind == JIM_MODULE_DRUM_EXPRESSION;
+    const uint8_t *chord = drum ? drum_chord : synth_chord;
+    if (on) {
+        press(drum ? "drum" : "synth");
+    }
     for (unsigned k = 0; k < 8u; k++) {
         jim_os_midi(on ? 0x90 : 0x80, (uint8_t)(chord[k] + shift), on ? 100 : 0);
     }
@@ -488,7 +504,6 @@ static where where_of(const jim_module *m)
     }
 }
 
-static const jim_module *module;
 static where at;
 
 /* The module put afresh where its kind goes, with `values` (q15; JIM_OS_NO_VALUE: its initial one; null: all initial)
@@ -538,7 +553,7 @@ static void measure(const char *what, int value, int meter)
 {
     const int input = module->kind == JIM_MODULE_INPUT;
     run(WARM, input);
-    audio_calls = audio_total = audio_worst = 0;
+    audio_total = audio_worst = chunk_calls = chunk_total = chunk_worst = 0;
     run(MEASURED, input);
     const uint32_t frames = MEASURED * BLOCK;
     /* cycles over the frames' time: 400 MHz x frames / 44100 */
@@ -547,10 +562,10 @@ static void measure(const char *what, int value, int meter)
     if (jim_os_module_privileged(module) == 1) {
         jim_sim_puts(" | privileged: not timed by call");
     } else {
-        jim_sim_puts(" | call mean ");
-        jim_sim_put_u32(audio_calls ? audio_total / audio_calls : 0u);
-        jim_sim_puts(" | call worst ");
-        jim_sim_put_u32(audio_worst);
+        jim_sim_puts(" | chunk mean ");
+        jim_sim_put_u32(chunk_calls ? chunk_total / chunk_calls : 0u);
+        jim_sim_puts(" | chunk worst ");
+        jim_sim_put_u32(chunk_worst);
         jim_sim_puts(" | cpu/1000 ");
         jim_sim_put_u32(cpu);
         jim_sim_puts(" | budget/1000 ");
@@ -627,8 +642,8 @@ static void cases(void)
         one("two octaves up", -1, 0, 24);
     }
     if (module->kind == JIM_MODULE_TAPE && place(0) == 0) { /* a take recorded with the chord held, then played */
-        press("tape");
         notes(module, 1, 0);
+        press("tape");
         key("rec", 1);
         press("play");
         key("rec", 0);
@@ -652,10 +667,10 @@ static void screen(void)
         jim_sim_puts("module bench | screen | not measured: no mode key shows its page\n");
         return;
     }
-    press(at.mode);
     if (at.plays) {
         notes(module, 1, 0);
     }
+    press(at.mode); /* after the notes: playing chose the channel */
     run(28, 0);
     uint32_t total = 0, worst = 0;
     draw_calls = draw_total = 0;
@@ -691,7 +706,7 @@ static const char *kind_name(uint32_t kind)
 int main(void)
 {
     static _Alignas(32) uint8_t fast[65536], fast_more[65536];
-    static _Alignas(32) uint8_t slow[16u << 20];
+    static _Alignas(32) uint8_t slow[32u << 20]; /* the tape's and the recorder's big memory fit (the unit gives 20 MB) */
     static _Alignas(32) uint8_t code[2u << 20];
     static _Alignas(32) uint8_t idle_scratch[W * STRIP * 2];
     static uint64_t audio_scratch[1024 / 8];

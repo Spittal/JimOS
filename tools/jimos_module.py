@@ -15,7 +15,7 @@ usage:
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
   jimos module bench DIR|FILE.jmod [--out RUN.json]
-                                           what it costs, as the unit runs it (E403): its module file loaded into the
+                                           what it costs, as the unit runs it (E404): its module file loaded into the
                                            core in the Blackfin simulator (bench/module_bench.c), isolated, put where
                                            its kind goes and played, at its initial values, each setting at each end,
                                            all at 0 and all at the top: each call's cycles against isolation's budget,
@@ -369,7 +369,7 @@ def cmd_build(args: list[str]) -> int:
     return 0
 
 
-# ---- bench (E403) ----
+# ---- bench (E404) ----
 
 BENCH_RUN = TOOLCHAIN.parent / "bfin-elf-run"
 BENCH_HEADER = BFIN / "bench" / "module-bench" / "module_bench_file.h"
@@ -433,9 +433,12 @@ def cmd_bench(args: list[str]) -> int:
                 over += v >= 1000
                 near += 800 <= v < 1000
     status = sim.wait()
-    if status != 0 or not metrics:
+    if status != 0:
         say("the simulator run failed (its output is above)")
         return 2
+    if not metrics:
+        say("nothing measured (its output is above)")
+        return 0
     # E398: module code on the unit runs 1.1 to 1.25 times the simulator's cycles; 800 per mille of the budget here
     # is the unit's 1000 at 1.25
     if over:

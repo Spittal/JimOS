@@ -813,9 +813,9 @@ static void unmark_step(uint32_t now_ms)
 #endif
 
 #if defined(JIM_DIAG_SYNTHS)
-/* jimos-os-synths (E398): every synth engine in turn as the simulator's bench_instruments has it: the module's initial
- * values, the channel's expression as it starts (no storage: nothing restored), 22 s at rest, 22 s with one note
- * (C4), 22 s with the bench's chord of eight (C3 to C5, velocity 100), each phase said in the log so the 10 s reports
+/* jimos-os-synths (E398): every synth engine in turn as the simulator's bench_instruments had it (E326; now
+ * `jimos module bench`): the module's initial values, the channel's expression as it starts (no storage: nothing
+ * restored), 22 s at rest, 22 s with one note (C4), 22 s with the bench's chord of eight (C3 to C5, velocity 100), each phase said in the log so the 10 s reports
  * inside it can be read out (tools/synths_report.py). The notes come as MIDI's do. Run from RAM only. */
 static void diag_synths_step(uint32_t now_ms)
 {

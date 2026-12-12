@@ -16438,3 +16438,63 @@ runs `check_safety.py`, checks the package (S2) and sends; `mkpkg.py release` ch
 one.
 
 **Checks:** `scripts/check.sh` passes.
+
+## E404: A module's cost measured as the unit runs it, by one command; bench/ keeps the core's benchmarks only (2026-12-12, perf lane)
+
+The owner: with the core optimised and work now modules built as self-contained programs on it, the rule "a benchmark
+entry in `bench/`" for every module goes, and the per-module bench files are deleted. In their place, one command for
+any module, in this tree or outside it: `jimos module bench DIR|ID|FILE.jmod [--out RUN.json]`.
+
+**Why the per-module files no longer fitted:** a module is a `.jmod` (ADR 0018) with its tests in its own folder, but
+its benchmark was a C file in the core's tree linking its library, which a module built with the SDK can't have. Each
+file was its own copy of how the core drives a module, and E399 showed what that costs: `bench_collage` timed a quick
+path the unit never takes (the values not sent as the core sends them), 2.3 times off. And the budget is now held at
+run time (isolation stops a call over 400,000 cycles, ADR 0019) and measured on the unit (`jimos perf capture`).
+
+**What `jimos module bench` does** (`tools/jimos_module.py`, `bench/module_bench.c`): the module file, built here by
+mkjmod (the SDK builds one outside the tree), goes into the program as data (`mkjmod.py cfile`); the program is the
+core in the Blackfin simulator, which loads it as the unit loads a pushed file (`jim_os_module_load`: checked, linked
+against the export table), isolated (the isolation's calls made directly and timed, as `bench_os_audio_isolated`'s),
+and puts it where its kind goes: a channel's source; an effect after a saw; the note effect, the expression page or a
+modulator (routed to the saw) on the synth channel; the master's place; the tape (also recording and rolling); the
+mixer beside a tape lending eight tracks; the clock; the recorder. A utility has no place in the audio path. The core
+sends the values (E399's whole shown steps), MIDI notes (a chord of eight, velocity 100, after the channel's mode key)
+and the audio in 128-frame blocks, the main loop ticking between. The cases are E401's: initial, each setting at each
+end (a choice: each value), all at 0, all at the top, an instrument's chord two octaves down and up. A line a case:
+the chunk call's mean and worst (process, notes or modulate), cpu/1000, the worst audio-path call against
+isolation's budget, and for the initial case the core's own meter for the place (as the unit's log has it). Then the
+screen where a mode key shows the page (synth, drum, tape, mixer): a frame as the unit draws it, and its draw() alone.
+Exit 1 if a case is over the budget; cases within 1.25 times of it are named (E398's ratio). `--out`: a run for
+`jimos perf diff`.
+
+**It agrees with the hand-written benchmark it replaces.** Gears (simulator, per mille of the audio time):
+
+| case | E401 (`bench_instruments_sweep`, 32-frame blocks) | `jimos module bench` (through the core) |
+|---|---|---|
+| initial | 142 | 140 (the core's meter: 134) |
+| every setting at the top | 287 | 285 |
+| grind at the top | 206 | 204 |
+| shape at the top | 178 | 176 |
+| every setting at 0 | 122 | 121 |
+
+One of each kind, worst case (per mille, simulator): gears 285, drumsynth 106, tape recording 119, reverb 94, mixer 8,
+mic 3, trim 5, recorder 1, the tempo 2, volume 7, arp and lfo under 1, the expression pages 0 (no audio). Screens:
+gears 1.94 M cycles a frame (its draw() 0.81 M), the tape's 0.42 M, the drum's 0.26 M, the mixer's 0.25 M. A run takes
+40 s (volume) to about 2.5 min (gears' 23 cases), on a machine shared with another lane's simulators. The tape and the
+recorder log "less big memory than it asked": the tape asks 40 MB and works with its 10 MB minimum, as on the unit.
+
+**Not covered:** a utility's page and an effect's page (no mode key shows them), a note effect driven by the
+transport (none runs: the arpeggiator is measured with the chord held), a sample in belt or the sampler. One bench at a
+time in a checkout (the program is built around the file). The platform's change of mode around an isolated call
+(about 800 cycles, E253) is not in the figures.
+
+**Removed** (in `85c19361`, which another lane's commit swept up from this working tree before it was finished, and
+in this one): `bench_engine`, `bench_effect`, `bench_mixer`, `bench_tape`, `bench_recorder`, `bench_drumsynth`,
+`bench_sampler`, `bench_time`, `bench_gears_screen`, `bench_stack_screen`, `bench_sink_hottub`,
+`bench_sink_hottub_screen`, `bench_bricks`, `bench_instruments`, `bench_instruments_sweep`. The core's clock from
+`bench_time` is `bench_clock`. `bench/` keeps the core's benchmarks: the audio path (plain and isolated), the output
+loop, memcpy, the voice, the FFTs, drawing (gfx, paths, the shell's frame and strips) and the M1.6 device mirror. The
+baseline (`bench/baseline/core-sim.json`) loses the module benchmarks' figures (tape, mixer, recorder and the Time
+lane's modules: 54) and keeps the clock's as `clock:`; `jimos perf sim --only core` lists the new set. AGENTS.md's
+rules ("Performance claims", "Adding an engine" step 3), docs/modules.md ("What a module costs") and docs/parallel.md
+say the same. Comments that cited a deleted file now say so; the plans and the ADRs keep their citations as history.

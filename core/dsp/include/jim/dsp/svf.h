@@ -33,7 +33,7 @@
  * change them, and they would be reloaded each sample. Both are JIM_INLINE:
  * inlined early they compile to the code of the recurrence written out in
  * the loop; left to the compiler's later inlining, the drum's voice loops
- * cost 1 to 2 cycles a sample more (bench/bench_drumsynth.c, simulator).
+ * cost 1 to 2 cycles a sample more (the drum synth's benchmark then, simulator; now `jimos module bench drumsynth`).
  */
 #ifndef JIM_DSP_SVF_H
 #define JIM_DSP_SVF_H

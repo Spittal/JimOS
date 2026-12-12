@@ -174,5 +174,6 @@ first.
 **Allowances (next).** Per-module allowances for L1 code and audio CPU go in system-budget.md, with a check at
 merge, once the per-module CPU meters (M4.4) can measure them.
 
-**How each limit is enforced.** L1 overflows fail the link. Audio CPU is measured by the benchmarks (`bench/`)
-and on the unit by the Platform lane.
+**How each limit is enforced.** L1 overflows fail the link. A module's audio CPU is held by isolation on the unit (a
+call over its budget stops the module, ADR 0019), measured before that by `jimos module bench` (E404) and on the unit
+by its meters (`jimos perf capture`, the Platform lane). The core's own cost is the benchmarks in `bench/`.

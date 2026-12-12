@@ -19,7 +19,8 @@
  * Main loop only (a utility). Motion by time (jim_ui_time), smoothed in idle(); draw() only reads. Drawn with paths in
  * the house style (docs/drawing.md): 1.4 px lines in each kind's colour, the towers glass (their sides not filled, as
  * the PS2's are clear), each tower's top an opaque faded tint of its colour. At 42 frames a second: a frame is 2.46 M
- * simulator cycles with every tower up (bench_stack_screen; Gears' 2.55 M runs at 42 on the unit), ADR 0015.
+ * simulator cycles with every tower up (the stack's screen benchmark then; Gears' 2.55 M runs at 42 on the unit),
+ * ADR 0015.
  */
 #include "jim/engines/stack.h"
 
@@ -365,7 +366,7 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
         shows[1 + i] = (p->x - a->x) * (q->y - a->y) - (p->y - a->y) * (q->x - a->x) <= 0;
     }
     /* Its silhouette, the convex hull of its corners, stroked as one closed line (good joins all round). Not filled:
-     * hiding what is behind cost 0.92 M cycles a frame (bench_stack_screen), the sides' fills before it 1.8 M. */
+     * hiding what is behind cost 0.92 M cycles a frame (the stack's screen benchmark then), the sides' fills before it 1.8 M. */
     for (int i = 0; i < 4; i++) {
         all[i] = b[i], all[4 + i] = t[i];
     }
@@ -423,7 +424,7 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
         }
     }
     /* the seams: a line round the showing sides between each two blocks (a pair, the gap's two edges, cost 0.55 M
-     * cycles a frame more than these: bench_stack_screen) */
+     * cycles a frame more than these: the stack's screen benchmark then) */
     const int32_t pitch = (h + CUBE_GAP) / (seams + 1);
     for (int g = 1; g <= seams; g++) {
         {
