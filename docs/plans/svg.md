@@ -33,7 +33,7 @@ with are gone (Gears draws with paths). The prototype is in git history at 762ba
 ## What the stock files use
 
 The stock OP-1 ships 61 SVG screens at 320 x 160 (Illustrator SVG 1.1). Counts only, from
-`tools/research/firmware/svg_survey.py` and `tools/research/firmware/svg_features.py` on
+two survey scripts (`svg_survey.py`, `svg_features.py`: removed with `tools/research/` in E403; in the history) on
 `local/firmware-analysis/extracted/content/display/` (no art, ids or coordinates are copied):
 
 | Feature | Count | What a JimOS subset needs |
