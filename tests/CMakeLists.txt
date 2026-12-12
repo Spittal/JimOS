@@ -3,6 +3,7 @@
 set(JIM_TESTS
     test_fixed:jim_dsp
     test_mem:jim_dsp
+    test_audio_out:jim_dsp
     test_osc_sine:jim_dsp
     test_osc_blep:jim_dsp
     test_svf:jim_dsp
@@ -152,6 +153,9 @@ endif()
 # ADR 0020's log service (core/os/src/log.c), compiled alone with what it asks of the core stubbed.
 target_include_directories(test_log_service PRIVATE ${PROJECT_SOURCE_DIR}/core/os/include ${PROJECT_SOURCE_DIR}/core/hal/include
                            ${PROJECT_SOURCE_DIR}/core/engine/include)
+
+# The audio interrupt's output loop (platform/op1/src/audio_out.h, E388): plain C from platform/op1, on both targets.
+target_include_directories(test_audio_out PRIVATE ${PROJECT_SOURCE_DIR}/platform/op1/include)
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)

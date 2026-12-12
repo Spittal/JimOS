@@ -6,6 +6,8 @@
 #include "jim/os.h"
 #include "jim/platform/op1_cycles.h"
 
+#include "audio_out.h"
+
 void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
 #ifdef JIM_TEST_ISOLATE
 void jim_op1_isolate_test_audio(const int32_t *in); /* isolate_test.c (E220) */
@@ -137,28 +139,19 @@ static void render(uint32_t half)
         jim_op1_usb_audio_mix(left, right, JIM_OP1_AUDIO_HALF);
     }
     uint32_t *out = ring + half * HALF_WORDS;
-    uint32_t loudest = peak, loud = heard;
     const int32_t target = gain_target;
-    const int32_t step = (target - gain_now) * 256 / (int32_t)JIM_OP1_AUDIO_HALF; /* Q15 << 8 a frame */
-    int32_t g = gain_now * 256;
-    for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
-        g += step;
-        const q15 gain = (q15)(g >> 8);
-        out[2u * i] = (uint32_t)q31_mul_q15(left[i], gain);
-        out[2u * i + 1u] = (uint32_t)q31_mul_q15(right[i], gain);
-        /* the digital level, before the volume knob (the owner, 2026-12-01: dBFS, not what the speaker plays) */
-        const uint32_t ml = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
-        const uint32_t mr = right[i] < 0 ? (uint32_t)-(right[i] + 1) : (uint32_t)right[i];
-        loud = ml > loud ? ml : loud;
-        loud = mr > loud ? mr : loud;
-        const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
-        if (m > loudest) {
-            loudest = m;
-        }
-    }
+    /* The volume, and the digital level before the volume knob (the owner, 2026-12-01: dBFS, not what the speaker
+     * plays). E388: the loop is audio_out.h's, where a benchmark and a test reach it. Both gains are 0 to 32767
+     * (jim_op1_audio_set_gain; gain_now starts at 0 and only ever takes the target's value), as it needs. */
+    uint32_t loudest = 0, loud = 0; /* this half's: the left's magnitude, and the larger of both sides' */
+    jim_op1_audio_out(out, left, right, gain_now, target, &loudest, &loud);
     gain_now = target;
-    peak = loudest;
-    heard = loud;
+    if (loudest > peak) {
+        peak = loudest;
+    }
+    if (loud > heard) {
+        heard = loud;
+    }
     rendered = rendered + 1u;
     if (playing() == half) { /* the DMA reached it before it was done: a glitch */
         late = late + 1u;

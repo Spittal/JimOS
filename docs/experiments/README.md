@@ -15132,7 +15132,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | open |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
-| 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | open |
+| 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | open |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
 | 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
@@ -15702,7 +15702,63 @@ one 16-bit word at a time into SDRAM, behind the video's and the audio's DMA). D
 would need a second strip in L1 (12.8 KB; L1 has none to give). The list written is the larger cost on this page:
 5.7 to 8.2 ms a frame, the tape's own drawing.
 
-## E388: reserved (perf lane, the audio path: the audit's 10, 11, 17)
+## E388: The audio path's smaller findings: the output loop 53 % shorter, a meter 500 cycles a block less, the exchange's copies left (2026-12-11, perf lane)
+
+The audit's 10, 17 and 11 (E373). Simulator and host only: the unit was not with this lane, so nothing here is
+measured on it. Every figure is simulator cycles of compiled code (an instruction-level estimate: no cache, SDRAM or
+stall model).
+
+### 10. The platform's output loop (`platform/op1/src/audio_op1.c`)
+
+**What it did, a frame, in the installed image (the disassembly): 57 instructions.** Per side, `q31_mul_q15` with its
+overflow case worked out every sample (a compare of the gain with -32768, one of the sample with -2^31, their AND, a
+subtraction), two 32-bit multiplies (three cycles each), and the constants 0x4000 and 0x80000000 fetched or built
+again each time: the loop keeps more values than there are data registers, so eight moves a frame went through
+the index and base registers. Then the two meters: a magnitude a side (a shift and an exclusive or) and three compares
+with conditional moves. The gain ramped every frame although the knob is at rest in every block but a turn's.
+
+**No benchmark saw it** (the loop is in the interrupt, in a file only the unit's images compile), so first the loop
+went, unchanged, into `platform/op1/src/audio_out.h` (arithmetic on memory: no register of any chip), and
+**`bench_audio_out`** (new; in `./jimos perf sim --only core`) runs it alone, a 128-frame block, -O3 as audio_op1.c is.
+
+**Changed (`audio_out.h`; audio_op1.c calls it, its register accesses and their order untouched):**
+
+- the gain is 0 to 32767 (`jim_op1_audio_set_gain` clamps it; `gain_now` starts at 0 and only takes the target's
+  value; a ramp's steps lie between the two), so the overflow case (-2^31 by -32768) cannot happen and its three
+  instructions a sample go; the cast to `q15` changes nothing;
+- the low product is of two unsigned 16-bit numbers, one instruction and one cycle (`R0 = R1.L * R2.L (FU)`); the high
+  one stayed a 32-bit multiply (GCC's choice; the same number);
+- the meters as `peak_of` takes them (E356): each side's largest and smallest sample, two instructions a sample
+  (`MAX`, `MIN`), the magnitude and the compare with the meter once, after the loop;
+- with the knob at rest the gain is one number;
+- a side at a time, in one function called twice (`jim_op1_audio_side`, three arguments): every value has a register,
+  and L1 holds the two loops once.
+
+| `bench_audio_out`, simulator cycles a 128-frame block | before | after | |
+|---|---|---|---|
+| the volume at rest | 8648 | 4032 | 53 % less: 67.6 cycles a frame to 31.5 |
+| the volume turning | 8649 | 5047 | 42 % less: 39.4 a frame |
+
+**4616 cycles a block less, every block**: 0.4 % of a block's time on the unit (1,160,960 cycles), if the unit follows
+the simulator as compiled L1 code has (E11: within 1 %). The audit's estimate was "about 5 K". L1 code +40 bytes (576
+free in `jimos-os`); the stack's worst case unchanged (432 free, margin 400: with five arguments, or with the meters
+read before the call, the interrupt's frame grew 16 to 24 bytes, so it has three and reads them after).
+
+**The same bits: what is verified and what is not.**
+
+- *Verified:* `tests/test_audio_out.c` (new, host and the Blackfin simulator, so the Blackfin compiler's code for the
+  new loop at -O3) runs the new loop against the old one, kept there word for word: the words for the codec's ring and
+  both meters equal, with the knob at rest at 58 gains and ramping between 424 pairs of gains (every pair of 18 edge
+  gains, 100 random pairs) for five kinds of block each (random, quiet, edge values, one side only negative, silence
+  but one sample), the meters starting from 8 held values each; and the scaling alone against `q31_mul_q15` for 34 edge
+  samples at every gain from 0 to 32767 and 200,000 random samples. Changing the rounding constant, or the smallest
+  sample kept, fails it.
+- *By reasoning:* the meters are read after the loop where they were read before it, and written only when raised
+  where they were written always. Their other reader and writer is the main loop (`jim_op1_audio_peak`,
+  `jim_op1_audio_heard`: read, then zero), which cannot run inside the interrupt, so it sees the same values.
+- *Not verified:* the unit's image itself. No simulator test runs audio_op1.c (its interrupt, its DMA), and nothing
+  was run on the unit. **To be measured there:** `audio: render mean per mille` before and after (about 4 per mille
+  expected), and the sound by ear and by `jim_op1_audio_peak`'s report line with the knob at rest and turning.
 
 ## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
 
