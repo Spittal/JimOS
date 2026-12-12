@@ -25,7 +25,8 @@ usage:
   jimos screenshot OUT.png --target device
                                            what a running jimos-os image shows (E64, vendor request 7; reads
                                            only), about 1,600 requests
-  jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
+  jimos test [--update-goldens] [NAME...]  the core's simulator sessions, tests/ui (all, or the NAMEd ones)
+                                           A module's sessions are in its folder: jimos module test DIR
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
                                            anywhere (tools/jimos_sdk.py; docs/modules.md)
   jimos run IMAGE.ldr [--target device]

@@ -31,9 +31,11 @@ What DIR holds:
                             kit; the test support's runner and scenarios; and the module host with the core it hosts
                             (libjim_module_host, libjim_module_place, libjim_os, libjim_hal_none: linked by `jimos-module test`, never
                             named by a test)
-  host/sim/                 the simulator (jimos-sim), the bundled set it starts with (seed.bin) and every module of
-                            this JimOS as a simulator's module file (jmod/ID.jmod): a module's sessions run here, and
-                            the module host installs another module from jmod/ (jim_host_install)
+  host/sim/                 the simulator (jimos-sim), the bundled set (seed.bin) and every module of this JimOS as a
+                            simulator's module file (jmod/ID.jmod): a module's sessions run here, and the module
+                            host installs another module from jmod/ (jim_host_install). And the test modules
+                            (tests/modules: jmod/test/test.*.jmod, the sets seed-tests*.bin): what a module's
+                            session runs among. They are the simulator's files only: never bundled, never for a unit
   test/support/             the test support a module's tests include as "support/...": test.h (CHECK, RUN, the golden
                             hash) and its runner, module_checks.h, expression.h, transport_quiet.h, input_service.h,
                             note_runner.h,
@@ -73,7 +75,7 @@ HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", 
              "jim_runtime": "tests/support/runner", "jim_scenarios": "tests/support/runner",
              "jim_module_host": "tests/support/host", "jim_module_place": "tests/support/host", "jim_os": "core/os",
              "jim_hal_none": "tests/support/host"}  # the HAL with nothing behind it, for the hosted core
-TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
+TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
@@ -171,6 +173,7 @@ def sources() -> list[Path]:
         out += list((ROOT / d).rglob("*.c"))
     out += list((ROOT / "core" / "os" / "src").glob("*.h")) + list((ROOT / SIM).glob("*.[ch]"))
     out += list((ROOT / "modules").glob("*/*.c")) + list((ROOT / "modules").glob("*/module.json"))  # host/sim/jmod
+    out += list((ROOT / "tests" / "modules").glob("*"))  # host/sim/jmod/test, seed-tests*.bin
     return out
 
 
@@ -191,7 +194,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
         return fail("no Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
     else:
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
-        build("host", [*HOST_LIBS, "jimos-sim", "jim_sim_seed"])
+        build("host", [*HOST_LIBS, "jimos-sim", "jim_sim_seed", "jim_test_seeds"])
         build("bfin-sim", ["jimos-os-empty"])
     if out.exists():
         shutil.rmtree(out)
@@ -219,6 +222,13 @@ def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
     shutil.copyfile(host / SIM / "seed.bin", out / "host/sim/seed.bin")
     for jmod in sorted((host / SIM / "jmod").glob("*.jmod")):
         shutil.copyfile(jmod, out / "host/sim/jmod" / jmod.name)
+    # the test modules (tests/modules) and their sets: what a module's session runs among (`boot seed tests`), never
+    # bundled, never for a unit (the simulator's files only)
+    (out / "host/sim/jmod/test").mkdir()
+    for jmod in sorted((host / SIM / "jmod" / "test").glob("test.*.jmod")):
+        shutil.copyfile(jmod, out / "host/sim/jmod/test" / jmod.name)
+    for seed in sorted((host / SIM).glob("seed-tests*.bin")):
+        shutil.copyfile(seed, out / "host/sim" / seed.name)
     (out / "tools").mkdir()
     for t in TOOLS:
         shutil.copyfile(ROOT / "tools" / t, out / "tools" / t)

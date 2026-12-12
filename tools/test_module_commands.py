@@ -121,7 +121,8 @@ def of_the_tree(work: Path) -> None:
     jimos("module", "info", "status", has="runs     isolated")
     info = parsed(jimos("module", "info", "org.jimos.status", "--json"), "jimos module info --json")
     check(info.get("manifest", {}).get("id") == "org.jimos.status" and info.get("problems") == [] and
-          sorted(info.get("tests", [])) == ["moved_status", "test_status"] and  # its own, and the moved-state check
+          sorted(info.get("tests", [])) == ["moved_status", "test_status", "ui_module_status"] and  # its own, the
+          # moved-state check and its sessions
           info.get("computed", {}).get("state_size", 0) > 0,
           f"jimos module info org.jimos.status --json: not status's manifest, computed fields and tests: {info}")
     jimos("module", "info", "no_such_module", status=2, has="no module folder or id")

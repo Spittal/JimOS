@@ -18,7 +18,7 @@ wait 100ms
 expect ui metronome.groove_type == accent
 expect ui metronome.groove == +60
 press play
-wait 2030ms                       # the bar's first beat: its tile lit, the tempo flashing
+wait 1700ms                       # a bar's first beat (the test tape's transport): its tile lit, the tempo flashing
 expect ui metronome.beat == 1
 expect ui metronome.click == click on
 expect screen golden/groove-accent-playing.png

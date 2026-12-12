@@ -1593,10 +1593,22 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
 
 **Sessions** are in the folder too: `tests/ui/*.jss`, their goldens beside them in `tests/ui/golden/`.
 `jimos-module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
-- Your module's file is in the simulator's modules folder when the session starts, among the bundled set, as on a
-  unit it was installed on. Nothing else about what is installed changes.
-- A session whose first line is `boot seed none` has your module alone: the first module of a kind fills its place.
-- Any other module a session needs, it loads itself: `module load PATH`.
+- Your module is installed first, among **the test modules**: a small module of each kind, made for tests (tone
+  and tone 2 the synths, hit and hit 2 the drums, reel the tape, desk the mixer, disc the recorder, tick the clock,
+  gain and gain 2 the effects, octave the note effect, ramp the modulator, feed and feed 2 the inputs, style and drum
+  style the expression pages, count and card the utilities). The first installed of a kind fills its place, so your
+  synth is the synth channel's source, your tape the tape; an effect, a note effect or a modulator is the first row
+  of its list, for the session to put in a place. The places your module doesn't fill hold a test module: a tape's
+  session has a mixer (desk), an effect's has a sound to change (tone).
+- The test modules are the SDK's (`host/sim/jmod/test/`, the set `seed-tests.bin`; in a tree, `tests/modules/`).
+  They are the simulator's files only: never bundled, never on a unit. No other author's module is in the session,
+  so a change to someone else's module can't fail yours.
+- A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules with
+  yours after them (the test modules fill the places); `boot seed bundled` JimOS's bundled set, as on a unit your
+  module was installed on.
+- A session that is about working with one particular other module says so by loading it:
+  `module load build:jmod/org.jimos.tape.jmod` (the SDK's `host/sim/jmod/`). It then fails when that module
+  changes what the session looks at: keep such sessions few, and say why at the top.
 - `--update-goldens` writes the goldens; a session's name after `DIR` runs that one. Look at every PNG it writes.
 
 **The moved-state check** (ADR 0013, docs/memory.md): `jimos-module build` builds the SDK's `test/support/moved.c`

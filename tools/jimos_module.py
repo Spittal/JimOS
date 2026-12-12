@@ -12,8 +12,8 @@ usage:
                                            builds and runs exactly that module's tests on the host (ctest's label
                                            module:<dir>): its C tests, the moved-state check (ADR 0013) and its
                                            sessions (DIR/tests/ui/*.jss in the simulator, against the goldens in
-                                           DIR/tests/ui/golden/; the module's file is in the simulator's modules folder
-                                           when a session starts, among the bundled set; `boot seed none` first in
+                                           DIR/tests/ui/golden/; the module is installed first, among the test
+                                           modules (tests/modules), when a session starts; `boot seed none` first in
                                            a session: it alone); --device: the C tests in the Blackfin simulator too;
                                            --update-goldens: its sessions (all, or the SESSIONs named) run alone and
                                            their goldens written: look at each PNG

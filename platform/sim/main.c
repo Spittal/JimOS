@@ -8,9 +8,10 @@
  *        [--update-goldens] [--modules DIR] [--seed NAME|none]   (--store: keep the store in DIR; without it each
  *        session starts with an empty one; --modules: a folder watched for host module libraries (.so) and host module
  *        files (.jmod), each loaded into RAM
- *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the bundled set the
- *        simulator starts with, as an image carries it (ADR 0018): seed.bin beside jimos-sim by default, seed-NAME.bin,
- *        or none: the OS with no modules)
+ *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the set of modules the
+ *        simulator starts with, as an image carries one (ADR 0018): the bundled set by default (seed.bin beside
+ *        jimos-sim; also "bundled"), seed-NAME.bin ("tests": the test modules, tests/modules), a payload's path
+ *        (FILE.bin with a '/' in it, as tools/mkseed.py builds one), or none: the OS with no modules)
  *
  * No module is linked into the simulator, as none is into the unit's image (ADR 0018): every module is a file in the
  * store's modules folder (modules/<id>.jmod, the simulator's kind: a host library inside, jim/modfile.h), seeded
@@ -80,7 +81,7 @@
  *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one;
  *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
- *   boot seed NAME|none      first in a session only (before any other command): as --seed
+ *   boot seed NAME|none      first in a session only (before any other command): as --seed, and instead of it
  *   seed NAME|none           the seed rules again with another bundled set (build/host/platform/sim/seed-NAME.bin),
  *                            as the first start of a new version would: the modules folder then read again
  *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
@@ -892,8 +893,9 @@ static const jim_module *open_library(const void *bytes, uint32_t n, void **hand
     return m;
 }
 
-/* ADR 0018: the bundled set the build made (tools/mkseed.py), as the image carries it: seed.bin beside jimos-sim, or
- * seed-NAME.bin; "none": no modules. Kept for the session (the core links from it). */
+/* ADR 0018: the bundled set the build made (tools/mkseed.py), as the image carries it: seed.bin beside jimos-sim
+ * (also by the name "bundled"), or seed-NAME.bin, or a payload's path (a name with a '/'); "none": no modules. Kept for
+ * the session (the core links from it). */
 static int use_seed(const char *name)
 {
     if (name && !strcmp(name, "none")) {
@@ -901,7 +903,14 @@ static int use_seed(const char *name)
         return 0;
     }
     char path[1400];
-    snprintf(path, sizeof path, "%sseed%s%s.bin", exe_dir, name ? "-" : "", name ? name : "");
+    if (name && !strcmp(name, "bundled")) {
+        name = NULL;
+    }
+    if (name && strchr(name, '/')) { /* a payload anywhere (a module's sessions: tools/jimos_module_sdk.py) */
+        snprintf(path, sizeof path, "%s", name);
+    } else {
+        snprintf(path, sizeof path, "%sseed%s%s.bin", exe_dir, name ? "-" : "", name ? name : "");
+    }
     FILE *f = fopen(path, "rb");
     if (!f) {
         return -1;
