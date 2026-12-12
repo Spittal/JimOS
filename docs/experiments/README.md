@@ -16359,3 +16359,28 @@ neighbour needs no wrap (the tables' layout, for about 5 instructions a read). T
 instructions a read, three 32-bit multiplies of 3 cycles each among them (PRM 2-45: `Dreg *= Dreg`, multicycle).
 
 **Checks:** `jimos module check modules/fabric` and `scripts/check.sh --device` pass.
+
+## E401: Every synth's worst case by its settings: none near the budget (2026-12-12, perf lane)
+
+E398 found Collage stopped by isolation's budget (400,000 cycles a call of 64 frames: 689 per mille of a block) at
+its first sound, so: can a setting do that to any other? A new benchmark, `bench_instruments_sweep` (simulator, 1 min
+52 s): eight notes held as `bench_instruments`, then one setting at a time at each end (a choice: each value),
+every setting at 0, every setting at its top, and the chord two octaves down and up; the rest as the core sends.
+
+| synth | initial | its worst | the next | its least |
+|---|---|---|---|---|
+| gears | 142 | every setting at the top 287 | grind 206, shape 178, sub 177 | every setting at 0: 122 |
+| sink | 167 | every setting at the top 200 | master 192 | sweep 0: 166 |
+| hottub | 177 | every setting at the top 221 | sub 219 | detune 0: 143 |
+| bricks | 162 | an algorithm 166 | | feedback 0: 139 |
+| belt (nothing recorded) | 24 | 24 | | |
+| toad | 411 | every setting at the top 416 | buzz 414 | 410 |
+| collage | 201 | every setting at the top 397 | count 277, moves 271 | count 0: 97 |
+| fabric | 197 | every setting at the top 319 | position at the end 275, fold 237 | spread 0: 94 |
+| sampler (no sample) | 7 | 7 | | |
+
+Per mille of a block, simulator. With the unit's 1.1 to 1.25 (E398) the worst are about 520 (toad), 500 (collage)
+and 400 (fabric): under 689 with room, though Toad's and Collage's room is not large and both are to be reworked.
+**No setting stops a synth.** Not covered: a sample in belt and the sampler (their work is in the samples), more
+than eight voices' worth of release tails (the shared voice has eight), the note-on block (in `bench_instruments`:
+Collage's 113,121 cycles a block of 32 is the largest), and none of these cases was run on the unit.

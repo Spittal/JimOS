@@ -158,3 +158,11 @@ target_link_libraries(bench_instruments PRIVATE jim_engine_gears jim_engine_sink
                       jim_engine_sampler gcc)
 add_test(NAME bench_instruments COMMAND bench_instruments)
 set_tests_properties(bench_instruments PROPERTIES LABELS bench)
+
+# Every instrument's worst case by its settings: one at a time at each end, all at once, the chord low and high (E401).
+jim_add_sim_executable(bench_instruments_sweep bench_instruments_sweep.c)
+target_link_libraries(bench_instruments_sweep PRIVATE jim_engine_gears jim_engine_sink jim_engine_hottub
+                      jim_engine_bricks jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric
+                      jim_engine_sampler gcc)
+add_test(NAME bench_instruments_sweep COMMAND bench_instruments_sweep)
+set_tests_properties(bench_instruments_sweep PROPERTIES LABELS bench)
