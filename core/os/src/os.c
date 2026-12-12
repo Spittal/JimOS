@@ -89,6 +89,7 @@ static struct {
     int help;   /* the help key is held */
     int help_scroll; /* E104: the first line of help shown (orange scrolls a help that doesn't fit) */
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
+    int moving;      /* the page's module said `animating` at the last look: one more frame when it stops (jim_os_tick) */
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
     uint8_t seen_monitor; /* the state's input.monitor as last followed (follow_input) */
@@ -3569,13 +3570,20 @@ void jim_os_tick(uint32_t now_ms)
     if (os.animated && !os.asleep && !os.standby) {
         os.dirty = 1; /* E104: icons on screen move (a turn's arrows go round, a click bursts): a frame every FRAME_MS */
     }
-    { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
+    { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown, and one
+       * more when it stops saying so: that frame shows what it came to rest at (a meter at zero, a transport that
+       * reached its end and stopped). Without it the page kept the last frame it was still moving in until a key
+       * was pressed: process() changes the state between the last `animating` that said yes and the next, and
+       * nothing else tells the core */
         page_now();
         const jim_module *module = pg.module;
-        if (module && module->animating && (module->draw || module->visual || module->show) && !os.asleep &&
-            !os.standby && !os.crash_lines && jim_module_call_animating(module, pg.state)) {
+        const int awake = !os.asleep && !os.standby && !os.crash_lines;
+        const int moving = awake && module && module->animating && (module->draw || module->visual || module->show) &&
+                           jim_module_call_animating(module, pg.state);
+        if (moving || (os.moving && awake)) {
             os.dirty = 1;
         }
+        os.moving = moving;
     }
     if (os.dirty) {
         uint32_t period_us;

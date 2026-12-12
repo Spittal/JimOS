@@ -48,12 +48,13 @@ up c4
 up e4
 up g4
 
-# The sound gone, the pans go still. (The high mid at +30 dB keeps a reading of 2 after the test synth's square
-# stops, with the output silent: what its band's filter is left holding, times the drive. Found here, not fixed.)
+# The sound gone, the pans go still: every one of them
 wait 2s
 expect audio silent
 expect ui chef.low == 0
 expect ui chef.mid == 0
+expect ui chef.himid == 0
+expect ui chef.high == 0
 
 # Shift: the second layer
 down shift

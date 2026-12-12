@@ -1390,7 +1390,9 @@ In both cases:
   - The core may record the calls and play them later, or check them first when you are isolated.
   - A picture you keep goes on screen with `jim_image`.
 - These callbacks run in the main loop, never on the audio path, and only read the state. Mark them `JIM_COLD`.
-- A screen that moves by itself says so with `animating`.
+- A screen that moves by itself says so with `animating`. It is drawn every frame while that is nonzero, and once
+  more when it becomes zero: the frame that shows what you came to rest at (a meter at zero, a transport that reached
+  its end). So `animating` is all a page needs to follow a change `process()` makes.
 - Work too heavy for a frame (an FFT) goes in `idle()`, in `config->idle_scratch`.
 
 The style and the budget are [docs/drawing.md](drawing.md)'s: line widths, the encoders' colours, motion, and under

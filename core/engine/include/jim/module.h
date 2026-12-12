@@ -1321,7 +1321,8 @@ typedef struct jim_module {
      * `canvas->pixels`; a picture you keep goes on screen with jim_image. */
     void (*draw)(const void *state, const struct jim_canvas *canvas);
     /* Optional: nonzero while its screen moves by itself (a tape rolling): the host redraws it every frame (at most 30
-     * a second, the frame clock) while it is on screen. Main loop only; reads state only. */
+     * a second, the frame clock) while it is on screen, and once more when it stops saying so: the frame that shows
+     * what it came to rest at (a meter at zero, a transport stopped at its end). Main loop only; reads state only. */
     int (*animating)(const void *state);
     /* Optional: the module's main-loop work for its screen (an analyser's FFT), called once before each
      * frame of its screen is drawn, with its state writable. process() may interrupt it (on the unit the audio path
