@@ -486,6 +486,78 @@ static void test_few_cells(void)
     CHECK_EQ_I(hash(pixels), own);
 }
 
+/* E385: an outlined stroke's curves that can't reach a band give only their first and last chords: the same pixels
+ * with the unit's 672 cells (bands of a few rows) as with the library's own, for every join and cap, open and closed,
+ * curves with lines between, thin to very wide, points off the screen too. */
+static void wide_stroke(const jim_canvas *c, uint32_t seed)
+{
+    jim_path p;
+    jim_path_begin(&p, words, 1024);
+    const int parts = 1 + (int)(next_random(&seed) % 5u);
+    jim_move(&p, (int)(next_random(&seed) % (uint32_t)PX(W)), (int)(next_random(&seed) % (uint32_t)PX(H)));
+    for (int i = 0; i < parts; i++) {
+        int v[6];
+        for (int k = 0; k < 6; k++) {
+            const int span = k & 1 ? PX(H) : PX(W);
+            v[k] = (int)(next_random(&seed) % (uint32_t)(span + PX(80))) - PX(40);
+        }
+        const unsigned kind = next_random(&seed) % 8u;
+        if (kind == 0) {
+            jim_line_to(&p, v[4], v[5]);
+        } else if (kind == 1) {
+            jim_curve_to(&p, v[0], v[1], v[0], v[1], v[0], v[1]); /* a curve of no length, then on */
+            jim_curve_to(&p, v[0], v[1], v[2], v[3], v[4], v[5]); /* its first chord from where it stands */
+        } else if (kind == 2) {
+            jim_curve_to(&p, v[0], v[1], v[2], v[1] + 3, v[4], v[1] + 1); /* nearly level: wholly in or out of a band */
+        } else {
+            jim_curve_to(&p, v[0], v[1], v[2], v[3], v[4], v[5]);
+        }
+    }
+    if (next_random(&seed) % 2u) {
+        jim_close(&p);
+    }
+    jim_style s = JIM_STYLE(JIM_WHITE);
+    s.width = 8 + (int)(next_random(&seed) % 120u);
+    s.join = (int)(next_random(&seed) % 3u);
+    s.cap = (int)(next_random(&seed) % 3u);
+    s.alpha = 128 + (int)(next_random(&seed) % 129u);
+    jim_stroke(c, &p, &s);
+}
+
+#if defined(__bfin__)
+#define STROKES 40u /* the Blackfin simulator draws about one a second */
+#else
+#define STROKES 400u
+#endif
+
+static void test_wide_strokes(void)
+{
+    static int32_t lent[672];
+    int same = 1;
+    for (uint32_t n = 0; n < STROKES; n++) {
+        clear();
+        wide_stroke(&canvas, 0x385u + n * 7919u);
+        for (int i = 0; i < W * H; i++) {
+            whole[i] = pixels[i];
+        }
+        jim_path_scratch(lent, sizeof lent);
+        clear();
+        wide_stroke(&canvas, 0x385u + n * 7919u);
+        jim_path_scratch(0, 0);
+        int equal = 1;
+        for (int i = 0; i < W * H; i++) {
+            equal &= pixels[i] == whole[i];
+        }
+        if (!equal && same) {
+            test_print("  first difference at stroke ");
+            test_print_hex(n);
+            test_print("\n");
+        }
+        same &= equal;
+    }
+    CHECK(same);
+}
+
 /* E180: a solid fill lights exactly the pixels whose centres are inside (nonzero), up to an edge passing within 2/16
  * of a centre; the same written down as a list and played in strips; a comb with more crossings than a row holds is
  * drawn the usual way. */
@@ -769,6 +841,7 @@ int main(void)
     RUN(test_solid);
     RUN(test_screen);
     RUN(test_few_cells);
+    RUN(test_wide_strokes);
     RUN(test_same);
     RUN(test_same_rows);
     return test_summary();

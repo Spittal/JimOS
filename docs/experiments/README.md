@@ -15571,4 +15571,60 @@ where it expects 110: the descriptor has grown since the test was written).
 **Not done:** the dry run of the normal image with this build: another session was changing the tree (a module being
 removed) and the build was broken meanwhile; `scripts/check.sh` passed on this change before that.
 
-## E385: reserved (perf lane)
+## E385: Wide strokes on the unit's few cells: the stroker passes over what is beyond the band (2026-12-11, perf lane)
+
+**E377's open point.** A stroke wider than 2.5 px goes through the filler, its outline built again for every band of
+rows the cells hold: with the unit's 672 cells a gear of r 64 at 4 px is 38 bands of 4 rows, and each band worked
+out every segment's normal, its join and its sides (4,147 points, 835 normals and 3,376 edges where one band needs
+639, 199 and 838; counted on the host).
+
+**Changed (`core/gfx/src/path.c`):**
+
+- `stroke_to()` (its `stroke_beyond()`): with the new segment and the pending one both wholly above or both below the band by more than the
+  stroke's reach (`pad_of()`: the width, twice it for miter joins, and a pixel), nothing is drawn and nothing worked
+  out: the pending one's sides and the join between them lie within that reach of points beyond the band, where an
+  edge adds nothing. The new segment's normal waits (`stroke_late()`) until a segment near the band needs it for
+  its join, and is then the same normal from the same two points, so the join and the miter point are the same. The
+  subpath's first segment is always worked out (the closing join and the caps use it).
+- `walk()`: a stroked curve whose four points are beyond the band gives its first chord, one segment for the chords
+  between and its last chord (`stroke_past()`: the first halves down to a flat one and the second halves likewise,
+  with `cubic()`'s own test, so they are the chords `cubic()` would make). A curve of one chord, or whose first or
+  last chord has no length, is flattened as ever.
+- L1's code overflowed by 152 bytes with the above, so `jim_path_scratch`, `jim_path_work_use` and the stroke's
+  `cap()` are cold (SDRAM on the unit): once at start, once a call into an isolated module's drawing, twice an open
+  stroke. **L1 code: 616 bytes free (1,416 before).**
+- The stack: the first version made this the main loop's deepest chain, 56 bytes past the margin (`draw`, `walk`
+  and `stroke_to` each a few words deeper). Now the test for a segment beyond the band and the curve's shortcut are
+  functions of their own beside the chain, the band holds the two rows, and the stroker's new state is two bytes
+  next to `points`: **worst case 3,656 of 4,080, 424 free (404 before).**
+
+| Simulator cycles a call, 8 strips through a list | before | after |
+|---|---|---|
+| gear r 64 stroked 4 px, 672 cells | 5,508,497 | 2,653,854 |
+| ring r 50 stroked 4 px, round joins, 672 cells (new row) | 1,595,592 | 846,004 |
+| gear r 64 stroked 4 px (the library's cells) | 1,637,304 | 1,106,649 |
+| gear r 64, filled, 672 cells | 870,043 | 872,054 |
+| disc r 50, filled, 672 cells | 452,473 | 443,060 |
+| dot r 2, filled | 15,827 | 15,682 |
+| stroke 100 px, 1.5 px (thin: not the filler) | 25,195 | 25,196 |
+
+**Result: a wide stroke on the unit's cells costs 47 to 52 % less; fills and thin strokes within 0.3 % or faster.** Simulator
+cycles of compiled code. The pixels are the same: `test_gfx_path`'s new `test_wide_strokes` draws 400 random strokes (40 in the Blackfin simulator, about one a second there)
+(one to five curves and lines, some nearly level, some after a curve of no length; every join and cap; 0.5 to 8 px;
+open and closed; points off the screen) with the library's cells and with 672, pixel for pixel; `test_few_cells`'
+hash is unchanged (0x9f09b527). The test fails with each of five faults put in on purpose (the bare band for the
+reach, the reach 4 px short, a late normal's sign, the last chord's start moved, the pending segment's test left
+out).
+
+**Tried and dropped:** the builders `jim_circle` and `jim_rect_path` cold, to free L1: a dot cost 11 % more
+(15,827 to 17,532). The curve's shortcut inlined in `walk()`: fills 1 to 2 % slower. The curve's
+shortcut alone, without the stroker's: 5.51 M to 5.25 M only (the gear's cost is its lines and joins, not its
+curves); without the shortcut the ring is 1.03 M where it is 0.85 M.
+
+**What is left of the 2.65 M:** about 1.0 M is the stroke itself (one band holds it at 1.0 M); the rest is 38 walks
+of the path, the segments within reach of each band (9 px either side at miter joins, around 4 rows) and their
+edges clipped away. A smaller reach gains little (with none at all, wrong pixels: 2.2 M). More rows a band would
+take more L1 for cells. drawing.md's advice stands: a wide line of many pieces is cheaper as thin strokes side by
+side.
+
+**On the unit: owed**, with E377's (a page of large fills and a wide stroke, `display: play` before and after).

@@ -365,6 +365,7 @@ typedef struct band {
     int32_t ox, oy, w, h; /* Q8, the band's origin and size */
     int rows, ready;
     int inside; /* the shape is inside the band: no clipping */
+    int32_t top, bottom; /* E385: the rows (Q8) a stroke's segment can't reach the band from beyond; set by draw() */
     span spans[MAX_ROWS];
 } band;
 
@@ -372,7 +373,8 @@ static band core_cells; /* main loop only; on the unit in cached SDRAM with the 
 static int32_t own_cells[JIM_PATH_CELLS]; /* the cells unless jim_path_scratch lent others */
 static int own_clear; /* every sweep clears what it read: once cleared, its own cells stay so (E173) */
 
-void jim_path_scratch(void *p, uint32_t bytes)
+/* E385: cold (in SDRAM on the unit): called once at start, and L1's code is nearly full. */
+__attribute__((cold)) void jim_path_scratch(void *p, uint32_t bytes)
 {
     band *const cells = wk.cells;
     if (p && bytes >= 1024u) {
@@ -730,7 +732,12 @@ typedef struct stroker {
     int32_t fnx, fny, fdx, fdy; /* the first segment's normal and direction, both hw long */
     int32_t lnx, lny, ldx, ldy; /* the last segment's */
     int32_t lx, ly, rx, ry;     /* where the pending segment's left and right sides start */
-    int points, segments;
+    int segments;
+    int8_t points; /* 0 or 1: the subpath has its first point */
+    /* E385: whether the pending segment is beyond the band (the band's top and bottom), and whether its normal is
+     * still to be worked out: lx, ly are then where it starts. Bytes, with `points`: draw() makes a stroker on its
+     * stack, and the stack's worst case runs through here (check_stack.py). */
+    int8_t out, late;
 } stroker;
 
 /* (dx, dy) (each under 2^15, not both 0) scaled to hw long, rounded alike either way round: one division, the slope
@@ -828,8 +835,9 @@ static void join(stroker *s, int32_t px, int32_t py, int32_t ax, int32_t ay, int
     }
 }
 
-/* A cap at P from P + n round to P - n, out along t (hw long, pointing away). */
-static void cap(stroker *s, int32_t px, int32_t py, int32_t nx, int32_t ny, int32_t tx, int32_t ty)
+/* A cap at P from P + n round to P - n, out along t (hw long, pointing away). Cold (E385: in SDRAM on the unit, for
+ * size): two an open stroke, and L1's code is nearly full. */
+static __attribute__((cold, noinline)) void cap(stroker *s, int32_t px, int32_t py, int32_t nx, int32_t ny, int32_t tx, int32_t ty)
 {
     if (s->cap == JIM_CAP_SQUARE) {
         line(s->b, px + nx, py + ny, px + nx + tx, py + ny + ty);
@@ -855,6 +863,59 @@ static void sides(stroker *s, int32_t px, int32_t py, int32_t lpx, int32_t lpy, 
  * 60 degrees) both sides meet at the miter point, so a smooth curve costs two edges a segment and no join; a sharp
  * vertex ends both sides square and gets its join (join()).
  */
+/* E385: the pending segment's normal and direction, put off while it and those after it were beyond the band. */
+COLD void stroke_late(stroker *s)
+{
+    const int32_t qx = s->lx, qy = s->ly;
+    int32_t dx = s->px - qx, dy = s->py - qy;
+    while (iabs(dx) > 0x7FFF || iabs(dy) > 0x7FFF) { /* as stroke_to */
+        dx /= 2;
+        dy /= 2;
+    }
+    int32_t tx, ty;
+    unit(dx, dy, s->hw, &tx, &ty);
+    s->lnx = -ty;
+    s->lny = tx;
+    s->ldx = tx;
+    s->ldy = ty;
+    s->lx = qx - ty; /* its sides start beyond the band: where exactly adds nothing */
+    s->ly = qy + tx;
+    s->rx = qx + ty;
+    s->ry = qy - tx;
+    s->late = 0;
+}
+
+/* E385: 1: nothing to do for this point (the same point again, or passed over). Its own function, so stroke_to()'s
+ * frame is no deeper for it: the stack's worst case runs through stroke_to() (check_stack.py).
+ *
+ * A band a few rows high (the unit's cells) sees most of a large stroke's segments beyond it. With this segment and
+ * the pending one both beyond the band on one side, the pending one's sides and the join between them lie within the
+ * stroke's reach of points beyond it, where an edge adds nothing (edge()): so nothing is drawn and nothing worked
+ * out, and this one's normal waits until a segment near the band needs it for its join (stroke_late: the same
+ * normal, so the same join). The subpath's first segment is always worked out. */
+COLD int stroke_beyond(stroker *s, int32_t x, int32_t y)
+{
+    if (x == s->px && y == s->py) {
+        return 1;
+    }
+    const int32_t top = s->b->top, bottom = s->b->bottom;
+    const int out = (s->py <= top && y <= top) || (s->py >= bottom && y >= bottom);
+    if (out && s->out && s->segments > 0) {
+        s->lx = s->px;
+        s->ly = s->py;
+        s->px = x;
+        s->py = y;
+        s->late = 1;
+        s->segments++;
+        return 1;
+    }
+    s->out = (int8_t)out;
+    if (s->late) {
+        stroke_late(s);
+    }
+    return 0;
+}
+
 static void stroke_to(stroker *s, int32_t x, int32_t y)
 {
     if (s->points == 0) {
@@ -863,10 +924,10 @@ static void stroke_to(stroker *s, int32_t x, int32_t y)
         s->points = 1;
         return;
     }
-    int32_t dx = x - s->px, dy = y - s->py;
-    if (dx == 0 && dy == 0) {
+    if (stroke_beyond(s, x, y)) {
         return;
     }
+    int32_t dx = x - s->px, dy = y - s->py;
     while (iabs(dx) > 0x7FFF || iabs(dy) > 0x7FFF) { /* only the direction matters here */
         dx /= 2;
         dy /= 2;
@@ -918,6 +979,9 @@ static void stroke_end(stroker *s, int closed)
         if (closed && (s->px != s->fx || s->py != s->fy)) {
             stroke_to(s, s->fx, s->fy);
         }
+        if (s->late) {
+            stroke_late(s);
+        }
         sides(s, s->px, s->py, s->lnx, s->lny, -s->lnx, -s->lny);
         if (closed) {
             join(s, s->fx, s->fy, s->lnx, s->lny, s->fnx, s->fny);
@@ -929,6 +993,7 @@ static void stroke_end(stroker *s, int closed)
     }
     s->points = 0;
     s->segments = 0;
+    s->out = 0;
 }
 
 /* ---------------------------------------------------------------- thin strokes */
@@ -1488,6 +1553,73 @@ static void cubic(sink *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32
     }
 }
 
+static inline int cubic_flat(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t x3, int32_t y3,
+                             int depth)
+{
+    const int32_t a = iabs(x0 - 2 * x1 + x2) + iabs(y0 - 2 * y1 + y2);
+    const int32_t b = iabs(x1 - 2 * x2 + x3) + iabs(y1 - 2 * y2 + y3);
+    return depth >= 8 || 3 * (a > b ? a : b) <= 4 * TOL; /* cubic()'s test */
+}
+
+/* E385: an outlined stroke's curve that can't reach the band: only its first and its last chord, the ones cubic()
+ * would make (the first halves down to a flat one; the second halves likewise), not the chords between. The first
+ * goes to the stroker as ever, so the segment before the curve gets its sides and its join exactly; the last is the
+ * pending segment after, so the segment after the curve gets its join exactly. Every edge left out lies within the
+ * stroke's reach of the curve's four points, outside the band's rows, where an edge adds nothing (edge()). 1: the
+ * first chord's end, the last chord's start and the curve's end are left in wk.cubic[0]. 0: not done (one chord, or a first or last
+ * chord of no length, which the stroker passes over): the caller flattens it. */
+COLD int stroke_past(const band *b, int32_t x0, int32_t y0, const int16_t *w)
+{
+    const int32_t x1 = w[0] * 16, y1 = w[1] * 16, x2 = w[2] * 16, y2 = w[3] * 16, x3 = w[4] * 16, y3 = w[5] * 16;
+    const int32_t top = b->top, bottom = b->bottom;
+    if (b->inside || !((y0 <= top && y1 <= top && y2 <= top && y3 <= top) ||
+                       (y0 >= bottom && y1 >= bottom && y2 >= bottom && y3 >= bottom))) {
+        return 0;
+    }
+    if (cubic_flat(x0, y0, x1, y1, x2, y2, x3, y3, 0)) {
+        return 0;
+    }
+    /* the curve's two halves, as cubic() halves it: a from its start, b to its end */
+    int32_t ax1 = (x0 + x1) >> 1, ay1 = (y0 + y1) >> 1, bx2 = (x2 + x3) >> 1, by2 = (y2 + y3) >> 1;
+    int32_t ax2, ay2, ax3, ay3, bx0, by0, bx1, by1;
+    {
+        const int32_t mx = (x1 + x2) >> 1, my = (y1 + y2) >> 1;
+        ax2 = (ax1 + mx) >> 1, ay2 = (ay1 + my) >> 1;
+        bx1 = (mx + bx2) >> 1, by1 = (my + by2) >> 1;
+        ax3 = bx0 = (ax2 + bx1) >> 1, ay3 = by0 = (ay2 + by1) >> 1;
+    }
+    for (int depth = 1; !cubic_flat(x0, y0, ax1, ay1, ax2, ay2, ax3, ay3, depth); depth++) { /* the first halves */
+        const int32_t px = (x0 + ax1) >> 1, py = (y0 + ay1) >> 1, mx = (ax1 + ax2) >> 1, my = (ay1 + ay2) >> 1;
+        const int32_t cx = (ax2 + ax3) >> 1, cy = (ay2 + ay3) >> 1;
+        const int32_t qx = (px + mx) >> 1, qy = (py + my) >> 1, dx = (mx + cx) >> 1, dy = (my + cy) >> 1;
+        ax1 = px, ay1 = py, ax2 = qx, ay2 = qy, ax3 = (qx + dx) >> 1, ay3 = (qy + dy) >> 1;
+    }
+    for (int depth = 1; !cubic_flat(bx0, by0, bx1, by1, bx2, by2, x3, y3, depth); depth++) { /* the second halves */
+        const int32_t px = (bx0 + bx1) >> 1, py = (by0 + by1) >> 1, mx = (bx1 + bx2) >> 1, my = (by1 + by2) >> 1;
+        const int32_t cx = (bx2 + x3) >> 1, cy = (by2 + y3) >> 1;
+        const int32_t qx = (px + mx) >> 1, qy = (py + my) >> 1, dx = (mx + cx) >> 1, dy = (my + cy) >> 1;
+        bx0 = (qx + dx) >> 1, by0 = (qy + dy) >> 1, bx1 = dx, by1 = dy, bx2 = cx, by2 = cy;
+    }
+    if ((ax3 == x0 && ay3 == y0) || (bx0 == x3 && by0 == y3)) { /* the first chord (to a3), the last (from b0) */
+        return 0;
+    }
+    int32_t *const out = wk.cubic[0]; /* cubic()'s own, idle now; not on the stack (E168), and no call from here, so
+                                       * this adds nothing to the deepest chain of calls (check_stack.py) */
+    out[0] = ax3, out[1] = ay3, out[2] = bx0, out[3] = by0, out[4] = x3, out[5] = y3;
+    return 1;
+}
+
+/* The three points stroke_past() left, to the stroker: a small frame between walk() and stroke_to(). */
+COLD void stroke_passed(stroker *s)
+{
+    const int32_t *at = wk.cubic[0];
+    stroke_to(s, at[0], at[1]);
+    at = wk.cubic[0];
+    stroke_to(s, at[2], at[3]); /* for the chords between: beyond the band, never worked out */
+    at = wk.cubic[0];
+    stroke_to(s, at[4], at[5]);
+}
+
 /* The path's words (JIM_SUB) into the sink (Q8). */
 static void walk(sink *k, const jim_path *p)
 {
@@ -1527,6 +1659,13 @@ static void walk(sink *k, const jim_path *p)
                     w += 6;
                     continue;
                 }
+            }
+            if (k->stroke == 1 && stroke_past(k->b, x, y, w)) { /* E385 */
+                stroke_passed(&k->st);
+                x = x3;
+                y = y3;
+                w += 6;
+                continue;
             }
             cubic(k, x, y, w[0] * 16, w[1] * 16, w[2] * 16, w[3] * 16, x3, y3, 0);
             x = x3;
@@ -1627,6 +1766,8 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         b->rows = y + rows <= y1 ? rows : y1 - y;
         b->oy = (int32_t)y * Q8_ONE;
         b->h = (int32_t)b->rows * Q8_ONE;
+        b->top = b->oy - pad * 16; /* pad: JIM_SUB; these: Q8 */
+        b->bottom = b->oy + b->h + pad * 16;
         sink *const k = wk.k;
         *k = (sink){ .stroke = s != 0, .b = b };
         if (s) {
@@ -1727,7 +1868,8 @@ typedef struct path_window {
     int16_t words[OWN_WORDS];
 } path_window;
 
-int jim_path_work_use(void *mem, uint32_t bytes)
+/* Cold: once a call into an isolated module's drawing, not once a shape. */
+__attribute__((cold)) int jim_path_work_use(void *mem, uint32_t bytes)
 {
     static const path_at core SDRAM_RODATA = CORE_AT;
     if (!mem) {

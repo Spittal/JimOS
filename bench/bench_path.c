@@ -143,6 +143,17 @@ static void gear_wide_stroke(const jim_canvas *c, int i) /* 4 px: wider than the
     jim_stroke(c, &p, &s);
 }
 
+static void big_ring(const jim_canvas *c, int i) /* E385: r 50, 4 px, round joins: four long curves */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_circle(&p, 160 * JIM_SUB + i, 80 * JIM_SUB, 50 * JIM_SUB);
+    jim_style s = JIM_STYLE(JIM_WHITE);
+    s.width = 64;
+    s.join = JIM_JOIN_ROUND;
+    jim_stroke(c, &p, &s);
+}
+
 int main(void)
 {
     report("stroke 100 px, 1.5 px", line_path);
@@ -163,5 +174,6 @@ int main(void)
     report("the unit's 672 cells: disc r 50, filled", big_disc);
     report("the unit's 672 cells: rounded box 300 x 120, filled at half", wide_box);
     report("the unit's 672 cells: gear 14 teeth r 64, 4 px", gear_wide_stroke);
+    report("the unit's 672 cells: ring r 50, 4 px", big_ring);
     return 0;
 }
