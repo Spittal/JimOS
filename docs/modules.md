@@ -1426,8 +1426,10 @@ In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_
 run on the host with `ctest --preset host`, and for the Blackfin in its instruction simulator (`./jimos module test
 modules/<dir> --device`; `SHARDS_BFIN K` splits a long one).
 
-A test that needs another module, or the tree's runner and scenarios (`tests/support/runner`: drive's tests render
-through gears), builds only in the tree.
+A module's tests link no other module. An effect's test takes its input from the generated test signal
+(`test/support/signal.h`: four seconds of chords, bursts, a quiet and a loud passage, a sweep and noise, the same
+bits on every machine); a test that needs the core around its module, or a second module beside it, uses the module
+host (`module_host.h`). Both are in the SDK ("The SDK's test support").
 
 ## The rules
 
