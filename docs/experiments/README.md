@@ -15323,7 +15323,34 @@ strip, or more rows a band. Open.
 
 **On the unit: owed** (`display: play` with a page of large fills, before and after).
 
-## E378: reserved (perf lane)
+## E378: The NAND driver keeps the blocks it erased, sixteen of them (2026-12-11, perf lane; the owner's approval)
+
+**Found by the audit (E373, the platform's reader); S3's driver, so the owner was asked: "I approve all, go!"
+(2026-12-11).** Before a program the driver makes sure the page is erased (S3: only an erased page is programmed).
+It knew that without reading for one block only, the one it erased last, while its pages were programmed in order;
+any other erase (the collector's, a checkpoint's) dropped that, and from then on every program first read its page
+back through the core, 2,112 bytes at 1.4 to 1.8 us a byte (E120, E134): 3 to 4 ms, the store's worst stage of a
+main-loop pass (E306: 3.8 to 4.6 ms).
+
+**Changed (`platform/op1/src/nand_write.c`): no register, no command, no timing; only what the driver remembers.** A
+table of sixteen blocks this driver erased since it started, each with its next unprogrammed page. A page is taken as
+erased without the read only when its block is in the table and it is that next page. An entry goes when its block
+is erased again, a program in it fails, a page in it is programmed out of order, it is marked bad, or it is the
+oldest when a seventeenth is erased; then the read decides, as it always did for a block not erased by this image.
+The table is empty at every start.
+
+**Proved in the emulator (S3: before it reaches a unit), `scripts/emu-nand-write.sh`:** the suite's old cases, and a
+new one, KEPT: two blocks erased, pages programmed in each alternately without the read; a page already programmed
+refused each time it is asked again, at once, with the other block written between, after eighteen more erases have
+pushed its block out of the table, in a block that took a page out of order, and after its block was erased again
+and written again. Every check green; only blocks 4002-4006 and 4024 changed; TE-BOOT's installer then installs a
+package over that NAND and blocks 0-3 are unchanged.
+
+**Not measured on the unit yet** (a run from RAM doesn't get the storage: E376): the store's stage in `loop: longest
+pass` while recording should fall from about 4 ms towards the program's own 1.7. **Still as it was:** a block erased
+before this start (the free blocks a power-on finds) is read page by page before each program. The reader's other
+proposal covers those: the check read by the controller's page mode (E136's, which this file already uses for
+reads: 0.3 ms a page, not 3.5). That is a change to how the driver reads, so it is the owner's to approve.
 
 ## E379: reserved (perf lane)
 

@@ -118,6 +118,35 @@ int main(void)
                         jim_nand_program(4003, 0, data, spare) < 0;
     line(&c, 66, "UNKNOWN", unknown);
 
+    /* E378: several erased blocks kept. A page is programmed without the read only as the next of a block this
+     * driver erased; a page already programmed is refused whichever way it is asked, with other blocks erased between,
+     * with the block pushed out of the table (18 more erases: it holds 16), and after its block is erased again. */
+    int keptok = jim_nand_erase(4005) == 0 && jim_nand_erase(4006) == 0;
+    page(0x5002, 0x502, 1, 21);
+    keptok &= jim_nand_program(4005, 0, data, spare) == 0 && same(4005, 0);
+    keptok &= jim_nand_program(4005, 0, data, spare) < 0;
+    page(0x5003, 0x503, 1, 22);
+    keptok &= jim_nand_program(4006, 0, data, spare) == 0 && same(4006, 0);
+    page(0x5002, 0x502, 2, 23);
+    keptok &= jim_nand_program(4005, 1, data, spare) == 0 && same(4005, 1);
+    keptok &= jim_nand_program(4006, 0, data, spare) < 0 && jim_nand_program(4005, 0, data, spare) < 0;
+    for (uint32_t b = 4007; b < 4025u; b++) {
+        keptok &= jim_nand_erase(b) == 0;
+    }
+    keptok &= jim_nand_program(4005, 1, data, spare) < 0 && jim_nand_program(4006, 0, data, spare) < 0;
+    page(0x5002, 0x502, 3, 24);
+    keptok &= jim_nand_program(4005, 2, data, spare) == 0 && same(4005, 2);
+    keptok &= jim_nand_program(4005, 2, data, spare) < 0;
+    page(0x5002, 0x502, 5, 25);
+    keptok &= jim_nand_program(4024, 4, data, spare) == 0 && same(4024, 4); /* out of order in a kept block */
+    keptok &= jim_nand_program(4024, 4, data, spare) < 0;
+    page(0x5002, 0x502, 1, 26);
+    keptok &= jim_nand_program(4024, 0, data, spare) == 0 && jim_nand_program(4024, 0, data, spare) < 0;
+    keptok &= jim_nand_erase(4005) == 0;
+    page(0x5004, 0x504, 1, 27);
+    keptok &= jim_nand_program(4005, 0, data, spare) == 0 && same(4005, 0) && jim_nand_program(4005, 0, data, spare) < 0;
+    line(&c, 98, "KEPT", keptok);
+
     uint8_t s0 = 0xFF, s1 = 0xFF;
     const int mark = jim_nand_mark_bad(4004) == 0 && !jim_nand_read(4004, 0, JIM_NAND_PAGE, &s0, 1) &&
                      !jim_nand_read(4004, 1, JIM_NAND_PAGE, &s1, 1) && s0 == 0 && s1 == 0 && jim_nand_erase(4004) < 0;

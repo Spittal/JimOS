@@ -7,8 +7,9 @@
 # block 4000 bad on page 0 and 4001 on page 1, boots it with the boot ROM and TE-BOOT (the panel variant a, so frames
 # come) with the NAND writable, and checks:
 #   - the image's own checks on its screen (nand_emu_write.c): every line green, none red;
-#   - the NAND before and after, data and spare: only blocks 4002-4004 changed: 4002's 64 pages as the suite wrote
-#     them, 4003's page 0, 4004's bad-block marks (spare byte 0 of pages 0 and 1 00h); blocks 0-131 untouched;
+#   - the NAND before and after, data and spare: only blocks 4002-4006 and 4024 changed: 4002's 64 pages as the suite wrote
+#     them, 4003's page 0, 4004's bad-block marks (spare byte 0 of pages 0 and 1 00h), E378's pages in 4005, 4006 and
+#     4024; blocks 0-131 untouched;
 #   - then TE-BOOT's own installer over that NAND installs a package (default: the newest release) and the gate's NAND
 #     check holds (blocks 0-3 identical, the image from block 4).
 # Results in local/emu-runs/nandw-<timestamp>/.
@@ -54,12 +55,12 @@ def block(f, b):
     f.seek(PAGE * PAGES * BLOCKS + b * PAGES * SPARE); return d + f.read(PAGES * SPARE)
 changed = [b for b in range(BLOCKS) if block(before, b) != block(after, b)]
 print("blocks changed:", changed)
-ok &= changed == [4002, 4003, 4004]
+ok &= changed == [4002, 4003, 4004, 4005, 4006, 4024]
 after.seek(PAGE * PAGES * BLOCKS + 4004 * PAGES * SPARE); s = after.read(2 * SPARE)
 ok &= s[0] == 0 and s[SPARE] == 0
 sys.exit(0 if ok else 1)
 EOF
-echo "the suite: every check green, only blocks 4002-4004 changed"
+echo "the suite: every check green, only blocks 4002-4006 and 4024 changed"
 # Then TE-BOOT's own installer on the NAND JimOS's driver wrote: it must install a package and the gate's NAND check
 # must hold (blocks 0-3 identical, the image from block 4, the rest to 131 erased).
 PKG="${JIM_NAND_PKG:-$(ls -t "$ROOT"/build/release/SOUND*.OP1 | head -1)}"

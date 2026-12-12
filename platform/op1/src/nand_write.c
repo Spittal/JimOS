@@ -86,8 +86,38 @@
 
 static const uint8_t allowed[] = { 0x80, 0x10, 0x60, 0xD0 }; /* program, its confirm, erase, its confirm */
 
-/* The block this driver erased last, and its next page: every page from there on is erased, as the erase left it. */
-static uint32_t erased_block, erased_next;
+/* E378 (the owner's approval, 2026-12-11): the blocks this driver erased since it started, and in each the next page
+ * it has not programmed. A page is known erased without reading it back only when its block is here and it is that
+ * next page: erased by this driver, every page before it programmed by this driver in order, nothing else writes the
+ * NAND while this image runs, and the table starts empty at every start. It was one block: any other erase (the
+ * collector's, a checkpoint's) dropped it, and every program after that read its 2,112 bytes back through the core
+ * first (3 to 4 ms). An entry goes when its block is erased again, fails a program, takes a page out of order, is
+ * marked bad, or is the oldest when another is added: all that costs is the read. Block 0 is never in the area: an
+ * empty place. */
+#define KEPT 16u
+static struct {
+    uint16_t block;
+    uint8_t next;
+} kept[KEPT];
+static uint32_t kept_put;
+
+static int kept_at(uint32_t block)
+{
+    for (unsigned i = 0; i < KEPT; i++) {
+        if (kept[i].block == block && block) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void kept_drop(uint32_t block)
+{
+    const int i = kept_at(block);
+    if (i >= 0) {
+        kept[i].block = 0;
+    }
+}
 
 static int in_area(uint32_t block)
 {
@@ -245,7 +275,8 @@ static int well_formed(const uint8_t *data, const uint8_t *spare)
 /* The page erased, in a block not marked bad. */
 static int erased(uint32_t block, uint32_t page)
 {
-    if (block == erased_block && page == erased_next) {
+    const int k = kept_at(block);
+    if (k >= 0 && kept[k].next == page) {
         return 1; /* this driver erased the block, and has programmed its pages in order since */
     }
     static uint8_t now[JIM_NAND_PAGE + JIM_NAND_SPARE] IN_SDRAM;
@@ -282,15 +313,16 @@ int jim_nand_erase(uint32_t block)
     if (!in_area(block) || marked(block)) {
         return -1; /* outside the storage area, or a bad block: refused before any command */
     }
-    erased_block = 0;
+    kept_drop(block);
     const uint32_t row = block * JIM_NAND_PAGES;
     MMR16(NFC_IRQSTAT) = NBUSYIRQ;
     if (command(0x60) || address((uint8_t)row) || address((uint8_t)(row >> 8)) || address((uint8_t)(row >> 16)) ||
         command(0xD0) || finish(ERASE_US)) {
         return -1;
     }
-    erased_block = block;
-    erased_next = 0;
+    kept[kept_put].block = (uint16_t)block; /* in the oldest's place */
+    kept[kept_put].next = 0;
+    kept_put = (kept_put + 1u) % KEPT;
     return 0;
 }
 
@@ -300,11 +332,12 @@ int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const u
         return -1;
     }
     const int r = send_page(block, page, data, spare);
-    if (block == erased_block) {
-        if (r == 0 && page >= erased_next) {
-            erased_next = page + 1u;
-        } else if (r) {
-            erased_block = 0; /* a failed program: what it left is unknown */
+    const int k = kept_at(block);
+    if (k >= 0) {
+        if (r == 0 && page == kept[k].next) {
+            kept[k].next = (uint8_t)(page + 1u); /* 64 after the last page: no page is that */
+        } else {
+            kept[k].block = 0; /* a failed program (what it left is unknown), or a page out of order: read from now on */
         }
     }
     return r;
@@ -315,9 +348,7 @@ int jim_nand_mark_bad(uint32_t block)
     if (!in_area(block)) {
         return -1;
     }
-    if (block == erased_block) {
-        erased_block = 0;
-    }
+    kept_drop(block);
     static uint8_t ff[JIM_NAND_PAGE] IN_SDRAM;
     uint8_t spare[JIM_NAND_SPARE];
     for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
