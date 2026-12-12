@@ -91,15 +91,29 @@ def pairs(module, text):
     return out
 
 
+def last_boot(text):
+    """The lines of the image running now: the unit's log is kept across restarts (each start is marked), and a run
+    must never mix two images' figures."""
+    lines = text.splitlines()
+    start = 0
+    for i, raw in enumerate(lines):
+        if raw.startswith("--- boot ") or "the device restarted with a new log" in raw:
+            start = i
+    return lines[start:]
+
+
 def parse_log(text, after_s=0.0):
     samples, first, last = {}, {}, {}
-    for raw in text.splitlines():
+    for raw in last_boot(text):
         m = LINE.match(raw.strip())
         if not m or m[4] not in MODULES:
             continue
         if int(m[1]) + int(m[2]) / 1000.0 < after_s:
             continue
-        for name, values in pairs(m[4], m[5]):
+        found = pairs(m[4], m[5])
+        if m[4] == "display" and ("display.frames", [0]) in found:
+            found = [("display.frames", [0])]  # nothing was drawn in these 10 s: its zeros are not costs
+        for name, values in found:
             names = [name] if len(values) == 1 else [f"{name} [{i + 1} of {len(values)}]" for i in range(len(values))]
             if name == "audio.cpu" and len(values) == 2:
                 names = ["audio.cpu mean per mille", "audio.cpu worst per mille"]

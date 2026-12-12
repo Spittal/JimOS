@@ -15197,6 +15197,11 @@ queue's set-up). On the unit a full set makes about 30 isolated calls a block (t
 cycles a block, 1.5 % of the audio time, should go; **to be measured there** (`cpu: per mille`, the same set before
 and after: the unit was not on USB). Every audio hash and golden is unchanged (`scripts/check.sh --device` passes).
 
+**On the unit (2026-12-11, `jimos-os-load` from RAM twice, the heaviest setup: 19 modules; E374 and E375 out, then
+in; E376's fix in both; `jimos perf diff`, the reports from 15 s on):** the render's mean **617.4 per mille to 602.0**,
+its worst 668 to 654: 15.4 per mille, **17,900 cycles a block**, as counted. (E375's `memcpy` in the reducer is in
+that figure too; the two were not measured apart.) Late blocks: 0 both times.
+
 ## E375: The unit's memset and memcpy in whole words (2026-12-11, perf lane)
 
 **Found by the audit (E373).** The unit's images link no C library; `platform/op1/src/mem.c` gives them `memset` and
@@ -15236,7 +15241,12 @@ and the Blackfin simulator). L1 code +222 bytes (1872 free); the stack's worst c
 
 **Expected on the unit, to be measured there:** a thin stroke clears 336 bytes, 4070 cycles before and about 290
 after; a screen of a hundred shapes so loses about 0.4 M cycles, 1 ms of its frame, and Gears' (328 calls a frame)
-more. `display: draw mean us`, the same page before and after. docs/memory.md's L1 table had the code's room as 30 KB;
+more. `display: draw mean us`, the same page before and after.
+
+**On the unit (the same two runs as E374's):** the start screen and the first pages, the same 51 frames in each run's
+first 10 s (2056 list words a frame): **the list written 1610 us to 1118 a frame (31 % less), drawing in all 1996 us
+to 1587 (20 % less)**, with the render taking 57 % of the processor meanwhile. Gears' page was shown but nothing held
+a note (the script's key names were wrong), so its frames were too few to compare: owed with the next screen change. docs/memory.md's L1 table had the code's room as 30 KB;
 it is 1.8 KB (corrected).
 
 ## E376: A run from RAM comes back: the store's 4 ms spin without a storage; data misses counted by kind (2026-12-11, perf lane)
