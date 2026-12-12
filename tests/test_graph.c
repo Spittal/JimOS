@@ -1021,6 +1021,13 @@ static const jim_module tilt_mod = {
     .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
     .init = motion_init, .handle_event = one_event, .process = dc, .modulate = offset_of,
 };
+/* E395: the motion is looked for 250 times a second at most: a collect a 250th of a second on. */
+static void collect_later(void)
+{
+    fake_cycles += jim_hal_cycles_hz() / 250u;
+    jim_audio_collect();
+}
+
 static void test_motion(void)
 {
     fresh();
@@ -1035,21 +1042,27 @@ static void test_motion(void)
         return;
     }
     fake_motion_on = 0;
-    jim_audio_collect();
+    collect_later();
     CHECK_EQ_I(seen_motion->readings, 0); /* none yet */
     fake_motion_on = 1;
     fake_motion[0] = 120, fake_motion[1] = -40, fake_motion[2] = 990;
-    jim_audio_collect();
+    collect_later();
     CHECK_EQ_I(seen_motion->x_mg, 120);
     CHECK_EQ_I(seen_motion->y_mg, -40);
     CHECK_EQ_I(seen_motion->z_mg, 990);
     CHECK_EQ_I(seen_motion->readings, 1);
-    jim_audio_collect();
+    collect_later();
     CHECK_EQ_I(seen_motion->readings, 1); /* the same values: no new reading */
     fake_motion[0] = -500;
-    jim_audio_collect();
+    collect_later();
     CHECK_EQ_I(seen_motion->x_mg, -500);
     CHECK_EQ_I(seen_motion->readings, 2);
+    fake_motion[0] = 300;
+    jim_audio_collect(); /* E395: looked for 250 times a second at most: not straight after */
+    CHECK_EQ_I(seen_motion->x_mg, -500);
+    collect_later();
+    CHECK_EQ_I(seen_motion->x_mg, 300);
+    CHECK_EQ_I(seen_motion->readings, 3);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
     block();
     fake_motion_on = 0;

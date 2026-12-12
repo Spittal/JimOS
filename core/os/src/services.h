@@ -118,6 +118,7 @@ void jim_services_asked(void);
 /* E272: whether `m` was given the unit's motion (the audio path's main-loop side asks the platform only while a
  * placed module was). 0 at once when no module has it. */
 int jim_services_motion(const jim_module *m);
+int jim_services_motion_any(void); /* 1: some open module was given it */
 /* An isolated call's request, after the call (isolate.c): posted if it is a service's request and `who` declared that
  * service's capability; a transport's as asked by `who`. 0, or -1 refused. Main loop or the audio path. */
 struct jim_action;

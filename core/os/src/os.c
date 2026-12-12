@@ -3397,6 +3397,7 @@ void jim_os_tick(uint32_t now_ms)
             held |= os.held[k] != 0;
         }
         jim_modules_tick(); /* module files (ADR 0018): the modules folder read before the setup is restored */
+        jim_os_pass_mark("modules");
         if (jim_modules_ready()) {
             jim_live_tick(now_ms, held);
         }

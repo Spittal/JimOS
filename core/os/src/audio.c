@@ -1079,6 +1079,15 @@ JIM_COLD const jim_motion *jim_audio_motion(void)
 /* M7: the unit's motion, asked for only while a placed module was given it (asking keeps the platform reading). */
 JIM_COLD static void follow_motion(void)
 {
+    /* E395: the search below (152 places against the list of modules given the motion) was 13 % of the main loop's
+     * time at rest on the unit. Not at all when no open module was given it, and 250 times a second at most: the
+     * accelerometer has a new value far less often. */
+    static uint32_t looked;
+    const uint32_t hz = jim_hal_cycles_hz(), cycles = jim_hal_cycles();
+    if (!jim_services_motion_any() || (hz && cycles - looked < hz / 250u)) {
+        return;
+    }
+    looked = cycles;
     int wanted = 0;
     for (unsigned u = 0; u < JIM_UNITS && !wanted; u++) {
         for (unsigned p = 0; p < PLACES && !wanted; p++) {

@@ -15137,7 +15137,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
 | 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
-| 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | open |
+| 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | measured (E395): a pass at rest is 0.6 ms in all, 2.5 % of a late frame; the motion search done, the rest left |
 | 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
 | 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | done in part, E388 (a meter 506 cycles a block less; staying on, and the platform's own peak, left) |
 | 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | open |
@@ -15975,4 +15975,34 @@ keeps its storage. The work is the same; the longest pass loses it.
 No store stage in any longest pass after. Frames 422 to 423 in 10 s both, no late block, the audio's share the
 same (337/338 per mille). The collector's 8 ms step did not come up in either run, so the 34 ms case is argued,
 not shown: its pass would now be the draw alone.
+
+## E395: Where the main loop's time goes, by stage, in the 10 s report; the motion search (2026-12-11, perf lane; the audit's 15)
+
+**The audit's finding 15** (tables polled whole every pass) had an estimate and no measurement: only the longest
+pass was known by stage (E306). **New in the report: `loop: stages per mille: ...`**: every pass's stages added up
+over the 10 s (pass.c, by the names the marks already give; a new mark `modules` splits the modules folder's tick
+from the live setup's), as shares of the time. `jimos perf capture` keeps them as `loop.share NAME`.
+
+**On the unit at rest (the synth page, nothing drawn, audio 16 %):** 16,200 to 16,400 passes in 10 s, 0.61 ms a
+pass. With the audio interrupt's time inside each share:
+
+| stage | per mille | what it is |
+|---|---|---|
+| background | 408 | each open module's `background` call (268: the tape's and the recorder's, isolated), the motion search (128), the input gain and the clock (6 each) |
+| modules | 95 to 103 | the isolation records looked through (48), the storage and the disk asked |
+| keys | 77 to 81 | the key matrix and the encoders |
+| state, shell, album, os | 70 to 81, 60 to 72, 43 to 58, 44 to 49 | |
+| sweep, collect, song, store, sensors | 35 to 40, 23 to 30, 21 to 27, 16 to 21, 14 | |
+
+**What it is worth.** A pass that draws nothing waits for nothing: these shares cost a frame only when frames are
+late and every pass draws, and then the whole of it is one pass's 0.6 ms in a 24 ms frame, 2.5 %. So the finding's
+10 to 70 K cycles are 0.1 to 0.7 % of a late frame: **left, but for the one that was two lines.**
+
+**Changed: the motion search.** Every pass looked through all 152 places for a module given the motion (a search of
+the given list a place). Now not at all when no open module was given it, and at most 250 times a second otherwise
+(the simulator has no cycle counter and looks every pass, as before). On the unit at rest: passes in 10 s 16,412 to
+17,705, the background stage 408 per mille to 361.
+
+**To look at with the modules (the next campaign):** the tape's and the recorder's `background` calls are 27 % of an
+idle loop, about 55 K cycles a pass between them.
 

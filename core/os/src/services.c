@@ -991,6 +991,11 @@ JIM_COLD int jim_services_motion(const jim_module *m)
     return 0;
 }
 
+JIM_COLD int jim_services_motion_any(void)
+{
+    return motion_count != 0;
+}
+
 /* The capability a request needs (jim/modfile.h's bit), or 0: not a service's request. */
 static uint32_t capability_of(uint8_t type)
 {

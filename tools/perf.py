@@ -76,6 +76,8 @@ def pairs(module, text):
         stage, text = "longest pass ", text.split(":", 1)[1]
     elif module == "loop" and text.startswith("longest:"):
         stage, text = "longest ", text.split(":", 1)[1]
+    elif module == "loop" and text.startswith("stages per mille:"):  # E395: every pass's stages added up
+        stage, text = "share ", text.split(":", 1)[1]
     stem = ""
     for m in PAIR.finditer(text):
         label = re.sub(r"\s+", " ", m[1]).strip(" ,(")
