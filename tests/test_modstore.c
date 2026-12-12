@@ -213,9 +213,9 @@ static void names_that_would_escape_are_refused(void)
 {
     fresh();
     status_fresh();
-    put("system/privileged", "deadbeef org.jimos.chef\n", 24, 0);
+    put("system/privileged", "deadbeef test.gain\n", 19, 0);
     put("data/com.example.other/secret", "s", 1, 0);
-    put("modules/org.jimos.chef.jmod", "JMOD", 4, 0);
+    put("modules/test.gain.jmod", "JMOD", 4, 0);
     static const char *const bad[] = {
         "", ".", "..", "...", ".hidden", "../system/privileged", "../../system/privileged", "a/b", "/tune",
         "tune/", "a\\b", "..\\x", "../com.example.other/secret", "a/../../x", "TUNE", "t\xC3\xBCne", "tune\n", "a:b", "a*",
@@ -251,7 +251,7 @@ static void names_that_would_escape_are_refused(void)
         CHECK_EQ_I(jim_modstore_remove(bad_ids[i], "privileged", &status), JIM_STORAGE_REFUSED);
     }
     CHECK(!jim_modstore_id_ok(0));
-    CHECK(jim_modstore_id_ok("org.jimos.chef") && jim_modstore_id_ok("a_b-c.9"));
+    CHECK(jim_modstore_id_ok("test.gain") && jim_modstore_id_ok("a_b-c.9"));
     CHECK_EQ_I(writes, 1);
 }
 

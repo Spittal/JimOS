@@ -10,9 +10,6 @@
 #include "../core/os/src/state.h"
 #include "jim/isolate.h"
 #include "jim/modfile.h"
-#include "jim/manifest.h" /* the build's: what each module's module.json declares (JIM_MANIFEST_<FOLDER>) */
-#include "jim/engines/drive.h"
-#include "jim/engines/eq.h"
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -407,10 +404,7 @@ static void test_master_place(void)
 {
     fresh();
     CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == 0); /* empty unless one is chosen */
-    CHECK_EQ_I(JIM_MANIFEST_EQ & 0xCu, 0); /* its header's bits 2 and 3 (E280's settings) are written 0 */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_drive), -1); /* an effect goes in the rack, not here */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_eq), -1);    /* the EQ is an effect as any other */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1); /* an effect goes in the rack, not here */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &source_7), -1);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_blank), -1);
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &second_plus), -1); /* nor is a master module an effect */

@@ -8,23 +8,24 @@
  * pixel for pixel. A line a page:
  *   os frame | PAGE | whole N | E201 strips kept N (strips kept A of B, frames not played C, a frame played D, of it
  *   indexed and compared E (indexed F), panel pixels differing 0)
- * Each row says what its page's record must read (the bar's crumbs, "synth / gears"; the tape's takes) and whether it
+ * Each row says what its page's record must read (the bar's crumbs, "synth / tone"; the reel's word) and whether it
  * moves: a page not reached fails the program, so a row can't go on measuring some other page.
+ *
+ * The pages are the core's test modules' (tests/modules: the kit's blocks, with and without a picture, still and
+ * moving) and the core's own (a list): what is measured is the core's frame, the bar, the blocks and the strips, with
+ * next to nothing of a module's own drawing in it, so no module's page can move these figures. What a module's own
+ * screen costs is `jimos module bench` (E404).
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md): the
  * whole-screen canvas would be in cached SDRAM on the unit, the strip is in L1.
  */
-#include "jim/engines/drumsynth.h"
-#include "jim/engines/fwfft.h"
-#include "jim/engines/gears.h"
-#include "jim/engines/mixer.h"
-#include "jim/engines/tape.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/input.h"
 #include "jim/os.h"
 #include "jim/platform/sim.h"
 #include "jim/ui.h"
+#include "modules.h" /* tests/modules */
 
 #define W 320
 #define H 160
@@ -244,54 +245,56 @@ int main(void)
 {
     static uint64_t fast[16384 / 8], slow[(8u << 20) / 8];
     jim_os_memory(fast, sizeof fast, slow, sizeof slow);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
-    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
-    jim_os_catalogue_add(&jim_engine_tape);
-    jim_os_catalogue_add(&jim_engine_fwfft); /* the only effect: the effects list's first */
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0);
-    jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
-    jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer);
-    jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_test_tone);
+    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_test_hit);
+    jim_os_catalogue_add(&jim_test_reel);
+    jim_os_catalogue_add(&jim_test_gain); /* the only effect: the effects list's first */
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_test_tone, 0, 0, 0, 0, 0);
+    jim_os_put(JIM_UNIT_TAPE, 0, &jim_test_reel);
+    jim_os_put(JIM_UNIT_MIXER, 0, &jim_test_desk);
+    jim_os_set_source(JIM_UNIT_DRUM, &jim_test_hit, 0, 0, 0, 0, 0);
     jim_os_start(W, H, (jim_rect){ 0, 0, 317, 147 }, 0);
     uint32_t now = 0;
     run(&now, 8);
     press("synth", &now); /* the shell starts on the tape */
-    page("gears, at rest", "synth / gears", 0, 0, 0, &now);
+    page("blocks and a picture, at rest", "synth / tone", "tone.shape", "square", 0, &now);
     static const char *const keys[] = { "c4", "d4", "e4", "f4#", "g4", "a4", "b4", "c5" };
     for (unsigned k = 0; k < 8; k++) {
         key(keys[k], 1);
     }
     run(&now, 2);
-    page("gears, eight keys held (turning)", "synth / gears", 0, 0, 1, &now);
+    page("blocks and a picture, eight keys held", "synth / tone", 0, 0, 0, &now);
     for (unsigned k = 0; k < 8; k++) {
         key(keys[k], 0);
     }
-    /* The tape as it is with no storage (this HAL has none): empty and still. A take, and the tape rolling, need the
-     * song on a storage (E303: the tape records only once its table is read), which this program hasn't: those two
-     * rows measured this same still page for a while, and are gone until a bench has a storage. */
     press("tape", &now);
     run(&now, 40);
-    page("tape, empty, stopped", "multitrack / tape", "tape.transport", "stop", 0, &now);
+    page("a multitrack's page, stopped", "multitrack / reel", "reel.state", "stopped", 0, &now);
+    press("play", &now); /* the transport runs: the reel's mark moves */
+    run(&now, 4);
+    page("a multitrack's page, rolling (moving)", "multitrack / reel", "reel.state", "rolling", 1, &now);
+    press("stop", &now);
     press("mixer", &now);
-    page("mixer", "master / mixer", 0, 0, 0, &now);
+    page("blocks alone (a mixer's page)", "master / desk", 0, 0, 0, &now);
     press("drum", &now);
     key("c4", 1);
     key("e4", 1);
     run(&now, 1);
-    page("drum synth, two keys held", "drum / drumsynth", 0, 0, 0, &now);
+    page("blocks alone, two keys held (a drum's page)", "drum / hit", 0, 0, 0, &now);
     key("c4", 0);
     key("e4", 0);
-    /* FWFFT on the synth, its page (tests/ui/fwfft.jss): a chord's spectrum moving back */
+    /* the core's own pages: the effects list with what can be added beside it, then an effect's page */
     press("synth", &now);
     key("shift", 1);
     press("t3", &now);
     key("shift", 0);
+    page("a list (the effects list)", "synth / effects", 0, 0, 0, &now);
     press("enc4", &now); /* into the effects to add */
-    press("enc4", &now); /* FWFFT */
+    press("enc4", &now); /* the gain */
     key("c4", 1);
     key("e4", 1);
     key("g4", 1);
     run(&now, 30);
-    page("fwfft, a chord (moving)", "synth / 1/1 FWFFT", 0, 0, 1, &now);
+    page("an effect's page, a chord held", "synth / 1/1 gain", 0, 0, 0, &now);
     return failed;
 }

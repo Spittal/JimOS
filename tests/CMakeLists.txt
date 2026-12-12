@@ -20,9 +20,9 @@ set(JIM_TESTS
     test_gfx_path:jim_gfx
     test_gfx_text:jim_gfx
     test_os_tiles:jim_os
-    test_graph:jim_os,jim_engine_eq,jim_engine_drive
+    test_graph:jim_os
     test_storage_page:jim_os
-    test_sound_format:jim_os,jim_engine_gears,jim_engine_bricks,jim_engine_drumsynth
+    test_sound_format:jim_os,jim_test_tone,jim_test_hit
     test_clock:jim_os
     test_state:jim_os
     test_signal:jim_os
@@ -140,11 +140,6 @@ foreach(spec IN LISTS module_tests)
     jim_make_test(${name} ${source} "${deps}" ${shards} "module:${dir}" MODULE)
 endforeach()
 
-foreach(test IN ITEMS test_graph)
-    add_dependencies(${test} jim_manifest_h)
-    target_include_directories(${test} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/manifest)
-endforeach()
-
 
 # The moved-state check (ADR 0013; support/moved.c) of every module here: each its own test moved_<dir>, labelled
 # as the module's, on both targets. The same file `jimos module build` and the SDK's `jimos-module build` compile with
@@ -156,16 +151,26 @@ foreach(manifest IN LISTS jim_module_manifests)
     target_compile_definitions(moved_${dir} PRIVATE JIM_MOVED_MODULE=jim_engine_${dir})
 endforeach()
 
-# ADR 0018: in the Blackfin simulator, the module file the image ships (platform/op1) loaded beside its built-in self.
+# ADR 0018: in the Blackfin simulator, a module file (the core's test effect, tests/modules/gain.c, made as the bundled
+# set's are: tools/mkjmod.py) loaded beside the same code linked in.
 if(NOT JIM_TARGET STREQUAL "host")
-    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_chef.h
-        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py cfile ${JIM_JMOD_chef}
-                ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_chef.h chef_jmod
-        DEPENDS ${JIM_JMOD_chef} jmod_chef VERBATIM)
-    add_custom_target(modfile_chef_h DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_chef.h)
-    add_dependencies(test_modfile modfile_chef_h)
+    set(gain_jmod ${CMAKE_CURRENT_BINARY_DIR}/modfile/test.gain.jmod)
+    add_custom_command(OUTPUT ${gain_jmod}
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${CMAKE_CURRENT_SOURCE_DIR}/modules
+                --lib $<TARGET_FILE:jim_test_gain> --manifest ${JIM_TEST_MANIFEST_gain}
+                --build ${CMAKE_BINARY_DIR} --image $<TARGET_FILE:jimos-os-empty> --out ${gain_jmod}
+        DEPENDS jimos-os-empty jim_test_gain ${JIM_TEST_MANIFEST_gain} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py
+                ${PROJECT_SOURCE_DIR}/core/os/exports.def ${PROJECT_SOURCE_DIR}/tools/check_stack.py
+                ${PROJECT_SOURCE_DIR}/tools/stack_calls.json
+        VERBATIM)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_gain.h
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py cfile ${gain_jmod}
+                ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_gain.h gain_jmod
+        DEPENDS ${gain_jmod} VERBATIM)
+    add_custom_target(modfile_gain_h DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/modfile/modfile_gain.h)
+    add_dependencies(test_modfile modfile_gain_h)
     target_include_directories(test_modfile PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/modfile)
-    target_link_libraries(test_modfile PRIVATE jim_exports jim_engine_chef)
+    target_link_libraries(test_modfile PRIVATE jim_exports jim_test_gain)
 endif()
 
 # ADR 0020's log service (core/os/src/log.c), compiled alone with what it asks of the core stubbed.

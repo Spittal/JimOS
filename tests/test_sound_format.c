@@ -1,8 +1,6 @@
 /* The JimOS sound file (core/os/src/sound.h, docs/plans/m5-presets.md): exact bytes, round trips of every factory
  * preset, and every way a file is refused. */
-#include "jim/engines/drumsynth.h"
-#include "jim/engines/bricks.h"
-#include "jim/engines/gears.h"
+#include "modules.h" /* tests/modules: the core's test synth and drum, each with factory presets */
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/bytes.h"
@@ -260,7 +258,7 @@ static void example(jim_sound *s)
     s->count = 2;
     jim_sound_module *m = &s->modules[0];
     m->place = 0;
-    put_id(m->id, "org.jimos.sub"); /* an example id: the format's bytes are frozen (the engine it named is gone, E154) */
+    put_id(m->id, "test.source.a"); /* an example id, 13 characters: the format's bytes are frozen */
     m->state_version = 3;
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         m->values[p] = p < 4 ? (int16_t)(1000 * (p + 1)) : (int16_t)JIM_SOUND_NO_VALUE;
@@ -272,7 +270,7 @@ static void example(jim_sound *s)
     }
     m = &s->modules[1];
     m->place = 1;
-    put_id(m->id, "org.jimos.drive");
+    put_id(m->id, "test.effect.one");
     m->state_version = 0;
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         m->values[p] = (int16_t)(p == 0 ? Q15_MAX : 0);
@@ -322,7 +320,7 @@ static void test_exact_bytes(void)
     CHECK_EQ_I(file[86], 27);                /* the sample's path: its length, then it */
     CHECK(file[87] == 'c' && file[113] == 'w');
     CHECK_EQ_I(file[52 + 71], 0);            /* on */
-    CHECK_EQ_I(jim_crc32(file, (uint32_t)n), 0xF1145581u); /* the whole file: changes only with the format */
+    CHECK_EQ_I(jim_crc32(file, (uint32_t)n), 0xE2116868u); /* the whole file: changes only with the format (and the example ids) */
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -335,7 +333,7 @@ static void test_modulators(void)
     for (unsigned i = 0; i < 2; i++) {
         jim_sound_module *m = &a.mods[i];
         m->place = (uint8_t)i;
-        put_id(m->id, i ? "org.jimos.env" : "org.jimos.lfo");
+        put_id(m->id, i ? "test.mod.step" : "test.mod.ramp");
         m->state_version = (uint16_t)(i + 1);
         for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
             m->values[p] = (int16_t)(100 * p + i);
@@ -537,11 +535,11 @@ static void test_drum_env(void)
 
 static void test_factory_presets(void)
 {
-    const jim_module *const modules[] = { &jim_engine_gears, &jim_engine_bricks, &jim_engine_drumsynth };
-    for (unsigned i = 0; i < 3; i++) {
+    const jim_module *const modules[] = { &jim_test_tone, &jim_test_hit };
+    for (unsigned i = 0; i < 2; i++) {
         const jim_module *m = modules[i];
         for (int p = -1; p < (int)m->preset_count; p++) { /* -1: init */
-            jim_sound_from_preset(&a, i == 2 ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH, m, p < 0 ? 0 : &m->presets[p]);
+            jim_sound_from_preset(&a, i == 1 ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH, m, p < 0 ? 0 : &m->presets[p]);
             const int32_t n = jim_sound_encode(&a, file, sizeof file);
             CHECK(n > 0);
             CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
@@ -558,11 +556,11 @@ static void test_expression_module(void)
     const int32_t plain = encoded();
     CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)plain), JIM_SOUND_OK);
     CHECK_EQ_I(b.expression[0], 0);
-    jim_str_copy(a.expression, (int)sizeof a.expression, "org.jimos.swell");
+    jim_str_copy(a.expression, (int)sizeof a.expression, "test.expression");
     const int32_t n = encoded();
     CHECK_EQ_I(n, plain + 8 + 1 + 15); /* tag and length, the id's length, the id (16 bytes: no padding) */
     CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
-    CHECK(jim_str_equal(b.expression, "org.jimos.swell"));
+    CHECK(jim_str_equal(b.expression, "test.expression"));
     CHECK(same_sound(&a, &b));
     for (int32_t i = 0; i + 4 <= n; i++) { /* the id's length byte, after the tag and the chunk's length */
         if (file[i] == 'E' && file[i + 1] == 'X' && file[i + 2] == 'P' && file[i + 3] == 'R') {
@@ -585,7 +583,7 @@ static void test_expression_module(void)
         }
     }
     a.expression[0] = 0;
-    jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_engine_bricks, 0);
+    jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_test_tone, 0);
     CHECK_EQ_I(b.has_voice, 1);
     CHECK_EQ_I(b.voice[0], jim_state_style_initial(0, 0));
     CHECK_EQ_I(b.voice[JIM_EXPRESSION_SYNTH_SETTINGS - 1], jim_state_style_initial(0, JIM_EXPRESSION_SYNTH_SETTINGS - 1));
@@ -596,7 +594,7 @@ static void test_expression_module(void)
         CHECK(jim_tuning_ok(&b.tuning) && b.tuning.reference == 0 && b.tuning.offset[7] == 0);
     }
     CHECK_EQ_I(b.expression[0], 0);
-    jim_sound_from_preset(&b, JIM_SOUND_DRUM, &jim_engine_drumsynth, 0);
+    jim_sound_from_preset(&b, JIM_SOUND_DRUM, &jim_test_hit, 0);
     CHECK_EQ_I(b.has_voice, 0);
     CHECK_EQ_I(b.has_drum_env, 1);
     CHECK_EQ_I(b.drum_env[3], jim_state_style_initial(1, 3));

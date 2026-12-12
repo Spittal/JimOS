@@ -1,7 +1,8 @@
 /*
- * Module files (ADR 0018): the loader's checks and refusals on any host; in the Blackfin simulator, chef's real .jmod
- * (tools/mkjmod.py, built with the image) loaded, linked against the core's export table and run beside the built-in
- * chef: the same sound, bit for bit, and the same cycles (the simulator's figure: no cache).
+ * Module files (ADR 0018): the loader's checks and refusals on any host; in the Blackfin simulator, a real .jmod (the
+ * core's test effect, tests/modules/gain.c, made by tools/mkjmod.py against the image) loaded, linked against the
+ * core's export table and run beside the same code linked in: the same sound, bit for bit, and the same cycles (the
+ * simulator's figure: no cache).
  */
 #include "jim/modfile.h"
 
@@ -358,8 +359,8 @@ static void code_relocations(void)
 }
 
 #if defined(__bfin__)
-#include "jim/engines/chef.h"
-#include "modfile_chef.h" /* chef_jmod[], chef_jmod_bytes: the .jmod the image ships (tests/CMakeLists.txt) */
+#include "modules.h"      /* tests/modules: jim_test_gain */
+#include "modfile_gain.h" /* gain_jmod[], gain_jmod_bytes: its .jmod (tests/CMakeLists.txt) */
 
 static uint8_t block[16384] __attribute__((aligned(32)));
 static uint64_t state_a[128], state_b[128];
@@ -371,24 +372,24 @@ static uint32_t cycles(void)
     return c;
 }
 
-/* Built in and loaded side by side: a sweep through every band and the mix, 64 frames a block. */
+/* Linked in and loaded side by side: noise through a sweep of its gain and its mix, 64 frames a block. */
 static void loaded_equals_built_in(void)
 {
     jim_modfile_info f;
     const jim_module *m = 0;
-    for (uint32_t i = 0; i < chef_jmod_bytes; i++) {
-        file[i] = chef_jmod[i];
+    for (uint32_t i = 0; i < gain_jmod_bytes; i++) {
+        file[i] = gain_jmod[i];
     }
-    CHECK(jim_modfile_check(file, chef_jmod_bytes, &f) == 0);
+    CHECK(jim_modfile_check(file, gain_jmod_bytes, &f) == 0);
     CHECK(f.block_bytes <= sizeof block);
     CHECK(jim_modfile_link(file, &f, block, jim_exports, jim_export_count, &m) == 0);
-    CHECK(m != 0 && m != &jim_engine_chef && m->state_size == jim_engine_chef.state_size);
+    CHECK(m != 0 && m != &jim_test_gain && m->state_size == jim_test_gain.state_size);
     if (!m) {
         return;
     }
     const jim_module_config config = { .max_frames = 64 };
     m->init(state_a, &config);
-    jim_engine_chef.init(state_b, &config);
+    jim_test_gain.init(state_b, &config);
     q31 la[64], ra[64], lb[64], rb[64];
     uint32_t ha = TEST_HASH_START, hb = TEST_HASH_START, ca = 0, cb = 0, x = 12345u;
     for (uint32_t blockno = 0; blockno < 400u; blockno++) {
@@ -396,7 +397,7 @@ static void loaded_equals_built_in(void)
             const jim_event e = { .type = JIM_EVENT_PARAM, .param = (uint8_t)(blockno / 50u),
                                   .value = (q15)(4000 + 3000 * (blockno / 50u)) };
             m->handle_event(state_a, &e);
-            jim_engine_chef.handle_event(state_b, &e);
+            jim_test_gain.handle_event(state_b, &e);
         }
         for (uint32_t i = 0; i < 64u; i++) {
             x = x * 1664525u + 1013904223u;
@@ -407,7 +408,7 @@ static void loaded_equals_built_in(void)
         m->process(state_a, la, ra, la, ra, 64);
         ca += cycles() - t;
         t = cycles();
-        jim_engine_chef.process(state_b, lb, rb, lb, rb, 64);
+        jim_test_gain.process(state_b, lb, rb, lb, rb, 64);
         cb += cycles() - t;
         ha = test_hash_stereo(ha, la, ra, 64);
         hb = test_hash_stereo(hb, lb, rb, 64);
@@ -421,17 +422,17 @@ static void loaded_equals_built_in(void)
     /* the simulator has no cache: the same instructions take the same cycles wherever they are */
     CHECK(ca <= cb + cb / 100u && cb <= ca + ca / 100u);
     char text[16];
-    CHECK(m->show(state_a, 0, text, sizeof text) == jim_engine_chef.show(state_b, 0, text, sizeof text));
+    CHECK(m->show(state_a, 0, text, sizeof text) == jim_test_gain.show(state_b, 0, text, sizeof text));
 }
 
 static void refuses_an_unknown_import(void)
 {
     jim_modfile_info f;
     const jim_module *m = 0;
-    for (uint32_t i = 0; i < chef_jmod_bytes; i++) {
-        file[i] = chef_jmod[i];
+    for (uint32_t i = 0; i < gain_jmod_bytes; i++) {
+        file[i] = gain_jmod[i];
     }
-    CHECK(jim_modfile_check(file, chef_jmod_bytes, &f) == 0);
+    CHECK(jim_modfile_check(file, gain_jmod_bytes, &f) == 0);
     CHECK(jim_modfile_link(file, &f, block, jim_exports, 3u, &m) != 0); /* a table without its names */
     CHECK(m == 0);
 }
