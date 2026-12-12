@@ -5,6 +5,7 @@
  * the result is the same however the frames are cut into calls; and a golden hash over a run of changing levels.
  */
 #include "jim/engines/follower.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 static uint64_t memory[64];
@@ -66,8 +67,7 @@ static int32_t absolute(int32_t x)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_follower;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_MODULATOR);
+    jim_test_descriptor(m, JIM_MODULE_MODULATOR, 0);
     CHECK(m->modulate != 0 && m->process == 0);
     CHECK(m->params[2].name == 0 && m->params[3].name == 0); /* the host's: the target */
     CHECK(m->endless == 1u << FOLLOWER_PARAM_SOURCE);

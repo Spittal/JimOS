@@ -11,6 +11,7 @@
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xd0fe8065u
@@ -132,21 +133,9 @@ static uint32_t gain_at(uint32_t hz, uint8_t param, q15 value)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_eq;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof eq_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (i == JIM_ENCODERS + 3u) {
-            CHECK(m->params[i].name == 0); /* shift + orange: unused */
-            continue;
-        }
-        CHECK(m->params[i].name != 0);
-        uint32_t length = 0;
-        while (m->params[i].name[length]) {
-            length++;
-        }
-        CHECK(length <= JIM_NAME_MAX);
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof eq_memory);
+    jim_test_named(m, 0, JIM_ENCODERS + 3u);
+    CHECK(m->params[JIM_ENCODERS + 3u].name == 0); /* shift + orange: unused */
     CHECK(m->params[JIM_EQ_PARAM_MIX].name != 0 && m->params[JIM_EQ_PARAM_MIX].name[0] == 'd'); /* orange: dry/wet */
 }
 
@@ -445,16 +434,16 @@ int main(void)
 {
     test_print("test_eq\n");
     RUN(test_descriptor);
-    RUN(test_flat_is_exact);
-    RUN(test_flat_through_the_screen);
-    RUN(test_no_input_is_silence);
-    RUN(test_band_gains);
-    RUN(test_band_is_local);
-    RUN(test_dry);
-    RUN(test_analyser);
-    RUN(test_analyser_in_scratch);
-    RUN(test_analyser_after_the_eq);
-    RUN(test_no_analyser_memory);
+    RUN_HOST(test_flat_is_exact);
+    RUN_HOST(test_flat_through_the_screen);
+    RUN_HOST(test_no_input_is_silence);
+    RUN_HOST(test_band_gains);
+    RUN_HOST(test_band_is_local);
+    RUN_HOST(test_dry);
+    RUN_HOST(test_analyser);
+    RUN_HOST(test_analyser_in_scratch);
+    RUN_HOST(test_analyser_after_the_eq);
+    RUN_HOST(test_no_analyser_memory);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

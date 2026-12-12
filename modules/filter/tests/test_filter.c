@@ -10,6 +10,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xb813ff25u
@@ -147,20 +148,8 @@ static int32_t gain_x1000(uint8_t note, q15 amplitude)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_filter;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof filter_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (m->params[i].name == 0) {
-            CHECK(i >= JIM_ENCODERS);
-            continue;
-        }
-        uint32_t length = 0;
-        while (m->params[i].name[length]) {
-            length++;
-        }
-        CHECK(length <= JIM_NAME_MAX);
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof filter_memory);
+    jim_test_named(m, 0, JIM_ENCODERS);
 }
 
 static void test_golden(void)
@@ -299,15 +288,15 @@ int main(void)
 {
     test_print("test_filter\n");
     RUN(test_descriptor);
-    RUN(test_no_input_is_silence);
-    RUN(test_in_place);
-    RUN(test_low_pass);
-    RUN(test_high_pass);
-    RUN(test_band_pass);
-    RUN(test_resonance);
-    RUN(test_envelope);
-    RUN(test_drive);
-    RUN(test_mix_dry);
+    RUN_HOST(test_no_input_is_silence);
+    RUN_HOST(test_in_place);
+    RUN_HOST(test_low_pass);
+    RUN_HOST(test_high_pass);
+    RUN_HOST(test_band_pass);
+    RUN_HOST(test_resonance);
+    RUN_HOST(test_envelope);
+    RUN_HOST(test_drive);
+    RUN_HOST(test_mix_dry);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

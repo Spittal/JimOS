@@ -7,6 +7,7 @@
 #include "jim/gfx.h"
 #include "jim/expression_host.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 static jim_rgb565 pixels[320 * 160];
@@ -43,12 +44,10 @@ static const char *recorded(const char *name)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drumstyle;
-    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM_EXPRESSION);
+    jim_test_descriptor(m, JIM_MODULE_DRUM_EXPRESSION, 0);
     CHECK(m->process == 0);
     CHECK_EQ_I(m->endless, 0xFu);
-    for (unsigned s = 0; s < JIM_DRUM_ENV_SETTINGS; s++) {
-        CHECK(m->params[s].name != 0);
-    }
+    jim_test_named(m, 0, JIM_DRUM_ENV_SETTINGS);
     CHECK(m->params[JIM_DRUM_ENV_SETTINGS].name == 0);
 }
 

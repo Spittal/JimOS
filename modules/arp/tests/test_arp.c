@@ -175,10 +175,13 @@ static void test_script(void)
     CHECK(run.count > 40);
     const uint32_t h = run.hash;
     CHECK_EQ_I(h, GOLDEN_SCRIPT);
-    static const uint32_t chunks[] = { 1, 7, 14, 32 };
-    for (unsigned i = 0; i < 4; i++) {
+    static const uint32_t chunks[] = { 7, 1, 14, 32 }; /* in the Blackfin simulator one odd size, the first */
+    for (unsigned i = 0; i < (TEST_ON_HOST ? 4u : 1u); i++) {
         note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(360), chunks[i], 12000);
         CHECK_EQ_I(run.hash, h);
+    }
+    if (!TEST_ON_HOST) {
+        return; /* the rest (its own clock, other tempos, the other sizes): the host's */
     }
     note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(360), 64, 0);
     CHECK_EQ_I(run.hash, h);
@@ -277,13 +280,13 @@ static void test_ids(void)
 
 int main(void)
 {
-    RUN(test_chord);
-    RUN(test_modes);
-    RUN(test_dashes);
-    RUN(test_hold);
+    RUN_HOST(test_chord);
+    RUN_HOST(test_modes);
+    RUN_HOST(test_dashes);
+    RUN_HOST(test_hold);
     RUN(test_script);
-    RUN(test_edges);
-    RUN(test_groove);
-    RUN(test_ids);
+    RUN_HOST(test_edges);
+    RUN_HOST(test_groove);
+    RUN_HOST(test_ids);
     return test_summary();
 }

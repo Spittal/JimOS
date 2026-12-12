@@ -21,7 +21,8 @@ static void test_rates(void)
     CHECK_EQ_I(jim_clock_rate_for(12000).frames_per_tick_q16, 15052800); /* 229.6875 frames, exactly */
     CHECK_EQ_I(jim_clock_rate_for(100).bpm_x100, JIM_CLOCK_BPM_MIN);
     CHECK_EQ_I(jim_clock_rate_for(65000).bpm_x100, JIM_CLOCK_BPM_MAX);
-    for (uint32_t bpm = JIM_CLOCK_BPM_MIN; bpm <= JIM_CLOCK_BPM_MAX; bpm++) {
+    /* every tempo on the host; in the Blackfin simulator every 7th (26,000 of them is half a minute there) */
+    for (uint32_t bpm = JIM_CLOCK_BPM_MIN; bpm <= JIM_CLOCK_BPM_MAX; bpm += TEST_ON_HOST ? 1u : 7u) {
         const jim_clock_rate r = jim_clock_rate_for((uint16_t)bpm);
         const uint64_t d = (uint64_t)bpm * JIM_PPQN;
         const uint64_t want = (FRAMES_X100_A_MINUTE * 65536u * 2u / d + 1u) / 2u; /* rounded */

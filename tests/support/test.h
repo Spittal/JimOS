@@ -56,4 +56,17 @@ extern int test_run_place;
         } \
     } while (0)
 
+/* A case for the host only. The Blackfin simulator is for bit-exactness (a module's golden hash and its block-size
+ * invariance, the fixed-point and drawing kernels): what a module does, its behaviour (a decay time, a freeze, a
+ * limit), is the same arithmetic the golden already pins there, and is asked once, on the host, where it takes
+ * milliseconds and not minutes. In the simulator a RUN_HOST takes no place among the shards. TEST_ON_HOST: the same
+ * choice inside a case (fewer chunk sizes, a stride). */
+#ifdef JIM_TEST_HOST
+#define TEST_ON_HOST 1
+#define RUN_HOST(fn) RUN(fn)
+#else
+#define TEST_ON_HOST 0
+#define RUN_HOST(fn) ((void)(fn))
+#endif
+
 #endif

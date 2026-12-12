@@ -292,9 +292,12 @@ static void test_chunks(void)
     int hanging;
     const uint32_t h = run_script(64, JIM_NOTES_MAX, 1, &hanging);
     CHECK_EQ_I(hanging, 0);
-    static const uint32_t chunks[] = { 1, 7, 14, 32 };
-    for (unsigned i = 0; i < 4; i++) {
+    static const uint32_t chunks[] = { 7, 1, 14, 32 }; /* in the Blackfin simulator one odd size, the first */
+    for (unsigned i = 0; i < (TEST_ON_HOST ? 4u : 1u); i++) {
         CHECK_EQ_I(run_script(chunks[i], JIM_NOTES_MAX, 1, &hanging), h);
+    }
+    if (!TEST_ON_HOST) {
+        return; /* the rest (its own clock, other tempos, the other sizes): the host's */
     }
     const uint32_t order = run_script(64, JIM_NOTES_MAX, 0, &hanging);
     CHECK_EQ_I(run_script(64, 1, 0, &hanging), order);
@@ -304,10 +307,10 @@ static void test_chunks(void)
 int main(void)
 {
     RUN(test_every_note);
-    RUN(test_by_name);
-    RUN(test_release);
-    RUN(test_overlap);
-    RUN(test_queue_and_stop);
+    RUN_HOST(test_by_name);
+    RUN_HOST(test_release);
+    RUN_HOST(test_overlap);
+    RUN_HOST(test_queue_and_stop);
     RUN(test_chunks);
     return test_summary();
 }

@@ -11,6 +11,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
@@ -99,24 +100,8 @@ static void clear_input(void)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_delay;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof delay_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (i < JIM_ENCODERS) {
-            CHECK(m->params[i].name != 0);
-        }
-        for (const char *name = m->params[i].name; name && *name; name++) {
-            CHECK(name - m->params[i].name < (long)JIM_NAME_MAX);
-        }
-        for (const char *const *c = m->choices[i]; c && *c; c++) {
-            uint32_t length = 0;
-            while ((*c)[length]) {
-                length++;
-            }
-            CHECK(length <= JIM_NAME_MAX);
-        }
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof delay_memory);
+    jim_test_named(m, 0, JIM_ENCODERS);
     CHECK_EQ_I(m->listed[2], JIM_DELAY_PARAM_MIX + 1); /* the mix on white in the list (the owner) */
 }
 
@@ -394,12 +379,12 @@ int main(void)
 {
     test_print("test_delay\n");
     RUN(test_descriptor);
-    RUN(test_echo_at_time);
-    RUN(test_hold);
-    RUN(test_hold_exact);
-    RUN(test_loop_never_grows);
-    RUN(test_glide_without_clicks);
-    RUN(test_short_and_no_bulk);
+    RUN_HOST(test_echo_at_time);
+    RUN_HOST(test_hold);
+    RUN_HOST(test_hold_exact);
+    RUN_HOST(test_loop_never_grows);
+    RUN_HOST(test_glide_without_clicks);
+    RUN_HOST(test_short_and_no_bulk);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

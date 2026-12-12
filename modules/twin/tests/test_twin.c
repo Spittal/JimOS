@@ -270,11 +270,14 @@ static void test_chunk_size_invariance(void)
 {
     note_run_go(&run, &jim_engine_twin, state, sizeof state, &script, F(500), 64, 12000);
     const uint32_t h = run.hash;
-    static const uint32_t chunks[] = { 1, 7, 14, 32 };
-    for (unsigned i = 0; i < 4; i++) {
+    static const uint32_t chunks[] = { 7, 1, 14, 32 }; /* in the Blackfin simulator one odd size, the first */
+    for (unsigned i = 0; i < (TEST_ON_HOST ? 4u : 1u); i++) {
         note_run_go(&run, &jim_engine_twin, state, sizeof state, &script, F(500), chunks[i], 12000);
         CHECK_EQ_I(run.errors, 0);
         CHECK_EQ_I(run.hash, h);
+    }
+    if (!TEST_ON_HOST) {
+        return; /* the rest (its own clock, other tempos, the other sizes): the host's */
     }
     /* its own 120 BPM clock, with no transport, plays the same */
     note_run_go(&run, &jim_engine_twin, state, sizeof state, &script, F(500), 64, 0);
@@ -308,15 +311,15 @@ static void octaves_and_stop(void)
 int main(void)
 {
     CHECK(jim_engine_twin.state_size <= sizeof state);
-    RUN(a_held_key_plays_its_pattern);
-    RUN(both_halves_play_together);
-    RUN(a_second_key_takes_over_in_place);
-    RUN(latch_keeps_playing);
-    RUN(recording_writes_steps);
-    RUN(presets_round_trip);
-    RUN(same_note_on_both_halves);
+    RUN_HOST(a_held_key_plays_its_pattern);
+    RUN_HOST(both_halves_play_together);
+    RUN_HOST(a_second_key_takes_over_in_place);
+    RUN_HOST(latch_keeps_playing);
+    RUN_HOST(recording_writes_steps);
+    RUN_HOST(presets_round_trip);
+    RUN_HOST(same_note_on_both_halves);
     RUN(test_golden);
     RUN(test_chunk_size_invariance);
-    RUN(octaves_and_stop);
+    RUN_HOST(octaves_and_stop);
     return test_summary();
 }

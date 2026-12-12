@@ -125,6 +125,6 @@ int main(void)
     test_print("test_engine_belt\n");
     RUN(test_golden_and_blocks);
     RUN(test_silent_without_sample);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

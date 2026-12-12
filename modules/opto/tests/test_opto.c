@@ -10,6 +10,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0x345bc65du
@@ -139,20 +140,8 @@ static int32_t steady(uint8_t note, q15 amplitude)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_opto;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof opto_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (m->params[i].name == 0) {
-            CHECK(i >= JIM_ENCODERS);
-            continue;
-        }
-        uint32_t length = 0;
-        while (m->params[i].name[length]) {
-            length++;
-        }
-        CHECK(length <= JIM_NAME_MAX);
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof opto_memory);
+    jim_test_named(m, 0, JIM_ENCODERS);
 }
 
 static void test_golden(void)
@@ -311,14 +300,14 @@ int main(void)
 {
     test_print("test_opto\n");
     RUN(test_descriptor);
-    RUN(test_no_input_is_silence);
-    RUN(test_in_place);
-    RUN(test_clean_when_off);
-    RUN(test_makeup_gain);
-    RUN(test_ratios);
-    RUN(test_two_stage_release);
-    RUN(test_mix_dry);
-    RUN(test_saturates);
+    RUN_HOST(test_no_input_is_silence);
+    RUN_HOST(test_in_place);
+    RUN_HOST(test_clean_when_off);
+    RUN_HOST(test_makeup_gain);
+    RUN_HOST(test_ratios);
+    RUN_HOST(test_two_stage_release);
+    RUN_HOST(test_mix_dry);
+    RUN_HOST(test_saturates);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

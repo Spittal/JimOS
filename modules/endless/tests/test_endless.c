@@ -91,11 +91,14 @@ static void test_chunk_size_invariance(void)
 {
     note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
     const uint32_t h = run.hash;
-    static const uint32_t chunks[] = { 1, 7, 14, 32 };
-    for (unsigned i = 0; i < 4; i++) {
+    static const uint32_t chunks[] = { 7, 1, 14, 32 }; /* in the Blackfin simulator one odd size, the first */
+    for (unsigned i = 0; i < (TEST_ON_HOST ? 4u : 1u); i++) {
         note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), chunks[i], 12000);
         CHECK_EQ_I(run.errors, 0);
         CHECK_EQ_I(run.hash, h);
+    }
+    if (!TEST_ON_HOST) {
+        return; /* the rest (its own clock, other tempos, the other sizes): the host's */
     }
     /* its own 120 BPM clock, before there is a clock slot, plays the same */
     note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 0);
@@ -359,13 +362,13 @@ int main(void)
 {
     RUN(test_record_and_play);
     RUN(test_chunk_size_invariance);
-    RUN(test_tempo_and_random);
-    RUN(test_edges);
-    RUN(test_save_load);
-    RUN(test_crank);
-    RUN(test_chords);
-    RUN(test_chord_tie);
-    RUN(test_groove);
-    RUN(test_ids);
+    RUN_HOST(test_tempo_and_random);
+    RUN_HOST(test_edges);
+    RUN_HOST(test_save_load);
+    RUN_HOST(test_crank);
+    RUN_HOST(test_chords);
+    RUN_HOST(test_chord_tie);
+    RUN_HOST(test_groove);
+    RUN_HOST(test_ids);
     return test_summary();
 }

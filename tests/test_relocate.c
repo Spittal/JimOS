@@ -5,35 +5,7 @@
  * when it moves a source into its role's fast share (core/os/src/audio.c, CMD_MOVE); a module that breaks it would
  * keep running in slow memory on the unit (the core checks for pointers before moving), and fail here first.
  */
-#include "jim/engines/arp.h"
-#include "jim/engines/chef.h"
-#include "jim/engines/delay.h"
-#include "jim/engines/drive.h"
-#include "jim/engines/filter.h"
-#include "jim/engines/opto.h"
-#include "jim/engines/fwfft.h"
-#include "jim/engines/moon.h"
-#include "jim/engines/drumsampler.h"
-#include "jim/engines/drumsynth.h"
-#include "jim/engines/endless.h"
-#include "jim/engines/eq.h"
-#include "jim/engines/lfo.h"
-#include "jim/engines/input_line.h"
-#include "jim/engines/input_mic.h"
-#include "jim/engines/input_radio.h"
-#include "jim/engines/input_usb.h"
-#include "jim/engines/library.h"
-#include "jim/engines/metronome.h"
-#include "jim/engines/mixer.h"
-#include "jim/engines/recorder.h"
-#include "jim/engines/reverb.h"
-#include "jim/engines/sampler.h"
-#include "jim/engines/gears.h"
-#include "jim/engines/bricks.h"
-#include "jim/engines/halo.h"
-#include "jim/engines/tape.h"
-#include "jim/engines/sink.h"
-#include "jim/engines/hottub.h"
+#include "every_module.h" /* each module's header and JIM_EVERY_MODULE, from the folders in modules/ (CMake) */
 #include "support/state_host.h"
 #include "support/test.h"
 
@@ -184,18 +156,7 @@ static void check_module(const jim_module *e)
 
 static void test_every_module(void)
 {
-    static const jim_module *const modules[] = {
-        &jim_engine_gears,    &jim_engine_sampler, &jim_engine_drumsynth, &jim_engine_drumsampler,
-        &jim_engine_library,  &jim_engine_endless, &jim_engine_arp,   &jim_engine_metronome, &jim_engine_mixer,
-        &jim_engine_recorder, &jim_engine_delay, &jim_engine_reverb,  &jim_engine_lfo,       &jim_engine_tape,
-        &jim_engine_drive,    &jim_engine_eq,
-        &jim_engine_opto,     &jim_engine_filter,
-        &jim_engine_sink,     &jim_engine_hottub,
-        &jim_engine_bricks,
-        &jim_engine_fwfft,    &jim_engine_moon,
-        &jim_engine_chef,     &jim_engine_halo,
-        &jim_engine_input_mic, &jim_engine_input_line, &jim_engine_input_usb, &jim_engine_input_radio, /* E212 */
-    };
+    static const jim_module *const modules[] = { JIM_EVERY_MODULE };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);
     }

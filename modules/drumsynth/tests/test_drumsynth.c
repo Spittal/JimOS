@@ -7,6 +7,7 @@
 #include "jim/engines/drumsynth.h"
 #include "jim/runtime/runner.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_PATTERN 0x1b32c955u
@@ -98,13 +99,9 @@ static int32_t peak(uint32_t from, uint32_t to)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drumsynth;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM);
+    jim_test_descriptor(m, JIM_MODULE_DRUM, sizeof state);
     CHECK_EQ_I(m->endless, 0xFF);
-    CHECK(m->state_size <= sizeof state);
-    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-        CHECK(m->params[p].name != 0);
-    }
+    jim_test_named(m, 0, JIM_PARAM_COUNT);
 }
 
 /* Nothing played is exact silence; a hit rings out and its voice finishes at -90 dB (the 1.8 s crash: 2.7 s). */

@@ -11,6 +11,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xee0c8f19u
@@ -147,17 +148,8 @@ static int32_t absolute(q31 x)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drive;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof drive_memory);
-    for (uint32_t i = 0; i < JIM_ENCODERS; i++) {
-        CHECK(m->params[i].name != 0);
-        uint32_t length = 0;
-        while (m->params[i].name[length]) {
-            length++;
-        }
-        CHECK(length <= JIM_NAME_MAX); /* help lines are notes only now: the host shows the controls (ui-kit.md) */
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof drive_memory);
+    jim_test_named(m, 0, JIM_ENCODERS);
 }
 
 static void test_golden(void)
@@ -314,14 +306,14 @@ int main(void)
 {
     test_print("test_drive\n");
     RUN(test_descriptor);
-    RUN(test_no_input_is_silence);
-    RUN(test_in_place);
-    RUN(test_bounded_by_level);
-    RUN(test_drive_adds_gain);
-    RUN(test_clean_at_zero_drive);
-    RUN(test_mix_dry);
-    RUN(test_tone_darkens);
-    RUN(test_no_dc);
+    RUN_HOST(test_no_input_is_silence);
+    RUN_HOST(test_in_place);
+    RUN_HOST(test_bounded_by_level);
+    RUN_HOST(test_drive_adds_gain);
+    RUN_HOST(test_clean_at_zero_drive);
+    RUN_HOST(test_mix_dry);
+    RUN_HOST(test_tone_darkens);
+    RUN_HOST(test_no_dc);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

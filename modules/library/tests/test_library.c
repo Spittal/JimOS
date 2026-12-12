@@ -7,6 +7,7 @@
 #include "jim/engines/library.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 static uint64_t state[512];
@@ -235,14 +236,10 @@ static const char *drawn_only(const char *what);
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_library;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_INPUT);
-    CHECK(m->state_size <= sizeof state);
+    jim_test_descriptor(m, JIM_MODULE_INPUT, sizeof state);
     CHECK(m->bulk_size <= sizeof bulk);
     CHECK(m->choices[JIM_LIBRARY_LOOP] != 0);
-    for (unsigned p = 0; p < JIM_ENCODERS; p++) {
-        CHECK(m->params[p].name != 0);
-    }
+    jim_test_named(m, 0, JIM_ENCODERS);
 }
 
 /* Into the drums folder (an orange click), the first sample loading and playing. */

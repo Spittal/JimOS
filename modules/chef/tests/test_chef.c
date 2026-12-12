@@ -11,6 +11,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xa1ceae79u
@@ -135,15 +136,8 @@ static uint32_t magnitude(const q31 *x)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_chef;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof chef_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        CHECK(m->params[i].name != 0);
-        for (const char *name = m->params[i].name; name && *name; name++) {
-            CHECK(name - m->params[i].name < (long)JIM_NAME_MAX);
-        }
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof chef_memory);
+    jim_test_named(m, 0, JIM_PARAM_COUNT);
     CHECK(m->visual != 0 && m->show != 0);
 }
 
@@ -288,13 +282,13 @@ int main(void)
 {
     test_print("test_chef\n");
     RUN(test_descriptor);
-    RUN(test_no_input_is_silence);
-    RUN(test_clean_when_off);
-    RUN(test_level_matched);
-    RUN(test_warmth_is_lopsided);
-    RUN(test_no_dc);
-    RUN(test_mix_dry);
-    RUN(test_sizzles_with_sound);
+    RUN_HOST(test_no_input_is_silence);
+    RUN_HOST(test_clean_when_off);
+    RUN_HOST(test_level_matched);
+    RUN_HOST(test_warmth_is_lopsided);
+    RUN_HOST(test_no_dc);
+    RUN_HOST(test_mix_dry);
+    RUN_HOST(test_sizzles_with_sound);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

@@ -333,8 +333,8 @@ static void failures_are_codes(void)
 int main(void)
 {
     RUN(a_file_written_read_listed_and_removed);
-    RUN(names_that_would_escape_are_refused);
-    RUN(no_limit_but_the_store);
-    RUN(failures_are_codes);
+    RUN_HOST(names_that_would_escape_are_refused);
+    RUN_HOST(no_limit_but_the_store);
+    RUN_HOST(failures_are_codes);
     return test_summary();
 }

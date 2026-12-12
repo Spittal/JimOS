@@ -5,6 +5,7 @@
  */
 #include "jim/engines/lfo.h"
 #include "jim/dsp/osc_sine.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
@@ -58,21 +59,10 @@ static int32_t absolute(int32_t x)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_lfo;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_MODULATOR);
+    jim_test_descriptor(m, JIM_MODULE_MODULATOR, sizeof lfo_memory);
     CHECK(m->modulate != 0);
-    CHECK(m->state_size <= sizeof lfo_memory);
-    CHECK(m->params[0].name != 0 && m->params[1].name != 0);
+    jim_test_named(m, 0, 2);
     CHECK(m->params[2].name == 0 && m->params[3].name == 0); /* the host's: the target */
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        for (const char *const *c = m->choices[i]; c && *c; c++) {
-            uint32_t length = 0;
-            while ((*c)[length]) {
-                length++;
-            }
-            CHECK(length <= JIM_NAME_MAX);
-        }
-    }
 }
 
 /* The offset for a shape value at full depth (+Q15_MAX gives a depth of 32766). */

@@ -83,6 +83,6 @@ int main(void)
     CHECK(jim_engine_toad.state_size <= sizeof state_memory);
     RUN(test_chords);
     RUN(test_talk);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

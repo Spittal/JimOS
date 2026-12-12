@@ -12,6 +12,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0x46f7d4f0u
@@ -126,23 +127,8 @@ static uint32_t rms(uint32_t from, uint32_t to)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_moon;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (i < JIM_ENCODERS) {
-            CHECK(m->params[i].name != 0);
-        }
-        for (const char *name = m->params[i].name; name && *name; name++) {
-            CHECK(name - m->params[i].name < (long)JIM_NAME_MAX);
-        }
-        for (const char *const *c = m->choices[i]; c && *c; c++) {
-            uint32_t length = 0;
-            while ((*c)[length]) {
-                length++;
-            }
-            CHECK(length <= JIM_NAME_MAX);
-        }
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, 0);
+    jim_test_named(m, 0, JIM_ENCODERS);
     CHECK_EQ_I(m->listed[2], JIM_MOON_PARAM_MIX + 1); /* the mix on white in the list */
     CHECK(m->visual != 0);
 }
@@ -330,10 +316,10 @@ int main(void)
 {
     test_print("test_moon\n");
     RUN(test_descriptor);
-    RUN(test_echo_at_each_head);
-    RUN(test_loop_bounded);
-    RUN(test_heads_without_clicks);
-    RUN(test_short_and_no_bulk);
+    RUN_HOST(test_echo_at_each_head);
+    RUN_HOST(test_loop_bounded);
+    RUN_HOST(test_heads_without_clicks);
+    RUN_HOST(test_short_and_no_bulk);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

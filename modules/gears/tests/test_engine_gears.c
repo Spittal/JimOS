@@ -316,6 +316,6 @@ int main(void)
     RUN(test_grind_level);
     RUN(test_screen);
     RUN(test_screen_moves);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

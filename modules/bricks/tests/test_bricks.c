@@ -119,6 +119,6 @@ int main(void)
     RUN(test_build);
     RUN(test_unison);
     RUN(test_every_stacking);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

@@ -11,6 +11,7 @@
 #include "jim/engines/gears.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xb0ef84c6u
@@ -96,17 +97,8 @@ static void silence(uint32_t frames)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_reverb;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof reverb_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        if (i < JIM_ENCODERS) {
-            CHECK(m->params[i].name != 0);
-        }
-        for (const char *name = m->params[i].name; name && *name; name++) {
-            CHECK(name - m->params[i].name < (long)JIM_NAME_MAX);
-        }
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof reverb_memory);
+    jim_test_named(m, 0, JIM_ENCODERS);
     CHECK_EQ_I(m->listed[2], JIM_REVERB_PARAM_MIX + 1); /* the mix on white in the list (the owner) */
 }
 
@@ -401,12 +393,12 @@ int main(void)
 {
     test_print("test_reverb\n");
     RUN(test_descriptor);
-    RUN(test_decay_time);
-    RUN(test_stable_and_frozen);
-    RUN(test_freeze_shuts_input_out);
-    RUN(test_width);
-    RUN(test_silence_after_tail);
-    RUN(test_no_bulk);
+    RUN_HOST(test_decay_time);
+    RUN_HOST(test_stable_and_frozen);
+    RUN_HOST(test_freeze_shuts_input_out);
+    RUN_HOST(test_width);
+    RUN_HOST(test_silence_after_tail);
+    RUN_HOST(test_no_bulk);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();

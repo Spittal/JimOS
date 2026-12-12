@@ -95,6 +95,6 @@ int main(void)
     CHECK(jim_engine_fabric.state_size <= sizeof state);
     RUN(test_golden_and_blocks);
     RUN(test_silent_without_tables);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

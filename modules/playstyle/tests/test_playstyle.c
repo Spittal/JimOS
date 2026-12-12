@@ -7,6 +7,7 @@
 #include "jim/gfx.h"
 #include "jim/expression_host.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 static jim_rgb565 pixels[320 * 160];
@@ -90,18 +91,10 @@ static void test_format(void)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_playstyle;
-    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_EXPRESSION);
+    jim_test_descriptor(m, JIM_MODULE_SYNTH_EXPRESSION, 0);
     CHECK(m->process == 0);
     CHECK_EQ_I(m->endless, 0xFFu);
-    for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
-        const char *name = m->params[s].name;
-        CHECK(name != 0);
-        unsigned length = 0;
-        while (name && name[length]) {
-            length++;
-        }
-        CHECK(length <= JIM_NAME_MAX);
-    }
+    jim_test_named(m, 0, PAGE_SETTINGS);
 }
 
 static void test_draw(void)

@@ -12,6 +12,7 @@
 #include "jim/dsp/sample.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN 0x682d0fa9u
@@ -90,15 +91,11 @@ static int32_t peak(uint32_t from, uint32_t to)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drumsampler;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM);
-    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM); /* the drum channel's: T2 is the dynamic envelope (E163) */
+    jim_test_descriptor(m, JIM_MODULE_DRUM, 0); /* the drum channel's: T2 is the dynamic envelope (E163) */
     CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_DRUMSAMPLER_CAPACITY * 2u);
-    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-        CHECK(m->params[p].name != 0);
-    }
+    jim_test_named(m, 0, JIM_PARAM_COUNT);
 }
 
 /* A recording is cut into 24 equal parts; each key plays its own, at its level. */

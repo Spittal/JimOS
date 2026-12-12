@@ -109,6 +109,6 @@ int main(void)
     CHECK(jim_engine_hottub.state_size <= 1792u); /* the synth's fast share (docs/memory.md; E326: 1792) */
     RUN(test_chords);
     RUN(test_lofi);
-    RUN(test_pressure);
+    RUN_HOST(test_pressure);
     return test_summary();
 }

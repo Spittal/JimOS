@@ -11,6 +11,7 @@
 #include "jim/engines/gears.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/module_checks.h"
 #include "support/test.h"
 
 #define GOLDEN_GEARS_CHORDS 0xb8a06f2fu
@@ -105,15 +106,8 @@ static uint64_t energy_of(uint32_t frames)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_halo;
-    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
-    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
-    CHECK(m->state_size <= sizeof halo_memory);
-    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
-        CHECK(m->params[i].name != 0);
-        for (const char *name = m->params[i].name; name && *name; name++) {
-            CHECK(name - m->params[i].name < (long)JIM_NAME_MAX);
-        }
-    }
+    jim_test_descriptor(m, JIM_MODULE_EFFECT, sizeof halo_memory);
+    jim_test_named(m, 0, JIM_PARAM_COUNT);
     CHECK_EQ_I(m->listed[2], JIM_HALO_PARAM_MIX + 1); /* the mix on white in the list, as every effect's */
     CHECK(m->taps[JIM_HALO_TAP_FREEZE] != 0);
 }
@@ -419,12 +413,12 @@ int main(void)
 {
     test_print("test_halo\n");
     RUN(test_descriptor);
-    RUN(test_decay_time);
-    RUN(test_stable_and_frozen);
-    RUN(test_freeze_shuts_input_out);
-    RUN(test_width);
-    RUN(test_silence_after_tail);
-    RUN(test_no_bulk);
+    RUN_HOST(test_decay_time);
+    RUN_HOST(test_stable_and_frozen);
+    RUN_HOST(test_freeze_shuts_input_out);
+    RUN_HOST(test_width);
+    RUN_HOST(test_silence_after_tail);
+    RUN_HOST(test_no_bulk);
     RUN(test_golden);
     RUN(test_block_size_invariance);
     return test_summary();
