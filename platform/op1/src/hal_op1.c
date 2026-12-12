@@ -279,6 +279,32 @@ static uint32_t block_sum(const jim_rgb565 *p, int stride, int w, int h)
     return sum;
 }
 
+/* E387: the block whose copy into frame `back` was started and not yet waited for, and what it becomes once the
+ * wait says how it went: the frame holds it (its checksum kept), or doesn't. */
+static struct {
+    uint8_t on, s, b;
+    uint32_t sum;
+} copy_pending;
+static int copy_settle(int back, int failed) /* 1: it failed */
+{
+    if (!copy_pending.on) {
+        return 0;
+    }
+    copy_pending.on = 0;
+    if (failed) {
+        copied[back][copy_pending.s][copy_pending.b] = 0;
+        if (!copy_failed) {
+            copy_failed = 1;
+            jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
+        }
+        return 1;
+    }
+    sums[back][copy_pending.s][copy_pending.b] = copy_pending.sum;
+    copied[back][copy_pending.s][copy_pending.b] = 1;
+    blocks_copied++;
+    return 0;
+}
+
 /* Columns x0..x1 (multiples of BLOCK) of the strips from row y0 (a multiple of STRIP) to row y1. */
 static uint32_t present_rows(int x0, int y0, int x1, int y1)
 {
@@ -372,21 +398,28 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             if (copied[back][s][b] && sums[back][s][b] == sum) {
                 continue; /* the frame holds these pixels already */
             }
+            /* E387: the copy before this one waited for only now: its transfer ran while this block was summed
+             * (the sum reads the strip, as the transfer does; neither writes it). */
             const uint32_t c0 = jim_op1_cycles();
-            const int failed = jim_op1_display_copy(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th);
-            frames.copies += jim_op1_cycles() - c0;
-            if (failed) {
-                fails = 1;
-                copied[back][s][b] = 0;
-                if (!copy_failed) {
-                    copy_failed = 1;
-                    jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
-                }
-                continue;
+            fails |= copy_settle(back, jim_op1_display_copy_finish());
+            if (jim_op1_display_copy_start(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th)) {
+                (void)jim_op1_display_copy_finish();
+                copy_pending.on = 1; /* settled as failed */
+                copy_pending.s = (uint8_t)s;
+                copy_pending.b = (uint8_t)b;
+                fails |= copy_settle(back, 1);
+            } else {
+                copy_pending.on = 1;
+                copy_pending.s = (uint8_t)s;
+                copy_pending.b = (uint8_t)b;
+                copy_pending.sum = sum;
             }
-            sums[back][s][b] = sum;
-            copied[back][s][b] = 1;
-            blocks_copied++;
+            frames.copies += jim_op1_cycles() - c0;
+        }
+        { /* the strip's last copy done before the strip is drawn into again */
+            const uint32_t c0 = jim_op1_cycles();
+            fails |= copy_settle(back, jim_op1_display_copy_finish());
+            frames.copies += jim_op1_cycles() - c0;
         }
     }
     frames.words += list->used;

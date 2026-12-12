@@ -15346,8 +15346,10 @@ pushed its block out of the table, in a block that took a page out of order, and
 and written again. Every check green; only blocks 4002-4006 and 4024 changed; TE-BOOT's installer then installs a
 package over that NAND and blocks 0-3 are unchanged.
 
-**Not measured on the unit yet** (a run from RAM doesn't get the storage: E376): the store's stage in `loop: longest
-pass` while recording should fall from about 4 ms towards the program's own 1.7. **Still as it was:** a block erased
+**On the unit (the installed 0.1.8, 2026-12-11; E387's runs the same):** recording to tape for 40 s with two notes
+held, the tape's page shown: the store's stage of `loop: longest pass` 2.7 to 2.8 ms (3.8 to 4.6 before, E306), and
+in half the 10 s reports not among the pass's three largest stages at all; 0 late. One collector step of 8.2 to
+8.5 ms now and then (`store: slow step ... phase 103`): open. **Still as it was:** a block erased
 before this start (the free blocks a power-on finds) is read page by page before each program. The reader's other
 proposal covers those: the check read by the controller's page mode (E136's, which this file already uses for
 reads: 0.3 ms a page, not 3.5). That is a change to how the driver reads, so it is the owner's to approve.
@@ -15667,4 +15669,36 @@ sent 2`), so that is not this change.
 
 **Open:** why the count is 1 and not one a packet (after the first packet the computer takes none, so no second
 one completed), and whether the enable really fails to mask it: a MIDI listener on the computer would show both.
+
+## E387: The next block is summed while the last one is copied to the panel's frame: a present 8 to 9 % shorter (2026-12-11, perf lane)
+
+**Found reading E378's run on the unit.** The tape's page while recording: `present mean us` 14.2 to 18.9 ms, of it
+`copies` 3.3 to 4.2 ms and `sums` 1.3 to 1.5: for every block of a strip that changed (32 x 20 pixels; 50 to 57 a
+frame here) the main loop summed it, started the memory DMA that turns it into the panel's frame, and waited for
+that with nothing to do (op1_display.c: "the core waits").
+
+**Changed:** `jim_op1_display_copy_start()` and `_finish()` (op1_display.c: the same registers written in the same
+order, the wait a function of its own, still 10 ms at most from the start); hal_op1.c's present sums the next
+block while the last one's transfer runs and settles that block (its checksum kept, or the failure) when it has
+waited for it, before the next transfer starts and at the strip's end, before the strip is drawn into again. Both
+read the strip; neither writes it. `jim_op1_display_copy()` is the two together, as it was.
+
+**On the unit (two images from RAM, the same script: the tape's page, record and play, two notes held, 45 s):**
+
+| 10 s report (the same three, recording) | before | after |
+|---|---|---|
+| present mean us | 15,915 / 14,239 / 15,057 | 14,466 / 13,035 / 13,781 |
+| copies us a frame | 3,624 / 3,389 / 3,301 | 2,395 / 2,278 / 2,137 |
+| sums us a frame | 1,291 / 1,340 / 1,149 | 1,049 / 1,081 / 922 |
+| frames in 10 s | 423 / 423 / 422 | 422 / 424 / 422 |
+| the heaviest report: frames, present mean | 234, 18,875 | 250, 16,893 |
+
+**Result: a present 8.5 to 9.1 % shorter where most of the screen changes; the waiting a third less.** No copy
+failed; the emulator's gate passed with the image (its screen compared). These are wall times with the audio
+taking 55 to 59 % of the processor meanwhile.
+
+**What is left:** 2.1 to 2.4 ms a frame still waited: the transfer takes longer than the sum (about 100 ns a pixel:
+one 16-bit word at a time into SDRAM, behind the video's and the audio's DMA). Drawing the next strip meanwhile
+would need a second strip in L1 (12.8 KB; L1 has none to give). The list written is the larger cost on this page:
+5.7 to 8.2 ms a frame, the tape's own drawing.
 

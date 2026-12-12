@@ -133,9 +133,12 @@ static void set_up(const mode *m, jim_op1_screen screen)
 
 /* One 2D transfer: screen columns x0..x1-1 (stored lines first - x, contiguous and decreasing, plus `lines` if past
  * the wrap) of screen rows y0..y0+n-1, from `src`, the source pixel for (x0, y0), rows `stride` apart. Source
- * along a column, destination along a stored line. 0, or 1 on a timeout or a DMA error. */
-static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int x1,
-                      int y0, int n)
+ * along a column, destination along a stored line. E387: started here and waited for by copy_wait(), so the caller
+ * can work meanwhile (on nothing the transfer reads or writes). */
+static uint32_t copy_started;
+static int copy_running;
+static void copy_start(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int x1,
+                       int y0, int n)
 {
     int line = screen.first - x0;
     if (line < 0) {
@@ -156,7 +159,19 @@ static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565
     MMR16(MDMA_S0(CONFIG)) = DMA_WDSIZE_16 | DMA_2D | DMA_EN;
     MMR16(MDMA_D0(CONFIG)) = DMA_WNR | DMA_WDSIZE_16 | DMA_2D | DMA_DI_EN | DMA_EN;
     __asm__ volatile("SSYNC;");
-    const uint32_t start = jim_op1_cycles();
+    copy_started = jim_op1_cycles();
+    copy_running = 1;
+}
+
+/* The transfer copy_start() began: waited for (10 ms at most from its start). 0, or 1 on a timeout or a DMA error;
+ * 0 at once if none runs. */
+static int copy_wait(void)
+{
+    if (!copy_running) {
+        return 0;
+    }
+    copy_running = 0;
+    const uint32_t start = copy_started;
     for (;;) {
         const uint16_t status = MMR16(MDMA_D0(IRQ_STATUS));
         if (status & DMA_ERR) {
@@ -178,8 +193,8 @@ static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565
     return 1;
 }
 
-int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
-                         int width, int height)
+int jim_op1_display_copy_start(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0,
+                               int y0, int width, int height)
 {
     const int wrap = screen.first + 1; /* screen columns from here on are stored past the frame's wrap */
     for (int dy = 0; dy < height; dy += MDMA_BAND) {
@@ -187,14 +202,32 @@ int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb
         const jim_rgb565 *row = src + dy * stride;
         const int x1 = x0 + width;
         const int split = wrap < x0 ? x0 : wrap > x1 ? x1 : wrap;
-        if (split > x0 && copy_block(frame, screen, row, stride, x0, split, y0 + dy, n)) {
-            return 1;
+        if (split > x0) {
+            if (copy_wait()) {
+                return 1;
+            }
+            copy_start(frame, screen, row, stride, x0, split, y0 + dy, n);
         }
-        if (x1 > split && copy_block(frame, screen, row + (split - x0), stride, split, x1, y0 + dy, n)) {
-            return 1;
+        if (x1 > split) {
+            if (copy_wait()) {
+                return 1;
+            }
+            copy_start(frame, screen, row + (split - x0), stride, split, x1, y0 + dy, n);
         }
     }
     return 0;
+}
+
+int jim_op1_display_copy_finish(void)
+{
+    return copy_wait();
+}
+
+int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
+                         int width, int height)
+{
+    const int failed = jim_op1_display_copy_start(frame, screen, src, stride, x0, y0, width, height);
+    return copy_wait() || failed;
 }
 
 void jim_op1_display_stop(void)

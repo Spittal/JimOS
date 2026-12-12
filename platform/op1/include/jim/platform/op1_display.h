@@ -65,6 +65,13 @@ int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen);
 int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
                          int width, int height);
 
+/* E387: the same in two parts, so the caller can work while the last transfer runs (on nothing it reads or writes:
+ * not the source, not the frame). _start: every transfer but the last waited for, the last begun; 1 if one failed.
+ * _finish: the last waited for; 1 if it failed, 0 if none runs. A _start waits for the one before it. */
+int jim_op1_display_copy_start(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0,
+                               int y0, int width, int height);
+int jim_op1_display_copy_finish(void);
+
 /* PPI_STATUS (low 16 bits: its sticky error flags, such as a FIFO underrun or a frame-track error) and
  * DMA0_IRQ_STATUS (high 16), as read now. Reads only (E40). */
 uint32_t jim_op1_display_status(void);
