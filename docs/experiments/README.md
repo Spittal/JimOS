@@ -15135,7 +15135,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
-| 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | done, E389 (1,688 cycles a glyph to 435 in the simulator; not on the unit) |
+| 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | done, E389 (1,688 cycles a glyph to 435 in the simulator; on the unit with 6 and 20: fabric's page 21.6 ms to 17.3 and back at 42 a second) |
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | done, E390 |
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | measured (E395): a pass at rest is 0.6 ms in all, 2.5 % of a late frame; the motion search done, the rest left |
 | 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | done, E391 |
@@ -16025,6 +16025,22 @@ free, unchanged (`check_stack`: 3,648 of 4,080).
 **Not measured: the unit.** `solid_tall` and the indexed player run from SDRAM through the instruction cache there;
 a tall solid edge is two short divisions and an add a row either way, but the figure is the simulator's. The
 emulator's gate was not run (no `local/` in this worktree).
+
+### On the unit (2026-12-12; the image before these three and after, from RAM; each synth's page, eight notes held)
+
+| page | present before, us | after | frames in 10 s |
+|---|---|---|---|
+| fabric | 21,604 (list 9,957, play 9,398) | 17,268 (list 8,997, play 5,894) | 212 to 423: back at the panel's rate |
+| toad | 25,276 (play 13,940) | 23,548 (play 12,122) | 211 both: still half rate |
+| hottub | 14,797 | 14,104 | 423 |
+| collage | 10,445 | 9,843 | 423 |
+| gears | 9,483 | 9,358 | 422 |
+| bricks | 7,398 | 6,860 | 422, 423 |
+| sink | 6,913 | 6,295 | 423 |
+| belt, sampler | 1,527, 702 | 1,520, 702 | 422, 423 |
+
+No block late, no restart; the audio's share the same within a per cent. The player in SDRAM is a gain on the
+unit too (every page's play is shorter).
 
 ## E390: USB's start of frame interrupts only while something is paced by it (2026-12-11, perf lane; the audit's 14)
 
