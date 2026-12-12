@@ -5,11 +5,11 @@
 # ("storage", "screen-set", "time-set"), or "isolated" when it declares neither. Nothing is granted, on the unit or
 # from a computer: the page shows what each module's manifest says. The stack itself runs isolated (E288): what is
 # installed comes to it as the system service's copies, not as the modules' descriptors.
-# The modules here: keep (modules/keep), which declares storage, and the drive declared privileged.
+# The modules here: the default set (the safe-area finder declares screen-set, the clock time-set) and the drive
+# declared privileged. No module of the tree declares storage any more: that value is tests/test_services.c's.
 # Run: jimos test.
 
 wait 700ms
-module load build:jmod/org.jimos.keep.jmod
 module load build:jmod/test/drive-4.0.0.jmod
 wait 200ms
 expect log module: loaded org.jimos.stack (disk), isolated
@@ -27,7 +27,7 @@ expect ui stack.step == 0
 
 turn enc4 1                      # orange: the second page, its first row
 expect ui stack.page == runs
-expect ui list.rows == 44
+expect ui list.rows == 43
 expect ui list.selected == gears
 expect ui list.value == isolated
 turn enc4 13
@@ -36,14 +36,14 @@ expect ui list.value == isolated
 turn enc4 8
 expect ui list.selected == drive
 expect ui list.value == privileged
-turn enc4 11                     # orange scrolls it: to keep, which declares storage
-expect ui list.selected == keep
-expect ui list.value == storage
+turn enc4 19                     # orange scrolls it: to the safe-area finder, which declares screen-set
+expect ui list.selected == safe area
+expect ui list.value == screen-set
 expect screen golden/stack-runs.png
 turn enc4 60                     # the end
 expect ui list.selected == clock
 expect ui list.value == time-set
-turn enc4 -43
+turn enc4 -42
 expect ui list.selected == gears
 turn enc4 -1                     # back past the first row: the field
 expect no ui stack.page

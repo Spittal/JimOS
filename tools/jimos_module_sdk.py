@@ -1636,8 +1636,8 @@ SCAFFOLDS = {
     "synth-expression": expression(
         "synth-expression", "synth", 4, "the play mode, glide, unison's detune and the bend range",
         '{ "play mode", 0 }, { "glide", 0 }, { "unison", 0 }, { "bend range", 0 }',
-        " The channel's envelope is a curve a synth expression may supply too\n * (jim/dsp/curve.h; modules/swell "
-        "is the example): this one leaves the curve as it is.\n *"),
+        " The channel's envelope is a curve a synth expression may supply too\n * (jim/dsp/curve.h; docs/modules.md, "
+        "\"The envelope's curve\"): this one leaves the curve as it is.\n *"),
     "drum-expression": expression(
         "drum-expression", "drum", 0, "the dynamic envelope over each hit, as its attack, middle and release levels "
         "and the plateau's place", '{ "attack", 0 }, { "middle", 0 }, { "release", 0 }, { "region", 0 }', ""),

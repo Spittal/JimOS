@@ -47,7 +47,6 @@ add_subdirectory(modules/hottub)  # the analogue-model synth with lo-fi
 add_subdirectory(modules/bricks)  # the FM synth: four operators as bricks
 add_subdirectory(modules/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(modules/drive)   # effects: the drive (M4.3)
-add_subdirectory(modules/keep)    # a level with a trim kept in its own folder: the storage service's example (E270)
 add_subdirectory(modules/eq)
 add_subdirectory(modules/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
 add_subdirectory(modules/reverb)
@@ -82,10 +81,6 @@ add_subdirectory(modules/safearea) # utilities (ABI 7 amendment): the safe-area 
 add_subdirectory(modules/stack)
 add_subdirectory(modules/clock)   # E278: the unit's date and time, shown and set (the time-set service)
 add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the default set
-add_subdirectory(modules/trim)    # E300: the example of the master type; not in the default set
-add_subdirectory(modules/swell)   # E296: the example of a second synth expression (its own curve); not in the default set
-add_subdirectory(modules/wheel)   # E313: the example of the midi service (a master module, a page only); not in the default set
-add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock tests/ui/clocks.jss chooses; not in the default set
 # ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
 # effects, the note effects, the inputs, the rest). No module is linked into an image.

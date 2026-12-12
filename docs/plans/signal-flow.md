@@ -70,7 +70,7 @@ m4-modules.md differ, this is newer.
 | Multitrack | channels | tracks (as many as it declares) | ours: the tape, 8 tracks (tape.md); others: a 2-track overdubber, a looper, a tracker |
 | Mixer | the multitrack's tracks, however many, and the live channels | stereo | ours: each track's level and pan; others: sends, per-track effects |
 | Master effect | audio | audio | the same modules as inserts |
-| Master | the mixer's sound, before the master's effects, if it has a `process()` | the master, or nothing (a page only) | none ships (ADR 0020 section 3, E300, E332); the example: `modules/trim` |
+| Master | the mixer's sound, before the master's effects, if it has a `process()` | the master, or nothing (a page only) | none ships (ADR 0020 section 3, E300, E332); to start one: `jimos module new NAME --kind master` |
 | Recorder | the master | a recording | album |
 | Utility | — | a settings page | safe-area finder (E42) |
 

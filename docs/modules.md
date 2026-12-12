@@ -439,9 +439,8 @@ it from shift + T2's list, where "none" empties the place again.
 - **The overload guard** bypasses it as it bypasses an effect (the newest put or inserted first, its sound passed
   through; a removal gives it another go). **Limits today:** one at a time; white's click doesn't switch it off
   (choose "none").
-- **The example** is `modules/trim` (a level, the page from one parameter, 66 lines), not in the default set:
-  `./jimos module new NAME --kind master` writes a working one, `./jimos module install DIR --target device`
-  puts it on a unit.
+- **To start one:** `./jimos module new NAME --kind master` writes a working one (a level, its page from one
+  parameter), `./jimos module install DIR --target device` puts it on a unit. None is in the tree.
 
 ## The libraries
 
@@ -886,8 +885,8 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   memory, then `state->done` counts up and `state->result` is the answer: 0, the bytes read, or a negative
   `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the disk, ask again later;
   `_NO_FILE`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
-  taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. `modules/keep` (a trim kept in
-  a file, saved two seconds after the last turn) is the example to copy.
+  taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. No module of the tree uses it:
+  `tests/test_services.c` shows every request and its answer.
 - Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
   (the ration E270 built is gone with the other limits): it is yours to get right.
 
@@ -1002,9 +1001,8 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   (`state->send_channel` is 0). You send on the channel you name. Neither can be changed yet.
 - Nothing of the state is signalled. A page showing what arrives says `animating` while it moves (a page of blocks
   with a `show` is drawn again then too).
-- Isolated or privileged it works the same. `modules/wheel` is the example to copy: a page that shows the mod wheel
-  as it arrives and sends a controller and a note. In the simulator: `midi b0 01 40` is a message from outside,
-  `expect midi out 90 3c 64` the next one sent.
+- Isolated or privileged it works the same. No module of the tree uses it. In the simulator: `midi b0 01 40` is a
+  message from outside, `expect midi out 90 3c 64` the next one sent.
 
 **`levels`**: how loud the live sound and each of the tape's tracks are (E356). Read only.
 
@@ -1268,7 +1266,7 @@ times exponential in the knob: the attack 1 ms to 10 s, the falls 5 ms to 10 s);
 `jim_curve_fall_knob_us` give those knobs' times for a page to show.
 
 **One that is not an ADSR**: nothing for 200 ms, a soft rise, then a pulse between full and a quarter for as long
-as the key is held (`modules/swell` is this, with four knobs):
+as the key is held:
 
 ```c
 static void swell(jim_curve *c)
@@ -1317,7 +1315,8 @@ static void background(void *state)                     /* every main-loop pass,
   curve that isn't yours. The curve is saved with the sound.
 - **Your settings are the row's first four** (`JIM_EXPRESSION_OWN`): the core keeps them and saves them with the
   sound and plays nothing by them. They mean what your module says (JimOS's page: attack, decay, sustain, release;
-  swell: delay, rise, pulse, release). Another expression chosen on the same sound reads the same four its own way.
+  another's might be a delay, a rise, a pulse, a release). Another expression chosen on the same sound reads the
+  same four its own way.
 - **A sound names its expression module** (E335): saved with it, by id, with the settings and the curve, and loaded
   with it (shift + 1-8), so a sound made with yours comes back with yours. Shift + T1 swaps the engine alone and
   leaves all of it as it is; a factory preset holds the settings at their start.
@@ -1355,10 +1354,9 @@ typedef struct jim_tuning {
 - Read it whole in the main loop as any shape: read `shapes` (it changes only when the curve or the tuning did),
   copy, read `shapes` again.
 
-`modules/playstyle` (JimOS's page: four pages, the ADSR, the tuning with its scales) and `modules/swell` (the
-smallest expression with its own curve, 170 lines, the page drawn by the core from four parameters, not in the
-default set) are the two to read. `./jimos module check modules/swell` runs swell's tests;
-`./jimos module install modules/swell --target device` puts it on a unit, shift + T2 chooses it.
+`modules/playstyle` (JimOS's page: four pages, the ADSR, the tuning with its scales) is the one to read.
+`./jimos module new NAME --kind synth-expression` writes a small one to start from;
+`./jimos module install DIR --target device` puts it on a unit, shift + T2 chooses it.
 
 ## Drawing
 

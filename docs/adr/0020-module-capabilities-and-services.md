@@ -289,8 +289,8 @@ first place."
   module's: `draw()` or the kit's blocks, its parameters, taps and keys, `idle()`, the services its manifest
   declares, isolated. Its `process()` is optional. Without one it is a page only, and the audio path never calls it.
   Nothing ships in the type; the place is empty until the owner chooses a module from the list, and an empty place
-  costs the audio path nothing (E300's bench, E332's). `modules/trim` is the example and the test fixture, not in
-  the default set.
+  costs the audio path nothing (E300's bench, E332's). `modules/trim` was the example and the test fixture until
+  2026-12-12; `jimos module new NAME --kind master` writes one.
 
 **Amended 2026-12-10: the type `master`, before the master's effects** (E332; docs/plans/owner-decisions-2026-12-10.md,
 decisions 4 and 5). The owner: the master secondary "is renamed master" and sits before the master's effects rack;

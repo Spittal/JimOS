@@ -2,8 +2,7 @@
 # engine and nothing else. If I hit shift + 1 or shift + 2 etc. that loads a preset which will snap it back to
 # whatever the preset's setting is."). Shift + T1 lists the channel's engines, as every place's list: one chosen
 # swaps the engine alone, the envelope kept. A sound (shift + 1-8) is loaded whole: its engine, its expression
-# module, its settings and curve; one never picked starts as a factory preset, the expression at its start. A sound
-# made with another expression module brings that module back.
+# module, its settings and curve; one never picked starts as a factory preset, the expression at its start.
 # Run: jimos test. Golden: golden/presets-expression-engines.png, looked at.
 
 press synth
@@ -51,24 +50,3 @@ press enc1
 expect ui bar.crumbs == synth / bricks
 press t2
 expect ui voice.attack == 12 ms
-
-# Another expression module on sound 1 (swell, installed as a file); sound 2 keeps JimOS's own, and each sound brings
-# its module back
-store put build:jmod/org.jimos.swell.jmod modules/org.jimos.swell.jmod
-wait 1500ms
-expect log module: loaded org.jimos.swell (disk), isolated
-down shift
-press t2
-up shift
-turn enc4 1
-expect ui list.selected == swell
-press enc4
-expect ui bar.crumbs == synth / swell
-press s2
-press t2
-expect ui bar.crumbs == synth / voice
-expect ui voice.attack == 4.8 ms
-press s1
-press t2
-expect ui bar.crumbs == synth / swell
-expect ui block.enc1 == 270 ms                   # sound 1's first setting (attack 12 ms, 27 of 100), swell's way

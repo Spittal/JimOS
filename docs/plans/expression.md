@@ -2,7 +2,7 @@
 
 **Status:** built, 2026-12-09 (E292 to E296; MPE, decision 4, E314: "What MPE needs", below). The curve and the
 shared code are E292, the settings E293, the keys at 127 E294, the page E295, the author's documentation
-(docs/modules.md, "The envelope's curve") and the example of a second expression (`modules/swell`) E296. Each entry
+(docs/modules.md, "The envelope's curve") and the example of a second expression (`modules/swell`, removed 2026-12-12) E296. Each entry
 has its numbers. Renamed from "play style" by the owner's decision of 2026-12-10 (E334): the types `synth-expression`
 and `drum-expression`, the capability and service `expression`; the MPE names (per-note expression) stay.
 
