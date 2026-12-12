@@ -100,10 +100,6 @@ function(jim_make_test name source deps shards labels)
     endforeach()
 endfunction()
 
-# A test here labelled with a module it tests (`jimos module test`): none. A module's tests are in its folder.
-set(JIM_TEST_MODULE_LABELS
-)
-
 foreach(spec IN LISTS JIM_TESTS)
     string(REPLACE ":" ";" parts "${spec}")
     list(GET parts 0 name)
@@ -115,16 +111,7 @@ foreach(spec IN LISTS JIM_TESTS)
             set(shards ${CMAKE_MATCH_1})
         endif()
     endforeach()
-    set(labels "")
-    foreach(label_spec IN LISTS JIM_TEST_MODULE_LABELS)
-        if(label_spec MATCHES "^${name}:(.*)$")
-            string(REPLACE "," ";" dirs "${CMAKE_MATCH_1}")
-            foreach(dir IN LISTS dirs)
-                list(APPEND labels module:${dir})
-            endforeach()
-        endif()
-    endforeach()
-    jim_make_test(${name} ${name}.c "${deps}" ${shards} "${labels}")
+    jim_make_test(${name} ${name}.c "${deps}" ${shards} "")
 endforeach()
 
 # Each module folder's own tests (modules/<dir>/tests, jim_module_test in its CMakeLists.txt; docs/modules.md).
