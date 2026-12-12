@@ -179,23 +179,39 @@ static void wander(collage_state *s)
     }
 }
 
-static void voice_control(collage_state *s, voice *v, uint32_t frames)
+/* Each sounding oscillator's two ratios (Q16), the same for every voice: the chord's note, and its detune (its place
+ * in the spread, its walk and wobble). E399: made once a control tick, not once a voice (a division, a sine and a
+ * table's ratio an oscillator a voice a tick were a quarter of the engine's time). */
+typedef struct osc_ratios {
+    uint32_t chord[OSCS], detune[OSCS];
+    int n;
+} osc_ratios;
+
+static void ratios_of(const collage_state *s, osc_ratios *o)
+{
+    q15 last;
+    const int n = sounding(s, &last);
+    o->n = n;
+    for (int i = 0; i < n; i++) {
+        /* its place in the spread (-1 .. 1), the chord's note, its walk and wobble: cents to a ratio, 37.88 a cent */
+        const int32_t pos = n > 1 ? ((2 * i - (n - 1)) * 32767) / (n - 1) : 0;
+        int32_t cents256 = (((pos * s->spread) >> 15) * 50) >> 7; /* 1/256 cent: 50 cents at the ends, at most */
+        cents256 += s->drift[i] + ((jim_sine_q15_at(s->wobble[i]) * ((s->energy * (10 * 256)) >> 15)) >> 15);
+        o->detune[i] = (uint32_t)(65536 + ((cents256 * 38) >> 8));
+        o->chord[i] = ratio_of(chords[s->chord][i]);
+    }
+}
+
+static void voice_control(collage_state *s, voice *v, uint32_t frames, const osc_ratios *o)
 {
     const unsigned slot = (unsigned)(v - s->voices);
     jim_voice *shared = &s->shared.voice[slot];
     const q31 amp = jim_voice_tick(&s->shared, slot);
     shared->moved = 0;
     const uint32_t base = shared->increment;
-    q15 last;
-    const int n = sounding(s, &last);
     const bool fresh = s->renorm || (base > v->normed ? base - v->normed : v->normed - base) > v->normed >> 6;
-    for (int i = 0; i < n; i++) {
-        /* its place in the spread (-1 .. 1), the chord's note, its walk and wobble: cents to a ratio, 37.88 a cent */
-        const int32_t pos = n > 1 ? ((2 * i - (n - 1)) * 32767) / (n - 1) : 0;
-        int32_t cents256 = (((pos * s->spread) >> 15) * 50) >> 7; /* 1/256 cent: 50 cents at the ends, at most */
-        cents256 += s->drift[i] + ((jim_sine_q15_at(s->wobble[i]) * ((s->energy * (10 * 256)) >> 15)) >> 15);
-        const uint32_t detune = (uint32_t)(65536 + ((cents256 * 38) >> 8));
-        v->inc[i] = mul_ratio(mul_ratio(base, ratio_of(chords[s->chord][i])), detune);
+    for (int i = 0; i < o->n; i++) {
+        v->inc[i] = mul_ratio(mul_ratio(base, o->chord[i]), o->detune[i]);
         if (fresh) {
             const jim_blep_norm norm = jim_blep_norm_for(v->inc[i]);
             v->recip[i] = (uint16_t)(norm.recip - 1);
@@ -219,6 +235,8 @@ static void control_tick(collage_state *s)
         follow(s, started); /* E349: a stolen voice's note, started after its fade */
     }
     wander(s);
+    osc_ratios ratios;
+    ratios.n = -1; /* made at the first voice that sounds: none at rest */
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {
@@ -229,7 +247,10 @@ static void control_tick(collage_state *s)
             v->active = false;
             continue;
         }
-        voice_control(s, v, TICK);
+        if (ratios.n < 0) {
+            ratios_of(s, &ratios);
+        }
+        voice_control(s, v, TICK, &ratios);
     }
     s->renorm = false;
 }
@@ -247,12 +268,17 @@ static void start(collage_state *s, unsigned slot)
 
 static void follow(collage_state *s, uint32_t mask)
 {
+    osc_ratios ratios;
+    ratios.n = -1; /* made at the first voice that starts */
     for (unsigned i = 0; mask; i++, mask >>= 1) {
         if ((mask & 1u) && (jim_voice_take(&s->shared, i) & JIM_VOICE_STARTED)) {
             start(s, i);
             const bool keep = s->renorm;
             s->renorm = true; /* its norms afresh */
-            voice_control(s, &s->voices[i], TICK - s->tick_pos);
+            if (ratios.n < 0) {
+                ratios_of(s, &ratios);
+            }
+            voice_control(s, &s->voices[i], TICK - s->tick_pos, &ratios);
             s->renorm = keep;
         }
     }
@@ -287,45 +313,92 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* One oscillator's sample, +-0.5 (Q31): sine to saw (morph < half), saw to square. */
-static inline q31 wave(jim_phase p, uint32_t inc, jim_blep_norm n, q15 moves)
+/* q31_mul_q15(a, b) for a b that is never Q15_MIN (a pan, a mix, a level of 0 .. 32767): the same sum without its
+ * one saturating case's test (tests/test_engine_collage.c holds the output's hash). */
+static inline q31 scale(q31 a, int32_t b)
 {
-    if (moves < 16384) {
-        const q31 sine = jim_sine_at(p) >> 1;
-        if (!moves) {
-            return sine;
-        }
-        return sine + q31_mul_q15((jim_blep_saw(p, inc, n) >> 1) - sine, (q15)(moves * 2));
-    }
-    const q31 saw = jim_blep_saw(p, inc, n) >> 1;
-    return saw - q31_mul_q15(jim_blep_saw(p + HALF_CYCLE, inc, n) >> 1, (q15)((moves - 16384) * 2));
+    const int32_t hi = a >> 16, lo = (int32_t)((uint32_t)a & 0xFFFFu);
+    return (q31)((uint32_t)(hi * b) * 2u + (uint32_t)((lo * b + (1 << 14)) >> 15));
 }
 
-/* One voice: its oscillators placed in the stereo field (a quarter scale each, eight can't overflow), the mix brought
- * back by 1 / sqrt(n), its level; the brightness's low-pass is on the whole output (process()). */
+/* The wave by the moves: a sine; sine to saw; a saw (the default); saw to square (polyBLEP). */
+enum { WAVE_SINE, WAVE_SINE_SAW, WAVE_SAW, WAVE_SAW_SQUARE };
+
+/* One oscillator over a span, added into the voice's two sums at its place in the stereo field (a quarter scale, eight
+ * can't overflow). E399: an oscillator at a time, its phase, increment, norm and pans in registers and its wave chosen
+ * once, not once a sample; `kind` is a constant where it is called, so each wave's loop is its own. The sample is
+ * 16 bits (+-1 as Q15) and each pan one 16 x 16 multiply, where it was a Q31 sample and two 32 x 16 multiplies of
+ * two products each: the oscillator's own noise floor is 96 dB down (the output was 20 to 30 times the cycles for
+ * bits below that). A fading oscillator's level is in its pans. The sums are plain adds. */
+JIM_INLINE void render_osc(voice *v, int i, int kind, q15 morph, q15 pan_l, q15 pan_r, q31 *restrict l,
+                           q31 *restrict r, uint32_t frames)
+{
+    const jim_blep_norm norm = { v->shift[i], (int32_t)v->recip[i] + 1 };
+    const uint32_t inc = v->inc[i];
+    jim_phase p = v->phase[i];
+    for (uint32_t f = 0; f < frames; f++, p += inc) {
+        if (kind == WAVE_SINE || kind == WAVE_SAW) { /* 16 bits: the pans by 16 x 16 */
+            const int16_t x = kind == WAVE_SINE ? jim_sine_q15_at(p) : (int16_t)(jim_blep_saw(p, inc, norm) >> 16);
+            l[f] += (x * pan_l) >> 2;
+            r[f] += (x * pan_r) >> 2;
+        } else { /* 17 bits at most (a difference of two): 32-bit products, each under 2^31 */
+            const int32_t saw = jim_blep_saw(p, inc, norm) >> 16;
+            int32_t x;
+            if (kind == WAVE_SINE_SAW) {
+                const int32_t sine = jim_sine_q15_at(p);
+                x = sine + (((saw - sine) * morph) >> 15);
+            } else {
+                x = saw - (((jim_blep_saw(p + HALF_CYCLE, inc, norm) >> 16) * morph) >> 15);
+            }
+            l[f] += (x * pan_l) >> 2;
+            r[f] += (x * pan_r) >> 2;
+        }
+    }
+    v->phase[i] = p;
+}
+
+static void render_oscs(const collage_state *s, voice *v, int kind, q15 morph, int n, bool fading, q15 last,
+                        q31 *restrict l, q31 *restrict r, uint32_t frames)
+{
+    for (int i = 0; i < n; i++) {
+        q15 pan_l = s->pan_l[i], pan_r = s->pan_r[i];
+        if (fading && i == n - 1) { /* the last one, fading in */
+            pan_l = (q15)((pan_l * last) >> 15);
+            pan_r = (q15)((pan_r * last) >> 15);
+        }
+        render_osc(v, i, kind, morph, pan_l, pan_r, l, r, frames);
+    }
+}
+
+/* One voice: its oscillators summed (render_osc), the mix brought back by 1 / sqrt(n), its level; the brightness's
+ * low-pass is on the whole output (process()). A span is a control tick at most (TICK frames). */
 static void render_voice(const collage_state *s, voice *v, q31 *restrict left, q31 *restrict right, uint32_t frames)
 {
     q15 last;
     const int n = sounding(s, &last);
-    const bool fading = last && 1 + ((s->count * 7) >> 15) < OSCS; /* the last one, fading in */
+    const bool fading = last && 1 + ((s->count * 7) >> 15) < OSCS;
     const q15 mix = (q15)thin[n], moves = s->moves;
+    q31 l[TICK], r[TICK];
+    for (uint32_t f = 0; f < frames; f++) {
+        l[f] = 0;
+        r[f] = 0;
+    }
+    /* a constant kind a call: the compiler makes each wave's loop (what wave() chose a sample at a time) */
+    if (!moves) {
+        render_oscs(s, v, WAVE_SINE, 0, n, fading, last, l, r, frames);
+    } else if (moves < 16384) {
+        render_oscs(s, v, WAVE_SINE_SAW, (q15)(moves * 2), n, fading, last, l, r, frames);
+    } else if (moves == 16384) { /* the square's share is 0: the saw alone, the same sample */
+        render_oscs(s, v, WAVE_SAW, 0, n, fading, last, l, r, frames);
+    } else {
+        render_oscs(s, v, WAVE_SAW_SQUARE, (q15)((moves - 16384) * 2), n, fading, last, l, r, frames);
+    }
     q31 level = v->level;
     const q31 step = v->level_step;
     for (uint32_t f = 0; f < frames; f++, level += step) {
-        q31 l = 0, r = 0;
-        for (int i = 0; i < n; i++) {
-            const jim_blep_norm norm = { v->shift[i], (int32_t)v->recip[i] + 1 };
-            q31 x = wave(v->phase[i], v->inc[i], norm, moves) >> 2;
-            v->phase[i] += v->inc[i];
-            if (fading && i == n - 1) {
-                x = q31_mul_q15(x, last);
-            }
-            l += q31_mul_q15(x, s->pan_l[i]);
-            r += q31_mul_q15(x, s->pan_r[i]);
-        }
         /* back from a quarter: times 4, times the voice's 0.25 */
-        left[f] = q31_add_sat(left[f], q31_mul_q31(q31_mul_q15(l, mix), level));
-        right[f] = q31_add_sat(right[f], q31_mul_q31(q31_mul_q15(r, mix), level));
+        left[f] = q31_add_sat(left[f], q31_mul_q31(scale(l[f], mix), level));
+        right[f] = q31_add_sat(right[f], q31_mul_q31(scale(r[f], mix), level));
     }
     v->level = level;
 }
