@@ -16224,3 +16224,8 @@ idle loop, about 55 K cycles a pass between them.
 - **E388 on the unit:** the output loop's 4,616 cycles a block (simulator, compiled code in L1: within 1 % of the
   unit by E11) were not measured apart on the unit: tonight's runs before and after it differ in the sound playing.
 
+**The baseline refreshed (2026-12-12):** `bench/baseline/core-sim.json` is now the core's benchmarks at acc3792f,
+after E374 to E396 (the one before, at 92b85afa, is in the file's history). Against it: the core's audio path with
+one channel heard 6,015 cycles a block to 5,509, with a tape and a mixer 18,844 to 17,832; the synth page's frame
+452,044 to 259,957. `bench_os_frame`'s "gears" and "tape" rows are still the stale ones E373 names: not fixed.
+
