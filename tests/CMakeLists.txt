@@ -220,6 +220,10 @@ if(JIM_TARGET STREQUAL "host")
     # The setup kept across restarts (core/os/src/live.c): two sessions on one store
     add_test(NAME ui_live COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/run.sh $<TARGET_FILE:jimos-sim>)
     set_tests_properties(ui_live PROPERTIES LABELS ui TIMEOUT 120)
+    # The saved setup decides which module fills a fixed place: five sessions on one store, module files removed and
+    # put back between them
+    add_test(NAME ui_live_places COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/places/run.sh $<TARGET_FILE:jimos-sim>)
+    set_tests_properties(ui_live_places PROPERTIES LABELS ui TIMEOUT 120)
 endif()
 
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the

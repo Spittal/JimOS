@@ -50,7 +50,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
-./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR; install|remove|push --target device|sim (ADR 0018)
+./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR (--device: in the Blackfin simulator too), check DIR, build DIR; install|remove|push --target device|sim (ADR 0018)
 ./jimos module bench gears [--out run.json]   # what a module costs as the unit runs it: its .jmod in the core in the Blackfin simulator, every setting at each end, its screen (E404); DIR, ID or FILE.jmod
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
@@ -76,7 +76,7 @@ python3 -I tools/synths_report.py LOG   # a jimos-os-synths run's log as a table
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~11 s warm: safety, layering, tables, host build + tests, Blackfin build (before every commit)
-scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (15 s with none; 4-6 min after a core/ change): core/ or modules/ changed, releases
+scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (15 s with none; 4-6 min after a core/ change): core/ changed, releases; for a module alone, its author's choice
 scripts/check.sh --device --full   # every Blackfin test (~5.5 min on 14 cores): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: gears (default), toad, collage, sink, hottub, bricks; INDEX=VALUE sets a parameter (gears' 3: grind)
@@ -91,8 +91,12 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
   commit: `scripts/check.sh` passes (about 11 s) and the experiment log is
   current. `scripts/check.sh --device` (the Blackfin simulator tests whose
-  program changed: seconds for a module, 4 to 6 minutes for `core/`) too when `core/` or `modules/` changed, and before a release. The safety nets, the bursttest and
-  `--full` are for big milestones only (docs/first-flash.md).
+  program changed: 4 to 6 minutes for `core/`) too when `core/` changed, and
+  before a release. A change to a module alone doesn't need it (the owner,
+  2026-12-12: every module equal): the Blackfin simulator is a tool its
+  author may use (`./jimos module test DIR --device`, seconds). The safety
+  nets, the bursttest and `--full` are for big milestones only
+  (docs/first-flash.md).
 - Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
   a dedicated commit that explains the change and its evidence. Allowlist and
   read entries may go with the code that needs them, each citing its source
@@ -110,8 +114,9 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
 - **Fixed point** goes through `jim/dsp/fixed.h`. New operations need exact
   semantics, edge-case tests and a sweep against a 64-bit reference
   (`tests/support/reference.h`).
-- **Golden hashes** change only on purpose: render and inspect the audio, then
-  update the constant and explain why in the commit message.
+- **Golden hashes**, where a test has them, change only on purpose: render and
+  inspect the audio, then update the constant and explain why in the commit
+  message.
 - **Performance claims** need a measured number, and say which kind it is. A module's cost: the unit's meters
   (`jimos perf capture` with it installed) decide; `jimos module bench` is the quick look, the simulator running the
   module the way the unit does (E404; module code on the unit runs 1.1 to 1.25 times its cycles, E398). The core's own
@@ -132,45 +137,77 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
 - Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
   `include/jim/...`, private headers next to the sources.
 
-## Adding an engine
+## Writing a module
 
-1. A folder `modules/<name>/`, laid out as [docs/modules.md](docs/modules.md) says: `include/jim/engines/<name>.h`
-   exporting `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`, ADR 0007, ABI 1 until JimOS 1.0.0: kind
-   `JIM_MODULE_SYNTH`, or `JIM_MODULE_DRUM` for the drum channel's; help lines, `process`), its sources, and a
-   `module.json` (ADR 0016: id, version, kind, abi, name, description, license, authors) whose id, kind, name and abi
-   equal the descriptor's (`scripts/check.sh` checks them). A module has a type (its kind), capabilities and, for
-   some types, plain manifest settings; there are no flags (ADR 0020, section 3; docs/modules.md, "The manifest by
-   type"). The quickest start for any type: `./jimos module new <name> --kind KIND modules/<name>` writes all of this,
-   working and tested (synth, drum, effect, input, note, modulator, clock, utility, synth-expression,
-   drum-expression, master); then change its id from `com.example.<name>`.
-2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
-   No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/`. To ship
-   it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On
-   the unit: `./jimos module install modules/<name> --target device` (`push`: into RAM only, gone at power-off).
-3. Its tests in the folder, `tests/test_<name>.c` (golden hash plus block-size invariance), added with
-   `jim_module_test` in its `CMakeLists.txt`; `./jimos module check modules/<name>` checks the manifest, the layering
-   and runs exactly its tests (`--device`: in the Blackfin simulator too). Its cost: `./jimos module bench modules/<name>`
-   (every setting at each end, against isolation's budget; no file in `bench/`), then the unit's meters.
-4. Without a `draw()`, your page is the UI kit's blocks (docs/plans/ui-kit.md, "Blocks"): give it a picture with
-   `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what each key you take does); `help`
-   lines are notes on anything else, never "blue: cutoff" or "T3: ..." (docs/plans/ui-kit.md). Name every control
-   well: those names are the help.
-5. Heavy work goes in L1, not in big memory (`bulk`: SDRAM on the unit): L1 is about ten times faster. The panel's
+Every module is equal (the owner, 2026-12-12: "there should be nothing that separates these default modules from any
+module anyone else installs, basically at all"). A module in `modules/` here and one in anyone's folder go the same
+way and must pass the same things. [docs/modules.md](docs/modules.md) is the guide; its first section gets one
+running in ten minutes.
+
+**The one path:**
+1. `./jimos module new <name> [--kind KIND] [DIR]` writes a working, tested module of any type but tape, mixer and
+   recorder (synth, drum, effect, input, note, modulator, clock, utility, synth-expression, drum-expression,
+   master). Then change its id from `com.example.<name>`.
+2. `./jimos module test DIR`: its own tests, on this computer.
+3. Try it in the simulator: `./jimos module push DIR --target sim`, then `jimos ui`, `screenshot`, `record`.
+4. `./jimos module build DIR`: the module file, and the automatic checks. These are the requirements, and they are
+   the same for every module: the manifest against the descriptor, no floating point, only the export table, no
+   hardware, the stack (docs/modules.md, "The rules").
+5. `./jimos module push DIR --target device` (into RAM, gone at power-off) or `install` (into the storage's
+   `modules/`: it loads now and at every start). The unit has one holder at a time ("Working in parallel").
+
+On the unit, isolation is the safety net (ADR 0019): a module that faults or overruns its budget is stopped and named
+on screen, and the rest plays on. A privileged module keeps SAFETY.md S10's rules: privilege is the one thing that
+changes what a module must show.
+
+**Tools any author may use, never requirements** (the owner, 2026-12-12). Each catches something; use the ones that
+help:
+- **A golden hash** of a rendered passage catches a change in the sound that nobody meant. It changes only on
+  purpose: render and inspect the audio, then update the constant and say why in the commit message.
+- **A block-size test** (the same sound in blocks of 1, 49 and 64 frames) catches state that depends on where a block
+  ends. The scaffold writes one.
+- **The Blackfin simulator** (`./jimos module test DIR --device`) catches what differs on the unit's processor: a
+  64-bit multiply that became a library call, an alignment, a stack.
+- **`./jimos module bench DIR`** says what the module costs as the unit runs it, every setting at each end, against
+  isolation's budget (E404). The unit's meters decide (`jimos perf capture`). Nothing to write for it; no file in
+  `bench/`.
+- **A session** (`.jss`) drives its page in the simulator and compares the screen with a golden.
+
+**The bundled set** (`JIM_BUNDLED_MODULES` in the root CMakeLists.txt) is only a list of the `.jmod` files the
+firmware package carries and seeds on a first start. Being on it changes nothing a module must pass, and a module on
+it can be removed like any other. No module is linked into the image (ADR 0018). The saved setup decides which module
+fills a fixed place (the tape, the mixer, a channel's source); the list's order matters on the very first start only.
+
+**A module kept in this repository** is laid out as any author's (docs/modules.md, "JimOS's own modules"):
+`modules/<name>/` with `module.json` (ADR 0016: its id, kind, name and abi equal the descriptor's), its sources,
+`include/jim/engines/<name>.h` exporting `extern const jim_module jim_engine_<name>;`, a `CMakeLists.txt` linking only
+`jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw), and its tests in `tests/`, added with
+`jim_module_test`. Add the folder to the root `CMakeLists.txt`; add it to `JIM_BUNDLED_MODULES` only if the package
+should carry it. A module has a type (its kind), capabilities and, for some types, plain manifest settings; there are
+no flags (ADR 0020, section 3; docs/modules.md, "The manifest by type").
+
+**Writing a good one.** Advice, not gates:
+1. Without a `draw()`, your page is the UI kit's blocks (docs/plans/ui-kit.md, "Blocks"): give it a picture with
+   `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what
+   each key you take does); `help` lines are notes on anything else, never "blue: cutoff" or "T3: ..."
+   (docs/plans/ui-kit.md). Name every control well: those names are the help.
+2. Heavy work goes in L1, not in big memory (`bulk`: SDRAM on the unit): L1 is about ten times faster. The panel's
    video has priority on SDRAM (E103), so a burst there can no longer shift the picture, but it does wait behind the
    video and audio DMA. Heavy main-loop work (an FFT) goes in `config->idle_scratch` inside `idle()`: copy in, work
    there, copy out (E101).
-6. Code off the audio path (drawing, help, menus) is `JIM_COLD`. On the unit every module's code, `process` included,
+3. Code off the audio path (drawing, help, menus) is `JIM_COLD`. On the unit every module's code, `process` included,
    runs from SDRAM through the instruction cache (E109, E144: the tape 10.7 % against 10.5 % from L1); L1 code is kept
    for the core's audio path. Memory is given by role, never by module name (ADR 0013, docs/memory.md): your state may
    be moved between `process()` calls, so it holds no pointers into itself. Don't contort a module to fit L1.
    A module with its own screen (`draw()`) follows [docs/drawing.md](docs/drawing.md): its style and its budget.
-7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): declare the capability `motion` and read `config->motion`
-   (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
-8. An instrument plays by its channel's expression (T2: the envelope, play mode, glide; the drum's dynamic
+4. The unit's motion (the accelerometer, ADR 0009's M7 amendment): declare the capability `motion` and read
+   `config->motion` (milli-g x, y, z; `readings` changes with each new value). Try it in the simulator with
+   `tilt X Y Z`.
+5. An instrument plays by its channel's expression (T2: the envelope, play mode, glide; the drum's dynamic
    envelope): declare the capability `expression`, keep a `jim_expression_reader`, and give the settings to
    `jim/dsp/voice.h` (`JIM_EXPRESSION_FOLLOW`) or `jim/dsp/drum_env.h` (`jim_drum_env_follow`) when it reports a change
    (docs/modules.md, "The services", `expression`). The settings are the core's state; never keep your own copy.
-9. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
+6. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
    clipper), `q31_crossfade` (a dry/wet mix) and `JIM_INLINE` for your own audio-path helpers. In `jim/dsp/svf.h`:
    `jim_svf_step` (a filter step returning band-pass and low-pass; `jim_svf_step_g` if you have g). A piece of DSP a
    second module needs moves to `core/dsp` with its semantics, tests and reference, then both call it.

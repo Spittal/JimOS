@@ -5,6 +5,8 @@
  * before it.
  *   'C' u8 channel (0 synth, 1 drum), u32 length, the channel's eight sounds (jim_sounds_export)
  *   'P' u8 unit, u8 place, u8 on (a note effect), u32 length, a one-module sound file of what the place holds (0: empty)
+ *   'F' u8 unit, u8 place, u8 id length, the id of the module that fills a fixed place the setup keeps no settings
+ *       of (the recorder, the input); none when the place is empty
  *   'M' u32 length, the master's chain as a sound file: a placeholder module "master" first, then its effects and its
  *       modulators (jim_sound_capture_chain)
  *   'O' u8 channel, u8 sound, u8 user, u8 id length, the engine's id, u8 name length, the preset's name: where a sound
@@ -14,6 +16,10 @@
  *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). A mode
  *       change alone isn't saved (a write at each press of a mode key); it goes with the next save, and the power
  *       switch's.
+ * Which module fills each fixed place is the setup's to say (the owner, 2026-12-12: "the saved setup decides which
+ * module fills a fixed place; the list's order matters on the very first start only"): jim_live_names, read by
+ * modules.c before it fills them. A channel's source is its sound in play's first module ('C'); the tape, the mixer,
+ * the clock and each channel's expression page are 'P' records; the recorder and the input are 'F' records.
  * One version: a file of any other is not read (the unit starts fresh), and a record this version doesn't have ends
  * the reading. The number is 1 and nothing older is read (the owner, 2026-12-12: no format history in beta software).
  */
@@ -71,6 +77,9 @@ static struct {
     uint8_t restored, baseline, saved_mode; /* saved_mode: the mode in the file (the 'W' record) */
     uint8_t master_now; /* E359: 0 M1, 1 M2 in use. baseline: the next check takes the signature as saved (loads land
                          * a pass later) */
+    uint8_t held;  /* the file is in `file`, read and checked (held_file); a save makes another there */
+    uint8_t saved; /* saved since the start: the file names what fills each fixed place */
+    uint32_t bytes; /* the held file's */
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
 
@@ -83,6 +92,17 @@ static const struct {
                { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE },
                { JIM_UNIT_MASTER, JIM_SEND_PLACE }, { JIM_UNIT_MASTER, JIM_SEND_PLACE + 1u } };
 #define PLACE_COUNT (sizeof places / sizeof places[0])
+
+/* The fixed places the setup names a module for and keeps nothing else of ('F'). */
+static const uint8_t named_only[] = { JIM_UNIT_RECORDER, JIM_UNIT_INPUT };
+#define NAMED_ONLY (sizeof named_only / sizeof named_only[0])
+/* Every fixed place filled at start with a module of its kind (modules.c's apply_defaults): the setup names each. */
+static const struct {
+    uint8_t unit, place;
+} fixed[] = { { JIM_UNIT_TAPE, 0 },  { JIM_UNIT_MIXER, 0 },    { JIM_UNIT_SYNTH, 0 }, { JIM_UNIT_DRUM, 0 },
+              { JIM_UNIT_CLOCK, 0 }, { JIM_UNIT_RECORDER, 0 }, { JIM_UNIT_INPUT, 0 },
+              { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE } };
+#define FIXED_COUNT (sizeof fixed / sizeof fixed[0])
 
 JIM_COLD static uint32_t mix(uint32_t h, const void *p, uint32_t n)
 {
@@ -195,6 +215,10 @@ JIM_COLD static uint32_t signature(void)
     uint16_t scenes[JIM_OS_SCENES]; /* E358: the mute scenes, with the origins */
     jim_os_scenes(scenes);
     h = mix(h, scenes, sizeof scenes);
+    for (unsigned i = 0; i < NAMED_ONLY; i++) { /* which module fills the recorder's place and the input's */
+        const jim_module *m = jim_os_slot_module((jim_unit)named_only[i], 0);
+        h = mix(h, &m, sizeof m);
+    }
     h = mix(h, &live.master_now, 1u); /* E359: the master snapshot in use, and the other */
     h = mix(h, other_master, other_bytes);
     part[PART_ORIGINS] = h;
@@ -262,6 +286,23 @@ JIM_COLD static int32_t make(void)
         }
         jim_put32(file + at + 4u, (uint32_t)n);
         at += 8u + (uint32_t)n;
+    }
+    for (unsigned i = 0; i < NAMED_ONLY; i++) { /* which module fills the recorder's place and the input's */
+        const jim_module *m = jim_os_slot_module((jim_unit)named_only[i], 0);
+        const uint32_t idn = m ? length_of(m->id) : 0u;
+        if (!idn || idn > 255u) {
+            continue;
+        }
+        if (LIVE_MAX - at < 4u + idn) {
+            return -1;
+        }
+        file[at++] = 'F';
+        file[at++] = named_only[i];
+        file[at++] = 0;
+        file[at++] = (uint8_t)idn;
+        for (uint32_t k = 0; k < idn; k++) {
+            file[at++] = (uint8_t)m->id[k];
+        }
     }
     { /* the master's chain */
         master_capture();
@@ -335,6 +376,8 @@ JIM_COLD void jim_live_save(void)
         return;
     }
     const int32_t n = make();
+    live.held = 0; /* `file` is no longer the one read at start */
+    live.saved = 1;
     if (n < 0 || jim_store_write(LIVE_DIR, LIVE_FILE, file, (uint32_t)n) != 0) {
         jim_hal_log(JIM_LOG_WARN, "live", "the setup couldn't be saved");
         live.saved_sig = sig; /* not again until it changes */
@@ -367,17 +410,146 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
     return 0;
 }
 
-JIM_COLD static void restore(uint32_t bytes)
+/* The file, read into `file` and checked, once a start: its bytes; 0: there is none (asked again at the next call:
+ * it may come), or it is damaged or another version's (said once, and not asked again); -2: the store isn't ready. */
+JIM_COLD static int32_t held_file(void)
 {
+    if (live.held) {
+        return (int32_t)live.bytes;
+    }
+    const int32_t n = jim_store_read(LIVE_DIR, LIVE_FILE, 0, file, LIVE_MAX);
+    if (n <= 0) {
+        return n == -2 ? -2 : 0;
+    }
+    const uint32_t bytes = (uint32_t)n;
+    live.held = 1;
+    live.bytes = 0;
     if (bytes < 9u || file[0] != 'J' || file[1] != 'L' || file[2] != 'I' || file[3] != 'V' ||
         jim_get32(file + bytes - 4u) != jim_crc32(file, bytes - 4u)) {
         jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is damaged: starting fresh");
-        return;
-    }
-    if (file[4] != LIVE_VERSION) {
+    } else if (file[4] != LIVE_VERSION) {
         jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is from another JimOS: starting fresh");
-        return;
+    } else {
+        live.bytes = bytes;
     }
+    return (int32_t)live.bytes;
+}
+
+/* The record at `at`: its length, or 0 if it isn't one of this version's or runs past `end`. */
+JIM_COLD static uint32_t record_bytes(uint32_t at, uint32_t end)
+{
+    const uint32_t left = end - at;
+    uint32_t head = 0, n = 0;
+    switch (file[at]) {
+    case 'C':
+    case 'N':
+        head = 6u;
+        n = left >= head ? jim_get32(file + at + 2u) : 0u;
+        break;
+    case 'P':
+        head = 8u;
+        n = left >= head ? jim_get32(file + at + 4u) : 0u;
+        break;
+    case 'M':
+        head = 5u;
+        n = left >= head ? jim_get32(file + at + 1u) : 0u;
+        break;
+    case 'F':
+        head = 4u;
+        n = left >= head ? file[at + 3u] : 0u;
+        break;
+    case 'O':
+        head = 6u;
+        n = left >= head ? file[at + 4u] : 0u;
+        n += left >= head + n ? file[at + 5u + n] : 0u;
+        break;
+    case 'S':
+        head = 1u + 2u * JIM_OS_SCENES;
+        break;
+    case 'W':
+        head = 2u;
+        break;
+    default:
+        return 0;
+    }
+    return left >= head && n <= left - head ? head + n : 0u;
+}
+
+/* The id of the module the held file names for a fixed place, or null: it names none (or there is no file). Until
+ * the next call. */
+JIM_COLD static const char *named(jim_unit unit, unsigned place)
+{
+    static char id[JIM_SOUND_ID_MAX] MAIN_LOOP_DATA;
+    const int source = (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM) && place == 0u;
+    const uint32_t end = live.held && live.bytes ? live.bytes - 4u : 0u;
+    for (uint32_t at = 5u, n; at < end && (n = record_bytes(at, end)) != 0u; at += n) {
+        const uint8_t *r = file + at;
+        const uint8_t *sound = 0;
+        uint32_t bytes = 0;
+        if (r[0] == 'F' && r[1] == unit && r[2] == place && r[3] && r[3] < sizeof id) {
+            for (uint32_t i = 0; i < r[3]; i++) {
+                id[i] = (char)r[4u + i];
+            }
+            id[r[3]] = 0;
+            return id;
+        }
+        if (r[0] == 'P' && r[1] == unit && r[2] == place) {
+            sound = r + 8u;
+            bytes = n - 8u;
+        } else if (r[0] == 'C' && source && r[1] == (unit == JIM_UNIT_DRUM) && n > 6u && r[6] < JIM_SOUNDS) {
+            uint32_t in = 7u; /* the channel's eight sounds, each u16 length and a sound file: the one in play */
+            for (unsigned i = 0; i <= r[6] && n - in >= 2u; i++) {
+                const uint32_t k = r[in] | (uint32_t)r[in + 1u] << 8;
+                if (k > n - in - 2u) {
+                    break;
+                }
+                if (i == r[6]) {
+                    sound = r + in + 2u;
+                    bytes = k;
+                }
+                in += 2u + k;
+            }
+        }
+        if (sound && bytes && jim_sound_decode(&one, sound, bytes) == JIM_SOUND_OK && one.count && one.modules[0].id[0]) {
+            jim_str_copy(id, (int)sizeof id, one.modules[0].id);
+            return id;
+        }
+        if (sound || (r[0] == 'P' && r[1] == unit && r[2] == place)) {
+            return 0; /* its record names none */
+        }
+    }
+    return 0;
+}
+
+JIM_COLD const char *jim_live_names(jim_unit unit, unsigned place)
+{
+    if (live.restored || held_file() <= 0) {
+        return 0;
+    }
+    return named(unit, place);
+}
+
+/* Whether a fixed place holds another module than the file names, the file naming none included: the setup is then
+ * saved again, so what fills each place now is what the next start finds named. With no storage there is nowhere to
+ * keep it. */
+JIM_COLD static int names_differ(void)
+{
+    jim_storage_info info;
+    if (live.saved || jim_hal_storage_info(&info) != 0) {
+        return 0;
+    }
+    for (unsigned i = 0; i < FIXED_COUNT; i++) {
+        const jim_module *m = jim_os_slot_module((jim_unit)fixed[i].unit, fixed[i].place);
+        const char *id = named((jim_unit)fixed[i].unit, fixed[i].place);
+        if (id ? !m || !m->id || !jim_str_equal(m->id, id) : m != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+JIM_COLD static void restore(uint32_t bytes)
+{
     const uint32_t end = bytes - 4u;
     uint32_t at = 5;
     while (at < end) {
@@ -399,6 +571,8 @@ JIM_COLD static void restore(uint32_t bytes)
             }
             jim_os_set_scenes(scenes);
             at += 1u + 2u * JIM_OS_SCENES;
+        } else if (file[at] == 'F' && record_bytes(at, end)) { /* a fixed place's module: taken as it was filled */
+            at += record_bytes(at, end);
         } else if (file[at] == 'W' && end - at >= 2u) {
             live.saved_mode = file[at + 1u];
             jim_os_restore_mode(file[at + 1u]);
@@ -509,6 +683,14 @@ JIM_COLD int jim_live_restored(void)
     return live.restored;
 }
 
+/* The setup as it stands differs from the file with nothing changed since (a fixed place filled by another module
+ * than the file names): saved once it has stayed so, as any change. */
+JIM_COLD static void unsettle(uint32_t now_ms)
+{
+    live.saved_sig = ~live.seen_sig;
+    live.seen_at = now_ms;
+}
+
 JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
 {
     if ((int32_t)(now_ms - live.next_check) < 0) {
@@ -516,7 +698,7 @@ JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
     }
     live.next_check = now_ms + (live.restored ? CHECK_MS : 200u);
     if (!live.restored) {
-        const int32_t n = jim_store_read(LIVE_DIR, LIVE_FILE, 0, file, LIVE_MAX);
+        const int32_t n = held_file();
         if (n == -2) {
             return; /* the store isn't ready yet: again soon */
         }
@@ -526,6 +708,9 @@ JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
         live.saved_sig = live.seen_sig = signature(); /* before `restored`: the restore itself isn't logged a change */
         live.restored = 1;
         live.baseline = n > 0;
+        if (!live.baseline && names_differ()) { /* no setup yet: the first of each kind, kept from now on */
+            unsettle(now_ms);
+        }
         live.next_check = now_ms + 500u; /* the tape's and mixer's settings reach them through the audio path */
         return;
     }
@@ -534,9 +719,13 @@ JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
         return;
     }
     const uint32_t sig = signature();
-    if (live.baseline) { /* what was restored, as it now reads: nothing to save */
+    if (live.baseline) { /* what was restored, as it now reads: nothing to save, unless a fixed place holds another
+                          * module than it named */
         live.baseline = 0;
         live.saved_sig = live.seen_sig = sig;
+        if (names_differ()) {
+            unsettle(now_ms);
+        }
         return;
     }
     if (sig == live.saved_sig) {

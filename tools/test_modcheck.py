@@ -8,7 +8,7 @@ For each bad source below (assembly, or C that compiles to what is refused), a m
   - mkjmod's own check (scan_code) must refuse it, naming what the source holds;
   - built without that check, its file must be refused by the loader's check (core/os/src/modfile.c's
     jim_modfile_scan, run on this computer by jimos-modcheck), in the same words.
-The good module alone must pass both, and so must every module file of the default set (BFIN_BUILD/jmod/*.jmod).
+The good module alone must pass both, and so must every module file of the bundled set (BFIN_BUILD/jmod/*.jmod).
 
 The bad files stay in BFIN_BUILD/badjmod/NAME.jmod: push one to a unit (`jimos module push FILE.jmod`) to see the
 loader refuse it there (docs/experiments, E250). Nothing here reaches a device.
@@ -149,9 +149,9 @@ def main(argv: list[str]) -> int:
         done = subprocess.run([str(modcheck), *map(str, files)], capture_output=True, text=True)
         for line in done.stdout.splitlines():
             if not line.endswith(": ok"):
-                failures.append(f"the default set: {line}")
+                failures.append(f"the bundled set: {line}")
         print(f"  the loader's check passes {len(files)} module files of {build.name}/jmod"
-              if done.returncode == 0 else "  the default set: refused files")
+              if done.returncode == 0 else "  the bundled set: refused files")
     for f in failures:
         print(f"test_modcheck: FAIL: {f}", file=sys.stderr)
     if not failures:

@@ -257,7 +257,8 @@ E279-E284.
 
 **The type** is the module's kind (`"kind"` in `module.json`, `kind` in its descriptor): one per module. It says which
 place the module can sit in and what the core calls it for. A place holds the first installed module of its type
-until the owner chooses another (shift + the place's T key lists them).
+until the owner chooses another (shift + the place's T key lists them); the choice is kept in the saved setup
+(amended 2026-12-12: ADR 0018, "The fixed places").
 
 | Type | Its place |
 |---|---|

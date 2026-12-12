@@ -1,14 +1,17 @@
 /*
  * The setup kept across restarts (the owner, 2026-12-04: "comes back as you left it"): each channel's
  * sounds 1-8 and the one in play, each channel's note effect (the sequencer's pattern; not a preset: the owner wants
- * none for sequences) and whether it is on, and the clock (the tempo). One file in the store, live/setup, written a
- * few seconds after a change has settled (never while a key is held: a sampler may be recording) and when the power
- * switch goes off; read back once the store is ready after start. Inside core/os; main loop only.
+ * none for sequences) and whether it is on, the clock (the tempo), and which module fills each fixed place. One file
+ * in the store, live/setup, written a few seconds after a change has settled (never while a key is held: a sampler
+ * may be recording) and when the power switch goes off; read back once the store is ready after start. Inside
+ * core/os; main loop only.
  */
 #ifndef JIM_OS_LIVE_H
 #define JIM_OS_LIVE_H
 
 #include <stdint.h>
+
+#include "jim/os.h"
 
 /* Every main-loop pass: restores once the store is ready, then saves when the setup has changed and settled.
  * `keys_held`: a keyboard key is down (no saving then). */
@@ -19,6 +22,11 @@ void jim_live_save(void);
  * one in use now, this one kept (the first flip: the other starts as a copy). The one now in use, 0 (M1) or 1 (M2), or
  * -1 if this one couldn't be kept. Main loop. */
 int jim_live_master_flip(void);
+/* The id of the module the saved setup names for a fixed place (a channel's source: place 0; the tape, the mixer, the
+ * clock, the recorder, the input; a channel's expression page: JIM_STYLE_PLACE), or null: it names none, there is no
+ * setup, or it has been restored already (from then on a place is filled as the owner chooses). The string is good
+ * until the next call. Main loop. */
+const char *jim_live_names(jim_unit unit, unsigned place);
 /* Whether the setup has been read back (or found missing) since the start: the start screen waits for it. */
 int jim_live_restored(void);
 

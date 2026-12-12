@@ -1080,6 +1080,22 @@ static int use_source(int source)
     return now == source ? 0 : -1;
 }
 
+/* The inputs list's row of the module in the input's place: where the modules folder is read before the OS starts
+ * (the simulator), the place is filled already, as the saved setup names (modules.c's apply_defaults). 0, the first
+ * input module, with the place empty. */
+static __attribute__((noinline)) int source_in_place(void)
+{
+    const jim_module *inputs[16];
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
+    const jim_module *now = jim_os_slot_module(JIM_UNIT_INPUT, 0);
+    for (unsigned i = 0; now && i < n; i++) {
+        if (inputs[i] == now) {
+            return (int)i;
+        }
+    }
+    return 0;
+}
+
 /* E212 (ADR 0017): the input's route, as the state has it, switches the platform's input. None (the library makes its
  * own sound) selects the mic, so the radio powers down. A platform without the input asked for (no USB audio) gets
  * the first input module back; the radio, selected, is tuned again where it was. */
@@ -2014,7 +2030,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.frames = 0;
     os.input_choice = 0;
     jim_services_init(now_ms); /* ADR 0020 */
-    (void)use_source(0); /* E212: the first input module (the mic) in use from the start */
+    (void)use_source(source_in_place()); /* E212: an input in use from the start */
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
 }

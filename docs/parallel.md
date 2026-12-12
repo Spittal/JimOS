@@ -109,7 +109,8 @@ builds into its own `build/`, so builds don't mix.
 
 **Merging.**
 1. Rebase on `main`.
-2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` or `modules/` changed.
+2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` changed. A change to a module alone
+   doesn't need it: the Blackfin simulator is a tool its author may use (AGENTS.md, "Writing a module").
 3. Push to `main`, as AGENTS.md says.
 
 Small, frequent merges beat a long branch: the other lanes see changes sooner.
@@ -126,7 +127,7 @@ always yours to add.
 | **Core / ABI** | `core/engine` (`module.h`: the module ABI), `core/os`, `core/hal/include` (with Platform for the device side) | no: the simulator |
 | **UI kit** | `core/ui`, `core/gfx` | no |
 | **Tooling** | `tools/jimos.py`'s simulator verbs, `platform/sim`, `platform/host`, module files and `jimos push` on the host side, `jimos new/dev` | no |
-| **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/`, its tests (`tests/test_<name>.c`, `tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
+| **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/` with its tests, its sessions (`tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
 
 Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
 target), `docs/experiments/README.md` (your own entries), and `docs/plans/` (your lane's plan).
@@ -175,5 +176,6 @@ first.
 merge, once the per-module CPU meters (M4.4) can measure them.
 
 **How each limit is enforced.** L1 overflows fail the link. A module's audio CPU is held by isolation on the unit (a
-call over its budget stops the module, ADR 0019), measured before that by `jimos module bench` (E404) and on the unit
-by its meters (`jimos perf capture`, the Platform lane). The core's own cost is the benchmarks in `bench/`.
+call over its budget stops the module, ADR 0019): that is the limit, for every module alike. `jimos module bench`
+(E404) is the tool that says beforehand what a module costs, for any author who wants to know, and the unit's meters
+say what it does cost (`jimos perf capture`, the Platform lane). The core's own cost is the benchmarks in `bench/`.

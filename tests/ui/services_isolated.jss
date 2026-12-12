@@ -1,5 +1,5 @@
 # The transport and screen-set services for isolated modules (ADR 0020, E257, E258). The tempo page (another version
-# of it, pushed: tools/mkjmod.py host, platform/sim/CMakeLists.txt) runs isolated, as the default set's does, and
+# of it, pushed: tools/mkjmod.py host, platform/sim/CMakeLists.txt) runs isolated, as the bundled set's does, and
 # holds the isolated table.
 # - Its requests (the tempo, the groove) leave its calls in the call's queue; the core takes them after the call,
 #   because its file declares "transport", and posts them as that module's: the state every module reads follows, with

@@ -21,7 +21,7 @@ function(jim_op1_image name)
 endfunction()
 
 # ADR 0018: no jimos-os image links a module (the owner, 2026-12-08: "ZERO built-in modules"). The core and the names
-# module files may import (core/os/exports.def); the modules are files, the image's default set a payload (below).
+# module files may import (core/os/exports.def); the modules are files, the image's bundled set a payload (below).
 set(JIM_OS_IMAGE_LIBS jim_os jim_exports)
 # ADR 0019: the core's isolation ops on the unit (module files without privileges run isolated)
 add_library(jim_op1_isolate_ops STATIC src/isolate_ops.c)
@@ -37,7 +37,7 @@ set(JIM_OS_SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/ke
     src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c)
 
 # jim_os_image(name [NO_SEED] [SOURCES source...] [DEFINES definition...]): a jimos-os image: the core behind the
-# OP-1's jim/hal.h, the storage, and the default modules' payload (below) unless NO_SEED.
+# OP-1's jim/hal.h, the storage, and the bundled modules' payload (below) unless NO_SEED.
 function(jim_os_image name)
     cmake_parse_arguments(OS "NO_SEED" "" "SOURCES;DEFINES" ${ARGN})
     set(seed $<TARGET_OBJECTS:jim_os_seed_payload>)
@@ -55,12 +55,12 @@ endfunction()
 # against it (the same core as every jimos-os image). A normal image otherwise, to package and install as any.
 jim_os_image(jimos-os-empty NO_SEED)
 
-# ADR 0018: the default set (JIM_DEFAULT_MODULES, the root CMakeLists.txt), each a .jmod made by tools/mkjmod.py from
+# ADR 0018: the bundled set (JIM_BUNDLED_MODULES, the root CMakeLists.txt), each a .jmod made by tools/mkjmod.py from
 # its library (build/bfin-sim/jmod/<id>.jmod: `jimos module install` or `push` one), then one payload (tools/mkseed.py:
 # jmod/seed.bin) that seed.S puts in every jimos-os image but jimos-os-empty, as data in SDRAM (op1.ld's
 # .sdram_rodata): written into the storage's modules folder on the first start of a new set (core/os/src/modules.c).
 set(JIM_OS_SEED_FILES)
-foreach(m IN LISTS JIM_DEFAULT_MODULES)
+foreach(m IN LISTS JIM_BUNDLED_MODULES)
     file(READ ${PROJECT_SOURCE_DIR}/modules/${m}/module.json m_json)
     string(JSON m_id GET "${m_json}" id)
     set(out ${CMAKE_BINARY_DIR}/jmod/${m_id}.jmod)

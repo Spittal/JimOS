@@ -45,7 +45,8 @@ The owner's decisions (2026-12-08):
    CALL reach of the L1 code. Its state is placed by role, as every module's is (ADR 0013). Measured: chef loaded
    costs what it cost built in (E219). The whole default set as files costs what it cost built in (E229).
 5. **The default set** (`JIM_DEFAULT_MODULES` in the root CMakeLists.txt: 36 modules) ships inside the firmware
-   package as a payload, and is seeded into the modules folder:
+   package as a payload, and is seeded into the modules folder (amended 2026-12-12, the owner: it is the **bundled
+   set**, `JIM_BUNDLED_MODULES`, only a list of the `.jmod` files the package carries; "default set" below means it):
    - **The payload** (`tools/mkseed.py`, format "JSED" 1): a 32-byte header (magic, format, count, bytes, the set's
      key), then the `.jmod` files, each 4-byte aligned. The set's key is a CRC-32 over each file's CRC, version and
      size. `platform/op1/src/seed.S` `.incbin`s it into `.sdram_rodata.seed`. The payload is part of the image: the
@@ -83,6 +84,11 @@ The owner's decisions (2026-12-08):
      its kind is left empty, and the log says so. After a later scan an empty place
      is filled the same way (a synth copied into an empty JimOS plays at once). `core/os/src/modules.c`'s
      `apply_defaults`.
+     Amended 2026-12-12 (the owner: "the saved setup decides which module fills a fixed place; the list's order
+     matters on the very first start only"): at start each fixed place takes the module the saved setup names for
+     it; the first installed of its kind only when the setup names none or names one that is gone, and the setup is
+     then saved with that choice (`core/os/src/live.c`'s `jim_live_names`; the input and each channel's
+     expression page are fixed places too).
    - **The OS starts on the tape** (the owner, 2026-12-09: "I'd just want to land on tape every time at start up"):
      the tape's page, or "no tape installed".
 6. **Zero modules.** The OS boots, the screen and keys work, and disk mode and the developer commands work.

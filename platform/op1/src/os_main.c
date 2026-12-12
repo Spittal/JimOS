@@ -1076,10 +1076,10 @@ static int __attribute__((noinline)) start(void)
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 27 MB below the code (E235): cleared as given */
     }
-    { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
+    { /* ADR 0018: no module is linked into the image. Its bundled set is a payload of module files (seed.S, made by
        * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder
        * on the first start of a new set (the seed rules), and read from there with the rest. The platform names no
-       * module: the core fills each fixed place with the first installed module of its kind (ADR 0018) */
+       * module: the core fills each fixed place as the saved setup names, else with the first of its kind (ADR 0018) */
         extern const uint8_t jim_seed_payload[] __attribute__((weak));
         extern const uint8_t jim_seed_payload_end[] __attribute__((weak));
         if (jim_seed_payload && (uintptr_t)jim_seed_payload_end > (uintptr_t)jim_seed_payload) {

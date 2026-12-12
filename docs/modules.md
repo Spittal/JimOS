@@ -507,7 +507,7 @@ s->filter = filter;
 ```
 
 A piece of DSP a second module needs moves into the libraries (`core/dsp`), with its semantics, tests and a 64-bit
-reference; then both call it (AGENTS.md, "Adding an engine").
+reference; then both call it (AGENTS.md, "Writing a module").
 
 ## The services
 
@@ -1405,14 +1405,22 @@ about 15 ms a frame. Read it before your first screen.
   `support/transport_quiet.h` has one whose requests are taken and do nothing:
   `static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);`.
 - `jimos-module test DIR` builds each one on this computer with your sources and the SDK's host libraries, then runs it.
-- An audio module has at least two tests (AGENTS.md, "Adding an engine"):
-  - a golden hash of a rendered passage, changed only on purpose;
-  - block-size invariance: the same sound in blocks of any size (1, 49 and 64 frames in the scaffold). Split the
-    blocks at an event's frame.
-- The screen is tested in the simulator:
-  - a session (`tests/ui/*.jss`) drives keys and encoders and compares the screen with a golden;
-  - `./jimos screenshot out.png --do "..."` shows you a frame;
-  - `./jimos record out.mp4 --do "..."` makes a video with the sound.
+
+What a module must pass is what `jimos-module build` checks ("The rules", below), the same for every module wherever
+it lives (the owner, 2026-12-12). Everything here is a tool: use the ones that help. None is asked of a module because
+of where it is kept, and JimOS's own modules are held to nothing more.
+
+| Tool | What it catches | When it helps |
+|---|---|---|
+| A test that a note sounds and stops (the scaffold's) | silence, a stuck voice, a tail that never ends | always: it is written for you |
+| Block-size invariance: the same sound in blocks of 1, 49 and 64 frames (the scaffold's). Split the blocks at an event's frame | state that depends on where a block ends: a counter reset each call, a ramp restarted | any module that makes or changes sound; the unit's blocks are not the simulator's |
+| A golden hash of a rendered passage (`support/test.h`) | a change in the sound nobody meant, down to one bit | once the sound is settled and you change the code under it. It changes only on purpose: render, listen, then update the constant |
+| The 64-bit references (`support/reference.h`) | a fixed-point operation that differs from its exact meaning | new arithmetic |
+| The Blackfin simulator: `./jimos module test DIR --device` | what differs on the unit's processor: a 64-bit multiply become a library call, alignment, the stack | before the unit, when you have no unit, or when a test passes here and the unit disagrees |
+| `./jimos module bench DIR` ("What a module costs", below) | a setting that costs more than isolation's budget | before installing on a unit; after a change to `process()` |
+| A session (`.jss`): keys and encoders, then `expect ui` or `expect screen` against a golden | a page that changed, a key that stopped working | a module with a page worth keeping as it is |
+| `./jimos screenshot out.png --do "..."`, `./jimos record out.mp4 --do "..."` | what a person sees and hears | while writing it: look, listen |
+| Isolation on the unit (ADR 0019) | a fault, an overrun: the module is stopped and named, the rest plays on | always: it is the safety net, and needs nothing from you |
 
 In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_test`, labelled `module:<dir>`. They
 run on the host with `ctest --preset host`, and for the Blackfin in its instruction simulator (`./jimos module test
@@ -1540,7 +1548,7 @@ modules/<dir>/
 `<dir>` is a C identifier (`input_mic`). The id (`org.jimos.input.mic`) needn't match it.
 
 ```sh
-./jimos module list                      # every module: id, version, kind, ABI, in the default set (--json)
+./jimos module list                      # every module: id, version, kind, ABI, whether the package carries it (--json)
 ./jimos module info gears                # its manifest and computed fields (a folder, a folder name or an id; --json)
 ./jimos module test modules/gears        # exactly its tests on the host (--device: in the Blackfin simulator too)
 ./jimos module check modules/gears       # module.json against the descriptor, its layering, its tests (--device)
@@ -1556,8 +1564,15 @@ play each in the simulator; `tools/test_module_commands.py` runs every command o
 the unit's; and `tools/check_module_docs.py` checks that every name this guide gives (a function, a `config`
 field, a capability, a type, a verb, a path) exists.
 
-The default set (`JIM_DEFAULT_MODULES` in the root CMakeLists.txt) ships in the firmware package as a payload:
+The bundled set (`JIM_BUNDLED_MODULES` in the root CMakeLists.txt) is a list of the `.jmod` files the firmware
+package carries as a payload, and nothing more (the owner, 2026-12-12): a module on it is built, checked, loaded and
+removed as any other, and has no right another lacks.
 - It is seeded into the folder on the first start of each new set.
+- Its order is the order the files are read in: the order a list shows a kind's modules in, and which of a kind
+  fills a fixed place on the very first start. From then on the saved setup names the module in each fixed place
+  (the tape, the mixer, the recorder, the clock, the input, each channel's source and expression page); the first
+  installed of a kind fills a place only when the setup names none, or names one that is gone (ADR 0018, "The fixed
+  places").
 - A module the owner removed is never written back, and one the owner replaced is kept (ADR 0018, section 5).
 - `jimos-os-empty` is the image with no payload: it starts with no modules, saying so.
 - In the simulator, the modules are host libraries in the same `.jmod` wrapping, seeded the same way
@@ -1565,12 +1580,14 @@ The default set (`JIM_DEFAULT_MODULES` in the root CMakeLists.txt) ships in the 
 
 To add one to the tree:
 1. Make `modules/<dir>/` (a folder from `jimos module new` moves in as it is).
-2. Add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`. If it ships in the default set, also add its
-   folder name to `JIM_DEFAULT_MODULES` there.
+2. Add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`. If the package should carry it, also add its
+   folder name to `JIM_BUNDLED_MODULES` there.
 3. Its library links only `jim_engine_api`, `jim_dsp` and, to draw, `jim_gfx` and `jim_ui` (`tools/check_layers.py`).
-4. Run `./jimos module check modules/<dir>`, then `./jimos module bench modules/<dir>` for what it costs (below).
+4. `./jimos module check modules/<dir>` checks its manifest and its layering and runs its own tests. What it
+   costs: `./jimos module bench modules/<dir>` (below), if you want to know before the unit tells you.
 
-The rest (memory by role, motion, the L1 budget) is in AGENTS.md's "Adding an engine".
+A module here must pass what any module must, and no more: "Testing" and "The rules", above. Advice on writing a good
+one (memory by role, motion, L1 and big memory) is in AGENTS.md's "Writing a module".
 
 ## What a module costs: `jimos module bench`
 

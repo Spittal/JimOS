@@ -29,7 +29,7 @@ python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 `release` checks the package against every S2 rule first. Only
 `build/release/JIMOS.OP1` goes to the OP-1.
 
-`jimos-os` carries the default modules as files and writes them into the
+`jimos-os` carries the bundled modules as files and writes them into the
 storage's `modules/` folder at its first start (ADR 0018). Two other images
 install the same way:
 
@@ -112,7 +112,7 @@ Before the first JimOS install on a unit, its owner confirms:
 ## What to expect
 
 - **JimOS starts.** The panel shows JimOS's screen. On its first start
-  `jimos-os` writes its default modules into the storage.
+  `jimos-os` writes its bundled modules into the storage.
 - **USB.** With USB in, it shows up as "JimOS" (1209:0001). `./jimos log
   --target device --once` reads its log; `python3 -I tools/op1_usb.py
   --reboot` with COM held restarts it into TE-BOOT's menu (E34).

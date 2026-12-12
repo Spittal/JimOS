@@ -6,8 +6,8 @@
 #                               Before every commit.
 #   scripts/check.sh --device   also the Blackfin tests in GDB's simulator and the cycle benchmark, in one parallel
 #                               run, only those whose compiled program changed since they last passed (the simulator
-#                               is deterministic: the same bytes, the same result): when core/ or modules/ change, and
-#                               before a release. They never exercise the drivers (platform/op1). 15 s with none to
+#                               is deterministic: the same bytes, the same result): when core/ changes, and before a
+#                               release (a module alone: its author's choice, AGENTS.md). They never exercise the drivers (platform/op1). 15 s with none to
 #                               run; 4 to 6 minutes after a change to core/ (every program links it). A Mac is kept
 #                               awake while they run (caffeinate, E305).
 #   scripts/check.sh --device --full   every one of them (about 5.5 minutes on 14 cores; the longest, toad's and

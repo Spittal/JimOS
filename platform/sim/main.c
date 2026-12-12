@@ -8,13 +8,13 @@
  *        [--update-goldens] [--modules DIR] [--seed NAME|none]   (--store: keep the store in DIR; without it each
  *        session starts with an empty one; --modules: a folder watched for host module libraries (.so) and host module
  *        files (.jmod), each loaded into RAM
- *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the default set the
+ *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the bundled set the
  *        simulator starts with, as an image carries it (ADR 0018): seed.bin beside jimos-sim by default, seed-NAME.bin,
  *        or none: the OS with no modules)
  *
  * No module is linked into the simulator, as none is into the unit's image (ADR 0018): every module is a file in the
  * store's modules folder (modules/<id>.jmod, the simulator's kind: a host library inside, jim/modfile.h), seeded
- * from the build's default set at start, then read as the unit reads it.
+ * from the build's bundled set at start, then read as the unit reads it.
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
@@ -81,7 +81,7 @@
  *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
- *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
+ *   seed NAME|none           the seed rules again with another bundled set (build/host/platform/sim/seed-NAME.bin),
  *                            as the first start of a new version would: the modules folder then read again
  *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
  *   store slow MS            the storage takes a read or a write only every MS ms (E303); store fail: none;
@@ -828,7 +828,7 @@ static int load_library(const char *path)
 
 /* ADR 0018: a module file's host library (JIM_MODFILE_MACHINE_HOST), from its bytes, opened (jim_os_module_host). It
  * is kept by its contents in the temporary folder (jimos-module-HASH.so), written once: macOS checks a library new to
- * it for about 80 ms, and every session opens the whole default set. */
+ * it for about 80 ms, and every session opens the whole bundled set. */
 static const jim_module *open_library(const void *bytes, uint32_t n, void **handle, void (**release)(void *handle))
 {
     uint64_t hash = 14695981039346656037u; /* FNV-1a */
@@ -891,7 +891,7 @@ static const jim_module *open_library(const void *bytes, uint32_t n, void **hand
     return m;
 }
 
-/* ADR 0018: the default set the build made (tools/mkseed.py), as the image carries it: seed.bin beside jimos-sim, or
+/* ADR 0018: the bundled set the build made (tools/mkseed.py), as the image carries it: seed.bin beside jimos-sim, or
  * seed-NAME.bin; "none": no modules. Kept for the session (the core links from it). */
 static int use_seed(const char *name)
 {
@@ -1735,11 +1735,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "jimos-sim: can't open the store\n");
         return 2;
     }
-    /* ADR 0018: no module is linked in: the build's default set, seeded into the store's modules folder and read from
-     * there; the core fills each fixed place with the first installed module of its kind (no module named: ADR 0018) */
+    /* ADR 0018: no module is linked in: the build's bundled set, seeded into the store's modules folder and read from
+     * there; the core fills each fixed place with the module the saved setup names, else the first installed of its
+     * kind (no module named: ADR 0018) */
     jim_os_module_host(open_library);
     if (use_seed(seed_name) != 0) {
-        fprintf(stderr, "jimos-sim: no default set seed%s%s.bin beside jimos-sim (--seed none: no modules)\n",
+        fprintf(stderr, "jimos-sim: no bundled set seed%s%s.bin beside jimos-sim (--seed none: no modules)\n",
                 seed_name ? "-" : "", seed_name ? seed_name : "");
         return 2;
     }

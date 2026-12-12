@@ -7,7 +7,7 @@ For docs/modules.md and AGENTS.md:
 
   - every `jim_...` and `JIM_...` identifier, and every `q31_...`/`q15_...`, is in the published headers (what
     `jimos sdk export` copies: core/*/include, tests/support) or, for the names of JimOS's own modules and build
-    (`jim_engine_...`, `jim_module_test`, `JIM_DEFAULT_MODULES`), somewhere in the tree's sources and build files;
+    (`jim_engine_...`, `jim_module_test`, `JIM_BUNDLED_MODULES`), somewhere in the tree's sources and build files;
   - every `config->NAME` is a field of `jim_module_config` (jim/module.h);
   - every capability listed as declared in `module.json` examples, and every name the guide gives as a capability in
     its services table, is one of tools/mkjmod.py's CAPABILITIES; every capability there is in the guide;

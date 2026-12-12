@@ -1,6 +1,6 @@
 # The power, time, input and output services (ADR 0020, E244-E247), and the transport, screen and system services
 # (E257-E259) on its second page, through the status utility (modules/status: the services' example, not in the
-# default set; pushed here, isolated as every module that doesn't declare otherwise: E288). Each row is one service's
+# bundled set; pushed here, isolated as every module that doesn't declare otherwise: E288). Each row is one service's
 # state: the page reads, the core keeps the states current, and a change is on screen at the next frame with nothing
 # asked. Then the power service's USB cable (E277).
 # The simulator's battery is the "battery" command's; its clock counts from 2010-01-01, never set, until "clock".

@@ -80,11 +80,13 @@ add_subdirectory(modules/recorder) # the recorder slot: one recording of the mas
 add_subdirectory(modules/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
 add_subdirectory(modules/stack)
 add_subdirectory(modules/clock)   # E278: the unit's date and time, shown and set (the time-set service)
-add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the default set
-# ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
-# modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
-# effects, the note effects, the inputs, the rest). No module is linked into an image.
-set(JIM_DEFAULT_MODULES
+add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the bundled set
+# ADR 0018: the bundled set: the modules an image (and the simulator) carries as files and seeds into the storage's
+# modules folder. It is a list of files and nothing more (the owner, 2026-12-12): a module here is checked, tested
+# and loaded as any other, and one not here is no less a module. Its order is the order the files are read in, so
+# the order each kind's list shows them in, and which module of a kind fills a fixed place on the very first start;
+# from then on the saved setup says which (core/os/src/live.c). No module is linked into an image.
+set(JIM_BUNDLED_MODULES
     gears bricks sampler belt toad collage fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
     input_mic input_line input_usb input_radio library lfo follower tape recorder safearea stack clock mixer metronome)

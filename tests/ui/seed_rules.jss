@@ -1,4 +1,4 @@
-# The seed rules (ADR 0018, "The default set"): an image writes its default modules into the modules folder on the
+# The seed rules (ADR 0018, section 5): an image writes its bundled modules into the modules folder on the
 # first start of a new set, and the owner's changes stand. A module removed is never written back, even by a later
 # version; one replaced by the owner's file is never overwritten; an untouched one is replaced by a newer version, never
 # by an older; an id never seeded before is written. The sets (platform/sim/CMakeLists.txt): "old" has drive, delay,

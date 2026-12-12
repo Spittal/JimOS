@@ -37,7 +37,7 @@ is played is run first on the unit with the owner; a change to the NAND driver's
 
 `CMakeLists.txt` builds each as `build/bfin-sim/platform/op1/<name>.ldr` (`tools/mkldr.py`):
 
-- `jimos-os`: the product, carrying the default modules as files. `jimos-os-empty` carries none;
+- `jimos-os`: the product, carrying the bundled modules as files. `jimos-os-empty` carries none;
   `jimos-os-nostore` never mounts the storage.
 - The safety-net images, run from RAM at milestones (docs/first-flash.md): `jimos-os-hangtest`, `-nmitest`,
   `-crashtest`, `-stalltest`, `-bursttest`.

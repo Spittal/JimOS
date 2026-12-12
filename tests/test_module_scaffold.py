@@ -26,7 +26,7 @@ LIST = """down shift
 press {key}
 up shift
 """
-# Each type: the module's name, the simulator's default set ("none": the OS with no modules, where the first module
+# Each type: the module's name, the simulator's bundled set ("none": the OS with no modules, where the first module
 # installed of a type fills its place), and the session after the module has loaded. {id} is the module's id.
 KINDS = {
     "synth": ("hum", "default", """instrument synth hum

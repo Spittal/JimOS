@@ -5,7 +5,7 @@
 # ("storage", "screen-set", "time-set"), or "isolated" when it declares neither. Nothing is granted, on the unit or
 # from a computer: the page shows what each module's manifest says. The stack itself runs isolated (E288): what is
 # installed comes to it as the system service's copies, not as the modules' descriptors.
-# The modules here: the default set (the safe-area finder declares screen-set, the clock time-set) and the drive
+# The modules here: the bundled set (the safe-area finder declares screen-set, the clock time-set) and the drive
 # declared privileged. No module of the tree declares storage any more: that value is tests/test_services.c's.
 # Run: jimos test.
 

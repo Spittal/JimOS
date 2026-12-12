@@ -19,7 +19,7 @@ _Static_assert(offsetof(jim_module, abi_version) == 0 && offsetof(jim_module, ki
 #endif
 
 /* CRC-32 (IEEE 802.3, as zlib's), a byte at a time from a table made at first use: a file is checked once, at load
- * (the default set's 431 KB at every start: E226). */
+ * (the bundled set's 431 KB at every start: E226). */
 JIM_COLD uint32_t jim_crc32(const void *data, uint32_t n)
 {
     static uint32_t table[256];

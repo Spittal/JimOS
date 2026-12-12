@@ -2,8 +2,8 @@
 """jimos module: the rudimentary package manager (ADR 0016 section 5; docs/modules.md), as tools/jimos.py's verb.
 
 usage:
-  jimos module list [--json]               every module: id, version, kind, ABI, whether it is in the default set the
-                                           firmware package seeds (ADR 0018; JIM_DEFAULT_MODULES in CMakeLists.txt),
+  jimos module list [--json]               every module: id, version, kind, ABI, whether it is in the bundled set the
+                                           firmware package seeds (ADR 0018; JIM_BUNDLED_MODULES in CMakeLists.txt),
                                            from modules/*/module.json and the compiled descriptors
   jimos module info DIR|ID [--json]        one module's manifest (module.json) and what the build knows (state,
                                            memory, controls), and its tests. DIR: modules/gears or gears;
@@ -166,23 +166,23 @@ def one_folder(args: list[str], usage: str) -> Path:
 
 # ---- list, info ----
 
-def default_set() -> set[str]:
-    """The folders the firmware package seeds (ADR 0018): JIM_DEFAULT_MODULES in the root CMakeLists.txt."""
+def bundled_set() -> set[str]:
+    """The folders the firmware package seeds (ADR 0018): JIM_BUNDLED_MODULES in the root CMakeLists.txt."""
     text = (ROOT / "CMakeLists.txt").read_text()
-    match = re.search(r"set\(JIM_DEFAULT_MODULES([^)]*)\)", text)
+    match = re.search(r"set\(JIM_BUNDLED_MODULES([^)]*)\)", text)
     return set(match.group(1).split()) if match else set()
 
 
 def rows() -> list[dict]:
     compiled = descriptors()
-    seeded = default_set()
+    seeded = bundled_set()
     out = []
     for folder in folders():
         m = manifest(folder) or {}
         d = compiled.get(folder.name, {})
         out.append({"dir": f"modules/{folder.name}", "id": m.get("id", d.get("id")), "version": m.get("version"),
                     "kind": m.get("kind", d.get("kind")), "abi": m.get("abi", d.get("abi")), "name": d.get("name"),
-                    "default": folder.name in seeded, "declares": declares_of(m)})
+                    "bundled": folder.name in seeded, "declares": declares_of(m)})
     return out
 
 
@@ -204,10 +204,10 @@ def cmd_list(args: list[str]) -> int:
         print(json.dumps(table, indent=2))
         return 0
     width = max(len(r["id"] or "") for r in table)
-    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default  declares")
+    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  bundled  declares")
     for r in table:
         print(f"{r['id'] or '?':{width}}  {r['version'] or '?':8} {r['kind'] or '?':9} {r['abi']!s:4} "
-              f"{'yes' if r['default'] else 'no':7}  {' '.join(r['declares']) or '-'}")
+              f"{'yes' if r['bundled'] else 'no':7}  {' '.join(r['declares']) or '-'}")
     print(f"{len(table)} modules. Each runs isolated unless it declares PRIVILEGED (it then runs outside isolation); "
           f"storage and screen-set keep or change something on the unit. What a manifest declares is given.")
     return 0
@@ -378,7 +378,7 @@ BENCH_LINE = re.compile(r"^module bench \| (.+?) \| (.*)$")
 
 def bench_file(name: str) -> Path:
     """The module file to measure: FILE.jmod as it is; a folder of this tree's built here (mkjmod, against the image
-    without modules, as the firmware's default set is); one outside it built by the SDK."""
+    without modules, as the firmware's bundled set is); one outside it built by the SDK."""
     if name.endswith(".jmod") and Path(name).is_file():
         return Path(name).resolve()
     away = outside(name)

@@ -40,7 +40,7 @@ module load build:jmod/test/drive-4.0.0.jmod
 wait 100ms
 expect log module: replaced org.jimos.drive (sim), privileged
 
-# the default set: isolated, every kind
+# the bundled set: isolated, every kind
 expect log module: loaded org.jimos.gears (disk), isolated
 expect log module: loaded org.jimos.reverb (disk), isolated
 expect log module: loaded org.jimos.metronome (disk), isolated

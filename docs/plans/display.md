@@ -218,7 +218,7 @@ The frame clock from the panel: done (E179). Every page measured again under it 
 | `modules/recorder/recorder.c:356`, `modules/library/library.c:367` | the same guard | deleted; the same |
 | `core/gfx/src/shapes.c` | a segment rejected against the canvas before any division | stays: clipping, and cheap |
 | `tests/test_os_tiles`, `bench/bench_os_draw.c` | tiles equal whole; the strips' cost | kept as a clipping test; `bench_os_frame` has both |
-| AGENTS.md "Adding an engine" 5-6, `module.h` | no word that `draw()` runs 8 times | the contract written down (stage 2) |
+| AGENTS.md "Writing a module" (then "Adding an engine" 5-6), `module.h` | no word that `draw()` runs 8 times | the contract written down (stage 2) |
 
 **5. The art runtime** (svg.md's stage 3) sits on stage 2: a scene's still parts are drawn once into the kept
 screen, its moving parts each frame. No module keeps its own copy of the screen.

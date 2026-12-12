@@ -74,7 +74,7 @@ typedef struct jim_isolation_ops {
  * main loop. */
 #define JIM_ISOLATE_BUDGET_AUDIO 400000u
 #define JIM_ISOLATE_BUDGET_MAIN 40000000u
-/* E252: init() from the main loop, once a place: a module may build its tables there (the default set's fabric: 100 ms
+/* E252: init() from the main loop, once a place: a module may build its tables there (the bundled set's fabric: 100 ms
  * on the unit, with the audio's interrupts counted in). A runaway init holds the main loop this long, once; the audio
  * plays on. */
 #define JIM_ISOLATE_BUDGET_INIT 160000000u

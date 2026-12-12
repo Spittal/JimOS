@@ -617,7 +617,7 @@ JIM_COLD void jim_isolated_visual(const jim_module *m, const void *state, const 
     uintptr_t a[6] = { P(state), P(c), (uintptr_t)(uint32_t)x0, (uintptr_t)(uint32_t)y0, (uintptr_t)(uint32_t)x1,
                        (uintptr_t)(uint32_t)y1 };
     /* Its area is the picture's strip: the rect it is given, the page's margin around it and the gap down to the
-     * blocks (jim_ui_blocks), where nothing else draws. E276: the default set's pictures run isolated now, and a line's
+     * blocks (jim_ui_blocks), where nothing else draws. E276: the bundled set's pictures run isolated now, and a line's
      * width or a ring on the rect's edge reaches a few pixels past it; clipped at the rect itself they were cut. */
     x0 -= JIM_UI_MARGIN, y0 -= JIM_UI_MARGIN, x1 += JIM_UI_MARGIN, y1 += JIM_UI_BLOCK_GAP;
     jim_rect in = { x0 > c->x0 ? x0 : c->x0, y0 > c->y0 ? y0 : c->y0, x1, y1 };
@@ -924,7 +924,7 @@ JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const vo
 {
     rec_t *r = find(m);
 #if !defined(__bfin__)
-    if (!ops) { /* the host (E276: the simulator's default set runs "isolated" now): a pointer doesn't fit the call's
+    if (!ops) { /* the host (E276: the simulator's bundled set runs "isolated" now): a pointer doesn't fit the call's
                  * 32-bit result, and a host library has no block to check it against: asked directly */
         return r && !r->dead && m->controls ? m->controls(state) : 0;
     }

@@ -45,8 +45,8 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | `.slow` | 16.4 MB | in this order (op1.ld sorts it, E286): the storage's index and write queue (ADR 0011, 4.5 MB); shared (5.44 MB in one piece): samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157); the album's share, its last 6 MB (0x03600000-0x03C00000), so the 4 MB page at 0x03800000 is whole inside it: an isolated recorder's ring |
 | the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (253 pages of 4 KB for states, small bulks and static data, two guards; two 1 MB pages), the main loop's context (1 MB: its 256 KB user stack, its exchange and the draw window, E234, E331) and the audio path's context page (its 1248-byte user stack and its exchange). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
-| module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
-| `.sdram_rodata.seed` | 421 KB | the default set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
+| module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the bundled set takes 360 KB (E225) |
+| `.sdram_rodata.seed` | 421 KB | the bundled set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
 
 ## An isolated module's memory (ADR 0019; E252, E254, E267)
 
@@ -70,9 +70,9 @@ one and given back when nothing in it is in use. A module that is loaded but pla
   a need over 16 KB takes a 1 MB page while one is free.
 - **Static data** is one copy for every place of the module, in its own memory when isolated, in its file's block
   when privileged (E254).
-- **The default set** has eleven modules that ask for big memory (belt, delay, drumsampler, eq, fabric, fwfft, halo,
+- **The bundled set** has eleven modules that ask for big memory (belt, delay, drumsampler, eq, fabric, fwfft, halo,
   library, moon, reverb, sampler). Run isolated, nine of them want a 1 MB page (eq and fwfft take small pages), and
-  six can have one at a time. It binds every isolated module, and since E276 most of the default set runs isolated.
+  six can have one at a time. It binds every isolated module, and since E276 most of the bundled set runs isolated.
 - **A utility's state** (up to 4 KB) is a small page taken when its page opens and given back when it closes (E288).
 - **Not built** (E267): cutting a 1 MB page into 4 KB pages when the 255 run out. The miss handler finds a page by
   its module, not by where it lies, so only the allocator would change. No set has come near 255 yet.

@@ -151,7 +151,7 @@ press t3
 expect ui bar.crumbs == synth / 1/1 drive   # still there
 
 # The left column lists every instrument of the channel, however many (E402: it held eight, and the ninth synth of
-# the default set, hottub, could not be reached)
+# the bundled set, hottub, could not be reached)
 down shift
 press s1
 up shift

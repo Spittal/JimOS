@@ -139,7 +139,7 @@ Nothing new is needed to install. Worth adding later, each its own piece:
 2. `registry`, `search`, `info`, `fetch` with the cache, the hash and the checks; tests with bad indexes (oversized,
    wrong hash, path escapes in `file`, plain http, a host-library file).
 3. `install ID`, `outdated`, `update` on the simulator target, then on the unit.
-4. JimOS's own registry: a repository whose CI builds the default set and the examples from source and publishes the
+4. JimOS's own registry: a repository whose CI builds the bundled set and the examples from source and publishes the
    static files. **owner:** where it lives.
 5. The signed index.
 6. `system/sources` and the browser's line.

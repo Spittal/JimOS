@@ -283,14 +283,15 @@ const jim_module *jim_os_module_find(const char *id);
 void jim_os_module_host(const jim_module *(*open)(const void *library, uint32_t bytes, void **handle,
                                                   void (**release)(void *handle)));
 
-/* The default set (ADR 0018, "The default set"): the image's module files as one payload (tools/mkseed.py), kept by
+/* The bundled set (ADR 0018, section 5): the image's module files as one payload (tools/mkseed.py), kept by
  * the platform for as long as the OS runs, or null. On the first start of a new payload they are written into the
  * modules folder by the seed rules (the record: system/seeded); while a file there is byte for byte one of them it is
  * linked from this copy rather than read again. With no storage they are loaded into RAM. Once, before jim_os_start. */
 void jim_os_module_payload(const void *payload, uint32_t bytes);
 /* No platform names a module (ADR 0018, "The fixed places"): once the modules folder has been read and before the
- * saved setup comes back, each fixed place (a channel's source, the tape, the mixer, the clock, the recorder) takes
- * the first installed module of its kind; the chains start empty. */
+ * saved setup comes back, each fixed place (a channel's source and expression page, the tape, the mixer, the clock,
+ * the recorder, the input) takes the module the saved setup names for it, or with none named (or that one gone) the
+ * first installed module of its kind; the chains start empty. */
 /* The first reading of the modules folder (the seed, the defaults) done now rather than a step a main-loop pass: for a
  * platform whose storage is ready at once (the simulator). */
 void jim_os_module_start_now(void);

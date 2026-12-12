@@ -5,7 +5,7 @@
 itself adds to the manifest it hands over, and nothing ran the command. So this runs the commands themselves, through
 `jimos` as an author types them, each tool reading what the one before it wrote:
 
-  a module of the tree (modules/status: the services' example, in no default set)
+  a module of the tree (modules/status: the services' example, in no bundled set)
       jimos module list, list --json, info (by folder and by id, --json), test, check, build (the unit's .jmod, read
       back with info), push --target sim (the simulator's file, read back), install --target sim --store (the
       simulator loads it from its store as the unit does from its own), remove; a mounted volume is refused
