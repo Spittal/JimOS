@@ -15123,18 +15123,18 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 
 | # | Finding | Where | Estimate | State |
 |---|---|---|---|---|
-| 1 | Shaded fills and wide strokes walk their path once a band of the 672 cells the platform lends: 2 to 3.4 times the benchmark's figures | path.c:1561-1599, hal_op1.c:310 | a 300 x 120 fill 2570 K cycles to 656 K (simulator, scratch copy; pixels the same) | open |
+| 1 | Shaded fills and wide strokes walk their path once a band of the 672 cells the platform lends: 2 to 3.4 times the benchmark's figures | path.c:1561-1599, hal_op1.c:310 | a 300 x 120 fill 2570 K cycles to 656 K (simulator, scratch copy; pixels the same) | done, E377 (fills), E385 (wide strokes) |
 | 2 | memset and memcpy byte loops under every drawn shape | mem.c | about 1 ms a frame of a hundred shapes | done, E375 |
 | 3 | An isolated call searched for its module twice | isolate.c | about 17 K cycles a block on a full set | done, E374 |
-| 4 | Every process() is called twice a block (64-frame chunks in a 128-frame block) | audio.c:25 | 20-25 K cycles a block; not bit-exact | the owner's decision |
-| 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | S3: the owner's approval |
+| 4 | Every process() is called twice a block (64-frame chunks in a 128-frame block) | audio.c:25 | 20-25 K cycles a block; not bit-exact | the owner: no, 64 stays (E380) |
+| 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | done, E378 (2.7-2.8 ms on the unit); the check read by page mode left (E383) |
 | 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | open |
 | 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | open |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | open |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | open |
-| 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | open |
+| 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
 | 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | open |
@@ -15701,4 +15701,8 @@ taking 55 to 59 % of the processor meanwhile.
 one 16-bit word at a time into SDRAM, behind the video's and the audio's DMA). Drawing the next strip meanwhile
 would need a second strip in L1 (12.8 KB; L1 has none to give). The list written is the larger cost on this page:
 5.7 to 8.2 ms a frame, the tape's own drawing.
+
+## E388: reserved (perf lane, the audio path: the audit's 10, 11, 17)
+
+## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
 
