@@ -1,6 +1,6 @@
 # Plan: every module equal, on a solid core
 
-**Status:** in progress, 2026-12-12. Phases 0 to 3 started; 4 and 5 follow them.
+**Status:** in progress, 2026-12-12. Phases 0 to 3 are done (E406); 4 and 5 are at work.
 
 The owner, 2026-12-12: *there should be nothing that separates these default modules from any module anyone else
 installs, basically at all.* JimOS's own modules are modules like anyone's. The firmware package installs a set of
@@ -31,7 +31,7 @@ itself, and names no module.
 - **The core tests the core with test modules** kept with the tests: small, quick, never bundled.
 - **One version:** `JIM_OS_VERSION`. A package is `JIMOS-<version>.OP1`; no second number in the build files.
 
-## Where things stand (after E405)
+## Where things stand (after E406)
 
 **On the unit, already equal** (ADR 0018, `core/os/src/modules.c`): a bundled module is a `.jmod` file the package
 seeds into `modules/` on a new version's first start, loaded exactly as an installed one; none of the repository's
@@ -39,15 +39,11 @@ modules is privileged; one you remove is never written back, one you replace nev
 is updated by a newer firmware's copy: an update channel, not a privilege. The core never names a module.
 
 **In the repository, not equal:**
-1. **The rules.** AGENTS.md's "Adding an engine" asks a golden hash and a block-size test of a module here.
-2. **Module tests outside their folder:** `tests/test_time_screens.c` (metronome, endless, arp), `test_drum_env.c`
-   (drumsampler, drumsynth), `test_inputs.c` (the four inputs); and all 90 sessions are in `tests/ui/`.
-3. **Module tests reaching past the SDK:** eleven effects' tests link gears for their input; arp, endless,
-   metronome, twin, tape and mixer link the core (`jim_os`); mixer links tape.
-4. **Core tests leaning on real modules:** `test_graph.c` (eq, drive), `test_sound_format.c` (gears, bricks,
-   drumsynth), `test_modfile.c` (chef), `test_relocate.c` (every module), and nearly every session.
-5. **The bundled list** (`JIM_DEFAULT_MODULES`) is also the order the core finds modules in.
-6. **In the core:** utilities have their own page host in `os.c`; the album keeps a state file beside the WAV.
+1. **Module tests outside their folder:** `tests/test_time_screens.c` (metronome, endless, arp), `test_drum_env.c`
+   (drumsampler, drumsynth), `test_inputs.c` (the four inputs); and all but one session are in `tests/ui/`.
+2. **Module tests reaching past the SDK:** the tape's test links the core (`jim_os`).
+3. **Core tests leaning on real modules:** `test_graph.c` (eq, drive), `test_sound_format.c` (gears, bricks,
+   drumsynth), `test_modfile.c` (chef), and nearly every session.
 
 ## The phases
 
