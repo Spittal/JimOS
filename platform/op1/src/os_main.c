@@ -505,6 +505,14 @@ static void store_service(uint32_t now_ms)
             store_line("mount failed: reads ", s.mount_reads, ", steps ", s.mount_steps);
         }
     }
+    { /* E382: a block retired is said (41 went unseen: E380) */
+        static uint32_t marked;
+        if (fs->stats.marked_bad != marked) {
+            marked = fs->stats.marked_bad;
+            jim_hal_log(JIM_LOG_WARN, "store", "a block retired and marked bad");
+            store_line("blocks marked bad since the start ", marked, ", programs ", fs->stats.programs);
+        }
+    }
     if (us >= 8000u) {
         store_line("slow step, us ", us, ", phase ", fs->state == JIM_FS_MOUNTING ? fs->phase : 100u + fs->gc_phase);
     }

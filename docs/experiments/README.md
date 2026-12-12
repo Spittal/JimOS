@@ -15476,3 +15476,44 @@ milestone's runs from RAM too, each over the installed 0.1.7:
 so 0.1.8 has not mounted on the unit; jimos-os has run from RAM today without it (started, USB configured, 0 late).
 **After the install:** the log's "store:" lines (none "between passes", none "a read by the core"), then
 `jimos-os-nandread` from RAM and `tools/nand_dump.py` for the survey of the 309 marked blocks (read only).
+
+## E382: 0.1.8 on the unit: the owner's set 400 per mille where it was 599; the storage at rest; the marked blocks surveyed (2026-12-11, perf lane)
+
+Installed by the owner's word (S5's procedure: the disk held only `.fseventsd`, `cp -X`, `sync`, one `._` file
+removed, the copy's sha256 the release's, ejected).
+
+**The start:** "the controller's status at start 0011", mounted at 348 ms (129 steps, 290 page-mode reads, none by
+the core), every module loaded from the disk, the setup restored.
+
+**The owner's set** (Hot Tub and FWFFT on the synth, the tape, the mixer, the recorder; `jimos perf capture`, 40 s,
+against E376's reading of 0.1.7):
+
+| | 0.1.7 | 0.1.8 |
+|---|---|---|
+| the audio's load, mean per mille | 599 | 400 |
+| worst | 731 | 453 |
+| FWFFT | 387 | 203 |
+| data CPLB misses a second | 327,000 | 5,700 (a module's pages 4,100, the core's into the arena 1,600) |
+| late blocks | 0 | 0 |
+
+A third of the audio's load gone. The worst render is now 1.3 ms, under the driver's waits whatever they do.
+
+**E380's fix, as far as the unit shows it:** no "a read by the core" line (0.1.7 had one at 1.6 s in each start), no
+"between passes" line in 130 s, and the run from RAM sent from 0.1.8 (jimos-os-nandread; 957 KB in 18 s where the
+sends over 0.1.7 took 63 s) logged "handing over, the storage idle: the controller's status 0011" and started with
+"status at start 0011": **the first run from RAM over the owner's set that has its storage.** With the render now
+under 2 ms the old code might have passed too: the fix is right by reading, the unit can no longer provoke the fault.
+
+**The marked blocks, surveyed** (jimos-os-nandread from RAM, `tools/nand_dump.py spare`: every page's 64 spare bytes
+of blocks 132-4095, read only, in local/; against the dump of 2026-12-03):
+- The 268 of 3 December are all still marked, as they were: the mark on page 0 only, nothing else in the block.
+- **The 41 new ones are all JimOS's**: the mark on pages 0 and 1 (`jim_nand_mark_bad`), each over a block JimOS was
+  filling in order with one sequence number (pages 0 to N tagged, N from 0 to 61), the next page blank. Blocks 148 to
+  307. A block that takes 20 or 50 pages and then truly fails, 41 times in a week, isn't how a chip wears; a program
+  given up before its confirm (a buffer slot's wait in the 2,112 bytes of a page, or the erased-page read before it)
+  is exactly this: nothing written, the block retired. E380's cause, and its trace.
+- 5.2 MB of 461 MB. Their pages were moved before each was marked; nothing was lost.
+- **Not done:** taking the marks off (an erase of each; the driver refuses a marked block by design). The owner's to
+  decide; nothing needs it.
+
+The store now says it when a block is retired ("a block retired and marked bad", with the count).
