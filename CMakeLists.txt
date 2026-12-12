@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(jimos VERSION 0.0.1 LANGUAGES C ASM)
+# No version here: JimOS has one, JIM_OS_VERSION (core/os/include/jim/os.h; docs/first-flash.md, "Versions").
+project(jimos LANGUAGES C ASM)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)

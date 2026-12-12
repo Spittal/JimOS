@@ -38,11 +38,12 @@ install the same way:
 | `jimos-os-empty` | `jimos-os` carrying no module files: it starts with what the storage's `modules/` folder holds |
 | `jimos-os-nostore` | `jimos-os` that never mounts the storage: an installed image to come back to when something on the drive stops start-up |
 
-**Versions** (the owner, 2026-12-07): each firmware image is a 0.1.x version, from 0.1.0 (SOUND32). Bump
-`JIM_OS_VERSION` (`core/os/include/jim/os.h`; the unit shows it and logs it at start; USB names the device plain "JimOS",
-never with it: 2026-12-11) for every image made for the owner, and name its package `JIMOS-0.1.x.OP1` (TE-BOOT matches `.OP1` in the 8.3
-short name, so any name works that has no `RBT` or `FRC` in it). Only the ones the owner picks become GitHub
-releases (tag `v0.1.x`, the package attached).
+**Versions** (the owner, 2026-12-07, 2026-12-12): JimOS has one version, `JIM_OS_VERSION`
+(`core/os/include/jim/os.h`), and nothing else states a number: the unit shows it and logs it at start, a module
+reads it through the `system` service, and the build files carry none. USB names the device plain "JimOS", never with
+it (2026-12-11). Every image made for the owner bumps `JIM_OS_VERSION`, and its package is `JIMOS-<version>.OP1`
+(TE-BOOT matches `.OP1` in the 8.3 short name, so any name works that has no `RBT`, `FRC` or `KEY` in it). A release
+is tagged `v<version>`, the package attached; only the images the owner picks become releases.
 
 **Before a release, from the release commit (E95):**
 - `scripts/check.sh --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
