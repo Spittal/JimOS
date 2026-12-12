@@ -4,8 +4,7 @@
 usage:
   mkpkg.py build <image.ldr> <out.op1>  make a package; out must be under build/
   mkpkg.py check <package.op1>          verify a package against every S2 rule; print its hashes
-  mkpkg.py release <package.op1>        check it, require a passing emulator gate record for its exact
-                                        SHA-256 (scripts/emu-gate.sh), and copy it to build/release/
+  mkpkg.py release <package.op1>        check it and copy it to build/release/
 
 The format TE-BOOT v2.30's installer reads (experiment E15): a CRC-32 of the
 rest, little-endian, then LZMA-alone, then a GNU tar. Every member is
@@ -32,7 +31,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import json
 import lzma
 import re
 import shutil
@@ -44,7 +42,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
-GATE = BUILD / "gate"
 RELEASE = BUILD / "release"
 MEMBER = "OP1_vdk.ldr"
 MAX_IMAGE = 8 << 20
@@ -142,7 +139,7 @@ def build(image_path: str, out_path: str) -> int:
     print(f"{out.relative_to(ROOT)}: {len(blob)} bytes, image {len(image)} bytes")
     print(f"package sha256 {sha256(blob)}")
     print(f"image sha256   {sha256(image)}")
-    print("not for hardware until scripts/emu-gate.sh passes and mkpkg.py release copies it")
+    print("not for hardware until mkpkg.py release copies it")
     return 0
 
 
@@ -155,31 +152,14 @@ def check(path: str) -> tuple[bytes, bytes]:
     return blob, image
 
 
-def gate_record(blob: bytes, image: bytes) -> dict:
-    path = GATE / f"{sha256(blob)}.json"
-    if not path.is_file():
-        raise Refused(f"no emulator gate record for this package ({path.relative_to(ROOT)}): "
-                      "run scripts/emu-gate.sh on it (SAFETY.md S5)")
-    record = json.loads(path.read_text())
-    if record.get("result") != "pass" or record.get("package_sha256") != sha256(blob) \
-            or record.get("image_sha256") != sha256(image):
-        raise Refused(f"{path.relative_to(ROOT)} is not a passing gate record for this package")
-    return record
-
-
 def release(path: str) -> int:
     blob, image = check(path)
-    record = gate_record(blob, image)
-    if record.get("diagnostic") or any(c.startswith("diagnostic-") for c in record.get("checks", [])):
-        raise Refused("gated as a diagnostic (SAFETY.md S8, E73): run from RAM only, never released")
     RELEASE.mkdir(parents=True, exist_ok=True)
     out = RELEASE / Path(path).name
     shutil.copyfile(path, out)
     if sha256(out.read_bytes()) != sha256(blob):
         raise Refused("copy differs")
-    print(f"{out.relative_to(ROOT)}: gate passed {record.get('date')}, package sha256 {sha256(blob)}")
-    if record.get("confirmed_variant"):
-        print(f"FOR A UNIT WHOSE OWNER CONFIRMED PANEL VARIANT {record['confirmed_variant']} ONLY (SAFETY.md S8)")
+    print(f"{out.relative_to(ROOT)}: package sha256 {sha256(blob)}")
     return 0
 
 

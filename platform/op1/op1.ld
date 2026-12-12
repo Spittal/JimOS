@@ -1,6 +1,5 @@
 /*
- * Memory layout for JimOS images on the OP-1's ADSP-BF524 (emulator only
- * until the emulator gate exists, SAFETY.md S5).
+ * Memory layout for JimOS images on the OP-1's ADSP-BF524.
  *
  *   code        L1 instruction SRAM  0xFFA00000, 48 KB (32 KB and 16 KB, contiguous; the stock image uses all 48)
  *   (cache)     L1 instruction       0xFFA10000, 16 KB: the instruction cache (E95, op1_cache.h), for .text_sdram.

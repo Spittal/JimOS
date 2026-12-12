@@ -1,7 +1,7 @@
 /*
  * JimOS's filesystem on the OP-1's NAND (ADR 0011): one YAFFS2 filesystem over blocks 132-4095, every file in it
  * JimOS's. Written from the on-NAND format (yaffs_format.h; E119-E124), not from any YAFFS code. Portable C: the flash
- * comes through callbacks (nand_read.c and nand_write.c on the unit; memory in tests; an op1emu NAND image on the
+ * comes through callbacks (nand_read.c and nand_write.c on the unit; memory in tests; a NAND image file on the
  * host), so the same code is tested on the host.
  *
  * The index (all in the memory given to jim_fs_begin, 1.5 MB on the unit):

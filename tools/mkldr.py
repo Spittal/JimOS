@@ -16,7 +16,7 @@ argument, the number of bytes to the next DXE.
 
 Output goes only to the path given; this tool never writes to a device
 (SAFETY.md S5). An image it builds reaches hardware only as a package
-(tools/mkpkg.py) that passed the emulator gate. Standard library only.
+(tools/mkpkg.py) or through `jimos run`. Standard library only.
 """
 from __future__ import annotations
 

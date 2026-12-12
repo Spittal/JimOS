@@ -94,7 +94,7 @@
 #define EDGE 40u
 #define READ_EDGE 600u
 #define GAP 8000u
-#define I2C_GAP 100000u /* after an I2C write: at least any gap TE-BOOT left without a recorded pause (panel_script.py PAUSE_MIN) */
+#define I2C_GAP 100000u /* after an I2C write: at least any gap TE-BOOT left without a recorded pause (panel_script.py's PAUSE_MIN, ADR 0021) */
 
 enum op {
     SCRIPT, PORTH_LOW, PORTH_PINS, SPI_PINS, SPI_PACKET, RGB_TIMERS, RGB_START, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
@@ -366,7 +366,7 @@ int jim_op1_panel_audio_pins(char played)
     /* SAFETY.md S8 (the owner's approval, 2026-11-30): the stock firmware's port G pin functions, read on the test
      * unit while it drove this Samsung panel and its audio (E23), so that SPORT0 reaches the codec. Exactly these
      * two values, only after the Samsung script; the multiplexer before the function enables, so no pin is handed
-     * to a peripheral with the old multiplexing. The emulator gate accepts exactly these final values (E43). */
+     * to a peripheral with the old multiplexing. The emulator gate accepted exactly these final values (E43; ADR 0021). */
     if (played != 'S') {
         return 1;
     }

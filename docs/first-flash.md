@@ -16,7 +16,7 @@ writes are the panel's, from the allowlist (S4).
 TE-BOOT lives in NAND blocks 0–3. Holding COM at power-on starts it before
 anything in block 4, where the application goes, is read (E6). The JimOS
 package has no `te-boot.ldr`, so TE-BOOT's installer never rewrites itself
-(S2). The emulator gate shows that for the exact package (S5).
+(S2), and `tools/mkpkg.py` refuses a package that has one (S5).
 
 Whatever the image does, these two steps bring back the menu, from which the
 stock firmware installs again:
@@ -27,37 +27,35 @@ stock firmware installs again:
 ## Diagnostic images
 
 When a hardware run shows less than expected, a diagnostic image shows what
-one part of the hardware did, on the screen. Each is gated and released like
+one part of the hardware did, on the screen. Each is released like
 any package, and installed the same way:
 
 | Package | Image | Shows |
 |---|---|---|
-| `PANELDG.OP1` | `jimos-diag-panel` (E20-E26) | For a unit whose owner confirmed the Samsung panel (by E23's register snapshot). Draws its screen, then plays the panel script chosen by the codec, as TE-BOOT does; the Samsung panel's video shows the screen from its start. Shows the codec's answer, whether the codec ("ID BY CODEC") or the owner's word chose the script, the steps played, the PLL registers, and the colour bars. `--confirmed S` |
-| `SLOWDG.OP1` | `jimos-diag-slow` (E28) | The same as `PANELDG.OP1` in slow motion: 8 s more at each of the script's nine pauses, so a stopwatch shows which step changes the screen. `--confirmed S`, gated with `JIM_GATE_RUN_MS=90000` |
-| `CODECDG.OP1` | `jimos-diag-codec` (E29) | The codec's answer, told by the panel: it lights about 10 s after power-on if the codec answered nonzero (TE-BOOT's Samsung board), about 30 s if the read failed, never if it answered 0. `--confirmed S`, gated with `JIM_GATE_RUN_MS=40000` |
-| `USBDG.OP1` | `jimos-diag-usb` (E30) | `PANELDG.OP1`, then a report over the USB port: the OP-1 enumerates as "JimOS diagnostics" (1209:0001), its serial number, configuration and interface strings holding the codec's answer, the script and steps played, what the SPI controller received, and the PLL. Read with `system_profiler SPUSBDataType` (macOS) or `tools/usbip_read.py` (op1emu). `--confirmed S` |
-| `RULERDG.OP1` | `jimos-diag-ruler` (E31) | `USBDG.OP1` drawing a ruler over the whole 334 x 240 video frame instead of text: grid every 10 pixels, x labelled in yellow, y in cyan, the frame outside JimOS's 320 x 160 window tinted (x 320-333 blue, y 160-239 red). A photo tells which part of the frame the panel shows. `--confirmed S` |
-| `RULER2.OP1` | `jimos-diag-ruler` (E32) | The ruler with sawteeth (a tooth's length is the pixel's last digit): the panel's window to the pixel. `--confirmed S` |
-| `RULER3.OP1` | `jimos-diag-ruler` (E33) | The ruler with `PPI_DELAY` 0 (S8: the panel's 160 rows), and the GPIO pins live over USB: `python3 -I tools/op1_usb.py --watch 60` while moving the power switch. `--confirmed S` |
-| `RULER4.OP1` | `jimos-diag-ruler` (E34) | `RULER3.OP1` with the restart request: hold COM and run `python3 -I tools/op1_usb.py --reboot` for TE-BOOT's menu while USB powers the unit. `--confirmed S` |
+| `PANELDG.OP1` | `jimos-diag-panel` (E20-E26) | For a unit whose owner confirmed the Samsung panel (by E23's register snapshot). Draws its screen, then plays the panel script chosen by the codec, as TE-BOOT does; the Samsung panel's video shows the screen from its start. Shows the codec's answer, whether the codec ("ID BY CODEC") or the owner's word chose the script, the steps played, the PLL registers, and the colour bars. |
+| `SLOWDG.OP1` | `jimos-diag-slow` (E28) | The same as `PANELDG.OP1` in slow motion: 8 s more at each of the script's nine pauses, so a stopwatch shows which step changes the screen. |
+| `CODECDG.OP1` | `jimos-diag-codec` (E29) | The codec's answer, told by the panel: it lights about 10 s after power-on if the codec answered nonzero (TE-BOOT's Samsung board), about 30 s if the read failed, never if it answered 0. |
+| `USBDG.OP1` | `jimos-diag-usb` (E30) | `PANELDG.OP1`, then a report over the USB port: the OP-1 enumerates as "JimOS diagnostics" (1209:0001), its serial number, configuration and interface strings holding the codec's answer, the script and steps played, what the SPI controller received, and the PLL. Read with `system_profiler SPUSBDataType` (macOS). |
+| `RULERDG.OP1` | `jimos-diag-ruler` (E31) | `USBDG.OP1` drawing a ruler over the whole 334 x 240 video frame instead of text: grid every 10 pixels, x labelled in yellow, y in cyan, the frame outside JimOS's 320 x 160 window tinted (x 320-333 blue, y 160-239 red). A photo tells which part of the frame the panel shows. |
+| `RULER2.OP1` | `jimos-diag-ruler` (E32) | The ruler with sawteeth (a tooth's length is the pixel's last digit): the panel's window to the pixel. |
+| `RULER3.OP1` | `jimos-diag-ruler` (E33) | The ruler with `PPI_DELAY` 0 (S8: the panel's 160 rows), and the GPIO pins live over USB: `python3 -I tools/op1_usb.py --watch 60` while moving the power switch. |
+| `RULER4.OP1` | `jimos-diag-ruler` (E34) | `RULER3.OP1` with the restart request: hold COM and run `python3 -I tools/op1_usb.py --reboot` for TE-BOOT's menu while USB powers the unit. |
 
 ```sh
 python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1
-scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1
 python3 -I tools/mkpkg.py release build/pkg/PANELDG.OP1
 ```
 
-## Build, gate, release
+## Build and release
 
 ```sh
 cmake --build --preset bfin-sim
-python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-emu-hello.ldr build/pkg/JIMOS.OP1
-scripts/emu-gate.sh build/pkg/JIMOS.OP1
+python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-hello.ldr build/pkg/JIMOS.OP1
 python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 ```
 
-`release` refuses without a passing gate record for the package's exact
-SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
+`release` checks the package against every S2 rule first. Only
+`build/release/JIMOS.OP1` goes to the OP-1.
 
 **Versions** (the owner, 2026-12-07): each firmware image is a 0.1.x version, from 0.1.0 (SOUND32). Bump
 `JIM_OS_VERSION` (`core/os/include/jim/os.h`; the unit shows it and logs it at start; USB names the device plain "JimOS",
@@ -68,7 +66,8 @@ releases (tag `v0.1.x`, the package attached).
 **Before a release, from the release commit (E95):**
 - `scripts/check.sh --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
   no warning; what changed, tried on the unit).
-- The emulator gate passes (`mkpkg.py release` refuses without it).
+- A release that changes the panel or I²C start-up (SAFETY.md S8) was run first on the unit with the owner, from a
+  cold boot.
 
 **At a big milestone only** (the owner, 2026-12-07: "reserve those for big milestones"), or when a release changes
 how the image starts, restarts, uses memory or the caches (crt0, op1.ld, the crash and watchdog code, the cache
@@ -172,7 +171,7 @@ comes back instead of TE-BOOT's menu, COM was let go too soon: send it again.
 ## Running images without installing them (E45)
 
 With `BASE.OP1`, or any later `jimos-os`, installed and USB in, `./jimos run
-IMAGE.ldr` sends a gated image into RAM and starts it. Nothing is installed:
+IMAGE.ldr` sends a checked image into RAM and starts it. Nothing is installed:
 power-cycling returns to the installed image, and COM still opens TE-BOOT.
 If a loaded image hangs, the watchdog restarts the unit into the installed
 image within about 8 seconds.

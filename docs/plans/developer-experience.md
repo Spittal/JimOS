@@ -16,20 +16,20 @@ person photographs the OP-1 and describes it. That is the loop to remove.
 | Target | What runs | Speed | Catches | Misses |
 |---|---|---|---|---|
 | **sim** (`platform/sim`) | the whole OS compiled for the Mac, against a simulated hardware layer | faster than real time (virtual clock) | logic, UI, audio output bit for bit (E4), modules, hot reload, crashes with a debugger and sanitizers | Blackfin-only bugs, drivers, real timing |
-| **emu** (op1emu, patched) | the real Blackfin image, through TE-BOOT | slower than real time | drivers, boot, register traffic, the safety gate (S5, S8) | analogue audio, real panel and chip quirks, cache and SDRAM timing |
+| **Blackfin simulator** (`bfin-elf-run`) | the core and modules on the real instruction set | slower than real time | Blackfin-only bugs, bit-exactness, cycle estimates | drivers, peripherals, cache and SDRAM timing |
 | **device** | the unit | real time | the truth | it needs a person's hands to recover |
 
 One unit is shared by every agent working at once: the device target takes the unit's claim first
 ([parallel.md](../parallel.md)).
 
-The sim is where about 99% of development happens. The emu proves that what
-the sim ran also holds on the Blackfin's instructions and our drivers. The
+The sim is where about 99% of development happens. The Blackfin simulator
+proves that what the sim ran also holds on the Blackfin's instructions. The
 device is for what only hardware can say: sound, power, battery, the panel.
 
-The **same CLI** drives all three:
+The **same CLI** drives the sim and the device:
 
 ```sh
-jimos run    --target sim|emu|device   # build and start
+jimos run    --target sim|device       # build and start
 jimos log    --target ...              # stream the log (JSON lines with --json)
 jimos press  shift+T1                  # keys; jimos turn enc1 +5 for encoders
 jimos screenshot out.png               # the 320x160 screen, exact pixels
@@ -109,7 +109,7 @@ HAL header lands.
   the module template (the ABI, the real-time rules, how to test). The module
   API docs are generated from the headers, so they can't drift.
 
-## op1emu as the exact tier
+## op1emu as the exact tier (superseded, ADR 0021: op1emu is no longer part of the repository)
 
 To run JimOS fully, rather than just boot it, op1emu needs these, as patches
 we keep small and offer upstream:

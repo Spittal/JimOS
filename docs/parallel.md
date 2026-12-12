@@ -63,8 +63,6 @@ so all worktrees see the same one. Reads and writes are serialised with `flock`.
 **What it doesn't cover.**
 - **The TE-BOOT upload disk.** Copying a package to the upload disk (SAFETY.md S5's procedure) is done by
   hand, at the owner's request, and isn't guarded. Claim the unit before you do it.
-- **op1emu runs.** Each emulator is its own process, so agents don't share them. The gate's run directories
-  (`local/emu-runs/gate-<timestamp>`) are named to the second.
 
 **For agents without the unit.** Work in the simulator: that's about 99% of the work (developer-experience.md).
 When the unit's word is needed, finish with a short **device check**: the `jimos do` input to send, and the log
@@ -105,9 +103,9 @@ scripts/worktree.sh drums             # ../jimos-drums on a new branch lane/drum
 scripts/worktree.sh --remove drums    # when merged (then: git branch -d lane/drums)
 ```
 
-The script links the main checkout's git-ignored `.cache` (the Blackfin toolchain, op1emu), `local` (the TE
-material the emulator gate needs: never committed, SAFETY.md S6) and `docs/research`. It checks git ignores the
-links. Each worktree builds into its own `build/`, so builds and gate records don't mix.
+The script links the main checkout's git-ignored `.cache` (the Blackfin toolchain), `local` (TE material and the
+data sheets: never committed, SAFETY.md S6) and `docs/research`. It checks git ignores the links. Each worktree
+builds into its own `build/`, so builds don't mix.
 
 **Merging.**
 1. Rebase on `main`.

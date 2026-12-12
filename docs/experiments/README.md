@@ -16414,3 +16414,27 @@ session `presets.jss` expected 8 rows with the comment "hottub below", which it 
 limit; the column scrolls. A new session, `browser_engines.jss`, reaches the ninth (it fails on the code before).
 
 **Checks:** `scripts/check.sh --device` and `jimos test` (100 sessions) pass.
+
+## E403: op1emu and the emulator gate removed from the repository (2026-12-12)
+
+The owner: the core is stable and work is now modules on it; the gates and checks from when every image was proved
+in op1emu first are relics, and the goal is prototyping an agent can do with no unit and no person. "Drop op1emu
+completely, get rid of all the patches"; when core work touches pins and there is a worry, op1emu is available, but
+not packaged in the repository. ADR 0021 records the decision; SAFETY.md S2, S3, S5 and S8 changed in their own commit.
+
+**What the emulator was doing, read before removing it:** of the three tiers, only op1emu ran `platform/op1`'s drivers
+and the boot path, and only with TE's firmware from `local/stock/`, which can't be shipped (worktrees without `local/`
+already skipped it: E389). Modules were never gated: `jimos module push|install` sends no image. The gate ran on
+`jimos run` and `mkpkg.py release` (584 records in `build/gate`, about 40 s each), and it re-proved files that had not
+changed since early December (the panel and I²C start-up, the NAND driver).
+
+**Removed:** `patches/op1emu/` (15 patches), `scripts/bootstrap-emulator.sh` and the 13 `scripts/emu-*.sh`,
+`tools/emu_gate.py`, `emu_nand_boot.py`, `usbip_read.py`, `panel_script.py`, `twi_trace.py`, the images
+`jimos-emu-nandread` and `jimos-emu-nandwrite` with their sources, `nand_write.c`'s emulator unmark set (2: now an
+`#error`), and `--target emu` from `jimos` and `jimos module`. `jimos-emu-hello` is `jimos-hello`. `jimos run` builds,
+runs `check_safety.py`, checks the package (S2) and sends; `mkpkg.py release` checks and copies.
+`tools/test_jimos_usb.py`'s op1emu cases became device cases where they tested something of their own (`log --json`,
+`ls` of a folder, `restore`, `clock set` with the date and the time as two words), and were dropped where they repeated
+one.
+
+**Checks:** `scripts/check.sh` passes.

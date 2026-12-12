@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """jimos: one command for working on JimOS (docs/plans/developer-experience.md).
 
-Targets: the simulator (jimos-sim, the whole OS on this computer, headless), op1emu (over its USB/IP port)
-and the device (over USB, libusb). Not every verb reaches every target yet.
+Targets: the simulator (jimos-sim, the whole OS on this computer, headless) and the device (over USB, libusb). Not every verb reaches every target yet.
 
 usage:
   jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE). It, ui,
@@ -23,29 +22,28 @@ usage:
                                            Ctrl-C or the window closes. Records nothing
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
-  jimos screenshot OUT.png --target device|emu [--port N]
+  jimos screenshot OUT.png --target device
                                            what a running jimos-os image shows (E64, vendor request 7; reads
                                            only), about 1,600 requests
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
                                            anywhere (tools/jimos_sdk.py; docs/modules.md)
-  jimos run IMAGE.ldr [--target device|emu] [--port N]
+  jimos run IMAGE.ldr [--target device]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
                                            S5): built and safety-checked first (refused if either fails),
-                                           packaged and gated in op1emu (refused without a passing
-                                           gate record for its exact bytes), then sent over USB and started.
+                                           packaged and checked (S2), then sent over USB and started.
                                            Nothing is installed: the next power-on runs the installed image.
-  jimos log [--target device|emu] [--once | --for SECONDS] [--json] [--port N]
+  jimos log [--target device] [--once | --for SECONDS] [--json]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
                                            come until Ctrl-C; --once: what is there now, then exit; --for N:
                                            follow for N seconds, then exit (for agents).
-                                           Target device by default (USB); emu: op1emu's USB/IP port 3240.
+                                           Target device by default (USB).
                                            In the simulator the log is jimos-sim's stderr.
 
-  jimos do "CMDS" [--target device|emu] [--port N]
+  jimos do "CMDS" [--target device]
                                            input events to a running jimos-os image over USB (E61; SAFETY.md
                                            S5's developer commands): down NAME, up NAME, tap NAME [MS],
-                                           turn ENC N, wait MS (names as op1emu's: c4, f3#, synth, enc1)
+                                           turn ENC N, wait MS (names as jim/input.h's: c4, f3#, synth, enc1)
 
   jimos perf read LOG.txt | capture RUN.json [--for SECONDS] | sim | diff BEFORE.json AFTER.json
                                            the core's performance as numbers to compare (E373; tools/perf.py,
@@ -53,11 +51,11 @@ usage:
                                            log; nothing is sent to it) or the simulator's cycle benchmark, as a
                                            run; diff: two runs side by side
 
-  jimos clock [--target device|emu|sim] [--port N]
+  jimos clock [--target device|sim]
                                            the unit's date and time (E278, vendor request 16; reads only), the
                                            computer's, and how far apart they are (read as the unit's second
                                            changes, so to a few hundredths of a second)
-  jimos clock set ["YYYY-MM-DD HH:MM:SS"] [--target device|emu|sim] [--port N]
+  jimos clock set ["YYYY-MM-DD HH:MM:SS"] [--target device|sim]
                                            set the unit's clock (SAFETY.md S5's developer commands, S11): to the
                                            time given, or without one to this computer's local time now; then
                                            read it back as `jimos clock` does. The unit keeps the time as it is
@@ -67,23 +65,23 @@ usage:
                                            it as a side effect. --target sim: the simulator's pretend clock,
                                            for tests
 
-  jimos crash [--target device|emu] [--elf IMAGE.elf] [--port N]
+  jimos crash [--target device] [--elf IMAGE.elf]
                                            the last crash a running jimos-os image found (E69, vendor request
                                            8; reads only): its cause, registers and stack, addresses resolved
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
-  jimos ls [PATH] | pull PATH OUT | push FILE PATH | rm PATH [--target device|emu] [--port N]
+  jimos ls [PATH] | pull PATH OUT | push FILE PATH | rm PATH [--target device]
                                            a running jimos-os image's files (ADR 0011, vendor requests 9-12;
                                            SAFETY.md S5): a directory's entries; a file into OUT (never
                                            overwritten); FILE written as PATH, atomically (the old one stays
                                            unless all of it arrived with its CRC), waiting until it is on the
                                            NAND; a file or an empty directory removed. Paths from the root
                                            ("samples/kick.wav"); TE-BOOT's /OP1_vdk.ldr and /samsung.dat refused
-  jimos backup OUT.tar [--all] [--target device|emu] [--port N]
+  jimos backup OUT.tar [--all] [--target device]
                                            every file of a running jimos-os image into a tar archive (reads
                                            only), but /OP1_vdk.ldr (TE-BOOT's copy of the firmware) unless --all
-  jimos restore IN.tar|DIR [--target device|emu] [--port N]
+  jimos restore IN.tar|DIR [--target device]
                                            a backup's files (or a directory tree's) pushed back, each as push
                                            does; TE-BOOT's files left as they are
 
@@ -209,26 +207,21 @@ def option(args: list[str], name: str, default: str) -> str:
 
 
 def positional(args: list[str], dashes: str = "-") -> list[str]:
-    """The arguments that are neither options nor the values of --target and --port."""
-    values = (option(args, "--target", ""), option(args, "--port", ""))
+    """The arguments that are neither options nor the value of --target."""
+    values = (option(args, "--target", ""),)
     return [a for a in args if not a.startswith(dashes) and a not in values]
 
 
 def connect(verb: str, args: list[str], hint: str = ""):
     """A running jimos-os image's vendor requests, on the unit (over USB: tools/op1_usb.py's Device, which takes or
-    renews the unit's claim before it opens anything) or in op1emu (its USB/IP port), as two functions:
+    renews the unit's claim before it opens anything), as two functions:
     read(request, at): up to 64 bytes from the image, `at` going in the request's value and index;
-    send(request, value, index, data): a developer command (SAFETY.md S5). The unit's raises OSError when refused;
-    op1emu's returns the transfer's status, 0 when accepted."""
+    send(request, value, index, data): a developer command (SAFETY.md S5); raises OSError when refused."""
     target = option(args, "--target", "device")
     if target == "device":
         dev = tool("op1_usb").Device(f"jimos {verb}")
         return (lambda request, at: dev.vendor_in(request, 64, at & 0xFFFF, at >> 16)), dev.vendor_out
-    if target == "emu":
-        usbip = tool("usbip_read")
-        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
-        return (lambda request, at: dev.control_in(0xC0, request, at & 0xFFFF, at >> 16, 64)), dev.control_out
-    sys.exit(f"jimos: {verb} --target device|emu{hint}")
+    sys.exit(f"jimos: {verb} --target device{hint}")
 
 
 def log(args: list[str]) -> int:
@@ -291,7 +284,7 @@ def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
 
 
 def screenshot_target(out: str, args: list[str]) -> int:
-    """The screen of a running jimos-os image (device or op1emu), column by column, as a PNG."""
+    """The screen of a running jimos-os image on the unit, column by column, as a PNG."""
     read, _ = connect("screenshot", args)
     started = time.monotonic()
     try:
@@ -410,16 +403,16 @@ def crash(args: list[str]) -> int:
 
 
 CHUNK_REQUEST, RUN_REQUEST, RUN_VALUE = 4, 5, 0x7E57
-CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup packet (the unit takes 64)
+CHUNK = 56  # bytes a request (the unit takes 64; 56 since E45, when op1emu's 64-byte EP0 FIFO was a target too)
 
 
 def run(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: run IMAGE.ldr [--target device|emu]")
+        sys.exit("jimos: run IMAGE.ldr [--target device]")
     target = option(args, "--target", "device")
     if target == "device":
-        tool("device_lock").guard("jimos run")  # before a build and a gate that take minutes (docs/parallel.md)
+        tool("device_lock").guard("jimos run")  # before a build that can take minutes (docs/parallel.md)
     # Build first and check the safety rules: an image left over from an earlier build is never sent by mistake (E59:
     # a failed build behind a pipe sent the previous image twice).
     for step in (["cmake", "--build", "--preset", "bfin-sim"], [sys.executable, "-I", "tools/check_safety.py"]):
@@ -431,17 +424,6 @@ def run(args: list[str]) -> int:
     if mkpkg.build(paths[0], str(package)) != 0:
         return 2
     blob, image = mkpkg.check(str(package))
-    try:
-        mkpkg.gate_record(blob, image)
-        print("jimos: gate record found for these exact bytes")
-    except mkpkg.Refused:
-        print("jimos: no gate record for these bytes: running the emulator gate (SAFETY.md S5)...", flush=True)
-        gate = ["scripts/emu-gate.sh"]
-        done = subprocess.run(gate + [str(package.relative_to(ROOT))], cwd=ROOT)
-        try:
-            mkpkg.gate_record(blob, image)
-        except mkpkg.Refused as error:
-            sys.exit(f"jimos: REFUSED, the gate did not pass ({done.returncode}): {error}")
     _, request_out = connect("run", args)
 
     def send(request: int, value: int, index: int, data: bytes) -> None:
@@ -490,7 +472,7 @@ class Store:
         self.read, self.request_out = connect(verb, args)
 
     def send(self, request: int, at: int, data: bytes = b"") -> bool:
-        """A request out: True if taken, False if refused (the unit raises OSError; op1emu returns a status)."""
+        """A request out: True if taken, False if refused (the unit raises OSError)."""
         try:
             return not self.request_out(request, at & 0xFFFF, at >> 16, data)
         except OSError:
@@ -600,7 +582,7 @@ def ls(args: list[str]) -> int:
 def pull(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 2:
-        sys.exit("jimos: pull PATH OUT [--target device|emu] [--port N]")
+        sys.exit("jimos: pull PATH OUT [--target device]")
     out = Path(paths[1])
     if out.exists():
         sys.exit(f"jimos: pull: {out} exists (never overwritten)")
@@ -616,7 +598,7 @@ def pull(args: list[str]) -> int:
 def push(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 2:
-        sys.exit("jimos: push FILE PATH [--target device|emu] [--port N]")
+        sys.exit("jimos: push FILE PATH [--target device]")
     body = Path(paths[0]).read_bytes()
     started = time.monotonic()
     try:
@@ -630,7 +612,7 @@ def push(args: list[str]) -> int:
 def rm(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: rm PATH [--target device|emu] [--port N]")
+        sys.exit("jimos: rm PATH [--target device]")
     if Store("rm", args).command(paths[0], REMOVE):
         sys.exit(f"jimos: rm: {paths[0]}: refused (none, protected, or a directory not empty)")
     return 0
@@ -639,7 +621,7 @@ def rm(args: list[str]) -> int:
 def backup(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: backup OUT.tar [--all] [--target device|emu] [--port N]")
+        sys.exit("jimos: backup OUT.tar [--all] [--target device]")
     out = Path(paths[0])
     if out.exists():
         sys.exit(f"jimos: backup: {out} exists; choose a new name (a backup is never overwritten)")
@@ -682,7 +664,7 @@ def backup_files(source: Path) -> list[tuple[str, bytes]]:
 def restore(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: restore IN.tar|DIR [--target device|emu] [--port N]")
+        sys.exit("jimos: restore IN.tar|DIR [--target device]")
     try:
         files = backup_files(Path(paths[0]))
     except (OSError, ValueError, tarfile.TarError) as e:
@@ -709,7 +691,7 @@ INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; 
 def do(args: list[str]) -> int:
     rest = positional(args, "--")
     if len(rest) != 1:
-        sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device|emu]')
+        sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device]')
     _, send = connect("do", args)
 
     def event(action: int, name: str, detents: int = 0) -> None:
@@ -796,7 +778,7 @@ def clock(args: list[str]) -> int:
     setting = rest[:1] == ["set"]
     given = " ".join(rest[1:]) if setting else ""
     if (rest and not setting) or len(rest) > 3:
-        sys.exit('jimos: clock [--target device|emu|sim], or clock set ["YYYY-MM-DD HH:MM:SS"] [--target ...]')
+        sys.exit('jimos: clock [--target device|sim], or clock set ["YYYY-MM-DD HH:MM:SS"] [--target ...]')
     when = clock_time(given) if given else None
     if option(args, "--target", "device") == "sim":
         return clock_sim(when if when or not setting else datetime.datetime.now().replace(microsecond=0))
@@ -927,7 +909,7 @@ def main(argv: list[str]) -> int:
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
         paths = positional(args)
         if len(paths) != 1:
-            sys.exit("jimos: screenshot OUT.png --target device|emu [--port N]")
+            sys.exit("jimos: screenshot OUT.png --target device")
         return screenshot_target(paths[0], args)
     build()
     if verb == "sim":  # ADR 0018: watching the folder `jimos module push --target sim` puts module libraries in

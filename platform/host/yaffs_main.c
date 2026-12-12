@@ -1,6 +1,6 @@
 /*
- * jimos-yaffs: JimOS's filesystem (platform/op1/src/yaffs_fs.c, ADR 0011) over an op1emu NAND image, on this computer.
- * The image: every page's 2048 bytes of data, block after block, then every page's 64 spare bytes (op1emu's layout).
+ * jimos-yaffs: JimOS's filesystem (platform/op1/src/yaffs_fs.c, ADR 0011) over a NAND image file, on this computer.
+ * The image: every page's 2048 bytes of data, block after block, then every page's 64 spare bytes.
  *
  *   jimos-yaffs IMAGE stat            what the mount found
  *   jimos-yaffs IMAGE ls [PATH]       a directory's entries (default the root), with sizes

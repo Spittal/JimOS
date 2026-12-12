@@ -2,8 +2,7 @@
  * A minimal USB device on the OP-1's USB port, for diagnostics (E30): it
  * enumerates as a vendor-specific device with no endpoints but the control
  * endpoint, and says what it has to say in its string descriptors, which a
- * computer shows without any driver (macOS: system_profiler SPUSBDataType;
- * the emulator: tools/usbip_read.py).
+ * computer shows without any driver (macOS: system_profiler SPUSBDataType).
  *
  * The controller is set up with TE-BOOT's register values (its upload mode,
  * traced in op1emu, E30), at full speed. Polled: no interrupts. Endpoint 0

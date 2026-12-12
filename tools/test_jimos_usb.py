@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests of jimos.py's verbs that reach a running image (log, screenshot, crash, do, run, ls, pull, push, rm, backup,
-restore) with the transports
-faked: which requests each verb sends on --target device and --target emu, and that the unit's claim is checked
-before anything else touches the unit (docs/parallel.md; SAFETY.md S5). No USB, no emulator; run by
+restore) with the transport
+faked: which requests each verb sends on --target device, and that the unit's claim is checked
+before anything else touches the unit (docs/parallel.md; SAFETY.md S5). No USB; run by
 scripts/check.sh."""
 from __future__ import annotations
 
@@ -199,33 +199,12 @@ class Usb:
             raise OSError("stalled")
 
 
-class Emu:
-    """tools/usbip_read.py's Device."""
-    status = 0
-
-    def __init__(self, sock) -> None:
-        check(sock == "socket", "the emulator's device gets attach()'s socket")
-
-    def control_in(self, request_type: int, request: int, value: int, index: int, length: int) -> bytes:
-        events.append(("emu.in", request_type, request, value, index, length))
-        return image_in(request, value, index)
-
-    def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
-        events.append(("emu.out", request, value, index, bytes(data)))
-        if 10 <= request <= 12 and not store.out(request, value | index << 16, bytes(data)):
-            return -32
-        if request == 16 and not fake_clock.out(value, bytes(data)):
-            return -32
-        return Emu.status
-
-
 class Refused(Exception):
     pass
 
 
 class Fakes:
     refuse_claim = False
-    gated = True
 
     @staticmethod
     def guard(use: str, image: str | None = None) -> None:
@@ -234,21 +213,9 @@ class Fakes:
             sys.exit("REFUSED")
 
     @staticmethod
-    def attach(port: int, wait: float) -> str:
-        events.append(("emu.attach", port, wait))
-        return "socket"
-
-    @staticmethod
     def build(image: str, package: str) -> int:
         events.append(("mkpkg.build", image, Path(package).name))
         return 0
-
-    @staticmethod
-    def gate_record(blob: bytes, image: bytes) -> dict:
-        events.append(("mkpkg.gate_record",))
-        if not Fakes.gated:
-            raise Refused("no record")
-        return {}
 
     @staticmethod
     def run(cmd, **kw):
@@ -258,10 +225,8 @@ class Fakes:
 
 MODULES = {
     "op1_usb": types.SimpleNamespace(Device=Usb),
-    "usbip_read": types.SimpleNamespace(Device=Emu, attach=Fakes.attach),
     "device_lock": types.SimpleNamespace(guard=Fakes.guard),
-    "mkpkg": types.SimpleNamespace(build=Fakes.build, check=lambda path: (b"blob", IMAGE), Refused=Refused,
-                                   gate_record=Fakes.gate_record),
+    "mkpkg": types.SimpleNamespace(build=Fakes.build, check=lambda path: (b"blob", IMAGE), Refused=Refused),
 }
 jimos.tool = MODULES.__getitem__
 jimos.subprocess = types.SimpleNamespace(run=Fakes.run, PIPE=-1, STDOUT=-2, DEVNULL=-3)
@@ -290,12 +255,10 @@ status, out, ev = call(["log", "--once"])
 check(status == 0 and "[   1.234] info  os: hello" in out and "bytes overwritten" in out, "log prints the ring's text")
 check(ev == [("usb.open", "jimos log"), ("usb.in", 3, 64, 0, 0), ("usb.in", 3, 64, next_at & 0xFFFF, next_at >> 16)],
       f"log, the unit: {ev}")
-status, out, ev = call(["log", "--target", "emu", "--once", "--json", "--port", "3999"])
+status, out, ev = call(["log", "--target", "device", "--once", "--json"])
 check(status == 0 and '"module": "os"' in out, "log --json")
-check(ev == [("emu.attach", 3999, 30.0), ("emu.in", 0xC0, 3, 0, 0, 64),
-             ("emu.in", 0xC0, 3, next_at & 0xFFFF, next_at >> 16, 64)], f"log, op1emu: {ev}")
 status, out, ev = call(["log", "--target", "sim"])
-check(status == "jimos: log --target device|emu (in the simulator the log is jimos-sim's stderr)" and not ev,
+check(status == "jimos: log --target device (in the simulator the log is jimos-sim's stderr)" and not ev,
       f"log, no such target: {status!r}")
 
 # screenshot: request 7, the size at 0xFFFFFFFF, then the pixels from each offset reached.
@@ -309,79 +272,52 @@ with tempfile.TemporaryDirectory() as d:
     first = Path(png).read_bytes()
     check(first[:8] == b"\x89PNG\r\n\x1a\n" and zlib.decompress(first[41:-12])
           == bytes.fromhex("00 ff0000 0000ff 00 00ff00 ffffff"), "the PNG's pixels")
-    status, out, ev = call(["screenshot", "--target", "emu", png])
-    check(status == 0 and ev == [("emu.attach", 3240, 30.0)] + [("emu.in", 0xC0, 7, v, i, 64) for v, i in reads],
-          f"screenshot, op1emu: {ev}")
-    check(Path(png).read_bytes() == first, "the same PNG from either target")
 status, out, ev = call(["screenshot", "x.png", "--target", "bogus"])
-check(status == "jimos: screenshot --target device|emu" and not ev, f"screenshot, no such target: {status!r}")
+check(status == "jimos: screenshot --target device" and not ev, f"screenshot, no such target: {status!r}")
 
 # crash: request 8, 64 bytes at a time up to 256.
 offsets = [0, 64, 128, 192]
 status, out, ev = call(["crash"])
 check(status == 0 and "no crash recorded" in out, "crash, no record")
 check(ev == [("usb.open", "jimos crash")] + [("usb.in", 8, 64, at, 0) for at in offsets], f"crash, the unit: {ev}")
-status, out, ev = call(["crash", "--target", "emu", "--port", "3241"])
-check(status == 0 and ev == [("emu.attach", 3241, 30.0)] + [("emu.in", 0xC0, 8, at, 0, 64) for at in offsets],
-      f"crash, op1emu: {ev}")
 status, out, ev = call(["crash", "--target", "sim"])
-check(status == "jimos: crash --target device|emu" and not ev, f"crash, no such target: {status!r}")
+check(status == "jimos: crash --target device" and not ev, f"crash, no such target: {status!r}")
 
 # do: request 6; value 0 down, 1 up, 2 turn; index the detents; data the name.
 sent = [(6, 0, 0, b"c4"), (6, 2, 0xFD, b"enc1"), (6, 1, 0, b"c4"), (6, 0, 0, b"e4"), (6, 1, 0, b"e4")]
 commands = "down c4; turn enc1 -3; wait 5; up c4; tap e4"
 status, out, ev = call(["do", commands])
 check(status == 0 and ev == [("usb.open", "jimos do")] + [("usb.out",) + s for s in sent], f"do, the unit: {ev}")
-status, out, ev = call(["do", commands, "--target", "emu"])
-check(status == 0 and ev == [("emu.attach", 3240, 30.0)] + [("emu.out",) + s for s in sent], f"do, op1emu: {ev}")
-Emu.status = -32
-status, out, ev = call(["do", "down c4", "--target", "emu"])
-check(status == 0, "do, op1emu: a request's status is not looked at (as it has been)")
-Emu.status = 0
 status, out, ev = call(["do", "down c4", "--target", "sim"])
-check(status == "jimos: do --target device|emu" and not ev, f"do, no such target: {status!r}")
+check(status == "jimos: do --target device" and not ev, f"do, no such target: {status!r}")
 status, out, ev = call(["do", "jump c4"])
 check(ev == [("usb.open", "jimos do")] and "unknown command" in str(status), "do, an unknown command")
 
-# run: the claim before the build and the gate; then the image in 56-byte chunks (request 4) and the start
+# run: the claim before the build and the checks; then the image in 56-byte chunks (request 4) and the start
 # (request 5, value 0x7E57, the length and CRC-32).
 chunks = [(4, 0, 0, IMAGE[:56]), (4, 56, 0, IMAGE[56:112]), (4, 112, 0, IMAGE[112:]),
           (5, 0x7E57, 0, (120).to_bytes(4, "little") + zlib.crc32(IMAGE).to_bytes(4, "little"))]
 checked = [("subprocess", "cmake --build --preset"), ("subprocess", f"{Path(sys.executable).name} -I check_safety.py"),
-           ("mkpkg.build", "x.ldr", "RAMRUN.OP1"), ("mkpkg.gate_record",)]
+           ("mkpkg.build", "x.ldr", "RAMRUN.OP1")]
 status, out, ev = call(["run", "x.ldr"])
 check(status == 0 and "sent 120 bytes" in out and "jimos log --target device" in out, "run, the unit")
 check(ev == [("claim", "jimos run")] + checked + [("usb.open", "jimos run")] + [("usb.out",) + c for c in chunks]
       + [("subprocess", "git rev-parse --short"), ("subprocess", "git status --porcelain"),
          ("claim", "jimos run", "image")], f"run, the unit: {ev}")
-status, out, ev = call(["run", "--target", "emu", "x.ldr"])
-check(status == 0 and ev == checked + [("emu.attach", 3240, 30.0)] + [("emu.out",) + c for c in chunks],
-      f"run, op1emu: {ev}")
-Emu.status = -32
-status, out, ev = call(["run", "x.ldr", "--target", "emu"])
-check(isinstance(status, OSError) and str(status) == "request 4: status -32" and ev[-1] == ("emu.out",) + chunks[0],
-      f"run, op1emu: a refused chunk stops it: {status!r}")
-Emu.status = 0
 Fakes.refuse_claim = True
 status, out, ev = call(["run", "x.ldr"])
 check(status == "REFUSED" and ev == [("claim", "jimos run")], f"run, the unit held by another: nothing built or sent: {ev}")
 Fakes.refuse_claim = False
-Fakes.gated = False
-status, out, ev = call(["run", "x.ldr"])
-check("REFUSED, the gate did not pass" in str(status) and not any(e[0].startswith("usb") for e in ev),
-      f"run, no gate record after the gate: nothing sent: {ev}")
-check(("subprocess", "emu-gate.sh RAMRUN.OP1") in ev, "run, no gate record: the gate is run")
-Fakes.gated = True
 status, out, ev = call(["run", "x.ldr", "--target", "sim"])
-check(status == "jimos: run --target device|emu" and not any(e[0] in ("claim", "usb.open", "emu.attach") for e in ev),
+check(status == "jimos: run --target device" and not any(e[0] in ("claim", "usb.open") for e in ev),
       f"run, no such target: {status!r}")
 
 # ls, pull, push, rm, backup, restore: the files over requests 9-12 (ADR 0011).
 status, out, ev = call(["ls"])
 check(status == 0 and out.split("\n")[:3] == ["OP1_vdk.ldr  14", "samples/", "sounds/"], f"ls: {out!r}")
 check(ev[:3] == [("usb.open", "jimos ls"), ("usb.out", 10, 0, 0, b""), ("usb.out", 11, 1, 0, b"")], f"ls, the unit: {ev}")
-status, out, ev = call(["ls", "sounds/synth", "--target", "emu"])
-check(status == 0 and out == "a.jsnd  4\n", f"ls, op1emu: {out!r}")
+status, out, ev = call(["ls", "sounds/synth"])
+check(status == 0 and out == "a.jsnd  4\n", f"ls, a folder: {out!r}")
 with tempfile.TemporaryDirectory() as d:
     got = os.path.join(d, "s.wav")
     status, out, ev = call(["pull", "samples/s.wav", got])
@@ -415,9 +351,9 @@ with tempfile.TemporaryDirectory() as d:
     check("exists" in str(status) and not ev, f"backup over an existing file: refused before the unit: {status!r}")
     del store.files["sounds/synth/a.jsnd"]
     store.files["samples/s.wav"] = b"changed"
-    status, out, ev = call(["restore", tar, "--target", "emu"])
+    status, out, ev = call(["restore", tar])
     check(status == 0 and "2 files restored" in out and store.files["sounds/synth/a.jsnd"] == b"aaaa" and
-          store.files["samples/s.wav"] == bytes(range(100)) * 3, f"restore, op1emu: {status!r} {out}")
+          store.files["samples/s.wav"] == bytes(range(100)) * 3, f"restore: {status!r} {out}")
     with tarfile.open(tar, "a") as t:
         info = tarfile.TarInfo("OP1_vdk.ldr")
         info.size = 1
@@ -438,8 +374,6 @@ check(status == 0 and "unit      2029-06-13 09:21:2" in out and "computer  " in 
       f"clock shows the unit's time, the computer's and the difference: {out!r}")
 check(ev[0] == ("usb.open", "jimos clock") and all(e[:2] == ("usb.in", 16) for e in ev[1:]) and len(ev) > 2,
       f"clock only reads: {ev}")
-status, out, ev = call(["clock", "--target", "emu"])
-check(status == 0 and all(e[0] in ("emu.attach", "emu.in") for e in ev), f"clock, op1emu: only reads: {ev}")
 fake_clock = FakeClock()
 fake_clock.set = False
 status, out, ev = call(["clock"])
@@ -453,10 +387,10 @@ check("set to    2026-12-09 17:30:05" in out and "landed" in out and "unit      
       f"clock set reads it back: {out!r}")
 check(ev.index(outs[0]) == 1 and ev[0] == ("usb.open", "jimos clock"), f"clock set: nothing before the set: {ev[:3]}")
 fake_clock = FakeClock()
-status, out, ev = call(["clock", "set", "2026-12-09", "17:30:05", "--target", "emu"])
-outs = [e for e in ev if e[0] == "emu.out"]
-check(status == 0 and outs == [("emu.out", 16, 0x7E57, 0, bytes([0xEA, 0x07, 12, 9, 17, 30, 5]))],
-      f"clock set, op1emu, the date and the time as two words: {status!r} {outs}")
+status, out, ev = call(["clock", "set", "2026-12-09", "17:30:05"])
+outs = [e for e in ev if e[0] == "usb.out"]
+check(status == 0 and outs == [("usb.out", 16, 0x7E57, 0, bytes([0xEA, 0x07, 12, 9, 17, 30, 5]))],
+      f"clock set, the date and the time as two words: {status!r} {outs}")
 fake_clock = FakeClock()
 before = datetime.datetime.now()
 status, out, ev = call(["clock", "set"])

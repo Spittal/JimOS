@@ -11,7 +11,6 @@
  * Streaming only: the panel is powered up and initialised first by the
  * guarded panel driver (SAFETY.md S8), which also puts its frame command and
  * the bus pins in place before each frame (jim_op1_panel_frame_start).
- * Emulator only until the emulator gate exists (SAFETY.md S5).
  */
 #ifndef JIM_PLATFORM_OP1_DISPLAY_H
 #define JIM_PLATFORM_OP1_DISPLAY_H

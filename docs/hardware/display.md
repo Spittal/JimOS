@@ -141,9 +141,9 @@ stepped up in stages) behind a supply and reset switched over I²C. A wrong
 value or order could plausibly harm an OLED panel. SAFETY.md S8: the guarded
 driver, `platform/op1/panel.c`, only plays `panel_sequence.def`'s scripts,
 never sooner than TE-BOOT, and its I²C steps go through the S4 allowlist. No
-frame is sent unless a whole script has played. `scripts/emu-panel-check.sh`
-boots an image the real way in op1emu and checks that its traffic on both
-buses equals TE-BOOT's, step for step: default 96,360 steps, variant A 28
+frame is sent unless a whole script has played. Until 2026-12-12 (ADR 0021),
+`scripts/emu-panel-check.sh` booted an image the real way in op1emu and checked that its traffic on both
+buses equalled TE-BOOT's, step for step: default 96,360 steps, variant A 28
 steps and its per-frame command, identical; B and C2 stop on TE-BOOT's common
 prefix and send no frame.
 

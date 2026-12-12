@@ -1,6 +1,6 @@
 /*
- * jimos-emu-hello: the first JimOS image (experiment E14). Goes to hardware
- * only as a gated, released package (SAFETY.md S5, docs/first-flash.md).
+ * jimos-hello: the first JimOS image (experiment E14). Goes to hardware
+ * only as a released package (SAFETY.md S5, docs/first-flash.md).
  *
  * Powers up and initialises the panel as TE-BOOT does (op1_panel.h, M2.1);
  * if the panel script stopped, sends no frame and stops. Otherwise draws

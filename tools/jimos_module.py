@@ -14,14 +14,21 @@ usage:
   jimos module build DIR                   its library for the host and the Blackfin, then check, the stack's worst
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
+  jimos module bench DIR|FILE.jmod [--out RUN.json]
+                                           what it costs, as the unit runs it (E403): its module file loaded into the
+                                           core in the Blackfin simulator (bench/module_bench.c), isolated, put where
+                                           its kind goes and played, at its initial values, each setting at each end,
+                                           all at 0 and all at the top: each call's cycles against isolation's budget,
+                                           its share of the audio time, and its screen. --out: the figures as a run
+                                           for `jimos perf diff`. Exit 1 if a case is over isolation's budget.
   jimos module new NAME [--kind KIND] [DIR]
                                            a working module to start from, in DIR (default ./NAME): the SDK's
                                            scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module").
                                            KIND: synth (the default), drum, effect, input, master, note,
                                            modulator, clock, utility, synth-expression, drum-expression
 
-A folder outside this tree's modules/ (one with a module.json, anywhere) is built, tested, checked and pushed with the
-module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod
+A folder outside this tree's modules/ (one with a module.json, anywhere) is built, tested, checked, benched and pushed
+with the module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod
 and .sim.jmod; test runs DIR/tests/test_*.c on this computer; check is the manifest, then build and test.
 
 Other verbs (push, install, remove) belong to the loader's tool (tools/jimos_module_loader.py)
@@ -146,7 +153,7 @@ def tests_of(build: Path, folder: Path) -> list[dict]:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port")}  # an option's value
+    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a == "--target"}  # an option's value
     return [a for a in args if not a.startswith("-") and a not in values]
 
 
@@ -362,6 +369,89 @@ def cmd_build(args: list[str]) -> int:
     return 0
 
 
+# ---- bench (E403) ----
+
+BENCH_RUN = TOOLCHAIN.parent / "bfin-elf-run"
+BENCH_HEADER = BFIN / "bench" / "module-bench" / "module_bench_file.h"
+BENCH_LINE = re.compile(r"^module bench \| (.+?) \| (.*)$")
+
+
+def bench_file(name: str) -> Path:
+    """The module file to measure: FILE.jmod as it is; a folder of this tree's built here (mkjmod, against the image
+    without modules, as the firmware's default set is); one outside it built by the SDK."""
+    if name.endswith(".jmod") and Path(name).is_file():
+        return Path(name).resolve()
+    away = outside(name)
+    if away:
+        m = manifest(away) or {}
+        if sdk(["build", str(away)]) != 0:
+            fail(f"the SDK's build of {away} failed")
+        return away / "build" / f"{m.get('id')}-{m.get('version')}.jmod"
+    folder = resolve(name)
+    m = manifest(folder) or {}
+    say(f"modules/{folder.name}: its module file for the unit")
+    build_targets("bfin-sim", BFIN, [f"jim_engine_{folder.name}", "jimos-os-empty"])
+    out = BFIN / "bench" / "module-bench" / f"{m.get('id', folder.name)}.jmod"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if run([sys.executable, "-I", str(ROOT / "tools" / "mkjmod.py"), "build", str(folder), "--build", str(BFIN),
+            "--image", str(BFIN / "platform" / "op1" / "jimos-os-empty.elf"), "--out", str(out)]) != 0:
+        fail(f"tools/mkjmod.py refused modules/{folder.name}")
+    return out
+
+
+def cmd_bench(args: list[str]) -> int:
+    names = positional([a for i, a in enumerate(args) if not (i and args[i - 1] == "--out")])
+    if len(names) != 1:
+        fail("usage: jimos module bench DIR|FILE.jmod [--out RUN.json]")
+    if not has_toolchain():
+        return usage_exit("bench needs the Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
+    jmod = bench_file(names[0])
+    if not jmod.is_file():
+        fail(f"no module file at {jmod}")
+    BENCH_HEADER.parent.mkdir(parents=True, exist_ok=True)
+    if run([sys.executable, "-I", str(ROOT / "tools" / "mkjmod.py"), "cfile", str(jmod), str(BENCH_HEADER),
+            "jim_bench_jmod"]) != 0:
+        fail(f"tools/mkjmod.py cfile failed on {jmod}")
+    build_targets("bfin-sim", BFIN, ["jimos-module-bench"])
+    say(f"{jmod.name} in the Blackfin simulator (simulator cycles: an estimate; the unit's meters decide)")
+    sim = subprocess.Popen([str(BENCH_RUN), str(BFIN / "bench" / "jimos-module-bench.elf")], cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    metrics: dict[str, dict] = {}
+    over = near = 0
+    title = jmod.stem
+    for line in sim.stdout:
+        print(line, end="", flush=True)
+        if line.startswith("module bench: ") and "(" in line:
+            title = line.split(": ", 1)[1].strip()
+        m = BENCH_LINE.match(line.strip())
+        if not m:
+            continue
+        for label, value in re.findall(r"([a-z][a-z /0-9]*?) (\d+)(?= \||$)", m[2]):
+            v = float(value)
+            metrics[f"{m[1]} | {label}"] = {"mean": v, "min": v, "max": v, "n": 1}
+            if label == "budget/1000":
+                over += v >= 1000
+                near += 800 <= v < 1000
+    status = sim.wait()
+    if status != 0 or not metrics:
+        say("the simulator run failed (its output is above)")
+        return 2
+    # E398: module code on the unit runs 1.1 to 1.25 times the simulator's cycles; 800 per mille of the budget here
+    # is the unit's 1000 at 1.25
+    if over:
+        say(f"{over} case(s) over isolation's budget: the unit stops this module there")
+    elif near:
+        say(f"{near} case(s) within 1.25x of isolation's budget: measure them on the unit (jimos perf capture)")
+    else:
+        say("every case well inside isolation's budget")
+    out = option(args, "--out", "")
+    if out:
+        Path(out).write_text(json.dumps({"label": title, "source": "jimos module bench (simulator cycles)",
+                                         "metrics": metrics}, indent=1, sort_keys=True) + "\n")
+        say(f"{out}: the figures as a run (jimos perf diff A B)")
+    return 1 if over else 0
+
+
 # ---- the rest ----
 
 def option(args: list[str], name: str, default: str) -> str:
@@ -386,7 +476,8 @@ def loader(args: list[str]) -> int:
     return tool("jimos_module_loader").main(args)
 
 
-VERBS = {"list": cmd_list, "info": cmd_info, "test": cmd_test, "check": cmd_check, "build": cmd_build}
+VERBS = {"list": cmd_list, "info": cmd_info, "test": cmd_test, "check": cmd_check, "build": cmd_build,
+         "bench": cmd_bench}
 
 
 def main(args: list[str]) -> int:

@@ -4,12 +4,12 @@
 read-only NAND driver. The output holds the owner's data (tapes, albums): it goes under local/ and is never committed.
 
 usage:
-  nand_dump.py spare OUT.bin [--blocks A-B] [--target device|emu] [--port N]
+  nand_dump.py spare OUT.bin [--blocks A-B] [--target device]
         the 64 spare bytes of every page of blocks A-B (default 132-4095), page after page; resumes an OUT.bin
         cut short (it appends from where it stopped)
-  nand_dump.py pages OUT.bin BLOCK:PAGE... [--target device|emu] [--port N]
+  nand_dump.py pages OUT.bin BLOCK:PAGE... [--target device]
         whole pages (2048 + 64 bytes each), in the order given
-  nand_dump.py full OUT.bin [--blocks A-B] [--target device|emu] [--port N]
+  nand_dump.py full OUT.bin [--blocks A-B] [--target device]
         every written page of blocks A-B (default 132-4095): records of block (u32), page (u32), then 2048 + 64
         bytes; erased pages and retired blocks skipped. Resumes an OUT.bin cut short. A copy of the whole storage area
         before JimOS first writes there (M7 stage 5)

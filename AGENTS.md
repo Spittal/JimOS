@@ -57,11 +57,11 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 ./jimos record out.mp4 --target device [--for 30] [--frameless]   # the unit as it plays (macOS: screen, USB sound, keys, turns); until Ctrl-C; --frameless: the screen alone at 4x
 ./jimos watch [--scale N] [--no-sound]   # the unit live on the Mac: its screen in a window (42 a second, E190), its USB sound out loud; until Ctrl-C
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
-./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)
-./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # build, safety check, gate, then run it from RAM (E45; S5)
+./jimos log --target device --once    # a running jimos-os image's log over USB (--json)
+./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # build, safety check, package check, then run it from RAM (E45; S5)
 ./jimos log --target device --for 20   # follow the unit's log for 20 s (--once: what's there now)
 ./jimos do "down c4; wait 500; up c4; turn enc1 5"   # input events to the unit over USB (E61; S5)
-./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only; --target emu: op1emu)
+./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only)
 python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen streamed over USB, whole frames (E188)
 ./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
 ./jimos ls samples              # the unit's files (ADR 0011): ls PATH, pull PATH OUT, push FILE PATH, rm PATH (S5)
@@ -81,13 +81,8 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: gears (default), toad, collage, sink, hottub, bricks; INDEX=VALUE sets a parameter (gears' 3: grind)
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
 ./build/host/platform/host/jimos-osc-probe 84 /tmp/saw      # bare oscillators, then audio_stats.py --tone
-scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)
-scripts/emu-e6.sh [x.ldr]   # TE-BOOT loading an image from emulated NAND (E6; default: the hello image)
 python3 -I tools/mkldr.py check x.ldr   # LDR structure and header checksums
-scripts/emu-panel-check.sh [x.ldr]      # M2.1: the image's panel and I2C traffic equals TE-BOOT's (S8)
 python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); check / release too
-scripts/emu-gate.sh build/pkg/JIMOS.OP1  # emulator gate (S5): install with TE-BOOT, boot, record
-scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-confirmed Samsung-panel image
 ```
 
 ## Git

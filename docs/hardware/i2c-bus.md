@@ -20,7 +20,7 @@ Some of them control power, which is why every write goes through an allowlist
 ## What TE-BOOT writes (E3)
 
 Recorded by booting TE-BOOT v2.30 to its menu in op1emu with our bus-trace
-patch. `scripts/emu-teboot.sh` reproduces it.
+patch (`scripts/emu-teboot.sh`, in the history until 2026-12-12, ADR 0021).
 
 - **Power manager (0x09):** a single register, 0x02, written 0x00 and then 0x03
   about 40 ms later. Nothing else.

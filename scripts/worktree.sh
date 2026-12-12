@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A git worktree for a parallel agent (docs/parallel.md): ../jimos-NAME on a new branch lane/NAME from main, with
-# links to this checkout's git-ignored .cache (the Blackfin toolchain, op1emu), local (TE material the emulator
-# gate needs; SAFETY.md S6: never committed) and docs/research. The agent's name, for the unit's claim, is the
+# links to this checkout's git-ignored .cache (the Blackfin toolchain), local (TE material and the data sheets;
+# SAFETY.md S6: never committed) and docs/research. The agent's name, for the unit's claim, is the
 # worktree's directory name (jimos-NAME) unless JIMOS_AGENT says otherwise.
 #
 # usage: scripts/worktree.sh NAME          create it (NAME: a lane or module, e.g. core, drums)

@@ -1,7 +1,7 @@
 /*
  * The unit's storage (ADR 0011): jim/hal.h's jim_hal_store_* and jim_hal_storage_info over JimOS's filesystem on the
  * NAND (yaffs_fs.h). Portable: the flash comes in through jim_op1_store_begin (nand_read.c and nand_write.c on the
- * unit; a NAND in memory in tests, an op1emu NAND image in the host tool). Main loop only.
+ * unit; a NAND in memory in tests, a NAND image file in the host tool). Main loop only.
  */
 #ifndef JIM_OP1_STORE_NAND_H
 #define JIM_OP1_STORE_NAND_H

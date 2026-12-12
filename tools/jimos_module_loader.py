@@ -3,8 +3,8 @@
 tools/jimos_module.py's verbs it doesn't know. The module file's format is tools/mkjmod.py's.
 
 usage:
-  jimos module push MODULE [--target device|emu|sim] [--modules DIR]
-        into RAM, now, for developing and previewing: the unit (or op1emu) loads it at its next main-loop pass,
+  jimos module push MODULE [--target device|sim] [--modules DIR]
+        into RAM, now, for developing and previewing: the unit loads it at its next main-loop pass,
         replacing a module of its id where it plays, at a block boundary; nothing persists (power-off forgets it, and
         unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
         chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the
@@ -12,18 +12,18 @@ usage:
         the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once; it
         stays there for the next `jimos sim`, ui, screenshot and record until `remove ID --target sim`.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
-  jimos module install MODULE [--target device|emu]
+  jimos module install MODULE [--target device]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. What its manifest declares
         is printed first: whether it is privileged, and the capabilities that keep or change something on the unit.
   jimos module install MODULE --target sim --store DIR
         into the modules folder of a simulator's kept store (DIR/modules/<id>.jmod: `jimos sim --store DIR`), where the
         simulator reads it as the unit reads its own: at every start, and by the seed's rules.
-  jimos module remove ID [--target device|emu]
+  jimos module remove ID [--target device]
         its file out of the modules folder: the unit unloads it (another of its kind takes its place, or none).
   jimos module remove ID --target sim [--store DIR | --modules DIR]
         its file out of a kept store's modules folder, or (no --store) out of the folder a simulator watches
-  jimos module list --target device|emu    the module files in the unit's modules folder: privileged or isolated, and
+  jimos module list --target device    the module files in the unit's modules folder: privileged or isolated, and
                                            what each declares that keeps or changes something on the unit
   jimos module info X.jmod [--json]
         what a module file holds (tools/mkjmod.py info): its capabilities, whether it is privileged
@@ -54,7 +54,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "modules"
 CHUNK_REQUEST, MODULE_REQUEST, MODULE_VALUE = 4, 15, 0x7E57  # ramrun.h; os_main.c (ADR 0018)
 REPLY = 64  # a reply's bytes at most (tools/jimos.py's connect reads 64)
-CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
+CHUNK = 56  # as tools/jimos.py's run
 FOLDER = "modules"
 
 
@@ -84,7 +84,7 @@ def option(args: list[str], name: str, default: str) -> str:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {option(args, o, "") for o in ("--target", "--port", "--modules", "--store")}
+    values = {option(args, o, "") for o in ("--target", "--modules", "--store")}
     return [a for a in args if not a.startswith("--") and a not in values]
 
 
@@ -439,7 +439,7 @@ def main(args: list[str]) -> int:
         return install_sim(names[0], rest) if target == "sim" else install(built(names[0]), rest)
     if verb == "remove" and len(names) == 1:
         return remove_sim(names[0], rest) if target == "sim" else remove(names[0], rest)
-    if verb == "list" and target in ("device", "emu"):
+    if verb == "list" and target == "device":
         return list_device(rest)
     if verb == "info" and len(names) == 1:
         return info(names[0], rest)
