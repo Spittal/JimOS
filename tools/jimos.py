@@ -18,6 +18,9 @@ usage:
                                            its USB sound, the keys pressed and the encoders turned (its log); until
                                            Ctrl-C without --for; --do: input events meanwhile. --frameless (either
                                            target): the screen alone at 4x
+  jimos watch [--scale N] [--no-sound]     the unit live on this Mac (macOS): its screen in a window as it
+                                           streams (E190, 42 a second), its USB sound on the Mac's output; until
+                                           Ctrl-C or the window closes. Records nothing
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos screenshot OUT.png --target device|emu [--port N]
@@ -902,7 +905,8 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm, "clock": clock}
-    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", "sdk", "perf", *image_verbs):
+    if verb not in ("sim", "ui", "screenshot", "record", "watch", "test", "device", "module", "sdk", "perf",
+                    *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
@@ -915,6 +919,11 @@ def main(argv: list[str]) -> int:
         return tool("jimos_sdk").main(args)
     if verb in image_verbs:
         return image_verbs[verb](args)
+    if verb == "watch":
+        scale = int(option(args, "--scale", "4"))
+        if scale < 1 or set(positional(args)) - {option(args, "--scale", "")}:
+            sys.exit("jimos: watch [--scale N] [--no-sound]")
+        return tool("device_watch").watch(scale, sound="--no-sound" not in args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
         paths = positional(args)
         if len(paths) != 1:
