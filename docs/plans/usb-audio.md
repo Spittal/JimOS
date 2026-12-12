@@ -32,7 +32,7 @@ endpoint map, and anomaly 05000483, which applies to MIDI already).
 3. **Both at once**, and a setting for which signal goes out (master, tape, input).
 
 Each step is proved first in op1emu where its USB/IP allows (endpoints there complete only at the length asked:
-E128), then on the unit from RAM with the self-restarting test image (`jimos-os-miditest`'s pattern). macOS's Audio
+E128), then on the unit from RAM. macOS's Audio
 MIDI Setup and a recording at 44.1 kHz in a DAW are the judge. Isochronous transfers are new to the driver, so
 `usb.c` gains them carefully, endpoint 0 and the developer commands untouched.
 
@@ -77,7 +77,7 @@ depends on the speed, and both need the same new piece, USB served from an inter
    timestamps them against the codec's frame count (both clocks seen at once), and does nothing else yet. Proved:
    MIDI, disk mode and every developer command unchanged; audio late 0; the stack's least free logged.
 2. **OP-1 to computer** (UAC1, isochronous IN, asynchronous). *Done (E184): 10 minutes of a frame count recorded on
-   the Mac with no frame lost or repeated; `tools/usb_audio_check.py`, `tools/macos/usb_record.swift`.* The render (IVG11) appends the master after its effects
+   the Mac with no frame lost or repeated, with `tools/macos/usb_record.swift`.* The render (IVG11) appends the master after its effects
    (what the album records) to a ring in L1; the SOF ISR sends 44 or 45 frames a packet, one more or less when the
    ring drifts from half full (the codec's crystal is the master; the computer follows the packet lengths). The
    descriptors: audio control with its header listing the streaming interfaces and MIDI's, an input terminal "OP-1",

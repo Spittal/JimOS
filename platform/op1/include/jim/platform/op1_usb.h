@@ -54,9 +54,6 @@ int jim_op1_usb_vbus(uint16_t *dev_ctl);
 void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames);
 /* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token). */
 void jim_op1_usb_audio_stats(uint32_t out[6]);
-/* jimos-os-usbtest: the stream carries a frame count (left the low 16 bits, right the high), so a recording shows
- * every frame lost or repeated between the render and the computer. */
-void jim_op1_usb_audio_test(int on);
 /* E188, E190: the screen stream's two buffers (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes each). _wanted: 1 if
  * the computer streams the screen and a buffer is free (one may be sending). _take: that buffer, now being filled (0
  * if none). Then _send (it goes after the one sending; from the start of frame, or with interrupts off) or _drop (it

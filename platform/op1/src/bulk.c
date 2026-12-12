@@ -153,12 +153,6 @@ void jim_op1_sdram_dma_first(void)
     __asm__ volatile("SSYNC;");
 }
 
-void jim_op1_sdram_core_first(void)
-{
-    EBIU_AMGCTL = (uint16_t)(EBIU_AMGCTL & ~CDPRIO);
-    __asm__ volatile("SSYNC;");
-}
-
 uint16_t jim_op1_sdram_amgctl(void)
 {
     return EBIU_AMGCTL;

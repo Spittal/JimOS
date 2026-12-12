@@ -38,11 +38,6 @@
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_usb.h"
 void jim_op1_isolation_start(void); /* isolate_ops.c (ADR 0019) */
-#ifdef JIM_TEST_TAPESTORE
-void jim_op1_tapestore_test(uint32_t now_ms, uint8_t *memory); /* tapestore_test.c (E301) */
-#define TAPESTORE_TEST_BYTES (1u << 20) /* the multitrack's share's first MB, kept from the core for the test: an
-                                         * isolated tape is lent from 0x00400000 (E286), so its 24 MB are as ever */
-#endif
 #ifdef JIM_TEST_ISOLATE
 void jim_op1_isolate_test_init(void);      /* isolate_test.c (E220) */
 void jim_op1_isolate_test_main(uint32_t now_ms);
@@ -609,155 +604,6 @@ static void nand_survey_step(void)
 }
 #endif
 
-#ifdef JIM_TEST_NAND_DMA
-/* jimos-os-nanddma (E136): the NFC's page mode against the core's path, read only. 256 pages of the storage area,
- * spread over it (every 4th a block's summary page, 63): each read whole by the core (2,112 bytes, the ECC computed in
- * software, as yaffs_format.c does) and by the page mode (8 parts by DMA2 with the NFC's ECC, then the spare by the
- * core); the bytes and the ECC compared, and the NFC's ECC against the words stored in the spare; on the summary pages
- * also the mount's read (768 bytes) both ways, timed. A page a pass. The result in the log ("nanddma:"). */
-static void dma_test_line(const char *a, uint32_t v, const char *b, uint32_t w)
-{
-    char line[96], n[12];
-    jim_str_copy(line, sizeof line, "nanddma: ");
-    jim_str_append(line, sizeof line, a);
-    jim_decimal(n, (int32_t)v);
-    jim_str_append(line, sizeof line, n);
-    jim_str_append(line, sizeof line, b);
-    jim_decimal(n, (int32_t)w);
-    jim_str_append(line, sizeof line, n);
-    jim_hal_log(JIM_LOG_INFO, "test", line);
-}
-
-static uint32_t dma_test_us(uint32_t since)
-{
-    return (jim_op1_cycles() - since) / (JIM_OP1_CYCLES_PER_MS / 1000u);
-}
-
-static void nand_dma_test_step(void)
-{
-    enum { PAGES_TESTED = 256 };
-    static uint8_t pio[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram"), aligned(4)));
-    static uint8_t dma[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram"), aligned(4)));
-    static int i = -1;
-    static uint32_t data_bad, spare_bad, ecc_bad, stored_same, stored_differ, stored_blank, failed, first_bad;
-    static uint32_t pio_us, dma_us, pio_768_us, dma_768_us, summaries;
-    if (i == -1) {
-        uint16_t pmap = 0;
-        const int s = jim_nand_dma_state(&pmap);
-        dma_test_line("page mode state ", (uint32_t)s, ", dma2 map (decimal) ", pmap);
-        dma_test_line("nfc_ctl (decimal) ", jim_nand_ctl(), ", pages ", PAGES_TESTED);
-        uint8_t on_stack[256]; /* the scratchpad: out of the DMA's reach, refused before any command */
-        uint16_t e[2];
-        const int r = jim_nand_read_parts(132, 0, 0, 1, on_stack, e, 0, 0);
-        dma_test_line("stack buffer refused ", r == -1, ", state after ", (uint32_t)jim_nand_dma_state(0));
-        i = 0;
-        return;
-    }
-    if (i >= PAGES_TESTED) {
-        return;
-    }
-    /* First the blocks in use (sequence number in page 0's spare not erased), 64 a pass; the pages tested are spread
-     * over them (all blocks when none is). */
-    static uint8_t used[JIM_NAND_BLOCKS / 8u] __attribute__((section(".sdram")));
-    static uint32_t scanned = 132u, used_n;
-    if (scanned < JIM_NAND_BLOCKS) {
-        for (uint32_t end = scanned + 64u; scanned < end && scanned < JIM_NAND_BLOCKS; scanned++) {
-            uint8_t s[8];
-            if (!jim_nand_read(scanned, 0, JIM_NAND_PAGE, s, sizeof s) && s[0] == 0xFFu &&
-                (s[4] & s[5] & s[6] & s[7]) != 0xFFu) {
-                used[scanned >> 3] |= (uint8_t)(1u << (scanned & 7u));
-                used_n++;
-            }
-        }
-        if (scanned == JIM_NAND_BLOCKS) {
-            dma_test_line("blocks in use ", used_n, ", of ", JIM_NAND_BLOCKS - 132u);
-        }
-        return;
-    }
-    uint32_t block = 132u + ((uint32_t)i * 997u) % (JIM_NAND_BLOCKS - 132u);
-    if (used_n) {
-        uint32_t want = ((uint32_t)i * 997u) % used_n;
-        for (block = 132u; block < JIM_NAND_BLOCKS; block++) {
-            if ((used[block >> 3] >> (block & 7u) & 1u) && want-- == 0u) {
-                break;
-            }
-        }
-    }
-    const uint32_t page = (i & 3) == 0 ? 63u : ((uint32_t)i * 13u) % 63u;
-    i++;
-    uint16_t sw[16], hw[16];
-    uint32_t t = jim_op1_cycles();
-    const int pio_failed = jim_nand_read(block, page, 0, pio, JIM_NAND_PAGE + JIM_NAND_SPARE);
-    pio_us += dma_test_us(t);
-    for (uint32_t k = 0; k < 8u; k++) {
-        jim_yaffs_hamming(pio + 256u * k, &sw[2u * k], &sw[2u * k + 1u]);
-    }
-    t = jim_op1_cycles();
-    const int dma_failed = jim_nand_read_parts(block, page, 0, 8, dma, hw, dma + JIM_NAND_PAGE, JIM_NAND_SPARE);
-    dma_us += dma_test_us(t);
-    if (pio_failed || dma_failed) {
-        failed++;
-        if (failed == 1u) {
-            dma_test_line("failed at block ", block, ", page ", page);
-            dma_test_line("core failed ", pio_failed != 0, ", page mode failed ", dma_failed != 0);
-        }
-    } else {
-        uint32_t d = 0, s = 0, e = 0;
-        for (uint32_t k = 0; k < JIM_NAND_PAGE; k++) {
-            d += pio[k] != dma[k];
-        }
-        for (uint32_t k = JIM_NAND_PAGE; k < JIM_NAND_PAGE + JIM_NAND_SPARE; k++) {
-            s += pio[k] != dma[k];
-        }
-        for (uint32_t k = 0; k < 16u; k++) {
-            e += sw[k] != hw[k];
-        }
-        for (uint32_t k = 0; k < 8u; k++) {
-            const uint8_t *w = pio + JIM_NAND_PAGE + 32u + 4u * k;
-            const uint16_t s0 = (uint16_t)(w[0] | w[1] << 8), s1 = (uint16_t)(w[2] | w[3] << 8);
-            if (s0 == 0xFFFFu && s1 == 0xFFFFu) {
-                stored_blank++;
-            } else if (s0 == hw[2u * k] && s1 == hw[2u * k + 1u]) {
-                stored_same++;
-            } else {
-                stored_differ++; /* a bit error the ECC would correct, or a page not TE's format */
-            }
-        }
-        data_bad += d != 0;
-        spare_bad += s != 0;
-        ecc_bad += e != 0;
-        if ((d || s || e) && !first_bad) {
-            first_bad = block << 6 | page;
-            dma_test_line("first difference at block ", block, ", page ", page);
-            dma_test_line("bytes differing: data ", d, ", spare ", s);
-            dma_test_line("ecc words differing ", e, ", part 0 nfc ecc0 ", hw[0]);
-        }
-    }
-    if (page == 63u) { /* the mount's read of a summary: 768 bytes */
-        summaries++;
-        t = jim_op1_cycles();
-        (void)jim_nand_read(block, page, 0, pio, 768u);
-        pio_768_us += dma_test_us(t);
-        t = jim_op1_cycles();
-        (void)jim_nand_read_parts(block, page, 0, 3, dma, hw, 0, 0);
-        dma_768_us += dma_test_us(t);
-    }
-    if (i == PAGES_TESTED) {
-        const uint32_t bytes = (uint32_t)PAGES_TESTED * (JIM_NAND_PAGE + JIM_NAND_SPARE);
-        dma_test_line("pages failed ", failed, ", page mode state now ", (uint32_t)jim_nand_dma_state(0));
-        dma_test_line("pages differing: data ", data_bad, ", spare ", spare_bad);
-        dma_test_line("pages whose ecc differs ", ecc_bad, ", of ", PAGES_TESTED);
-        dma_test_line("stored ecc same ", stored_same, ", differing ", stored_differ);
-        dma_test_line("stored ecc blank ", stored_blank, ", parts ", 8u * PAGES_TESTED);
-        dma_test_line("whole page us: core ", pio_us / PAGES_TESTED, ", page mode ", dma_us / PAGES_TESTED);
-        dma_test_line("kB/s: core ", pio_us ? bytes * 1000u / pio_us : 0, ", page mode ",
-                      dma_us ? bytes * 1000u / dma_us : 0); /* 540,672 bytes: x 1000 fits 32 bits */
-        dma_test_line("summary read us: core ", summaries ? pio_768_us / summaries : 0, ", page mode ",
-                      summaries ? dma_768_us / summaries : 0);
-    }
-}
-#endif
-
 /* E380: the NAND controller's status in the log (a read). */
 static __attribute__((unused)) void nand_stat_line(const char *what)
 {
@@ -916,7 +762,7 @@ static void diag_load_step(void)
 /* E156: the data cache's DMA coherence at every start: an SDRAM buffer filled and read through the cache (so its
  * lines are cached), cleared by memory DMA (bulk.c invalidates), read again: zeros, or the cache served stale copies.
  * 2 KB, well under a millisecond. */
-static __attribute__((unused)) void dcache_selftest(void)
+static void dcache_selftest(void)
 {
     static uint32_t probe[512] __attribute__((section(".sdram"), aligned(32)));
     volatile uint32_t *p = probe;
@@ -1188,14 +1034,8 @@ static int __attribute__((noinline)) start(void)
     const uint32_t imem_at_start = jim_op1_cache_imem();
     jim_op1_watchdog_nmi(); /* first: a hang's reset must find the cache off (op1_restart.h) */
     jim_op1_cache_on();
-#if !defined(JIM_DIAG_NO_DCACHE)
     jim_op1_dcache_on(); /* E156: after crt0 cleared .bss and .sdram_bss (in SDRAM now), before anything is cached */
-#endif
-#if JIM_TEST_BURST == 2
-    jim_op1_sdram_core_first(); /* jimos-os-bursttest's comparison run: the reset value's order, core first */
-#else
     jim_op1_sdram_dma_first(); /* E103: the panel's video before the core on SDRAM, as the stock application runs */
-#endif
     /* Loaded from RAM by an earlier image (E45)? Then the clocks are set and the panel is up and streaming this
      * very frame buffer (in .persist): skip both, and feed the watchdog the loader armed. */
     jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
@@ -1215,9 +1055,7 @@ static int __attribute__((noinline)) start(void)
     if (screen.width == 0) {
         return 2;
     }
-#if !defined(JIM_DIAG_NO_DCACHE)
     dcache_selftest(); /* E156 */
-#endif
     jim_op1_twi_bus_clear(); /* E153: as TE-BOOT at every start; a RAM run's start doesn't pass through TE-BOOT */
     jim_hal_op1_init(frame, frame2, screen);
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
@@ -1277,11 +1115,7 @@ static int __attribute__((noinline)) start(void)
         jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
-#ifdef JIM_TEST_TAPESTORE
-        jim_os_memory_big_more(jim_op1_bulk + TAPESTORE_TEST_BYTES, JIM_OP1_BULK_BYTES - TAPESTORE_TEST_BYTES);
-#else
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 27 MB below the code (E235): cleared as given */
-#endif
     }
     { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
        * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder
@@ -1352,12 +1186,6 @@ static int __attribute__((noinline)) start(void)
             log_number(got == JIM_TWI_OK ? "radio: status " : "radio: no answer, I2C status ",
                        got == JIM_TWI_OK ? radio : (uint32_t)got, got == JIM_TWI_OK);
         }
-#if defined(JIM_TEST_RADIO)
-        jim_op1_radio_power(1); /* E210, E213: jimos-os-radiotest: the radio on from the start, tuned to 90.3 MHz */
-        (void)jim_op1_radio_tune(9030);
-        (void)jim_op1_line_source(1); /* the B0 write both ways once (the panel's bits kept), the line from the radio */
-        (void)jim_op1_line_source(0);
-#endif
         log_number("mic in: ", (uint32_t)jim_op1_codec_mic_in(), 0); /* E80: the mic to the ADC */
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
@@ -1429,9 +1257,6 @@ static int __attribute__((noinline)) start(void)
     jim_op1_usb_high_speed(1); /* the USB plan's step 5 (E182, E185): high speed, full speed the fallback */
     jim_op1_usb_start();
     jim_op1_usb_interrupt_start(); /* the USB plan's step 1: start of frame and reset by interrupt (IVG10) */
-#if defined(JIM_USB_AUDIO_TEST)
-    jim_op1_usb_audio_test(1); /* jimos-os-usbtest: a frame count instead of the master */
-#endif
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
     jim_accel_start(); /* the accelerometer, set up as the stock firmware does (E79) */
@@ -1629,7 +1454,7 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
  * interrupt wakes it, SIC_IWR's default: HRM rev 1.2 p5-6), instead of polling again at once. Only when the audio
  * interrupt is running (it wakes the core every 0.73 ms: nothing waits longer than that) and no USB host is there (no
  * start of frame for 20 ms): on USB the unit is powered, and its transfers are served by the main loop. No clock or
- * voltage changes (those need PLL_CTL and VR_CTL: not touched). jimos-os-idletest idles with a host too. */
+ * voltage changes (those need PLL_CTL and VR_CTL: not touched). */
 static void idle_pass(uint32_t now_ms)
 {
     static uint32_t seen[4] __attribute__((section(".sdram"))); /* the start of frame, its ms, the audio's, its ms */
@@ -1644,39 +1469,12 @@ static void idle_pass(uint32_t now_ms)
         audio_at = now_ms;
     }
     seen[0] = sof_seen, seen[1] = sof_at, seen[2] = audio_seen, seen[3] = audio_at;
-#if !defined(JIM_TEST_IDLE_ALWAYS)
     if (now_ms - sof_at < 20u) {
         return; /* a host on USB */
     }
-#else
-    (void)sof_at;
-#endif
     if (now_ms - audio_at > 6u) {
         return; /* the audio interrupt (a block every 2.9 ms) isn't running: nothing sure to wake the core */
     }
-#if defined(JIM_TEST_IDLE_AB)
-    { /* E207: jimos-os-idleab: idle in even 2-minute windows only, the gauge's count read fresh at each window's start,
-       * so one stretch on battery measures the current with and without it, the screen and battery the same */
-        static uint32_t window = 0xFFFFFFFFu;
-        const uint32_t w = now_ms / 120000u;
-        if (w != window) {
-            window = w;
-            jim_gauge_reading r;
-            jim_gauge_read(&r);
-            char line[64], n[12];
-            jim_str_copy(line, sizeof line, "idle test: window ");
-            jim_decimal(n, (int32_t)w);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, (w & 1u) ? ", idle off, count " : ", idle on, count ");
-            jim_hex(n, r.ok ? r.count : 0xFFFFFFFFu, 4);
-            jim_str_append(line, sizeof line, n);
-            jim_hal_log(JIM_LOG_INFO, "battery", line);
-        }
-        if (w & 1u) {
-            return;
-        }
-    }
-#endif
     /* Only the interrupts JimOS serves may wake it: SIC_IWR as SIC_IMASK, set again when the mask changes. By default
      * every line wakes the core (HRM rev 1.2 p5-6), and the panel's video keeps lines up that nothing serves (PPI
      * error 6, DMA0 15, timers 0 and 1 at 32 and 33, the NFC's status 48: the data sheet's interrupt table), so IDLE
@@ -1706,12 +1504,6 @@ static void __attribute__((noinline, noreturn)) run(void)
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
         jim_hal_op1_screen_stream(); /* E188: the screen to a computer that asks for it */
-#ifdef JIM_TEST_RESTART_MS
-        if (now_ms >= JIM_TEST_RESTART_MS) { /* jimos-os-miditest: back to the installed image, whatever happens */
-            jim_hal_log(JIM_LOG_WARN, "test", "restarting into the installed image, as planned");
-            jim_op1_restart();
-        }
-#endif
         usb_pass(now_ms); /* M7: the keyboard's notes to the host as USB MIDI, and USB's counts */
         rejoin_check(now_ms); /* E361 */
 #ifndef JIM_DIAG_NO_STORE
@@ -1749,11 +1541,6 @@ static void __attribute__((noinline, noreturn)) run(void)
 #ifdef JIM_TEST_NAND
         if (now_ms >= 3000u) {
             nand_survey_step(); /* jimos-os-nandread (M6 stage 4): a step a pass, read only */
-        }
-#endif
-#ifdef JIM_TEST_NAND_DMA
-        if (now_ms >= 3000u) {
-            nand_dma_test_step(); /* jimos-os-nanddma (E136): a page a pass, read only */
         }
 #endif
 #ifdef JIM_TEST_BURST
@@ -1833,24 +1620,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         uint32_t c1 = jim_op1_cycles();
         worst_keys = c1 - c0 > worst_keys ? c1 - c0 : worst_keys;
         static int switch_was = 1;
-#if defined(JIM_TEST_STANDBY)
-        /* jimos-os-standbytest: the switch read off from 10 s, as if switched off with USB in; the main loop says it is
-         * alive every second (a hang in standby: the watchdog restarts the unit into the installed image). */
-        const int power_switch = now_ms >= 10000u ? 0 : jim_keys_power_switch();
-        {
-            static uint32_t said;
-            if (now_ms >= 10000u && now_ms - said >= 1000u) {
-                said = now_ms;
-                char sl[40], sn[12];
-                jim_str_copy(sl, sizeof sl, "standby alive, ms ");
-                jim_decimal(sn, (int32_t)now_ms);
-                jim_str_append(sl, sizeof sl, sn);
-                jim_hal_log(JIM_LOG_INFO, "test", sl);
-            }
-        }
-#else
         const int power_switch = jim_keys_power_switch();
-#endif
         if (power_switch >= 0 && power_switch != switch_was) { /* E74: off with USB in: standby */
             switch_was = power_switch;
             if (!power_switch) {
@@ -1927,9 +1697,6 @@ static void __attribute__((noinline, noreturn)) run(void)
         jim_op1_disk_service(now_ms); /* disk mode: the computer served, or its changes saved */
 #endif
         (void)store_waits;
-#ifdef JIM_TEST_TAPESTORE
-        jim_op1_tapestore_test(now_ms, (uint8_t *)jim_op1_bulk); /* jimos-os-tapetest (E301) */
-#endif
         jim_os_pass_mark("store");
         jim_os_pass_end();
         c1 = jim_op1_cycles();

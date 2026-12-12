@@ -396,18 +396,6 @@ static void audio_send(void)
     }
 }
 
-static int audio_counting;    /* jim_op1_usb_audio_test: a frame count, not the master */
-static uint32_t audio_counted;
-/* E186: in the test, while the computer streams to the unit, what the render took from it goes back instead of the
- * count: a loopback that leaves out everything but USB (the render takes then puts, a half at a time) */
-static uint32_t loop_frames[128];
-static uint32_t loop_count;
-
-void jim_op1_usb_audio_test(int on)
-{
-    audio_counting = on;
-}
-
 /* E186: every packet the computer sent (two may wait: double-buffered), into the ring; and the feedback, the frames
  * a millisecond the codec takes, steered to keep IN_LEAD of them waiting: 44.1, plus 1/1000 of a frame for each frame
  * the ring is short, plus the integral of that, at most a frame either way; 10.14 in 3 bytes at either speed. */
@@ -499,7 +487,6 @@ void jim_op1_usb_audio_mix(int32_t *left, int32_t *right, uint32_t frames)
 
 int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames)
 {
-    loop_count = 0;
     if (!in_ready(frames)) {
         for (uint32_t i = 0; i < frames; i++) {
             left[i] = right[i] = 0;
@@ -507,12 +494,8 @@ int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames)
         return -1;
     }
     uint32_t at = in_read;
-    loop_count = audio_counting && frames <= 128u ? frames : 0u;
     for (uint32_t i = 0; i < frames; i++) {
         const uint32_t frame = in_ring[at++ & (AUDIO_RING - 1u)];
-        if (loop_count) {
-            loop_frames[i] = frame;
-        }
         left[i] = (int32_t)(int16_t)frame * 65536;
         right[i] = (int32_t)(int16_t)(frame >> 16) * 65536;
     }
@@ -724,11 +707,7 @@ void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t f
         audio_read = at + frames - AUDIO_RING;
     }
     for (uint32_t i = 0; i < frames; i++) {
-        uint32_t frame = (uint32_t)(uint16_t)(left[i] >> 16) | (uint32_t)(right[i] >> 16) << 16;
-        if (audio_counting) { /* every frame numbered: left the low 16 bits, right the high; or looped back */
-            frame = in_streaming && loop_count == frames ? loop_frames[i] : audio_counted++;
-        }
-        audio_ring[at++ & (AUDIO_RING - 1u)] = frame;
+        audio_ring[at++ & (AUDIO_RING - 1u)] = (uint32_t)(uint16_t)(left[i] >> 16) | (uint32_t)(right[i] >> 16) << 16;
     }
     audio_write = at;
 }

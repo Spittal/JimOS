@@ -223,7 +223,6 @@ SECTIONS
         *op1_display.c.obj(.rodata .rodata.*)
         *screen_text.c.obj(.rodata .rodata.*)
         *isolate_test.c.obj(.rodata .rodata.*) /* E220 */
-        *tapestore_test.c.obj(.rodata .rodata.*) /* E301 */
         *libjim_os.a:isolate.c.obj(.rodata .rodata.*) /* E220: the stopped module's words, main loop only */
         *libjim_os.a:log.c.obj(.rodata .rodata.*) /* ADR 0020: the log service's lines, main loop only */
         *libjim_os.a:services.c.obj(.rodata .rodata.*) /* ADR 0020: the services' tables (a module reads one at a request) */

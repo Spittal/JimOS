@@ -119,33 +119,6 @@ target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
 jim_op1_image(jimos-os-unmark SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-unmark PRIVATE JIM_DIAG_NO_STORE=1 JIM_NAND_UNMARK_SET=1)
-# jimos-os-standbytest: jimos-os whose power switch reads off from 10 s (standby with USB in), saying each second that
-# its main loop runs: a hang in standby (2026-12-06) shows as a watchdog restart. Never installed.
-jim_op1_image(jimos-os-standbytest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-standbytest PRIVATE JIM_TEST_STANDBY=1)
-# jimos-os-idletest: jimos-os that idles between interrupts with a USB host there too (E203: measured over USB). Never
-# installed.
-jim_op1_image(jimos-os-idletest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-idletest PRIVATE JIM_TEST_IDLE_ALWAYS=1)
-# jimos-os-idleab: jimos-os idling in even 2-minute windows only (on battery, as jimos-os), the gauge's count logged
-# at each window: the current with and without idle in one stretch on battery (E207). Never installed.
-jim_op1_image(jimos-os-idleab SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-idleab PRIVATE JIM_TEST_IDLE_AB=1)
-# jimos-os-radiotest: jimos-os that powers up the FM receiver (an Si47xx at 0x11, E208-E210) with TE-BOOT's commands,
-# scans the band by seeking and tunes the strongest station, logging each. Never installed.
-jim_op1_image(jimos-os-radiotest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-radiotest PRIVATE JIM_TEST_RADIO=1)
-# jimos-os-nodcache: jimos-os with the data cache off (E156's comparison; the layout the same). Never installed.
-jim_op1_image(jimos-os-nodcache SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nodcache PRIVATE JIM_DIAG_NO_DCACHE=1)
-jim_op1_image(jimos-os-load-nodcache SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-load-nodcache PRIVATE JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1 JIM_DIAG_NO_DCACHE=1)
 # jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
 # the drum's arpeggiator holding): the audio's worst case, measured from RAM with notes from `jimos do` (docs/memory.md).
 jim_op1_image(jimos-os-load SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
@@ -165,24 +138,12 @@ endif()
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
-# jimos-os-miditest (M7, E128): jimos-os that restarts into the installed image after 4 minutes, whatever happens:
-# the first USB MIDI run on a unit with no one there to switch it off (if the host's MIDI driver kept the developer
-# commands out, the restart request couldn't reach it). Run from RAM only.
-jim_op1_image(jimos-os-miditest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-miditest PRIVATE JIM_TEST_RESTART_MS=240000)
-# jimos-os-usbtest (the USB plan's step 2, E184): jimos-os whose audio stream to the computer carries a frame count,
-# so a recording shows every frame lost or repeated (tools/usb_audio_check.py). Run from RAM only.
-jim_op1_image(jimos-os-usbtest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-usbtest PRIVATE JIM_USB_AUDIO_TEST=1)
 
-set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
 # jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
 # DMA priority, the panel's video must still never underrun. A release check. Never installed.
 jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
+target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=1)
 
 # jimos-os-nandread (M6 stage 4, E119): jimos-os that also logs the NAND's ID and the application area's blocks, and
 # answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run). Run from RAM.
@@ -190,22 +151,6 @@ jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/radio.c src/hal_op1.c 
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
-# jimos-os-nanddma (E136): jimos-os that also reads 256 pages of the storage area both ways, by the core and by the
-# NFC's page mode (DMA2), and logs whether bytes and ECC agree and the time each took ("nanddma:"). Read only. Run from
-# RAM.
-jim_op1_image(jimos-os-nanddma SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
-              LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nanddma PRIVATE JIM_TEST_NAND_DMA=1)
-
-# jimos-os-tapetest (E301; docs/plans/tape.md): jimos-os that also measures what the storage gives a tape kept on it:
-# files of 64 to 256 KB written and read back through jim/hal.h's storage calls while the audio and the screen run,
-# in a folder of its own ("tape6"), removed at the end. Run from RAM; never installed.
-jim_op1_image(jimos-os-tapetest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/tapestore_test.c
-              ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-tapetest PRIVATE JIM_TEST_TAPESTORE=1)
-
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
