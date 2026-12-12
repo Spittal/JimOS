@@ -460,12 +460,6 @@ static void test_expression(void)
     a = (jim_action){ JIM_ACTION_HOST_PLAY_CURVE, 0, 0, 0 };
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.style_changed, 0);
-    /* the classic curve of a row, as a sound from before E292 means its four values */
-    jim_curve from_row;
-    const q15 row[4] = { 5570, 26541, 22936, 25230 };
-    jim_state_curve_of_row(&from_row, row);
-    jim_curve_classic(&want, 5570, 26541, 22936, 25230);
-    CHECK(jim_curve_same(&from_row, &want));
 }
 
 int main(void)

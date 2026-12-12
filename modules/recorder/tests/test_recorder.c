@@ -211,15 +211,16 @@ static void test_block_size_invariance(void)
 
 static void test_save_and_load(void)
 {
-    static uint8_t saved[16];
+    static uint8_t saved[400];
     start(sizeof memory);
     rec_len = 2500;
     key(JIM_MKEY_T1);
     run(2500, 1, BLOCK, 0, 0);
     CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), 0); /* recording: nothing */
     key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, 16u), 0); /* no room for it whole: nothing */
     const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
-    CHECK_EQ_I(n, 4);
+    CHECK_EQ_I(n, 4u + 256u + JIM_ALBUM_NAME_MAX + 1u + 4u);
     /* as the host does at start: bulk filled from the file, then load() */
     const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory };
     for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
@@ -227,6 +228,8 @@ static void test_save_and_load(void)
     }
     jim_engine_recorder.init(state, &config);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE - 1u), -1); /* only its own version */
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n - 1u, JIM_RECORDER_STATE_SAVE), -1); /* and whole */
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
     CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 2500u * 4u);
     key(JIM_MKEY_T2);
@@ -330,8 +333,8 @@ static void test_the_name_is_the_recorders(void)
     CHECK_EQ_I(tells, 2); /* once */
 
     const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved); /* the name in it; E364: the zoom */
-    CHECK_EQ_I(n, 4u + 256u + 1u + JIM_ALBUM_NAME_MAX + 1u + 4u);
-    CHECK(jim_str_equal((const char *)saved + 261, "LIVE 1"));
+    CHECK_EQ_I(n, 4u + 256u + JIM_ALBUM_NAME_MAX + 1u + 4u);
+    CHECK(jim_str_equal((const char *)saved + 260, "LIVE 1"));
     named_start(&album, &service);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
     CHECK(jim_str_equal(note("recorder.name"), "LIVE 1"));
@@ -340,15 +343,6 @@ static void test_the_name_is_the_recorders(void)
     CHECK_EQ_I(tells, 3); /* read back: told */
     CHECK(jim_str_equal(told, "LIVE 1"));
 
-    /* version 1: the length and the overview (260 bytes), or the length alone: unnamed, the overview kept */
-    named_start(&album, &service);
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, 4u + 256u, 1u), 0);
-    CHECK(note("recorder.name")[0] == 0);
-    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 3000u * 4u);
-    jim_engine_recorder.background(state);
-    CHECK_EQ_I(tells, 4);
-    CHECK(jim_str_equal(told, ""));
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, 0u), -1);
 
@@ -361,12 +355,12 @@ static void test_the_name_is_the_recorders(void)
     CHECK(jim_str_equal(told, ""));
     const uint32_t m = jim_engine_recorder.save(state, saved, sizeof saved);
     CHECK_EQ_I(m, n);
-    CHECK_EQ_I(saved[261], 0);
+    CHECK_EQ_I(saved[260], 0);
 }
 
 /* E364: the overview zooms to fit. With the album's ring (a side, 6 minutes, over 20,000 frames of memory) a 25 s
  * recording starts at 10 s across the 256 columns, merges at 10 s and 20 s: 40 s across, 6,888 frames a column, the
- * columns past 25 s empty. Saved (version 3) and read back; a version 2 state (no zoom) loads on the side's scale. */
+ * columns past 25 s empty. Saved and read back; a state with no zoom kept (0) loads on the side's scale. */
 static void test_overview_zooms_to_fit(void)
 {
     static jim_album_status album;
@@ -378,9 +372,9 @@ static void test_overview_zooms_to_fit(void)
     run(25u * 44100u, 1, BLOCK, 0, 0);
     key(JIM_MKEY_T3);
     const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
-    CHECK_EQ_I(n, 282u);
-    const uint32_t zoom = (uint32_t)saved[278] | (uint32_t)saved[279] << 8 | (uint32_t)saved[280] << 16 |
-                          (uint32_t)saved[281] << 24;
+    CHECK_EQ_I(n, 281u);
+    const uint32_t zoom = (uint32_t)saved[277] | (uint32_t)saved[278] << 8 | (uint32_t)saved[279] << 16 |
+                          (uint32_t)saved[280] << 24;
     CHECK_EQ_I(zoom, 4u * (10u * 44100u / 256u));
     const uint32_t full = 25u * 44100u / zoom; /* 160 columns whole, the 161st begun */
     int empty_inside = 0, filled_after = 0;
@@ -399,12 +393,13 @@ static void test_overview_zooms_to_fit(void)
         differ += saved[i] != again[i];
     }
     CHECK_EQ_I(differ, 0);
-    named_start(&album, &service); /* version 2's 278 bytes: the columns spanned the side */
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, 278u, JIM_RECORDER_STATE_SAVE), 0);
+    named_start(&album, &service); /* no zoom kept: the columns span the side */
+    saved[277] = saved[278] = saved[279] = saved[280] = 0;
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
     CHECK_EQ_I(jim_engine_recorder.save(state, again, sizeof again), n);
-    const uint32_t old = (uint32_t)again[278] | (uint32_t)again[279] << 8 | (uint32_t)again[280] << 16 |
-                         (uint32_t)again[281] << 24;
-    CHECK_EQ_I(old, JIM_RECORDER_MAX_FRAMES / 256u + 1u);
+    const uint32_t none = (uint32_t)again[277] | (uint32_t)again[278] << 8 | (uint32_t)again[279] << 16 |
+                          (uint32_t)again[280] << 24;
+    CHECK_EQ_I(none, JIM_RECORDER_MAX_FRAMES / 256u + 1u);
 }
 
 int main(void)

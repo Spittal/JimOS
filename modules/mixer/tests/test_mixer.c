@@ -585,11 +585,11 @@ static void test_sends_saved(void)
     CHECK((it = jim_ui_find("mixer.send2.3")) && jim_str_equal(it->value, "99"));
     CHECK((it = jim_ui_find("mixer.send1.1")) && jim_str_equal(it->value, "0"));
     start(8);
-    CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, 1u), 0); /* version 1: levels, pans, the track */
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, 1u), -1);                     /* another version: not read */
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, JIM_MIXER_STATE_SAVE), -1); /* too short */
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
     CHECK((it = jim_ui_find("mixer.send1.3")) && jim_str_equal(it->value, "0"));
-    CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, JIM_MIXER_STATE_SAVE), -1); /* too short for version 2 */
 }
 
 /* E357: a track's send, post-fader and post-pan, into its bus as the core lends it, against a 64-bit reference once

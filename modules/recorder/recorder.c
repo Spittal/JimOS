@@ -48,7 +48,6 @@ typedef struct {
     uint32_t per_column;        /* frames a column of the overview (E364: doubles as the recording grows) */
     uint32_t column, column_left; /* the column being recorded and the frames left in it */
     uint8_t overview[COLUMNS];  /* each column's peak, 0-128; kept in the saved state (M7) */
-    uint32_t loaded;            /* the recording came from load() without an overview: none drawn */
     const jim_album_status *window; /* M7: the ring over a long recording (the album service's state), or null: what
                                      * fits */
     uint32_t most;              /* the longest recording: a ring's JIM_RECORDER_MAX_FRAMES, else the memory */
@@ -88,7 +87,6 @@ static void start_recording(recorder_state *s)
     s->per_column = FIRST_PER_COLUMN;
     s->column_left = s->per_column;
     s->say = SAY_NONE;
-    s->loaded = 0;
     s->takes++; /* E362: unnamed, by background() */
     for (unsigned c = 0; c < COLUMNS; c++) {
         s->overview[c] = 0;
@@ -332,33 +330,26 @@ static JIM_COLD uint32_t bulk_wanted(const void *state)
     return ((const recorder_state *)state)->pos;
 }
 
-/* What it keeps: the recording's length in frames, then (M7) its overview (the audio itself is the host's file); E362
- * (version 2): then a byte of flags (bit 0: the overview is there) and the name, JIM_ALBUM_NAME_MAX + 1 bytes ended
- * with zeros. Version 1 was the length alone (4 bytes) or with the overview (260): told apart by their size, as the
- * host doesn't keep the version beside the recording. */
-#define SAVED_FLAGS (4u + COLUMNS)
-#define SAVED_NAME (SAVED_FLAGS + 1u)
+/* What it keeps (state version JIM_RECORDER_STATE_SAVE): the recording's length in frames, its overview (a byte a
+ * column), its name (JIM_ALBUM_NAME_MAX + 1 bytes, ended with zeros) and the overview's zoom (frames a column). The
+ * audio itself is the host's file. */
+#define SAVED_NAME (4u + COLUMNS)
 #define SAVED_ZOOM (SAVED_NAME + JIM_ALBUM_NAME_MAX + 1u)
 #define SAVED_BYTES (SAVED_ZOOM + 4u)
-#define SAVED_BYTES_2 SAVED_ZOOM /* version 2 (E362): no zoom; its overview on the side's scale */
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const recorder_state *s = state;
     uint8_t *o = out;
-    if (s->mode == RECORDING || max < 4u) {
+    if (s->mode == RECORDING || max < SAVED_BYTES) {
         return 0;
     }
     for (unsigned k = 0; k < 4u; k++) {
         o[k] = (uint8_t)(s->length >> (8u * k));
     }
-    if (max < SAVED_BYTES) {
-        return 4u; /* no room for the rest: the length alone, as version 1 */
-    }
     for (unsigned c = 0; c < COLUMNS; c++) {
-        o[4u + c] = s->loaded ? 0u : s->overview[c];
+        o[4u + c] = s->overview[c];
     }
-    o[SAVED_FLAGS] = s->loaded ? 0u : 1u;
     unsigned i = 0;
     for (; i < JIM_ALBUM_NAME_MAX && s->name[i]; i++) {
         o[SAVED_NAME + i] = (uint8_t)s->name[i];
@@ -366,7 +357,7 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     for (; i <= JIM_ALBUM_NAME_MAX; i++) {
         o[SAVED_NAME + i] = 0u;
     }
-    for (unsigned k = 0; k < 4u; k++) { /* E364 (version 3): frames a column */
+    for (unsigned k = 0; k < 4u; k++) {
         o[SAVED_ZOOM + k] = (uint8_t)(s->per_column >> (8u * k));
     }
     return SAVED_BYTES;
@@ -376,32 +367,24 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     recorder_state *s = state;
     const uint8_t *b = in;
-    if (version < 1u || version > JIM_RECORDER_STATE_SAVE || bytes < 4u) {
+    if (version != JIM_RECORDER_STATE_SAVE || bytes != SAVED_BYTES) { /* the host keeps no version beside it: its size too */
         return -1;
     }
-    const int named = bytes >= SAVED_BYTES_2; /* E362: version 2's state or later, else version 1's */
     const uint32_t length = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
     s->length = length > s->most ? s->most : length;
     s->pos = 0;
     s->mode = STOPPED;
-    const int overview = bytes >= 4u + COLUMNS && (!named || (b[SAVED_FLAGS] & 1u));
-    s->loaded = s->length != 0u && !overview; /* without its overview (M7: kept with it now) */
     for (unsigned c = 0; c < COLUMNS; c++) {
-        s->overview[c] = overview ? b[4u + c] : 0u;
+        s->overview[c] = b[4u + c];
     }
     unsigned i = 0;
-    for (; named && i < JIM_ALBUM_NAME_MAX && b[SAVED_NAME + i] >= 32u && b[SAVED_NAME + i] <= 126u; i++) {
+    for (; i < JIM_ALBUM_NAME_MAX && b[SAVED_NAME + i] >= 32u && b[SAVED_NAME + i] <= 126u; i++) {
         s->name[i] = (char)b[SAVED_NAME + i];
     }
-    s->name[i] = 0; /* version 1: unnamed */
-    /* E364: the overview's zoom (version 3); before it, the columns spanned the longest recording */
-    uint32_t per_column = s->most / COLUMNS + 1u;
-    if (bytes >= SAVED_BYTES) {
-        const uint32_t z = (uint32_t)b[SAVED_ZOOM] | (uint32_t)b[SAVED_ZOOM + 1u] << 8 |
-                           (uint32_t)b[SAVED_ZOOM + 2u] << 16 | (uint32_t)b[SAVED_ZOOM + 3u] << 24;
-        per_column = z ? z : per_column;
-    }
-    s->per_column = per_column;
+    s->name[i] = 0;
+    const uint32_t z = (uint32_t)b[SAVED_ZOOM] | (uint32_t)b[SAVED_ZOOM + 1u] << 8 |
+                       (uint32_t)b[SAVED_ZOOM + 2u] << 16 | (uint32_t)b[SAVED_ZOOM + 3u] << 24;
+    s->per_column = z ? z : s->most / COLUMNS + 1u; /* 0: none kept, the columns span the longest recording */
     s->tell = 1;
     return 0;
 }
@@ -458,7 +441,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         const int recorded = (int)(s->length / per_px);
         for (int x = 0; x < recorded && x < w; x++) {
             const unsigned col = (unsigned)x * COLUMNS / (unsigned)w;
-            const int h = s->loaded ? oh / 4 : s->overview[col] * (oh / 2 - 2) / 128;
+            const int h = s->overview[col] * (oh / 2 - 2) / 128;
             jim_fill(c, x0 + x, mid - h, x0 + x + 1, mid + h + 1, s->mode == RECORDING ? JIM_RED : JIM_ORANGE);
         }
         const int hx = x0 + (int)(s->pos / per_px);

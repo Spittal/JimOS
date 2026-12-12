@@ -26,11 +26,6 @@ JIM_COLD q15 jim_state_style_initial(unsigned channel, unsigned setting)
     return (q15)(((v * 100 + Q15_MAX / 2) / Q15_MAX) * Q15_MAX / 100); /* on the grid of 101, as the page steps */
 }
 
-JIM_COLD void jim_state_curve_of_row(jim_curve *out, const q15 *row)
-{
-    jim_curve_classic(out, row[0], row[1], row[2], row[3]);
-}
-
 JIM_COLD void jim_state_shapes_initial(jim_play_shapes *shapes)
 {
     q15 row[JIM_EXPRESSION_OWN];
@@ -38,7 +33,7 @@ JIM_COLD void jim_state_shapes_initial(jim_play_shapes *shapes)
         row[i] = jim_state_style_initial(0, i);
     }
     *shapes = (jim_play_shapes){ 0 };
-    jim_state_curve_of_row(&shapes->curve, row);
+    jim_curve_classic(&shapes->curve, row[0], row[1], row[2], row[3]);
 }
 
 /* E292: a staged shape into the state, if it is one the voices can play (a shape half written by the main loop when

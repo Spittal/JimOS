@@ -389,33 +389,31 @@ static JIM_COLD const jim_controls *controls(const void *state)
     return paired(s, t) ? &pair_controls[t] : &track_controls[t];
 }
 
-/* What it keeps: the levels, the pans, the track chosen (where the bank was); from version 2 (E350) the sends after
- * them. Version 1 (no sends) still loads, its sends 0. */
-#define SAVE_V1 (2u * TRACKS_MAX + 1u)
-#define SAVE_V2 (SAVE_V1 + 2u * TRACKS_MAX)
+/* What it keeps: the levels, the pans, the track chosen (where the bank was), then the two sends' levels. */
+#define SAVE_SENDS (2u * TRACKS_MAX + 1u)
+#define SAVE_BYTES (SAVE_SENDS + 2u * TRACKS_MAX)
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const mixer_state *s = state;
-    if (max < SAVE_V2) {
+    if (max < SAVE_BYTES) {
         return 0;
     }
     uint8_t *o = out;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         o[t] = s->level[t];
         o[TRACKS_MAX + t] = (uint8_t)s->pan[t];
-        o[SAVE_V1 + t] = s->send[0][t];
-        o[SAVE_V1 + TRACKS_MAX + t] = s->send[1][t];
+        o[SAVE_SENDS + t] = s->send[0][t];
+        o[SAVE_SENDS + TRACKS_MAX + t] = s->send[1][t];
     }
     o[2u * TRACKS_MAX] = (uint8_t)s->selected;
-    return SAVE_V2;
+    return SAVE_BYTES;
 }
 
 static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
 {
     mixer_state *s = state;
     const uint8_t *b = in;
-    const int sends = version == JIM_MIXER_STATE_SAVE;
-    if ((version != JIM_MIXER_STATE_SAVE && version != 1u) || bytes < (sends ? SAVE_V2 : SAVE_V1)) {
+    if (version != JIM_MIXER_STATE_SAVE || bytes < SAVE_BYTES) {
         return -1;
     }
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
@@ -423,7 +421,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->level[t] = b[t] > LEVEL_TOP ? LEVEL_TOP : b[t];
         s->pan[t] = (int8_t)(pan < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : pan > MIXER_PAN_MAX ? MIXER_PAN_MAX : pan);
         for (unsigned k = 0; k < 2u; k++) {
-            const uint8_t v = sends ? b[SAVE_V1 + k * TRACKS_MAX + t] : 0u;
+            const uint8_t v = b[SAVE_SENDS + k * TRACKS_MAX + t];
             s->send[k][t] = v > LEVEL_TOP ? LEVEL_TOP : v;
         }
         aim(s, t);

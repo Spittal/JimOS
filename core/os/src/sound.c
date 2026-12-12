@@ -12,7 +12,6 @@
 
 static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
 #define HEADER 16u
-#define VOI2_END 16u /* VOIC holds the expression's settings 0..7, VOI2 8..15, VOI3 the rest (E314) */
 
 JIM_COLD uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes)
 {
@@ -118,8 +117,7 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
     }
     writer w = { out, 0, max, 0 };
     put_bytes(&w, magic, 4);
-    put16(&w, JIM_SOUND_FORMAT);
-    put16(&w, 0);
+    put32(&w, JIM_SOUND_FORMAT);
     put32(&w, 0); /* the length and the CRC, once known */
     put32(&w, 0);
     uint32_t at = chunk_begin(&w, "NAME");
@@ -160,39 +158,17 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         }
         chunk_end(&w, at);
     }
-    if (sound->has_voice) {
+    if (sound->has_voice) { /* the synth channel's expression: its settings, its curve, its tuning */
+        const jim_curve *c = &sound->curve;
+        if (!jim_curve_ok(c) || !jim_tuning_ok(&sound->tuning)) {
+            return -1;
+        }
         at = chunk_begin(&w, "VOIC");
-        put8(&w, JIM_PARAM_COUNT);
-        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        put8(&w, JIM_EXPRESSION_SYNTH_SETTINGS);
+        for (unsigned p = 0; p < JIM_EXPRESSION_SYNTH_SETTINGS; p++) {
             put16(&w, (uint16_t)sound->voice[p]);
         }
         chunk_end(&w, at);
-        if (sound->voice_count > JIM_PARAM_COUNT) { /* E293: the settings since (a sound with none: as before) */
-            if (sound->voice_count > JIM_EXPRESSION_MAX) {
-                return -1;
-            }
-            const unsigned second = sound->voice_count < VOI2_END ? sound->voice_count : VOI2_END;
-            at = chunk_begin(&w, "VOI2");
-            put8(&w, (uint8_t)(second - JIM_PARAM_COUNT));
-            for (unsigned p = JIM_PARAM_COUNT; p < second; p++) {
-                put16(&w, (uint16_t)sound->voice[p]);
-            }
-            chunk_end(&w, at);
-            if (sound->voice_count > VOI2_END) { /* E314: the settings since: a chunk an older JimOS skips */
-                at = chunk_begin(&w, "VOI3");
-                put8(&w, (uint8_t)(sound->voice_count - VOI2_END));
-                for (unsigned p = VOI2_END; p < sound->voice_count; p++) {
-                    put16(&w, (uint16_t)sound->voice[p]);
-                }
-                chunk_end(&w, at);
-            }
-        }
-    }
-    if (sound->has_voice && sound->has_curve) { /* E292: the envelope's curve */
-        const jim_curve *c = &sound->curve;
-        if (!jim_curve_ok(c)) {
-            return -1;
-        }
         at = chunk_begin(&w, "CURV");
         put8(&w, c->held);
         put8(&w, c->released);
@@ -203,11 +179,6 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
             put32(&w, (uint32_t)c->segment[i].rate);
         }
         chunk_end(&w, at);
-    }
-    if (sound->has_voice && sound->has_tuning) {
-        if (!jim_tuning_ok(&sound->tuning)) {
-            return -1;
-        }
         at = chunk_begin(&w, "TUNE");
         for (unsigned i = 0; i < 12u; i++) {
             put16(&w, (uint16_t)sound->tuning.offset[i]);
@@ -292,15 +263,11 @@ JIM_COLD static int read_module(reader *r, jim_sound_module *m, int is_mod)
     get_bytes(r, m->id, id);
     m->id[id] = 0;
     m->state_version = (uint16_t)get16(r);
-    const uint32_t values = get8(r);
-    for (uint32_t p = 0; p < values; p++) {
-        const uint32_t v = get16(r);
-        if (p < JIM_PARAM_COUNT) {
-            m->values[p] = (int16_t)v;
-        }
+    if (get8(r) != JIM_PARAM_COUNT) {
+        return -1;
     }
-    for (uint32_t p = values; p < JIM_PARAM_COUNT; p++) {
-        m->values[p] = JIM_SOUND_NO_VALUE;
+    for (uint32_t p = 0; p < JIM_PARAM_COUNT; p++) {
+        m->values[p] = (int16_t)get16(r);
     }
     const uint32_t sample = get8(r);
     if (sample >= JIM_SAMPLE_NAME_MAX) {
@@ -337,8 +304,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
         return JIM_SOUND_TRUNCATED;
     }
     reader h = { in, 4, HEADER, 0 };
-    const uint32_t format = get16(&h);
-    (void)get16(&h); /* flags: none yet */
+    const uint32_t format = get32(&h);
     const uint32_t body = get32(&h), crc = get32(&h);
     if (body > bytes - HEADER) {
         return JIM_SOUND_TRUNCATED;
@@ -346,17 +312,15 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     if (jim_sound_crc32(in + HEADER, body) != crc) {
         return JIM_SOUND_CORRUPT;
     }
-    if (format > JIM_SOUND_FORMAT) {
-        return JIM_SOUND_NEWER;
+    if (format != JIM_SOUND_FORMAT) {
+        return JIM_SOUND_OTHER_FORMAT;
     }
     sound->name[0] = 0;
     sound->channel = 0xFF;
     sound->count = 0;
     sound->has_voice = 0;
-    sound->voice_count = 0;
-    sound->has_curve = 0;
-    sound->has_tuning = 0;
     sound->has_drum_env = 0;
+    int has_curve = 0, has_tuning = 0;
     sound->expression[0] = 0;
     sound->mod_count = 0;
     uint32_t at = HEADER;
@@ -394,32 +358,13 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             }
             sound->mod_count++;
         } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == 'C') {
-            if (get8(&r) != JIM_PARAM_COUNT) {
+            if (get8(&r) != JIM_EXPRESSION_SYNTH_SETTINGS) {
                 return JIM_SOUND_MALFORMED;
             }
-            for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-                sound->voice[p] = (int16_t)get16(&r);
+            for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
+                sound->voice[p] = p < JIM_EXPRESSION_SYNTH_SETTINGS ? (int16_t)get16(&r) : 0;
             }
             sound->has_voice = 1;
-            sound->voice_count = sound->voice_count > JIM_PARAM_COUNT ? sound->voice_count : JIM_PARAM_COUNT;
-        } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '2') {
-            const uint32_t more = get8(&r);
-            if (more < 1u || more > VOI2_END - JIM_PARAM_COUNT) {
-                return JIM_SOUND_MALFORMED;
-            }
-            for (unsigned p = 0; p < more; p++) {
-                sound->voice[JIM_PARAM_COUNT + p] = (int16_t)get16(&r);
-            }
-            sound->voice_count = (uint8_t)(JIM_PARAM_COUNT + more);
-        } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '3') {
-            const uint32_t more = get8(&r); /* E314: after a whole VOI2 */
-            if (more < 1u || more > JIM_EXPRESSION_MAX - VOI2_END || sound->voice_count != VOI2_END) {
-                return JIM_SOUND_MALFORMED;
-            }
-            for (unsigned p = 0; p < more; p++) {
-                sound->voice[VOI2_END + p] = (int16_t)get16(&r);
-            }
-            sound->voice_count = (uint8_t)(VOI2_END + more);
         } else if (tag[0] == 'C' && tag[1] == 'U' && tag[2] == 'R' && tag[3] == 'V') {
             jim_curve *curve = &sound->curve;
             *curve = (jim_curve){ 0 };
@@ -435,7 +380,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             if (r.failed || !jim_curve_ok(curve)) {
                 return JIM_SOUND_MALFORMED;
             }
-            sound->has_curve = 1;
+            has_curve = 1;
         } else if (tag[0] == 'T' && tag[1] == 'U' && tag[2] == 'N' && tag[3] == 'E') {
             sound->tuning.zero = 0;
             for (unsigned i = 0; i < 12u; i++) {
@@ -445,7 +390,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             if (r.failed || !jim_tuning_ok(&sound->tuning)) {
                 return JIM_SOUND_MALFORMED;
             }
-            sound->has_tuning = 1;
+            has_tuning = 1;
         } else if (tag[0] == 'D' && tag[1] == 'E' && tag[2] == 'N' && tag[3] == 'V') {
             if (get8(&r) != 4u) {
                 return JIM_SOUND_MALFORMED;
@@ -461,13 +406,16 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             }
             get_bytes(&r, sound->expression, id);
             sound->expression[id] = 0;
-        } /* any other chunk: from a newer JimOS, skipped */
+        } else {
+            return JIM_SOUND_MALFORMED; /* a chunk this format doesn't have */
+        }
         if (r.failed) {
             return JIM_SOUND_MALFORMED;
         }
         at += 8u + ((length + 3u) & ~3u);
     }
-    if (!sound->name[0] || sound->channel > JIM_SOUND_DRUM || !sound->count || sound->modules[0].place != 0) {
+    if (!sound->name[0] || sound->channel > JIM_SOUND_DRUM || !sound->count || sound->modules[0].place != 0 ||
+        has_curve != sound->has_voice || has_tuning != sound->has_voice) { /* the expression is whole or not there */
         return JIM_SOUND_MALFORMED;
     }
     for (unsigned i = 1; i < sound->count; i++) {
@@ -505,11 +453,12 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
      * (E292); one that doesn't leaves the channel's as they are. No expression module named: the channel's kept. */
     const int styled = (jim_os_module_capabilities(module) & JIM_MODFILE_CAP_EXPRESSION) != 0;
     sound->has_voice = (uint8_t)(styled && channel == JIM_SOUND_SYNTH);
-    sound->voice_count = sound->has_voice ? JIM_EXPRESSION_SYNTH_SETTINGS : 0u;
     for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
-        sound->voice[p] = p < sound->voice_count ? jim_state_style_initial(0, p) : 0;
+        sound->voice[p] = sound->has_voice ? jim_state_style_initial(0, p) : 0;
     }
-    sound->has_curve = sound->has_tuning = 0;
+    jim_curve_classic(&sound->curve, jim_state_style_initial(0, 0), jim_state_style_initial(0, 1),
+                      jim_state_style_initial(0, 2), jim_state_style_initial(0, 3));
+    sound->tuning = (jim_tuning){ 0 };
     sound->has_drum_env = (uint8_t)(styled && channel == JIM_SOUND_DRUM);
     for (unsigned p = 0; p < 4u; p++) {
         sound->drum_env[p] = sound->has_drum_env ? jim_state_style_initial(1, p) : 0;
@@ -632,9 +581,7 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     /* E283: the channel's expression (T2), kept with the sound of an instrument that plays by it */
     const int styled = (jim_os_module_capabilities(source) & JIM_MODFILE_CAP_EXPRESSION) != 0;
     sound->has_voice = (uint8_t)(channel == JIM_UNIT_SYNTH && styled);
-    sound->voice_count = sound->has_voice ? JIM_EXPRESSION_SYNTH_SETTINGS : 0u;
-    sound->has_curve = sound->has_tuning = sound->has_voice; /* E292: its curve and tuning with it */
-    if (sound->has_voice) {
+    if (sound->has_voice) { /* E292: its curve and tuning with it */
         jim_os_voice_bank(channel, sound->voice, &sound->curve, &sound->tuning);
     }
     /* E163: drum mode's T2, kept with the sound */
@@ -769,10 +716,8 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
         }
     }
     if (sound->has_voice && channel == JIM_UNIT_SYNTH) {
-        /* E283: asked of the core's expression, whole (os.c). E292: with its curve and tuning; a sound from before
-         * has neither: the classic curve of its four values, equal temperament, the settings since at their start */
-        jim_os_set_voice_bank(channel, sound->voice, sound->voice_count, sound->has_curve ? &sound->curve : 0,
-                              sound->has_tuning ? &sound->tuning : 0);
+        /* E283: asked of the core's expression, whole (os.c), with its curve and tuning (E292) */
+        jim_os_set_voice_bank(channel, sound->voice, &sound->curve, &sound->tuning);
     }
     if (sound->has_drum_env && channel == JIM_UNIT_DRUM) {
         jim_os_set_drum_env(sound->drum_env); /* E163: likewise */

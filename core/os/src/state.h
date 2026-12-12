@@ -173,8 +173,6 @@ unsigned jim_state_style_count(unsigned channel);
 q15 jim_state_style_initial(unsigned channel, unsigned setting);
 /* E292: the shapes at start: the classic curve at the row's four starting values, equal temperament. */
 void jim_state_shapes_initial(jim_play_shapes *shapes);
-/* The classic curve of a row's first four values, as a sound from before E292 means them (it kept no curve). */
-void jim_state_curve_of_row(jim_curve *out, const q15 *row);
 
 void jim_state_init(jim_state_work *w);
 /* Applies one action (any type the host knows; an unknown type or a value out of range changes nothing). */

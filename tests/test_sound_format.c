@@ -304,7 +304,7 @@ static void test_exact_bytes(void)
      * (1+1+15+2+1+16+1+4+1 = 42); the last byte of each: off */
     CHECK_EQ_I(n, 16 + 16 + 12 + 80 + 52);
     CHECK(file[0] == 'J' && file[1] == 'S' && file[2] == 'N' && file[3] == 'D');
-    CHECK_EQ_I(file[4] | file[5] << 8, JIM_SOUND_FORMAT);
+    CHECK_EQ_I(file[4] | file[5] << 8 | file[6] << 16 | (uint32_t)file[7] << 24, JIM_SOUND_FORMAT);
     CHECK_EQ_I(file[8] | file[9] << 8 | file[10] << 16 | (uint32_t)file[11] << 24, n - 16);
     CHECK(file[16] == 'N' && file[17] == 'A' && file[18] == 'M' && file[19] == 'E');
     CHECK_EQ_I(file[20], 6);
@@ -321,7 +321,7 @@ static void test_exact_bytes(void)
     CHECK_EQ_I(file[86], 27);                /* the sample's path: its length, then it */
     CHECK(file[87] == 'c' && file[113] == 'w');
     CHECK_EQ_I(file[52 + 71], 0);            /* on */
-    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0xF1145581u); /* the whole file: changes only with the format */
+    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x3BCBAE34u); /* the whole file: changes only with the format */
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -407,118 +407,99 @@ static void test_round_trip(void)
     CHECK(same);
 }
 
-/* ADR 0009: the voice bank (T2) kept with a sound: the VOIC chunk, read back as written; a file without one has none. */
-static void test_voice_bank(void)
+/* A curve and a tuning the core plays, for a sound with an expression. */
+static void some_shapes(jim_sound *sound)
+{
+    sound->curve = (jim_curve){ .held = 3, .released = 2, .loop = 2 };
+    sound->curve.segment[0] = (jim_curve_segment){ .kind = JIM_CURVE_HOLD, .rate = 40 };
+    sound->curve.segment[1] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX, .rate = 1 << 24 };
+    sound->curve.segment[2] = (jim_curve_segment){ .kind = JIM_CURVE_EASE, .target = Q31_MAX / 3, .rate = 2000000000 };
+    sound->curve.segment[3] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX / 2, .rate = 1 << 26 };
+    sound->curve.segment[4] = (jim_curve_segment){ .kind = JIM_CURVE_FALL, .target = 0, .rate = 2100000000 };
+    sound->tuning = (jim_tuning){ .offset = { 0, -100, 39, 156, -137, -20, -117, 20, -78, -156, 176, -117 },
+                                  .reference = -318 };
+}
+
+/* Where a chunk starts in `file` (its tag), or 0. */
+static uint32_t chunk_at(int32_t n, const char *tag)
+{
+    for (uint32_t i = 16; i + 4 <= (uint32_t)n; i += 4) {
+        if (file[i] == tag[0] && file[i + 1] == tag[1] && file[i + 2] == tag[2] && file[i + 3] == tag[3]) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+/* `copy`, `n` bytes of it, with the header's CRC made right again (a test changed its body). */
+static void crc_again(int32_t n)
+{
+    const uint32_t crc = jim_sound_crc32(copy + 16, (uint32_t)n - 16u);
+    copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
+}
+
+/* The synth channel's expression (T2) kept with a sound: its settings in one chunk (VOIC), its curve (CURV) and its
+ * tuning (TUNE), read back as written; a file without them has none; a file with some of them is refused. */
+static void test_expression(void)
 {
     const int32_t plain = encoded();
     CHECK(plain > 0);
     CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)plain), JIM_SOUND_OK);
     CHECK_EQ_I(b.has_voice, 0);
     a.has_voice = 1;
-    for (int p = 0; p < 8; p++) {
+    for (unsigned p = 0; p < JIM_EXPRESSION_SYNTH_SETTINGS; p++) {
         a.voice[p] = (int16_t)(1000 * p + 7);
     }
+    some_shapes(&a);
+    CHECK(jim_curve_ok(&a.curve) && jim_tuning_ok(&a.tuning));
     const int32_t n = encoded();
-    CHECK_EQ_I(n, plain + 8 + 1 + 16 + 3); /* the chunk: tag and length, count, eight values, padding */
+    /* VOIC: tag and length, the count, nineteen values, padding; CURV: held, released, loop, then a kind, a target
+     * and a rate a segment; TUNE: twelve offsets and the reference, padded */
+    CHECK_EQ_I(n, plain + (8 + 1 + 38 + 1) + (8 + 3 + 5 * 9) + (8 + 26 + 2));
     CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
     CHECK_EQ_I(b.has_voice, 1);
     CHECK_EQ_I(b.voice[0], 7);
     CHECK_EQ_I(b.voice[7], 7007);
-    CHECK_EQ_I(b.voice_count, 8); /* E293: a sound from before the settings since: they start as a channel does */
-    /* with them: VOI2 after it, read back as written; VOIC is what it was, so an older JimOS reads its eight */
-    a.voice_count = 16;
-    for (int p = 8; p < 16; p++) {
-        a.voice[p] = (int16_t)(2000 * p + 3);
-    }
-    const int32_t more = encoded();
-    CHECK_EQ_I(more, n + 8 + 1 + 16 + 3);
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)more), JIM_SOUND_OK);
-    CHECK_EQ_I(b.voice_count, 16);
-    CHECK_EQ_I(b.voice[7], 7007);
-    CHECK_EQ_I(b.voice[8], 16003);
-    CHECK_EQ_I(b.voice[15], 30003);
-    a.voice_count = 11; /* fewer (a file from a version between): those, and the count */
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)encoded()), JIM_SOUND_OK);
-    CHECK_EQ_I(b.voice_count, 11);
-    CHECK_EQ_I(b.voice[10], 20003);
-    a.voice_count = 18; /* E314: the settings from the seventeenth on: VOI3, and VOI2 what it was */
-    a.voice[16] = 1234;
-    a.voice[17] = 32767;
-    const int32_t third = encoded();
-    CHECK_EQ_I(third, more + 8 + 1 + 4 + 3);
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)third), JIM_SOUND_OK);
-    CHECK_EQ_I(b.voice_count, 18);
-    CHECK_EQ_I(b.voice[15], 30003);
-    CHECK_EQ_I(b.voice[16], 1234);
-    CHECK_EQ_I(b.voice[17], 32767);
-    a.voice_count = 19; /* E352: the bend glide, synced to 1/4: VOI3 of three */
-    a.voice[18] = 26213;
-    const int32_t fourth = encoded();
-    CHECK_EQ_I(fourth, third); /* two bytes more in the chunk, inside its padding */
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)fourth), JIM_SOUND_OK);
-    CHECK_EQ_I(b.voice_count, 19);
-    CHECK_EQ_I(b.voice[17], 32767);
-    CHECK_EQ_I(b.voice[18], 26213);
-    a.voice_count = JIM_EXPRESSION_MAX + 1; /* more than an expression can have: not written */
-    CHECK(encoded() < 0);
-    a.voice_count = 0;
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)encoded()), JIM_SOUND_OK);
-    CHECK_EQ_I(b.has_curve, 0); /* a sound saved before E292: no curve in it (it plays the classic one of its four) */
-    CHECK_EQ_I(b.has_tuning, 0);
-    a.has_voice = 0;
-}
-
-/* E292: the envelope's curve and the tuning kept with a sound's voice bank: CURV and TUNE, read back as written; one
- * the core wouldn't play isn't written, and one in a file is refused. */
-static void test_shapes(void)
-{
-    a.has_voice = 1;
-    const int32_t plain = encoded();
-    a.has_curve = 1;
-    a.curve = (jim_curve){ .held = 3, .released = 2, .loop = 2 };
-    a.curve.segment[0] = (jim_curve_segment){ .kind = JIM_CURVE_HOLD, .rate = 40 };
-    a.curve.segment[1] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX, .rate = 1 << 24 };
-    a.curve.segment[2] = (jim_curve_segment){ .kind = JIM_CURVE_EASE, .target = Q31_MAX / 3, .rate = 2000000000 };
-    a.curve.segment[3] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX / 2, .rate = 1 << 26 };
-    a.curve.segment[4] = (jim_curve_segment){ .kind = JIM_CURVE_FALL, .target = 0, .rate = 2100000000 };
-    CHECK(jim_curve_ok(&a.curve));
-    int32_t n = encoded();
-    CHECK_EQ_I(n, plain + 8 + 3 + 5 * 9); /* tag and length; held, released, loop; a kind, a target and a rate each */
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
-    CHECK_EQ_I(b.has_curve, 1);
+    CHECK_EQ_I(b.voice[JIM_EXPRESSION_SYNTH_SETTINGS - 1], 18007);
+    CHECK_EQ_I(b.voice[JIM_EXPRESSION_MAX - 1], 0); /* past the channel's row */
     CHECK(jim_curve_same(&a.curve, &b.curve));
-    CHECK_EQ_I(b.has_tuning, 0);
-    /* the file's curve changed to one the core wouldn't play (no released part): the sound is refused */
-    {
-        uint32_t at = 0;
-        for (uint32_t i = 0; i + 4 <= (uint32_t)n; i++) {
-            if (file[i] == 'C' && file[i + 1] == 'U' && file[i + 2] == 'R' && file[i + 3] == 'V') {
-                at = i;
-            }
-        }
-        CHECK(at != 0);
-        file[at + 8 + 1] = 0;
-        CHECK(jim_sound_decode(&b, file, (uint32_t)n) != JIM_SOUND_OK);
-    }
-    a.curve.segment[1].rate = 0; /* a line that never arrives: not written */
-    CHECK(encoded() < 0);
-    a.has_curve = 0;
-    a.has_tuning = 1;
-    a.tuning = (jim_tuning){ .offset = { 0, -100, 39, 156, -137, -20, -117, 20, -78, -156, 176, -117 },
-                             .reference = -318 };
-    n = encoded();
-    CHECK_EQ_I(n, plain + 8 + 26 + 2); /* twelve offsets and the reference, padded */
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
-    CHECK_EQ_I(b.has_curve, 0);
-    CHECK_EQ_I(b.has_tuning, 1);
     for (int i = 0; i < 12; i++) {
         CHECK_EQ_I(b.tuning.offset[i], a.tuning.offset[i]);
     }
     CHECK_EQ_I(b.tuning.reference, -318);
+    CHECK(same_sound(&a, &b));
+    const uint32_t voic = chunk_at(n, "VOIC"), curv = chunk_at(n, "CURV"), tune = chunk_at(n, "TUNE");
+    CHECK(voic != 0 && curv > voic && tune > curv);
+    CHECK_EQ_I(file[voic + 8], JIM_EXPRESSION_SYNTH_SETTINGS);
+    /* another count of settings: not this format */
+    for (int32_t i = 0; i < n; i++) {
+        copy[i] = file[i];
+    }
+    copy[voic + 8] = 8;
+    crc_again(n);
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
+    copy[voic + 8] = JIM_EXPRESSION_SYNTH_SETTINGS;
+    /* the file's curve changed to one the core wouldn't play (no released part): the sound is refused */
+    copy[curv + 8 + 1] = 0;
+    crc_again(n);
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
+    copy[curv + 8 + 1] = 2;
+    crc_again(n);
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OK);
+    /* the settings without their tuning (the file cut before TUNE, its length and CRC right): refused */
+    {
+        const uint32_t body = tune - 16u;
+        copy[8] = (uint8_t)body, copy[9] = (uint8_t)(body >> 8), copy[10] = 0, copy[11] = 0;
+        crc_again((int32_t)tune);
+        CHECK_EQ_I(jim_sound_decode(&b, copy, tune), JIM_SOUND_MALFORMED);
+    }
+    a.curve.segment[1].rate = 0; /* a line that never arrives: not written */
+    CHECK(encoded() < 0);
+    some_shapes(&a);
     a.tuning.offset[3] = 12001; /* past an octave: not written */
     CHECK(encoded() < 0);
-    a.has_tuning = 0;
     a.has_voice = 0;
+    CHECK_EQ_I(encoded(), plain); /* without the expression its shapes aren't looked at */
 }
 
 /* E163: drum mode's dynamic envelope kept with a sound: the DENV chunk, read back as written; a file without one has
@@ -605,10 +586,14 @@ static void test_expression_module(void)
     a.expression[0] = 0;
     jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_engine_bricks, 0);
     CHECK_EQ_I(b.has_voice, 1);
-    CHECK_EQ_I(b.voice_count, JIM_EXPRESSION_SYNTH_SETTINGS);
     CHECK_EQ_I(b.voice[0], jim_state_style_initial(0, 0));
     CHECK_EQ_I(b.voice[JIM_EXPRESSION_SYNTH_SETTINGS - 1], jim_state_style_initial(0, JIM_EXPRESSION_SYNTH_SETTINGS - 1));
-    CHECK_EQ_I(b.has_curve, 0); /* the classic curve of its four, as a channel starts */
+    { /* the classic curve of its four, as a channel starts, and equal temperament */
+        jim_curve classic;
+        jim_curve_classic(&classic, b.voice[0], b.voice[1], b.voice[2], b.voice[3]);
+        CHECK(jim_curve_same(&b.curve, &classic));
+        CHECK(jim_tuning_ok(&b.tuning) && b.tuning.reference == 0 && b.tuning.offset[7] == 0);
+    }
     CHECK_EQ_I(b.expression[0], 0);
     jim_sound_from_preset(&b, JIM_SOUND_DRUM, &jim_engine_drumsynth, 0);
     CHECK_EQ_I(b.has_voice, 0);
@@ -631,9 +616,14 @@ static void test_refusals(void)
     copy[30] ^= 1u; /* a byte of the body: the CRC catches it */
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_CORRUPT);
     copy[30] ^= 1u;
-    copy[4] = 2; /* a newer format */
-    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_NEWER);
-    copy[4] = 1;
+    copy[4] = JIM_SOUND_FORMAT + 1u; /* a newer format, and the one before: only this JimOS's is read */
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OTHER_FORMAT);
+    copy[4] = JIM_SOUND_FORMAT - 1u;
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OTHER_FORMAT);
+    copy[4] = JIM_SOUND_FORMAT;
+    copy[6] = 1; /* the format is 32 bits: its upper half isn't flags */
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OTHER_FORMAT);
+    copy[6] = 0;
     /* a chunk longer than the file, with a CRC that matches it */
     copy[20] = 200;
     const uint32_t crc = jim_sound_crc32(copy + 16, (uint32_t)n - 16u);
@@ -641,7 +631,7 @@ static void test_refusals(void)
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
 }
 
-/* A file with a chunk this JimOS doesn't know (from a newer one) reads: the chunk is skipped. */
+/* A file with a chunk this format doesn't have is refused: one format, read whole or not at all. */
 static void test_unknown_chunk(void)
 {
     const int32_t n = encoded();
@@ -655,8 +645,7 @@ static void test_unknown_chunk(void)
     const uint32_t total = (uint32_t)n + 12u, body = total - 16u, crc = jim_sound_crc32(copy + 16, body);
     copy[8] = (uint8_t)body, copy[9] = (uint8_t)(body >> 8), copy[10] = 0, copy[11] = 0;
     copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
-    CHECK_EQ_I(jim_sound_decode(&b, copy, total), JIM_SOUND_OK);
-    CHECK(same_sound(&a, &b));
+    CHECK_EQ_I(jim_sound_decode(&b, copy, total), JIM_SOUND_MALFORMED);
 }
 
 static void test_encode_limits(void)
@@ -688,8 +677,7 @@ int main(void)
     RUN(test_modulators);
     RUN(test_round_trip);
     RUN(test_long_path);
-    RUN(test_voice_bank);
-    RUN(test_shapes);
+    RUN(test_expression);
     RUN(test_drum_env);
     RUN(test_factory_presets);
     RUN(test_expression_module);

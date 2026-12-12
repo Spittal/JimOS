@@ -7,7 +7,7 @@
 
 #define JIM_MIXER_TRACKS_MAX 16u /* tracks it keeps a level and pan for: a table size, not a design limit; tracks
                                   * beyond it are mixed at unity, centred */
-#define JIM_MIXER_STATE_SAVE 2u  /* state_version: 2 (E350) adds the sends; 1 still loads */
+#define JIM_MIXER_STATE_SAVE 2u  /* state_version: the levels, the pans, the track chosen, the sends */
 
 extern const jim_module jim_engine_mixer;
 

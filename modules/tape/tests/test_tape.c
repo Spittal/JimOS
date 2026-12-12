@@ -825,7 +825,7 @@ static void test_settings_saved(void)
     CHECK(note_is("tape.track", "3"));
     CHECK(note_is("tape.zoom", "4 s"));
     CHECK(note_is("tape.loop_rec", "overdub"));
-    saved[14] = saved[15] = 0; /* saved before they were kept: as at start */
+    saved[14] = 0xFF, saved[15] = 0; /* a zoom it doesn't have: as at start */
     CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
     CHECK(note_is("tape.zoom", "8 s"));
     CHECK(note_is("tape.loop_rec", "stops"));
@@ -1229,7 +1229,7 @@ static void test_stereo_pair_edits(void)
     CHECK(note_is("tape.takes", "0"));
 }
 
-/* The links are kept with the settings (version 2); version 1 still loads, with none; the core is told again. */
+/* The links are kept with the settings; another version isn't loaded; the core is told again. */
 static void test_stereo_pairs_saved(void)
 {
     start();
@@ -1239,19 +1239,19 @@ static void test_stereo_pairs_saved(void)
     uint8_t saved[64];
     const uint32_t n = jim_engine_tape.save(state, saved, sizeof saved);
     CHECK_EQ_I(n, 25);
-    CHECK_EQ_I(jim_engine_tape.state_version, 2);
+    const uint16_t version = jim_engine_tape.state_version;
     start();
     CHECK(note_is("tape.stereo", "none"));
-    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, 2), 0);
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, version), 0);
     CHECK(note_is("tape.stereo", "3-4 7-8"));
     CHECK_EQ_I(lent.stereo, 0);
     jim_engine_tape.background(state); /* the main loop: the core told */
     CHECK_EQ_I(lent.stereo, 0x0A);
-    CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, 1), 0);
-    CHECK(note_is("tape.stereo", "none"));
-    CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, 2), -1); /* version 2 is 25 bytes */
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, (uint16_t)(version - 1u)), -1); /* the version before: not read */
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, version), -1); /* it is 25 bytes */
+    CHECK(note_is("tape.stereo", "3-4 7-8"));
     saved[24] = 0xFF;
-    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, 2), 0);
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, version), 0);
     CHECK(note_is("tape.stereo", "1-2 3-4 5-6 7-8")); /* bits past the four pairs dropped */
 }
 
@@ -1749,14 +1749,14 @@ static void test_song_loop_and_reverse(void)
     settings[16] = settings[17] = settings[18] = settings[19] = 0;
     settings[20] = (uint8_t)loop_end, settings[21] = (uint8_t)(loop_end >> 8), settings[22] = (uint8_t)(loop_end >> 16);
     settings[23] = 0;
-    CHECK_EQ_I(jim_engine_tape.load(state, settings, 24u, 1), 0); /* version 1: before the stereo pairs (E353) */
+    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, jim_engine_tape.state_version), 0);
     heard.loop = loop_end;
     play_from_start(3u * loop_end + 1000u);
     CHECK_EQ_I(heard.wrong, 0);
     CHECK_EQ_I(heard.right, 3u * loop_end + 1000u - RAMP_UP);
     heard.loop = 0;
     settings[12] = 0;
-    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, 1), 0);
+    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, jim_engine_tape.state_version), 0);
     /* backwards from the take's end, across nine chunk edges */
     send(JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0, 0);
     press(JIM_MKEY_RIGHT, 0);

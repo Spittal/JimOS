@@ -303,15 +303,15 @@ static void test_cut_sensitivity(void)
         CHECK(jim_drumsampler_part_of(state, k).start <= hit && jim_drumsampler_part_of(state, k).start >= hit - 512);
     }
     CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
-    /* saved with the sound (version 2); a version 1 save loads at the default */
+    /* saved with the sound; the version before isn't loaded */
     uint8_t blob[512];
     const uint32_t bytes = jim_engine_drumsampler.save(state, blob, sizeof blob);
     CHECK_EQ_I(jim_engine_drumsampler.state_version, 2);
     fresh();
     CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 2), 0);
     CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
-    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), 0);
-    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 5);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), -1);
+    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
     CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
 }
 
@@ -392,7 +392,7 @@ static void test_save_load_and_no_memory(void)
     CHECK(bytes > 0u && bytes <= 512u);
     CHECK_EQ_I(jim_engine_drumsampler.bulk_used(state), 48000);
     fresh();
-    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), 0);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, jim_engine_drumsampler.state_version), 0);
     CHECK_EQ_I(jim_drumsampler_length(state), 24000);
     CHECK_EQ_I(jim_drumsampler_part_of(state, 7).pitch, -4);
     CHECK_EQ_I(jim_drumsampler_part_of(state, 23).start, 23000);

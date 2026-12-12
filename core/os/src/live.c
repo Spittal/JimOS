@@ -1,19 +1,21 @@
 /*
  * The setup kept across restarts (live.h). Main loop only: JIM_COLD throughout.
  *
- * The file, live/setup: "JLIV", u8 version (1), then records, then u32 CRC-32 of everything before it.
+ * The file, live/setup: "JLIV", u8 version (LIVE_VERSION), then records in this order, then u32 CRC-32 of everything
+ * before it.
  *   'C' u8 channel (0 synth, 1 drum), u32 length, the channel's eight sounds (jim_sounds_export)
  *   'P' u8 unit, u8 place, u8 on (a note effect), u32 length, a one-module sound file of what the place holds (0: empty)
  *   'M' u32 length, the master's chain as a sound file: a placeholder module "master" first, then its effects and its
  *       modulators (jim_sound_capture_chain)
  *   'O' u8 channel, u8 sound, u8 user, u8 id length, the engine's id, u8 name length, the preset's name: where a sound
  *       came from (the browser's dot)
- *   'S' four u16, little-endian: the mute scenes (E358), each a mask of tape tracks. After 'W': an older JimOS stops
- *       there, having read the rest.
- *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). Last, so an
- *       older JimOS, which stops at it, has read everything else. A mode change alone isn't saved (a write at each
- *       press of a mode key); it goes with the next save, and the power switch's.
- * Unknown records end the reading (a newer JimOS's: what came before is used).
+ *   'S' four u16, little-endian: the mute scenes (E358), each a mask of tape tracks
+ *   'N' u8 which master snapshot is in use (0 M1, 1 M2), u32 length, the other's chain as a sound file (E359)
+ *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). A mode
+ *       change alone isn't saved (a write at each press of a mode key); it goes with the next save, and the power
+ *       switch's.
+ * One version: a file of any other is not read (the unit starts fresh), and a record this version doesn't have ends
+ * the reading. Nothing on a unit is kept until JimOS 1.0.0 (the owner, 2026-12-11).
  */
 #include "live.h"
 #include "modules.h"
@@ -27,6 +29,7 @@
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
+#define LIVE_VERSION 2u /* 2: the records in the order above; its sound files of format 2 (sound.h) */
 #define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
@@ -231,7 +234,7 @@ JIM_COLD static int32_t make(void)
 {
     uint32_t at = 0;
     file[at++] = 'J', file[at++] = 'L', file[at++] = 'I', file[at++] = 'V';
-    file[at++] = 1;
+    file[at++] = LIVE_VERSION;
     for (unsigned c = 0; c < 2u; c++) {
         if (LIVE_MAX - at < 10u) {
             return -1;
@@ -310,23 +313,15 @@ JIM_COLD static int32_t make(void)
             }
         }
     }
-    if (LIVE_MAX - at < 6u) {
-        return -1;
-    }
-    file[at++] = 'W'; /* the mode on screen: last (the format above) */
-    file[at++] = (uint8_t)jim_os_mode_now();
-    if (LIVE_MAX - at < 4u + 2u * JIM_OS_SCENES + 1u) {
+    if (LIVE_MAX - at < 1u + 2u * JIM_OS_SCENES + 6u + other_bytes + 2u + 4u) {
         return -1;
     }
     uint16_t scenes[JIM_OS_SCENES];
     jim_os_scenes(scenes);
-    file[at++] = 'S'; /* E358: after 'W', which an older JimOS stops at */
+    file[at++] = 'S'; /* E358: the mute scenes */
     for (unsigned k = 0; k < JIM_OS_SCENES; k++) {
         file[at++] = (uint8_t)scenes[k];
         file[at++] = (uint8_t)(scenes[k] >> 8);
-    }
-    if (LIVE_MAX - at < 10u + other_bytes) {
-        return -1;
     }
     file[at++] = 'N'; /* E359: which master snapshot is in use, and the other's file */
     file[at++] = live.master_now;
@@ -335,6 +330,8 @@ JIM_COLD static int32_t make(void)
     for (uint32_t i = 0; i < other_bytes; i++) {
         file[at++] = other_master[i];
     }
+    file[at++] = 'W'; /* the mode on screen */
+    file[at++] = (uint8_t)jim_os_mode_now();
     put32(file + at, jim_sound_crc32(file, at));
     return (int32_t)(at + 4u);
 }
@@ -389,8 +386,8 @@ JIM_COLD static void restore(uint32_t bytes)
         jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is damaged: starting fresh");
         return;
     }
-    if (file[4] != 1u) {
-        jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is from a newer JimOS: starting fresh");
+    if (file[4] != LIVE_VERSION) {
+        jim_hal_log(JIM_LOG_WARN, "live", "the saved setup is from another JimOS: starting fresh");
         return;
     }
     const uint32_t end = bytes - 4u;
@@ -437,9 +434,8 @@ JIM_COLD static void restore(uint32_t bytes)
             for (unsigned i = 0; i < PLACE_COUNT; i++) {
                 kept |= places[i].unit == unit && places[i].place == place;
             }
-            if (!kept) { /* not a place this JimOS keeps */
-                at += 8u + n;
-                continue;
+            if (!kept) { /* not a place the setup keeps: not this version's record */
+                break;
             }
             if (!n) {
                 if (jim_os_slot_module(unit, place) &&
@@ -456,9 +452,8 @@ JIM_COLD static void restore(uint32_t bytes)
                         jim_hal_log(JIM_LOG_WARN, "live", "a module's settings couldn't be loaded");
                     }
                 } else if (!e) {
-                    /* its place left empty. Said only of a module that isn't installed: one that is, but no longer
-                     * of this place's type, is nothing missing (a setup saved while the master's place 0 held an
-                     * effect, E280 to E291: E300) */
+                    /* its place left empty. Said only of a module that isn't installed: one that is, but not of
+                     * this place's type (its file replaced by another kind's since), is nothing missing */
                     if (!jim_audio_find(m->id)) {
                         jim_modules_missing("a module of the saved setup", m->id);
                     }

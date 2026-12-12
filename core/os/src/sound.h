@@ -4,7 +4,7 @@
  *
  * The file: all integers little-endian, every chunk padded to 4 bytes.
  *
- *   header  "JSND", u16 format (1), u16 flags (0), u32 bytes after the header, u32 CRC-32 of those bytes
+ *   header  "JSND", u32 format (JIM_SOUND_FORMAT), u32 bytes after the header, u32 CRC-32 of those bytes
  *   chunk   4-char tag, u32 length, data, padding
  *     NAME  the sound's name: 1-12 printable ASCII characters
  *     CHAN  u8: 0 synth, 1 drum
@@ -14,27 +14,24 @@
  *           "content/audio/drum/kick.raw"; the owner: samples live apart from sounds, a sound only names one;
  *           E139), u32 state length, the state (what the module's save() wrote)
  *           then u8 1 if the player turned it off (white's click)
- *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
+ *     MODU  a modulator, in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
  *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)
- *     VOIC  the synth channel's expression (T2, ADR 0009; optional): u8 count (8), its first eight settings as q15
- *           (i16). E292: the first four are the expression page's own knobs; a file with no CURV is from before the
- *           envelope was a curve, and its curve is the classic one of those four (jim_curve_classic).
- *     VOI2  its settings from the ninth on (E293; optional): u8 count (1..8), the settings as q15 (i16). Without it
- *           they are at their defaults.
- *     VOI3  its settings from the seventeenth on (E314; optional, after a VOI2 of eight): u8 count (1..4), the
- *           settings as q15 (i16). Without it they are at their defaults; a JimOS from before E314 skips it and
- *           reads the rest of the sound as it always did.
- *     CURV  the envelope's curve (E292, jim/dsp/curve.h; optional): u8 held, u8 released, u8 loop, then for each
- *           segment u8 kind, i32 target, i32 rate. One that isn't valid (jim_curve_ok) makes the file malformed.
- *     TUNE  the tuning (E293, jim/dsp/voice.h's jim_tuning; optional): twelve i16 offsets, i16 reference, in tenths
- *           of a cent. Without it: equal temperament.
+ *     The synth channel's expression (T2; optional, for an instrument that plays by it): all three chunks or none.
+ *     VOIC  its settings: u8 count (JIM_EXPRESSION_SYNTH_SETTINGS), the settings as q15 (i16), in jim/module.h's
+ *           order. The first four are the expression page's own knobs.
+ *     CURV  the envelope's curve (jim/dsp/curve.h): u8 held, u8 released, u8 loop, then for each segment u8 kind,
+ *           i32 target, i32 rate. One that isn't valid (jim_curve_ok) makes the file malformed.
+ *     TUNE  the tuning (jim/dsp/voice.h's jim_tuning): twelve i16 offsets, i16 reference, in tenths of a cent.
  *     DENV  the dynamic envelope (drum mode's T2, E163; optional): u8 count (4), the settings as q15 (i16), in
  *           jim/dsp/drum_env.h's order (attack, middle, release, region)
- *     EXPR  the channel's expression module (T2, E335; optional): u8 id length, its id. Without it (a sound from
- *           before, a factory preset) the channel keeps the expression module it has; a JimOS from before skips it.
+ *     EXPR  the channel's expression module (T2, E335; optional): u8 id length, its id. Without it (a factory
+ *           preset) the channel keeps the expression module it has.
  *
- * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
+ * One format: a file of any other format number is refused (JIM_SOUND_OTHER_FORMAT), and so is one with a chunk or a
+ * count this format doesn't have (JIM_SOUND_MALFORMED). Nothing on a unit is kept until JimOS 1.0.0 (the owner,
+ * 2026-12-11), so no older file is read; from 1.0.0 on a change to the format takes a new number and the reading of
+ * the one before.
  * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
  */
 #ifndef JIM_OS_SOUND_H
@@ -46,15 +43,15 @@
 #include "jim/module.h"
 #include "jim/os.h"
 
-/* Main-loop buffers off L1 (the core's state there is nearly full, E88): in SDRAM on the unit, NOLOAD and not zeroed,
- * so only for what is written before it is read. */
+/* Main-loop buffers off L1 (the core's state there is nearly full, E88): in SDRAM on the unit, zeroed at start with
+ * the rest of .sdram (op1.ld, E188). */
 #if defined(__bfin__)
 #define JIM_OS_SLOW __attribute__((section(".sdram")))
 #else
 #define JIM_OS_SLOW
 #endif
 
-#define JIM_SOUND_FORMAT 1u
+#define JIM_SOUND_FORMAT 2u /* 2: the expression's settings in one chunk, the header's format 32 bits */
 #define JIM_SOUND_MAX 4096u    /* a whole sound file, at most (2048 until the endless sequencer's chords, 2026-12-03) */
 #define JIM_STATE_MAX 1024u    /* one module's state, at most (a drum kit: 384; endless with 128 steps of 4-note chords: 641) */
 #define JIM_SOUND_ID_MAX 48u   /* a module's id, with its terminator */
@@ -70,7 +67,7 @@ enum {
     JIM_SOUND_NOT_A_SOUND = -1, /* no "JSND" */
     JIM_SOUND_TRUNCATED = -2,   /* shorter than it says */
     JIM_SOUND_CORRUPT = -3,     /* the CRC doesn't match */
-    JIM_SOUND_NEWER = -4,       /* made by a newer JimOS */
+    JIM_SOUND_OTHER_FORMAT = -4, /* not this JimOS's format (JIM_SOUND_FORMAT) */
     JIM_SOUND_MALFORMED = -5,   /* a chunk or a field out of bounds, or a required chunk missing */
 };
 
@@ -91,10 +88,9 @@ typedef struct jim_sound {
     char name[JIM_NAME_MAX + 1u];
     uint8_t channel; /* JIM_SOUND_SYNTH or JIM_SOUND_DRUM */
     uint8_t count;   /* modules: the source first */
-    uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
-    uint8_t voice_count;              /* how many of its settings the file had (8: VOIC alone); encoding writes them all */
-    int16_t voice[JIM_EXPRESSION_MAX]; /* its settings, q15 (jim/dsp/voice.h's order) */
-    uint8_t has_curve, has_tuning;    /* E292: the expression's shapes kept with it (a file from before has neither) */
+    uint8_t has_voice;                /* the synth channel's expression is kept with the sound (an instrument that
+                                       * plays by it): its settings, its curve and its tuning */
+    int16_t voice[JIM_EXPRESSION_MAX]; /* its settings, q15 (jim/module.h's order); those the channel hasn't: 0 */
     jim_curve curve;
     jim_tuning tuning;
     uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a drum) */

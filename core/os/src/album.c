@@ -65,7 +65,7 @@ JIM_COLD void jim_album_replaced(const jim_module *old, const jim_module *now)
 #define ALBUM_READ 2048u                    /* bytes read a pass for playback: a page, ~3 ms on the unit, so the
                                              * main loop stays smooth (E129: 8 KB made 12 ms passes); 176 KB/s needed */
 #define ALBUM_STATE "recording.state"        /* the recorder's saved state beside the recording: length, overview */
-#define ALBUM_STATE_MAX 320u                 /* its bytes at most (the recorder's: 278, E362) */
+#define ALBUM_STATE_MAX 320u                 /* its bytes at most (the recorder's: 281) */
 #define ALBUM_TAIL_MAX 40u                   /* E362: the LIST chunk with the name: 38 bytes at most */
 
 JIM_COLD static void put32(uint8_t *at, uint32_t v)
@@ -120,7 +120,7 @@ JIM_COLD static int album_wav_name(char out[JIM_ALBUM_NAME_MAX + 1u], uint32_t d
         return -2;
     }
     if (n < 12 || !is_tag(t, "LIST") || !is_tag(t + 8, "INFO")) {
-        return 0; /* none: a recording from before E362, or unnamed */
+        return 0; /* none: unnamed */
     }
     const uint32_t list = get32(t + 4), end = list < (uint32_t)n - 8u ? 8u + list : (uint32_t)n;
     for (uint32_t at = 12u; at + 8u <= end;) {
@@ -137,8 +137,8 @@ JIM_COLD static int album_wav_name(char out[JIM_ALBUM_NAME_MAX + 1u], uint32_t d
     return 0;
 }
 
-/* At start: the recording's length and overview, from its state file, or (an older recording) its WAV header. 1 if
- * still waiting for storage. */
+/* At start: the recording's length, overview and name, from the recorder's state file beside it. A recording
+ * without one the recorder loads isn't read back (the next recording replaces it). 1 if still waiting for storage. */
 JIM_COLD static int album_read_state(const jim_module *e, void *state)
 {
     _Alignas(8) uint8_t saved[ALBUM_STATE_MAX];
@@ -155,12 +155,9 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     if (album_wav_name(album_load.wav_name, data) == -2) { /* E362: the name it holds */
         return 1;
     }
-    if (n >= 4) {
-        jim_module_call_load(e, state, saved, (uint32_t)n, e->state_version);
-    } else {
-        _Alignas(8) const uint8_t length[4] = { (uint8_t)(data / 4u), (uint8_t)(data / 4u >> 8), (uint8_t)(data / 4u >> 16),
-                                    (uint8_t)(data / 4u >> 24) };
-        jim_module_call_load(e, state, length, 4u, e->state_version);
+    if (n <= 0 || jim_module_call_load(e, state, saved, (uint32_t)n, e->state_version) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "album", "a recording without its state: not read back");
+        return 0;
     }
     album_load.length = data / 4u;
     char line[48], num[12];

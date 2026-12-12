@@ -3857,12 +3857,13 @@ void jim_os_drum_env(int16_t out[JIM_DRUM_ENV_SETTINGS])
 /* A whole row asked of the reducer (a sound loaded): each value on the pages' grid of 101, as the page would have left
  * it (a choice on its nearest), so a sound plays as it did before the expression was a service. Posted now if the
  * actions' queue has room, else at a later pass (jim_os_tick). */
-static void style_ask(unsigned ch, const int16_t *in, unsigned count, const jim_curve *curve, const jim_tuning *tuning)
+static void style_ask(unsigned ch, const int16_t *in, const jim_curve *curve, const jim_tuning *tuning)
 {
     static const char *const modes[] = { "poly", "mono", "legato", "unison", 0 }; /* the play mode: four choices */
+    const unsigned count = jim_state_style_count(ch);
     for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
-        if (p >= count) { /* a setting the sound is older than: as a channel starts */
-            os.style_asked[ch][p] = jim_state_style_initial(ch, p);
+        if (p >= count) { /* past the channel's row */
+            os.style_asked[ch][p] = 0;
             continue;
         }
         const int v = in[p] < 0 ? 0 : in[p];
@@ -3870,16 +3871,8 @@ static void style_ask(unsigned ch, const int16_t *in, unsigned count, const jim_
         os.style_asked[ch][p] = p < JIM_PARAM_COUNT ? jim_audio_value_q15(ch == 0 && p == JIM_VOICE_MODE ? modes : 0, on_grid)
                                                     : (q15)v; /* E293: the settings since are kept as they are */
     }
-    if (ch == 0) { /* E292: its shapes; a sound from before has none */
-        os.shapes_asked = (jim_play_shapes){ 0 };
-        if (curve && jim_curve_ok(curve)) {
-            os.shapes_asked.curve = *curve;
-        } else {
-            jim_state_curve_of_row(&os.shapes_asked.curve, os.style_asked[0]);
-        }
-        if (tuning && jim_tuning_ok(tuning)) {
-            os.shapes_asked.tuning = *tuning;
-        }
+    if (ch == 0) { /* E292: its shapes (the reducer takes each only if it is one the voices can play) */
+        os.shapes_asked = (jim_play_shapes){ .curve = *curve, .tuning = *tuning };
     }
     os.style_pending |= (uint8_t)(1u << ch);
     os.style_waiting |= (uint8_t)(1u << ch);
@@ -3891,13 +3884,12 @@ static void style_ask(unsigned ch, const int16_t *in, unsigned count, const jim_
 
 void jim_os_set_drum_env(const int16_t in[JIM_DRUM_ENV_SETTINGS])
 {
-    style_ask(1, in, JIM_EXPRESSION_DRUM_SETTINGS, 0, 0);
+    style_ask(1, in, 0, 0);
 }
 
-void jim_os_set_voice_bank(jim_unit channel, const int16_t *in, unsigned count, const jim_curve *curve,
-                           const jim_tuning *tuning)
+void jim_os_set_voice_bank(jim_unit channel, const int16_t *in, const jim_curve *curve, const jim_tuning *tuning)
 {
-    if (channel == JIM_UNIT_SYNTH) {
-        style_ask(0, in, count < JIM_EXPRESSION_SYNTH_SETTINGS ? count : JIM_EXPRESSION_SYNTH_SETTINGS, curve, tuning);
+    if (channel == JIM_UNIT_SYNTH && curve && tuning) {
+        style_ask(0, in, curve, tuning);
     }
 }

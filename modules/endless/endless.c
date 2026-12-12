@@ -500,9 +500,8 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
     return n;
 }
 
-/* Presets (ADR 0009): the steps; the settings are the host's values. Version 2: count, then each step's notes and its
- * velocity; a chord's notes but the last have their top bit set (0x80 | note), so a step of one note is two bytes, as
- * in version 1 (count, then each step's note and velocity), which loads alike. */
+/* Presets (ADR 0009): the steps; the settings are the host's values. The count, then each step's notes and its
+ * velocity; a chord's notes but the last have their top bit set (0x80 | note), so a step of one note is two bytes. */
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const endless_state *s = state;
@@ -533,13 +532,13 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     endless_state *s = state;
     const uint8_t *b = in;
-    if ((version != 1u && version != 2u) || bytes < 1u || b[0] > JIM_ENDLESS_STEPS) {
+    if (version != 2u || bytes < 1u || b[0] > JIM_ENDLESS_STEPS) {
         return -1;
     }
     uint32_t at = 1u;
     for (uint32_t i = 0; i < b[0]; i++) { /* check it all before anything changes */
         uint32_t k = 0;
-        while (at < bytes && (b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE && version == 2u) {
+        while (at < bytes && (b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE) {
             at++, k++;
         }
         if (k >= CHORD_MAX || at + 2u > bytes) {
@@ -552,7 +551,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     for (uint32_t i = 0; i < b[0]; i++) {
         uint32_t k = 0;
         uint8_t chord[CHORD_MAX - 1u];
-        while ((b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE && version == 2u) {
+        while ((b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE) {
             chord[k++] = b[at++] & 0x7Fu;
         }
         const uint8_t last = b[at++], velocity = b[at++];
@@ -771,7 +770,7 @@ const jim_module jim_engine_endless = {
     .help = { "shift + keys: record steps", "keys together: a chord on a step", "a key plays it, from c4",
               "> with keys held: longer" },
     .key_help = key_help,
-    .state_version = 2, /* chords (version 1 loads too) */
+    .state_version = 2,
     .init = init,
     .handle_event = handle_event,
     .animating = animating,

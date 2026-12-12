@@ -2766,7 +2766,7 @@ static const jim_key_help key_help[] = {
 /* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, record level,
  * track, direction, count-in, the loop and what its end does to a recording, the zoom. Not what is on the tape. A
  * multitrack's load may be given the live state between process() calls (jim/module.h): it sets plain fields only. */
-#define SETTINGS_VERSION 2u /* E353: 2 adds the stereo pairs; 1 still loads, with none */
+#define SETTINGS_VERSION 3u
 #define SETTINGS_BYTES 25u
 
 static JIM_COLD void put_u32(uint8_t *o, uint32_t v)
@@ -2792,10 +2792,10 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     o[6] = s->reverse;
     o[7] = s->count_in;
     o[8] = (uint8_t)s->rec_level, o[9] = (uint8_t)((uint16_t)s->rec_level >> 8);
-    o[10] = s->inertia, o[11] = 0x7F; /* o[10] the out level's low byte once (0xFF in what was saved then): the inertia */
+    o[10] = s->inertia, o[11] = 0; /* o[11]: padding */
     o[12] = s->loop_on;
     o[13] = s->loop_set;
-    o[14] = (uint8_t)(s->zoom + 1u); /* 0 in what was saved before: the zoom at start */
+    o[14] = s->zoom;
     o[15] = s->loop_dub;
     put_u32(o + 16, s->loop_start);
     put_u32(o + 20, s->loop_end);
@@ -2807,7 +2807,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     tape_state *s = state;
     const uint8_t *b = in;
-    if ((version != SETTINGS_VERSION || bytes < SETTINGS_BYTES) && (version != 1u || bytes < 24u)) {
+    if (version != SETTINGS_VERSION || bytes < SETTINGS_BYTES) {
         return -1;
     }
     const int32_t speed = (int32_t)get_u32(b);
@@ -2818,11 +2818,10 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     s->reverse = b[6] ? 1u : 0u;
     s->count_in = b[7] ? 1u : 0u;
     s->rec_level = (q15)((uint16_t)(b[8] | b[9] << 8) & 0x7FFFu);
-    s->zoom = b[14] && b[14] <= ZOOMS ? (uint8_t)(b[14] - 1u) : ZOOM_START;
+    s->zoom = b[14] < ZOOMS ? b[14] : ZOOM_START;
     s->loop_dub = b[15] & 1u;
     s->inertia = b[10] < INERTIAS ? b[10] : INERTIA_START;
-    s->stereo = version == SETTINGS_VERSION ? (uint8_t)(b[24] & ((1u << (TRACKS / 2u)) - 1u)) : 0u; /* the core told
-                                                                                                * at background() */
+    s->stereo = (uint8_t)(b[24] & ((1u << (TRACKS / 2u)) - 1u)); /* the core told at background() */
     if (start < end && end <= TAPE_LEN) {
         s->loop_start = start;
         s->loop_end = end;

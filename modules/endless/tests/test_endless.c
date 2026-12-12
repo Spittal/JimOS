@@ -176,14 +176,15 @@ static void test_save_load(void)
     note_run_go(&run, &jim_engine_endless, other, sizeof other, &p, F(60), 64, 12000); /* empty: nothing */
     CHECK_EQ_I(run.count, 0);
     CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 3), -1); /* a version it doesn't know */
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 1), -1);     /* short */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), -1); /* nor the one before */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 2), -1);     /* short */
     /* note_run_go clears and inits the state, so load in between by hand: init, load, then play */
     jim_module_config config = { .max_frames = 64 };
     for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) {
         other[i] = 0;
     }
     jim_engine_endless.init(other, &config);
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), 0); /* version 1 (single notes) loads as 2 */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 2), 0);
     CHECK_EQ_I(jim_engine_endless.save(other, saved + 150, 150), bytes);
     for (uint32_t i = 0; i < bytes; i++) {
         CHECK_EQ_I(saved[150 + i], saved[i]);

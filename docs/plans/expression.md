@@ -78,7 +78,7 @@ Built, E314 (the `midi` service it stands on: E313). What each point became:
 4. **The `midi` service** maps an MPE lower zone's member channels to ids at the USB edge
    (`core/os/src/mpe.c`), with the zone's bend range (48 semitones, or what the controller sets).
 5. **The expression.** Settings 16 (the notes' bend range) and 17 (what pressure does: off, level) at the end of the
-   row, whose maximum is now 20. A sound keeps them in a chunk of their own (VOI3), which an older JimOS skips.
+   row, whose maximum is now 20. A sound keeps them with the rest of the row (VOIC, core/os/src/sound.h).
 6. Mono, legato and unison: the note that sounds has every voice, and its expression goes to all of them.
 
 Left:

@@ -128,7 +128,7 @@ static JIM_COLD void share_gain(drumsampler *s)
     }
 }
 
-/* Version 2 (E162): the sensitivity in what was a spare byte (version 1: 0 there; loaded as the default). */
+/* What save() writes (state_version 2). */
 typedef struct saved {
     uint32_t length;
     jim_drumsampler_part parts[KEYS];
@@ -590,7 +590,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->cut_apply = 0;
         return 0;
     }
-    if ((version != 1u && version != 2u) || bytes != sizeof(saved)) {
+    if (version != 2u || bytes != sizeof(saved)) {
         return -1;
     }
     const saved *i = in;
@@ -610,7 +610,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     share_gain(s);
     s->threshold = (uint8_t)clamp(i->threshold, 0, THRESHOLDS - 1);
     s->rec.threshold = thresholds[s->threshold];
-    s->sensitivity = version >= 2u ? (uint8_t)clamp(i->sensitivity, 1, SENSITIVITIES) : SENSITIVITY_DEFAULT;
+    s->sensitivity = (uint8_t)clamp(i->sensitivity, 1, SENSITIVITIES);
     if (s->data) {
         s->data[s->length] = s->length ? s->data[s->length - 1u] : 0;
     }
@@ -1289,7 +1289,7 @@ const jim_module jim_engine_drumsampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "cut at hits" },
     .help = { "a key plays its part, knobs edit it", "a new sample is cut in 24" },
     .key_help = kit_keys,
-    .state_version = 2, /* E162: the cut's sensitivity; 1 still loads */
+    .state_version = 2,
     .init = init,
     .handle_event = handle_event,
     .process = process,

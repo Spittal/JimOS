@@ -198,12 +198,10 @@ int jim_os_put_loaded(jim_unit unit, unsigned place, const jim_module *module, c
 /* The synth channel's expression (T2; ADR 0020, section 3, E283): its settings as q15 (jim/module.h's
  * jim_expression_status; those the channel doesn't have 0) and, E292, its curve and tuning, read, or asked for whole
  * (the reducer applies it before the next chunk; until the state shows it, reading gives what was asked). Sounds
- * keep it (core/os/src/sound.c). Setting: `count` settings (the rest at their starting values); `curve` null: the
- * classic curve of the first four settings, as a sound from before E292 means them; `tuning` null: equal
- * temperament. The drum channel has none of these: zeros, and setting it does nothing. */
+ * keep it (core/os/src/sound.c). Setting: every setting the channel has (JIM_EXPRESSION_SYNTH_SETTINGS), its curve and
+ * its tuning. The drum channel has none of these: zeros, and setting it does nothing. */
 void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_EXPRESSION_MAX], jim_curve *curve, jim_tuning *tuning);
-void jim_os_set_voice_bank(jim_unit channel, const int16_t *in, unsigned count, const jim_curve *curve,
-                           const jim_tuning *tuning);
+void jim_os_set_voice_bank(jim_unit channel, const int16_t *in, const jim_curve *curve, const jim_tuning *tuning);
 /* The drum channel's expression (T2 in drum mode: the dynamic envelope, jim/dsp/drum_env.h): its four settings as
  * q15, read, or asked for whole, the same way. Sounds keep it (core/os/src/sound.c). */
 void jim_os_drum_env(int16_t out[4]);

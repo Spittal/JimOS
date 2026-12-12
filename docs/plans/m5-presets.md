@@ -101,7 +101,7 @@ Our own chunked binary format. None of TE's .aif layout is used. All integers ar
 chunk is padded to 4 bytes. The encoder and decoder are pure functions, so the host tests them byte for byte.
 
 ```
-header   "JSND", u16 format (1), u16 flags (0), u32 bytes after the header, u32 CRC-32 of those bytes
+header   "JSND", u32 format (2), u32 bytes after the header, u32 CRC-32 of those bytes
 chunk    4-char tag, u32 length, data, padding
   NAME   the preset's name: 1-12 printable ASCII characters
   CHAN   u8: 0 synth, 1 drum (which channel's browser lists it)
@@ -112,11 +112,11 @@ chunk    4-char tag, u32 length, data, padding
   (later) LFO
 ```
 
-- **Unknown chunks are skipped**, so an older JimOS reads a newer file's known parts. A higher `format` major
-  is refused with "made by a newer JimOS".
+- **One format** (until JimOS 1.0.0): a file of any other `format` number is refused, and so is one with a chunk
+  this format doesn't have. The chunks as they are now: `core/os/src/sound.h`.
 - **An unknown module id** isn't loaded. The browser doesn't list a preset whose source isn't installed (column 1
   only lists installed engines), and a missing effect is dropped with a log line.
-- **The module's state version** goes to its `load`, which may convert an old blob or refuse it (then the values
+- **The module's state version** goes to its `load`, which refuses another version's blob (then the values
   alone are applied). Values are q15, like `params[].initial`, so a finer host resolution later costs nothing.
 - **Sizes:** a whole sound is at most `JIM_SOUND_MAX` (2 KB), and each state blob at most `JIM_STATE_MAX`
   (512 B). The drum kit is 24 × 8 × 2 = 384 B.
