@@ -15517,3 +15517,31 @@ of blocks 132-4095, read only, in local/; against the dump of 2026-12-03):
   decide; nothing needs it.
 
 The store now says it when a block is retired ("a block retired and marked bad", with the count).
+
+## E383: The 41 marks taken off; the I2C driver's byte loops; the check read left as it is (2026-12-11, perf lane)
+
+**The marks** (the owner's approval; SAFETY.md S3's exception, 3a4ee547). `jim_nand_unmark` in the write driver, built
+only where `JIM_NAND_UNMARK_SET` is defined (the emulator suite, and `jimos-os-unmark`, a jimos-os-nostore run from
+RAM once): the block must be one of the 41 compiled in and in the storage area (else refused before any command),
+both its marks 00h (else left); then the erase, every byte of its 64 pages read back blank, and the mark again if
+either fails. Blocks 0-131 are refused by the same `in_area` test as every erase and program.
+- **Emulator** (`scripts/emu-nand-write.sh`, the new UNMARK case): blocks not listed and block 100 refused; block
+  4000, marked on page 0 alone by the script as the marks from before JimOS are, left, and its erase still refused;
+  an unmarked listed block left; block 4007 erased, written, marked by the driver, unmarked, blank, written again.
+  Only blocks 4002-4007 and 4024 changed; TE-BOOT's blocks 0-3 unchanged; its installer installs over the result.
+- **On the unit:** sent from 0.1.8 ("handing over, the storage idle: the controller's status 0011"); from 8.0 s to
+  10.7 s: "unmark: erased and blank" 41 times, blocks 148 to 307; "done: erased 41, left 0", "failed and marked
+  again 0". Then 0.1.8 restarted: mounted at 345 ms, **blocks: bad 268** (309), **free 3521** (3476), objects 294 and
+  chunks 10028 as before, "live: setup restored", the files listed.
+
+**The I2C driver** (the owner's approval; platform/op1/twi.c, fee4401d): `wait_for` already looked once more when
+its time was up (E190: key reads lost while the screen streamed). The receive and transmit byte loops did not: now a
+timeout is reported only if the FIFO still has no byte (or no room) and no error is flagged. Nothing on the bus
+changes: `scripts/emu-panel-check.sh`, 106 steps, same as TE-BOOT. Not in the installed 0.1.8.
+
+**The check read by page mode: not done, and not worth doing.** The audit and E378 took it that blocks found erased
+at a start are read page by page before each program. Read again: the filesystem erases every block itself before
+it writes there (`B_FREE` at a mount, erased when taken; yaffs_fs.c), and never goes on in a block from before the
+start. So a program's block is in the driver's table of sixteen unless sixteen other erases came between its own
+and its last page: the collector's erased blocks waiting their turn, at most. The read that is left is rare, and it
+is the check that a page is blank: it stays by the core.
