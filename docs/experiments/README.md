@@ -16664,3 +16664,7 @@ missing from the stack list), 44 of 44 now, 26 s. arp, delay, drive, eq and reve
 (1,019 s), the run in which `ui_live` "timed out at 1,010 s"; a second sleep at 15:18 gave five tests the same
 956.81 s in a `scripts/check.sh` run. Each passed when run again under `caffeinate -i`. A check that waits on the
 simulator runs under `caffeinate -i`, the plain `scripts/check.sh` too when nobody is at the keyboard.
+
+**The effects' new goldens heard (E406):** the owner listened to the ten effects' renders of the generated signal
+beside the old ones (2026-12-12): "they are fine". The hashes stand, the eq's saturated loud passage and chef's
+low thump included as heard.
