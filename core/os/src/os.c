@@ -347,15 +347,35 @@ static const jim_module *mode_module(int mode)
     return jim_os_slot_module(mode_unit(mode), mode_place(mode));
 }
 
-/* The values the mode's bars show: its module's (null for a mode with none). */
-static uint16_t *mode_values(int mode)
+/* The page target: the module whose page is on screen and what the page code needs of it. Every module's page is
+ * drawn, turned, clicked, keyed and helped through this, whatever its kind; page_now() fills it (main loop only). */
+static struct {
+    const jim_module *module; /* null: no module's page here (an empty place, a list, settings) */
+    const void *state;
+    uint16_t *values;         /* the values the host keeps for its parameters (null with no module) */
+    const char *where;        /* the bar's first word and help's: the mode, or the page over it */
+    jim_unit unit;            /* its place in the graph: its events go there through the audio path's queue */
+    unsigned place;
+    int8_t stack;             /* the stack its page is on (STACK_EFFECTS, STACK_MODS), or -1 */
+    uint8_t t_keys;           /* the shell's T keys are in its help (a mode with stacks) */
+} pg;
+
+static void page_now(void)
 {
-    return mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
+    pg.unit = mode_unit(os.mode);
+    pg.place = mode_place(os.mode);
+    pg.module = os.settings ? 0 : mode_module(os.mode);
+    pg.state = jim_audio_slot_state(pg.unit, pg.place);
+    pg.values = pg.module ? jim_audio_values(pg.unit, pg.place) : 0;
+    pg.where = os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode];
+    pg.stack = (int8_t)on_stack(os.mode);
+    pg.t_keys = (uint8_t)has_effects(os.mode);
 }
 
-static const void *mode_state(int mode)
+/* An event for the page's module. */
+static void page_send(const jim_event *ev)
 {
-    return jim_audio_slot_state(mode_unit(mode), mode_place(mode));
+    to_module(pg.unit, pg.place, ev);
 }
 
 /* The key a module may ask for, for a jim_key, or JIM_MKEY_COUNT. */
@@ -443,7 +463,7 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
         /* white's click on an effect's or a modulator's page: on, off (the shell's; the owner, 2026-12-03) */
-        const char *tap = e == 2 && on_stack(os.mode) >= 0 ? "on, off" : m->taps ? m->taps[e] : 0;
+        const char *tap = e == 2 && pg.stack >= 0 ? "on, off" : m->taps ? m->taps[e] : 0;
         const char *shift_tap = m->taps ? m->taps[JIM_PARAM_SHIFT + e] : 0;
         if ((tap || shift_tap) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 1, tap, shift_tap);
@@ -452,8 +472,8 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
     int tape_key = 0;
     /* shift + the tape key is the shell's (the multitracks), whatever the tape module says of it; on the tempo page,
      * shift + the tempo key (the clocks, E336) */
-    const char *shell_list = os.mode == MODE_MULTITRACK && !os.over ? "multitracks"
-                             : os.over == OVER_TEMPO               ? "clocks"
+    const char *shell_list = pg.unit == JIM_UNIT_TAPE && !pg.place ? "multitracks"
+                             : pg.unit == JIM_UNIT_CLOCK           ? "clocks"
                                                                    : 0;
     for (const jim_key_help *k = m->key_help; k && (k->text || k->shifted) && n < max; k++) {
         const int shell_shift = shell_list && k->key == JIM_MKEY_MODE;
@@ -461,7 +481,7 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
         h[n++] = jim_ui_key_hint(ui_key(k->key), k->text, shell_shift ? shell_list : k->shifted);
     }
     if (shell_list && !tape_key && n < max) {
-        h[n++] = jim_ui_key_hint(os.over == OVER_TEMPO ? JIM_UI_KEY_TEMPO : JIM_UI_KEY_TAPE, 0, shell_list);
+        h[n++] = jim_ui_key_hint(pg.unit == JIM_UNIT_CLOCK ? JIM_UI_KEY_TEMPO : JIM_UI_KEY_TAPE, 0, shell_list);
     }
     for (unsigned i = 0; m->help && i < JIM_HELP_LINES && n < max; i++) {
         if (m->help[i]) {
@@ -526,7 +546,7 @@ static int step(int v, int delta, const char *const *choices, int fine)
 static int fine_turn(const jim_controls *k, int p)
 {
     const int e = p % (int)JIM_PARAM_SHIFT;
-    if (!((os.enc_held >> e) & 1) || (k->taps && k->taps[p]) || (e == 2 && on_stack(os.mode) >= 0)) {
+    if (!((os.enc_held >> e) & 1) || (k->taps && k->taps[p]) || (e == 2 && pg.stack >= 0)) {
         return 0;
     }
     return 1;
@@ -536,8 +556,7 @@ static int fine_turn(const jim_controls *k, int p)
 static int fine_shown(int p)
 {
     const int e = p % (int)JIM_PARAM_SHIFT;
-    const uint16_t *v = mode_values(os.mode);
-    return ((os.enc_held >> e) & 1) && v[p] % JIM_OS_VALUE_STEP != 0;
+    return ((os.enc_held >> e) & 1) && pg.values[p] % JIM_OS_VALUE_STEP != 0;
 }
 
 /* A value as shown: 0..100, and its tenth when `tenth` ("30.5"). */
@@ -550,6 +569,61 @@ static void value_text(char *text, int v, int tenth)
     const int n = jim_decimal(text, v / JIM_OS_VALUE_STEP);
     text[n] = '.';
     jim_decimal(text + n + 1, v % JIM_OS_VALUE_STEP);
+}
+
+/* A parameter's value as the host keeps it, to the page's module. */
+static void page_param(int p)
+{
+    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)p,
+                           jim_audio_value_q15(pg.module->choices[p], pg.values[p]) };
+    page_send(&ev);
+}
+
+/* An encoder turned on a module's page (shift held: its shift layer's). One rule for every kind of module: a
+ * parameter the page names has a value, which the host keeps and sends (JIM_EVENT_PARAM); one it names and marks
+ * endless gets the detents (JIM_EVENT_TURN) and no value (tape.md); an encoder it doesn't name does nothing. */
+static void page_turn(const jim_input *event)
+{
+    const jim_controls k = controls_of(pg.module, pg.state);
+    const int p = layer(&k) + event->id;
+    if (!pg.module || !k.params[p].name) {
+        return; /* nothing installed here, or the module doesn't use this control */
+    }
+    if (k.endless & (1u << p)) {
+        const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
+        page_send(&ev);
+        return;
+    }
+    pg.values[p] = (uint16_t)step(pg.values[p], event->delta, pg.module->choices[p], fine_turn(&k, p));
+    page_param(p); /* both layers, the module ABI */
+    os.dirty = 1;
+}
+
+/* An encoder pressed on a module's page: its tap (4-7 with shift), if it declares one (the module ABI). */
+static void page_tap(int e)
+{
+    const jim_controls k = controls_of(pg.module, pg.state);
+    const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + e;
+    if (pg.module && k.taps && k.taps[t]) {
+        const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
+        char line[JIM_UI_VALUE_MAX];
+        page_send(&ev);
+        jim_str_copy(line, sizeof line, "tap ");
+        jim_str_append(line, sizeof line, k.taps[t]);
+        jim_hal_log(JIM_LOG_DEBUG, "input", line);
+    }
+}
+
+/* A key the page's module asked for (its `keys`; tape.md T1): it gets it, down and up, with the shift state. 1 if
+ * it was one. */
+static int page_key(jim_module_key mkey, int down)
+{
+    if (!pg.module || mkey >= JIM_MKEY_COUNT || !(pg.module->keys & JIM_MKEY_BIT(mkey))) {
+        return 0;
+    }
+    const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
+    page_send(&ev);
+    return 1;
 }
 
 /* The channel the keyboard plays (E98): the drum's after drum mode, if one is loaded. */
@@ -1317,8 +1391,8 @@ static void __attribute__((noinline)) param_block(jim_ui_block *b, char *text, c
     if (!b->label) { /* no name: unused, nothing shown (ADR 0020, section 4) */
         return;
     }
-    const int v = mode_values(os.mode)[p];
-    const int shown = m->show ? jim_module_call_show(m, mode_state(os.mode), (uint32_t)p, text, 16u) : -2;
+    const int v = pg.values[p];
+    const int shown = m->show ? jim_module_call_show(m, pg.state, (uint32_t)p, text, 16u) : -2;
     if (shown != -2) {
         b->gauge = shown >= 0 ? JIM_UI_GAUGE_BAR : JIM_UI_GAUGE_NONE;
         b->at = (int16_t)shown;
@@ -1339,10 +1413,11 @@ static void __attribute__((noinline)) param_block(jim_ui_block *b, char *text, c
     b->value = text;
 }
 
-static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim_module *module, int stack)
+static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, int stack)
 {
+    const jim_module *module = pg.module;
     jim_ui_block blocks[2 * JIM_ENCODERS];
-    const jim_controls k = controls_of(module, mode_state(os.mode));
+    const jim_controls k = controls_of(module, pg.state);
     int shifted = 0;
     for (int p = 0; p < (int)(2 * JIM_ENCODERS); p++) {
         param_block(&blocks[p], block_text[p], module, &k, p);
@@ -1350,7 +1425,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
     }
     if (stack == STACK_MODS) { /* white and orange: the host's, the target and its parameter (ADR 0009) */
         const jim_unit u = mode_channel(os.mode);
-        const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
+        const unsigned mk = pg.place - JIM_MOD_PLACE;
         sync_target(u, mk);
         const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
         const uint16_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
@@ -1370,7 +1445,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
         char n[12];
         const int p = lay + e;
         const int has = k.params[p].name && !(k.endless & (1u << p));
-        value_text(n, has ? mode_values(os.mode)[p] : 0, has && fine_shown(p));
+        value_text(n, has ? pg.values[p] : 0, has && fine_shown(p));
         if (b->label) {
             jim_ui_note(labels[e], b->label, 0, 0, 0, 0);
             jim_ui_note(values[e], has ? n : b->value, 0, 0, 0, 0);
@@ -1379,7 +1454,7 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
     const int visual = module->visual != 0;
     const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, lay != 0, visual);
     if (visual) {
-        jim_module_call_visual(module, mode_state(os.mode), c, r.x0, r.y0, r.x1, r.y1);
+        jim_module_call_visual(module, pg.state, c, r.x0, r.y0, r.x1, r.y1);
     }
 }
 
@@ -1633,17 +1708,18 @@ static void draw_scene(const jim_canvas *c)
         draw_none_installed(c, "no modules installed");
         return;
     }
-    const jim_module *module = mode_module(os.mode);
-    const jim_unit unit = mode_unit(os.mode);
+    page_now();
+    const jim_module *module = pg.module;
+    const jim_unit unit = pg.unit;
     const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
-    const int stack = listing ? page_stack(os.mode) : on_stack(os.mode);
+    const int stack = listing ? page_stack(os.mode) : pg.stack;
     char place[JIM_UI_VALUE_MAX];
     if (listing) {
         jim_str_copy(place, sizeof place, os.view == VIEW_ADD ? stack_names[stack].add_title : stack_names[stack].many);
     } else if (stack >= 0 && !module) {
         jim_str_copy(place, sizeof place, stack_names[stack].empty);
     } else if (stack >= 0) { /* ADR 0008: which effect (or modulator) of how many, and its share of the audio time */
-        const unsigned shown = mode_place(os.mode);
+        const unsigned shown = pg.place;
         char n[12];
         jim_decimal(n, (int32_t)stack_shown(stack, unit) + 1);
         jim_str_copy(place, sizeof place, n);
@@ -1686,7 +1762,7 @@ static void draw_scene(const jim_canvas *c)
         }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode], place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
+    jim_ui_bar(c, pg.where, place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
                : input_now().monitor || jim_audio_hears_input(module) ? source_name() /* heard, or sampled */
                                                             : 0);
@@ -1729,25 +1805,25 @@ static void draw_scene(const jim_canvas *c)
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
     } else if (module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
-        jim_module_call_draw(module, mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
+        jim_module_call_draw(module, pg.state, c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
-        draw_blocks(c, module, stack);
+        draw_blocks(c, stack);
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
         static jim_ui_hint hints[40] MAIN_LOOP_DATA; /* not on the stack: a module's draw() runs in this function's
                                                       * frame too (E170), on the unit's 4 KB stack */
-        const jim_controls k = controls_of(module, mode_state(os.mode));
+        const jim_controls k = controls_of(module, pg.state);
         int n = module_hints(&k, hints, 38);
         for (int i = 0; stack == STACK_MODS && i < n; i++) { /* a modulator's white and orange: the host's target */
             if (hints[i].encoder >= JIM_ENCODER_3 && !hints[i].press && !hints[i].text) {
                 hints[i].text = hints[i].encoder == JIM_ENCODER_3 ? "target" : "its parameter";
             }
         }
-        if (has_effects(os.mode)) {
+        if (pg.t_keys) {
             n = shell_t_hints(hints, n, 40);
         }
         static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
-        jim_str_copy(title, sizeof title, os.over && os.over != OVER_STYLE ? over_names[os.over] : mode_names[os.mode]);
+        jim_str_copy(title, sizeof title, pg.where);
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, module->name);
         jim_ui_hints(c, title, hints, n, os.help_scroll);
@@ -3044,21 +3120,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             os.dirty = 1;
             return;
         }
-        const jim_module *module = mode_module(os.mode);
-        const jim_controls k = controls_of(module, mode_state(os.mode));
-        const int p = layer(&k) + event->id; /* shift held: the shift layer's parameter */
-        if (!module || !k.params[p].name) {
-            return; /* nothing installed here, or the module doesn't use this control */
-        }
-        if (k.endless & (1u << p)) { /* endless: the detents, no value kept (tape.md) */
-            const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
-            to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
-            return;
-        }
-        uint16_t *value = &mode_values(os.mode)[p];
-        *value = (uint16_t)step(*value, event->delta, module->choices[p], fine_turn(&k, p));
-        send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
-        os.dirty = 1;
+        page_now();
+        page_turn(event);
         return;
     }
     const jim_key key = (jim_key)event->id;
@@ -3172,26 +3235,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (os.over == OVER_NOTE_LIST || IS_SLOT_LIST(os.over)) {
         keyed = 0;
     }
-    if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
-        /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
-        const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
-        to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+    page_now();
+    if (keyed && page_key(mkey, down)) {
+        /* a key the mode's module asked for */
     } else if (pages_key(key, down)) {
         /* ADR 0009's pages over a mode */
     } else if (stack_key(key, down)) {
         /* T1, T3, T4 and the stacks' lists' keys in synth, drum and master modes (ADR 0008, E100) */
     } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down) {
-        /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
-        const jim_module *module = mode_module(os.mode);
-        const jim_controls k = controls_of(module, mode_state(os.mode));
-        const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
-        if (module && k.taps && k.taps[t]) {
-            const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
-            jim_str_copy(line, sizeof line, "tap ");
-            jim_str_append(line, sizeof line, k.taps[t]);
-            jim_hal_log(JIM_LOG_DEBUG, "input", line);
-        }
+        page_now(); /* pages_key and stack_key looked at it: the page as it is now */
+        page_tap(key - JIM_KEY_ENC1);
     } else if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
         play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
     } else if ((key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT) && ((down && os.shift) || (!down && os.bend))) {
@@ -3551,10 +3604,10 @@ void jim_os_tick(uint32_t now_ms)
         os.dirty = 1; /* E104: icons on screen move (a turn's arrows go round, a click bursts): a frame every FRAME_MS */
     }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
-        const jim_module *module = mode_module(os.mode);
+        page_now();
+        const jim_module *module = pg.module;
         if (module && module->animating && (module->draw || module->visual || module->show) && !os.asleep &&
-            !os.standby && !os.settings &&
-            !os.crash_lines && jim_module_call_animating(module, mode_state(os.mode))) {
+            !os.standby && !os.crash_lines && jim_module_call_animating(module, pg.state)) {
             os.dirty = 1;
         }
         if (os.settings && os.utility && os.utility->animating && !os.asleep && !os.standby && !os.help &&
@@ -3574,12 +3627,13 @@ void jim_os_tick(uint32_t now_ms)
     jim_os_pass_mark("shell");
     if (os.dirty) {
         const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
-        const jim_module *module = mode_module(os.mode); /* its main-loop work, once before each frame */
+        page_now();
+        const jim_module *module = pg.module; /* its main-loop work, once before each frame */
         /* its screen: its own draw(), or the kit's blocks with its visual() and show() (E340: idle() before either);
          * E104: not under help, where its screen isn't drawn */
         if (module && module->idle && (module->draw || module->visual || module->show) && !os.asleep &&
-            !os.standby && !os.settings && !os.crash_lines && !os.help) {
-            void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
+            !os.standby && !os.crash_lines && !os.help) {
+            void *state = jim_audio_slot_state_idle(pg.unit, pg.place);
             if (state) {
                 jim_module_call_idle(module, state);
             }
