@@ -26,5 +26,7 @@ int jim_nand_read_more(uint8_t *out, uint32_t n);
 int jim_nand_status(void);
 /* The controller's timing register, as TE-BOOT left it (this code never writes it). */
 uint16_t jim_nand_ctl(void);
+/* E376: NFC_STAT as it is (a read): for the log when the reset isn't answered. */
+uint16_t jim_nand_stat(void);
 
 #endif

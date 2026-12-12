@@ -464,6 +464,10 @@ static void store_line(const char *a, uint32_t v, const char *b, uint32_t w)
 
 /* Every main-loop pass: a mount step or at most one NAND operation (yaffs_fs.h); what the mount found, once; a step
  * over 8 ms, logged (the UI's smoothness). */
+/* E376: the mount was begun. Without it (the NAND didn't answer, or no memory) the filesystem's state stays 0, which
+ * reads as "mounting": the loop below then spun its whole 4 ms in every pass, for good. */
+static int store_begun;
+
 static void store_service(uint32_t now_ms)
 {
     static int logged = -1;
@@ -471,7 +475,8 @@ static void store_service(uint32_t now_ms)
     jim_op1_store_tick();
     /* While mounting, more steps in this pass while it stays short: the mount was bound by the loop's ~5 ms a pass,
      * not by its work (E136: 394 steps, 2.0 s). Each step is bounded; stop once 4 ms have gone. */
-    while (jim_op1_store_fs()->state == JIM_FS_MOUNTING && jim_op1_cycles() - t0 < 4u * JIM_OP1_CYCLES_PER_MS) {
+    while (store_begun && jim_op1_store_fs()->state == JIM_FS_MOUNTING &&
+           jim_op1_cycles() - t0 < 4u * JIM_OP1_CYCLES_PER_MS) {
         jim_op1_store_tick();
     }
     jim_op1_store_usb_tick();
@@ -953,7 +958,7 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
         idle_cycles = idles = idle_woke[0] = idle_woke[1] = 0;
     } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
     *next_report = now_ms + 10000;
-    char line[192], n[12];
+    char line[256], n[12];
     jim_str_copy(line, sizeof line, "rendered ");
     jim_decimal(n, (int32_t)jim_op1_audio_rendered());
     jim_str_append(line, sizeof line, n);
@@ -975,6 +980,17 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
     jim_str_append(line, sizeof line, " dmiss ");
     jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
     jim_str_append(line, sizeof line, n);
+    { /* E376: of them, the core's into the module arena and the modules' beyond their two windows */
+        uint32_t core_misses, module_misses;
+        jim_op1_dcache_miss_kinds(&core_misses, &module_misses);
+        jim_str_append(line, sizeof line, " (arena ");
+        jim_decimal(n, (int32_t)core_misses);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", windows ");
+        jim_decimal(n, (int32_t)module_misses);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ")");
+    }
     { /* E236: where the last two were taken (their PCs: cache.c's jim_op1_dcplb_recent) */
         extern uint32_t jim_op1_dcplb_recent[16];
         const uint32_t at = jim_op1_dcache_misses();
@@ -1097,10 +1113,30 @@ static int __attribute__((noinline)) start(void)
         { /* E200: which step failed, said apart (seen once, on the RAM run after one that never came back on USB) */
             if (jim_nand_reset()) {
                 jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer its reset (timed out)");
+                { /* E376: what the controller says then (seen on runs from RAM: E200, E362) */
+                    uint16_t pmap = 0;
+                    const int dma = jim_nand_dma_state(&pmap);
+                    char line[96], n[12];
+                    jim_str_copy(line, sizeof line, "no storage: the controller's status ");
+                    jim_hex(n, jim_nand_stat(), 4);
+                    jim_str_append(line, sizeof line, n);
+                    jim_str_append(line, sizeof line, " control ");
+                    jim_hex(n, jim_nand_ctl(), 4);
+                    jim_str_append(line, sizeof line, n);
+                    jim_str_append(line, sizeof line, " page mode state ");
+                    jim_decimal(n, dma);
+                    jim_str_append(line, sizeof line, n);
+                    jim_str_append(line, sizeof line, " dma2 map ");
+                    jim_hex(n, pmap, 4);
+                    jim_str_append(line, sizeof line, n);
+                    jim_hal_log(JIM_LOG_WARN, "store", line);
+                }
             } else if (jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program, store_mark_bad, 0,
                                                            store_read_parts },
                                            store_index, sizeof store_index, store_queue, sizeof store_queue)) {
                 jim_hal_log(JIM_LOG_WARN, "store", "no storage: the filesystem didn't start (its index or queue too small)");
+            } else {
+                store_begun = 1;
             }
         }
         uint32_t scratch_bytes;

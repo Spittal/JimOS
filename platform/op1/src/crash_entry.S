@@ -167,6 +167,11 @@ _jim_crash_entry_exception:
     P1.H = _jim_op1_dcplb_arena_flags;
     P1.L = _jim_op1_dcplb_arena_flags;
     R2 = [P1];
+    P1.H = _jim_op1_dcplb_misses_core; /* E376: counted apart (R3 is .Lmiss_write's to use) */
+    P1.L = _jim_op1_dcplb_misses_core;
+    R3 = [P1];
+    R3 += 1;
+    [P1] = R3;
     JUMP .Lmiss_write;
 .Lmiss_page:                /* E252: a module's access in the arena, outside the two windows it has now: one of its */
     P1.H = 0xFFE0;          /* own pages (isolate.c's jim_op1_domain: addr[2] 0, data[2] 8, next 16, then its pages, */
@@ -211,6 +216,11 @@ _jim_crash_entry_exception:
     [P1 + 8] = R2;
     R1 >>= 2;
     R1 += 14;
+    P1.H = _jim_op1_dcplb_misses_module; /* E376: counted apart */
+    P1.L = _jim_op1_dcplb_misses_module;
+    R3 = [P1];
+    R3 += 1;
+    [P1] = R3;
     P1.H = 0xFFE0;          /* entry 12 (the core's 1 KB view) may lie in this page: out, so no two entries overlap */
     P1.L = 0x0230;
     R3 = 0;

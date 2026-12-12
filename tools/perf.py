@@ -38,7 +38,7 @@ MODULES = ("cpu", "loop", "display", "stack", "audio", "usb", "os", "store")
 # hex words and states that happen to be all digits, and times that are not costs
 IGNORE = re.compile(r"^(audio\.(stat|dma|ppi|in|peak|at)|usb\.(speed|started)|os\.start screen|store\.mounted|"
                     r"loop\.lines up|battery\.|accel\.)")
-GROWING = ("audio.rendered", "audio.late", "audio.dmiss", "usb.MIDI", "usb.queued", "usb.sent", "usb.dropped",
+GROWING = ("audio.rendered", "audio.late", "audio.dmiss", "audio.arena", "audio.windows", "usb.MIDI", "usb.queued", "usb.sent", "usb.dropped",
            "usb.received")
 # what is better larger (everything else is a cost)
 LARGER = re.compile(r"(frames a second|idle per mille|least free|starts of frame|strips kept|display\.frames$|"

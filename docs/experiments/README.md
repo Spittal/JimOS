@@ -15239,4 +15239,43 @@ after; a screen of a hundred shapes so loses about 0.4 M cycles, 1 ms of its fra
 more. `display: draw mean us`, the same page before and after. docs/memory.md's L1 table had the code's room as 30 KB;
 it is 1.8 KB (corrected).
 
-## E376: reserved (perf lane)
+## E376: A run from RAM comes back: the store's 4 ms spin without a storage; data misses counted by kind (2026-12-11, perf lane)
+
+**The unit, as the owner had it (0.1.7 installed; hottub, FWFFT, twin, a drum, the line in, the tape, the mixer, the
+recorder):** the render 604 per mille of its time on average and 732 at worst, FWFFT alone 387; **data CPLB misses
+3.27 million every 10 s**, 327,000 a second, taken at two places in a module's code (0x000A964A, 0x000A95B0). At
+E267's 170 cycles a miss that is 56 million cycles a second, **about 14 % of the processor**, spent in the miss handler.
+The cause is not yet split: the handler now counts apart the core's own accesses into the module arena (entry 12, a
+1 KB page each) and a module's accesses to a page of its memory beyond its two windows (`audio: ... dmiss N (arena A,
+windows W)`; `jim_op1_dcache_miss_kinds`). To be read with that set.
+
+**Three runs from RAM that never came back** (E202, E343, E361, E362 saw the same): each time the new image logged
+"no storage: the NAND didn't answer its reset", the Mac never configured it, and E361's net restarted the installed
+image at 30 s. **Why the Mac never configured it:** without a storage `jim_fs`'s state stays 0, which reads as
+`JIM_FS_MOUNTING`, and `store_service` (os_main.c) ran its "more steps while mounting" loop for its whole 4 ms in
+every pass, for good: every pass 7 to 14 ms ("longest pass ... store 4002"). USB's control endpoint is served once a
+pass (`jim_op1_usb_poll`), the new address after SET_ADDRESS is taken there too, and at that pace the computer's
+enumeration fails. **Fixed:** `store_begun`: the loop runs only once the mount was begun. The next run from RAM,
+still without its storage: "MIDI configured by the host" at 0.233 s, 7,999 starts of frame a second.
+
+This also means every `jimos-os-load` and `jimos-os-nostore` run before today lost 4 ms of each main-loop pass to
+that loop (they never begin a mount): their frame and pass figures were worse than the image's without it.
+
+**Still open, two things:**
+
+- **USB's control endpoint depends on the main loop's pace.** A long pass (the store's, a heavy frame) can still
+  lose an enumeration. To do: the address and the control endpoint served from USB's interrupt.
+- **The NAND after a run from RAM:** the new image's reset is refused because the controller's write buffer is full
+  and stays so (its status 0x0003: not busy, WB_FULL, not WB_EMPTY, no page access pending; HRM rev 1.2 p20-17;
+  control 0x0021, DMA channel 2 mapped and idle), logged now when it happens (`jim_nand_stat`, a read). Seen from the
+  owner's set (the tape and the recorder on the storage); a run sent from an image just started has mounted (E362).
+  What fills the buffer and why it never drains is not understood. Until it is, a run from RAM is measured without
+  the storage: `jimos-os-load`, whose modules come from its own payload.
+
+## E377: reserved (perf lane)
+
+## E378: reserved (perf lane)
+
+## E379: reserved (perf lane)
+
+## E380: reserved (perf lane)

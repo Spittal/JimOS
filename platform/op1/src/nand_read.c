@@ -179,3 +179,8 @@ uint16_t jim_nand_ctl(void)
 {
     return MMR16(NFC_CTL);
 }
+
+uint16_t jim_nand_stat(void)
+{
+    return MMR16(NFC_STAT);
+}
