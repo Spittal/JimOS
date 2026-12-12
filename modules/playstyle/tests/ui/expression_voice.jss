@@ -1,10 +1,9 @@
-boot seed bundled   # TODO: among the bundled set still
 # The voice page and the drum's envelope page as the channels' expression (E283; once the start of expression.jss,
 # whose core part runs on the core's test modules now): a turn asks the expression service and the page shows the
-# core's state; gears' notes follow at once; shift holds the play mode layer.
-# Run: jimos test. Golden: golden/expression-mode.png.
+# core's state; the test synth's notes follow at once; shift holds the play mode layer.
+# Run: jimos module test playstyle. Golden: golden/expression-mode.png.
 press synth
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 press t2                                         # the synth's expression: the voice page, a module (modules/playstyle)
 expect ui bar.crumbs == synth / voice
 expect ui voice.layer == envelope
@@ -19,7 +18,7 @@ down c4
 wait 100ms
 expect audio active
 wait 2s
-expect audio silent                              # gears read the expression: the note is gone while the key is held
+expect audio silent                              # the synth read the expression: the note is gone while the key is held
 up c4
 down shift                                       # the shift layer: play mode, glide, unison, bend range
 expect ui voice.layer == play mode
@@ -32,7 +31,7 @@ expect screen golden/expression-mode.png
 press t2                                         # shift + T2: the expressions installed, the one in use marked
 up shift
 expect ui bar.crumbs == synth / expressions
-expect ui list.rows == 1
+expect ui list.rows == 2                         # voice, and the test expression page (style)
 expect ui list.selected == voice
 expect ui list.value == in use
 press enc4                                       # chosen: its page, as it was (the settings are the core's, not the page's)
@@ -47,14 +46,13 @@ expect ui hint.0 == blue turn: attack | shift: play mode
 expect ui hint.3 == orange turn: release | shift: bend range
 up help
 
-press drum                                       # the drum's is its own: the dynamic envelope (modules/drumstyle)
+press drum                                       # the drum's is its own: here the test one (drum style)
 press t2
-expect ui bar.crumbs == drum / envelope
-expect ui drumenv.attack == 100%
+expect ui bar.crumbs == drum / drum style
 down shift
 press t2
 up shift
 expect ui bar.crumbs == drum / expressions
-expect ui list.selected == envelope
+expect ui list.selected == drum style
 press enc1                                       # blue: back
 press synth

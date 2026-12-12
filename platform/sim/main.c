@@ -1302,13 +1302,13 @@ static void run_line(char *line)
         const unsigned count = jim_os_instruments(unit, &list);
         const jim_module *chosen = 0;
         for (unsigned i = 0; i < count && what; i++) {
-            chosen = !strcmp(list[i]->name, what) ? list[i] : chosen;
+            chosen = !strcmp(list[i]->name, what) || (list[i]->id && !strcmp(list[i]->id, what)) ? list[i] : chosen;
         }
         if (strcmp(a, "synth") && strcmp(a, "drum")) {
-            bad_command("instrument synth|drum NAME [SAMPLE], not '%s'", a);
+            bad_command("instrument synth|drum NAME|ID [SAMPLE], not '%s'", a);
         }
         if (!chosen) {
-            bad_command("instrument: no instrument named '%s' is installed for that channel", what ? what : "");
+            bad_command("instrument: no instrument with the name or id '%s' is installed for that channel", what ? what : "");
         }
         if (jim_os_set_source(unit, chosen, 0, 0, 0, 0, sample) != 0) {
             bad_command("instrument: %s refused", what);
@@ -1543,7 +1543,7 @@ static void run_line(char *line)
             settle();
             for (int i = 0; i < jim_ui_count(); i++) {
                 const jim_ui_item *item = jim_ui_item_at(i);
-                if (!jim_ui_item_visible(item)) {
+                if (item->w > 0 && item->h > 0 && !jim_ui_item_visible(item)) { /* a record with no area: nothing drawn */
                     char where[96];
                     snprintf(where, sizeof where, "x %d..%d, y %d..%d; the safe area is x %d..%d, y %d..%d", item->x,
                              item->x + item->w - 1, item->y, item->y + item->h - 1, safe.x0, safe.x1 - 1, safe.y0,

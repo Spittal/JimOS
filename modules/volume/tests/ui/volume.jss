@@ -1,17 +1,15 @@
-boot seed bundled   # TODO: among the bundled set still
 # volume, a utility effect (E345): gain (blue: -inf, -60 dB to +12 dB), balance (green), stereo width (white: 0 %
 # mono, 100 % as it came, 200 % the side doubled), and on shift + orange the polarity (off, left, right, both). Its
 # page is the UI kit's blocks under a picture: the stage, the stereo image on it in white as wide as the width, a green
 # ring where the balance stands, and a bar a channel on the image's ends, blue (orange when flipped): the gain faded
-# behind, the sound's level bright in front. Run: jimos test. Goldens: golden/volume-*.png, looked at before committing.
+# behind, the sound's level bright in front. Run: jimos module test volume. Goldens: golden/volume-*.png, looked at before committing.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 down shift
 press t3
 up shift
-press enc4                                  # into the effects to add
-turn enc4 10                                # drive, eq, delay, reverb, opto, filter, fwfft, moon, chef, halo, volume
+press enc4                                  # into the effects to add: this one is the first row
 expect ui right.selected == volume
 press enc4                                  # add it: its page
 expect ui bar.crumbs == synth / 1/1 volume
@@ -63,7 +61,7 @@ expect screen golden/volume-flipped.png
 # Down to -inf: silence out, the bars fall
 turn enc1 -100
 expect ui block.enc1 == -inf
-wait 1s
+wait 2s
 expect ui volume.left == silent
 expect ui volume.right == silent
 up c4

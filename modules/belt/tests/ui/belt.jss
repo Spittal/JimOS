@@ -1,9 +1,8 @@
-boot seed bundled   # TODO: among the bundled set still
 # Belt's own screen (docs/drawing.md; the mockup with the engine's parameters): a conveyor, the sample's waveform
 # inside it, packages (grains) dropping from a chute. Blue the read head and the stretch it reads (shift: the grain's
 # window), green the packages and the stretch's far end (shift: scattered, tumbling), white the belt and the curtain
 # over its end (the cutoff), orange the packages ringing as they land (the resonance). The belt moves with the sound.
-# Run: jimos test. Goldens: golden/belt-*.png, looked at before committing.
+# Run: jimos module test belt. Goldens: golden/belt-*.png, looked at before committing.
 
 store put data/chord.wav samples/chord.wav
 instrument synth belt samples/chord.wav

@@ -1,7 +1,6 @@
-boot seed bundled   # TODO: among the bundled set still
 # Drum kits in the sound browser (docs/plans/m5-presets.md): in drum mode shift + 1 lists the drum channel's engines,
 # and a drumsynth preset is a kit: its 24 keys' controls, loaded through the module's load() (ABI 6). The factory kits
-# share one layout (kick, kick 2, snare...), so a sequence still makes sense after a kit change. Run: jimos test.
+# share one layout (kick, kick 2, snare...), so a sequence still makes sense after a kit change. Run: jimos module test drumsynth.
 # Goldens: golden/presets-drum-*.png, looked at before committing.
 
 press drum
@@ -14,7 +13,7 @@ down shift
 press s1
 up shift
 expect ui bar.crumbs == drum / sound 1 / drumsynth
-expect ui left.rows == 2
+expect ui left.rows == 3                    # drumsynth, and the test drums (hit, hit 2)
 expect ui left.selected == drumsynth
 expect ui right.rows == 6                   # init, four kits, save new preset
 expect ui right.1 == standard

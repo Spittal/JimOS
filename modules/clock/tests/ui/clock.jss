@@ -1,5 +1,4 @@
-boot seed bundled   # TODO: among the bundled set still
-# The clock (E278), a utility in the bundled set: the unit's date and time, large, and set by hand. The encoders are
+# The clock (E278), a utility: the unit's date and time, large, and set by hand. The encoders are
 # the OP-1's own for its clock (the guide's 11.2): blue the month (on into the next year; with shift the year), green
 # the day, white the hour, orange the minute. Turning makes a new time that stands still, its seconds at 00, while the
 # clock runs on; an orange click sets the clock to it (the time-set service: the core checks it and asks the
@@ -12,8 +11,7 @@ up shift
 turn enc4 4
 press enc4
 expect ui bar.crumbs == settings / utilities
-turn enc4 2
-expect ui list.selected == clock
+expect ui list.selected == clock           # the first row: installed first
 press enc4
 wait 400ms
 expect ui bar.crumbs == utilities / clock

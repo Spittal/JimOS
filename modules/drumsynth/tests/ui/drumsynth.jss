@@ -1,6 +1,5 @@
-boot seed bundled   # TODO: among the bundled set still
 # The drumsynth in drum mode (E98): a key plays its sound, the encoders edit the key played last, shift reaches its
-# other four controls, the keyboard keeps playing the drumsynth from tape mode. Run: jimos test.
+# other four controls, the keyboard keeps playing the drumsynth from tape mode. Run: jimos module test drumsynth.
 # Goldens: golden/drumsynth-*.png, looked at before committing.
 
 press drum

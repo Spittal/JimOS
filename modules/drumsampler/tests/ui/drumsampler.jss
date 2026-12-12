@@ -2,7 +2,7 @@ boot seed bundled   # TODO: among the bundled set still
 # The drum sampler (M5, docs/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
 # cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
 # orange the sensitivity, an orange click applies, a blue click leaves as it was); then sampling itself.
-# Run: jimos test. Goldens: golden/drumsampler-*.png, looked at before committing.
+# Run: jimos module test drumsampler. Goldens: golden/drumsampler-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two hits, at 0 and 0.3 s
 press drum

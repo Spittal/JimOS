@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The chord (E347; modules/chord): a note effect, chosen from the sequencers (shift + the sequencer key). Each note
 # played sounds with up to six added, each at its own interval and its own share of the note's velocity. Its page is
 # the kit's blocks under its picture: the chord on a line of pitch, the note played white in the middle, each added
@@ -7,12 +6,10 @@ boot seed bundled   # TODO: among the bundled set still
 # 5-6 (blue and green), a blue click back. What a note started, its note-off ends, whatever was turned meanwhile.
 # Goldens: golden/chord.png, chord-shift.png, chord-page2.png, looked at.
 
-instrument synth gears
 press synth
 down shift
 press seq                                       # the sequencers
 up shift
-turn enc4 3
 press enc4                                      # chord, on
 expect ui bar.crumbs == sequencer / chord
 expect ui label.enc1 == interval 1
@@ -74,7 +71,7 @@ up c4
 wait 100ms
 expect audio active                             # g's chord still held
 up g4
-wait 1500ms
+wait 2500ms                                     # six notes' tails
 expect audio silent
 
 # The page opened again: the first page

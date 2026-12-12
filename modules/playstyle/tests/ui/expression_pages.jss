@@ -1,10 +1,9 @@
-boot seed bundled   # TODO: among the bundled set still
 # The voice page's pages (E295; modules/playstyle): T2 in synth mode opens the envelope, as the OP-1's; an orange
 # click goes on to the notes page (voices, note priority, glide's options; with shift velocity and key tracking) and
 # to the tuning page (a note's cents, A, a scale; with shift fine steps and the scale's root) and to the per-note
 # page (E325: a note's own bend range, what its pressure does); a blue click goes back. Each setting is the core's
 # (the expression service): the instrument plays by it at once.
-# Run: jimos test. Goldens: golden/expression-notes.png, -touch.png, -tuning.png, -tuning-fine.png,
+# Run: jimos module test playstyle. Goldens: golden/expression-notes.png, -touch.png, -tuning.png, -tuning-fine.png,
 # -per-note.png, looked at.
 
 press synth

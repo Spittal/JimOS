@@ -2,7 +2,7 @@ boot seed bundled   # TODO: among the bundled set still
 # A recording is its WAV (the owner, 2026-12-12): album/recording.wav and no file beside it. Read back at start from
 # the WAV alone: the length from its audio's size, the name from its LIST/INFO chunk, and the recorder's saved state
 # (its overview) from the "jims" chunk the core wrote after the audio. A WAV copied in over USB, with neither chunk or
-# with a name alone, is read back the same, its overview empty. Run: jimos test. Goldens: golden/album-wav-bare.png,
+# with a name alone, is read back the same, its overview empty. Run: jimos module test recorder. Goldens: golden/album-wav-bare.png,
 # album-wav-named.png, album-wav-back.png, looked at.
 
 # ---- a bare WAV: the 44-byte header and half a second of audio (data/chord.wav), there before the start ----

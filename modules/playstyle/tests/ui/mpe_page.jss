@@ -1,16 +1,7 @@
-boot seed bundled   # TODO: among the bundled set still
 # The expression page's per-note page (E325; once the end of mpe.jss, whose core part runs on the core's test
-# modules now): it shows the two settings an MPE controller sets, and changes them. bricks plays the notes.
-# Run: jimos test. No golden: the sound is measured.
+# modules now): it shows the two settings an MPE controller sets, and changes them. The test synth plays the notes.
+# Run: jimos module test playstyle. No golden: the sound is measured.
 press synth
-down shift
-press t1                                         # the engines (E335): bricks, the expression as it is
-up shift
-turn enc4 1
-expect ui list.selected == bricks
-press enc4
-expect log engine: bricks
-turn enc2 -100                                   # depth 0: no modulation, its carriers plain sines (a clean pitch)
 
 # The expression page's per-note page (E325) shows the two settings the controller sets, and changes them
 midi b0 65 00                                    # a lower zone again: its message sets a note's bend to 48

@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # Stack, a utility (ABI 7 amendment; the owner's design, 2026-12-07, tools/mockups/stack.html): what JimOS is and what
 # is installed on it. Settings, "utilities", then "stack". It opens on the three principles; blue's first detent
 # scrolls them away to the foundation, each after drops the next installed module as a tower and turns the field; past
@@ -9,11 +8,9 @@ press help
 up shift
 turn enc4 4
 press enc4                       # the utilities
-expect ui list.rows == 3            # the safe-area finder, the stack, the clock (E278)
-expect ui list.selected == safe area
-expect ui row.2 == clock
-turn enc4 1
+expect ui list.rows == 3            # the stack (installed first), then the test utilities: count, card
 expect ui list.selected == stack
+expect ui row.2 == card
 press enc4
 expect log utilities: open stack
 expect ui bar.crumbs == utilities / stack
@@ -29,20 +26,20 @@ expect ui stack.towers == 0
 expect no ui stack.principle
 expect screen golden/stack-foundation.png
 
-turn enc1 4                      # four towers: the synths first
+turn enc1 4                      # four towers: the instruments first (tone, tone 2, their style, hit)
 wait 2s
 expect ui stack.towers == 4
 expect screen golden/stack-synths.png
 
-turn enc1 41                     # every one (43 installed), then 2 detents of spin past the end
-wait 3s
-expect ui stack.towers == 43
-expect ui stack.newest == clock
+turn enc1 17                     # every one (19 installed: the stack and the 18 test modules), then 2 detents of
+wait 3s                          # spin past the end
+expect ui stack.towers == 19
+expect ui stack.newest == card
 expect ui stack.spin == 2
 expect screen golden/stack-all.png
 turn enc1 -1                     # back: the last tower comes off at once, however far it spun
-expect ui stack.towers == 42
-expect ui stack.newest == stack
+expect ui stack.towers == 18
+expect ui stack.newest == count
 expect ui stack.spin == 2
 
 down help                        # help: blue's click back, its turn, its notes

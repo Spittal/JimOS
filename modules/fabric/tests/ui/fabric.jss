@@ -1,12 +1,10 @@
-boot seed bundled   # TODO: among the bundled set still
 # Fabric's own screen (docs/drawing.md, jim/iso.h): a Jacquard loom seen from above at an angle, weaving a cloth out of
 # what is played. Blue the table (the pattern: the cards' holes, which threads lift, how they lie), green the
 # position (the weft and its shuttle; it moves the pattern along), white the tightness (the frame brighter, more
 # threads, less sag), orange the spread (a second ply). It weaves only while it sounds, each row as bright as it was
-# loud, and the cloth folds onto a pile that never gets higher. Run: jimos test. Goldens: golden/fabric-*.png, looked
+# loud, and the cloth folds onto a pile that never gets higher. Run: jimos module test fabric. Goldens: golden/fabric-*.png, looked
 # at before committing.
 
-instrument synth fabric
 press synth
 expect ui bar.crumbs == synth / fabric
 expect ui fabric.table == grid

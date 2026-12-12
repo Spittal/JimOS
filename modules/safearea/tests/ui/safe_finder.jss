@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The safe-area finder (E42), a utility module (ABI 7 amendment, the owner, 2026-12-07): settings' "utilities" row,
 # an orange click, then its row in the list and an orange click. It opens with the lines on the safe area's edges; each
 # encoder moves its line a pixel a detent, and the core applies the safe area they enclose as they move (logged); a

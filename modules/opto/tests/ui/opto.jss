@@ -1,8 +1,7 @@
-boot seed bundled   # TODO: among the bundled set still
 # Opto, the optical leveller (E192): added from the synth's effects list, its page is the UI kit's blocks
 # under the amplifier's front panel: the reduction's knob (blue), the VU meter showing the gain reduction, the gain's knob
 # (green), the compress / limit switch (orange). The needle follows the sound and settles back when it stops.
-# Run: jimos test. Goldens: golden/opto-*.png.
+# Run: jimos module test opto. Goldens: golden/opto-*.png.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
@@ -10,8 +9,7 @@ press t3
 down shift
 press t3
 up shift
-press enc4                                  # into the effects to add
-turn enc4 4                                 # drive, eq, delay, reverb, opto
+press enc4                                  # into the effects to add: this one is the first row
 expect ui right.selected == opto
 press enc4
 expect ui bar.crumbs == synth / 1/1 opto

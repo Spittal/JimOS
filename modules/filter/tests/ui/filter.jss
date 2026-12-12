@@ -1,8 +1,7 @@
-boot seed bundled   # TODO: among the bundled set still
 # Filter, the multimode filter (E192): added from the synth's effects list, its page is the UI kit's blocks
 # under the filter's response, drawn live: the curve in the cutoff's blue, a green ring at the resonance's peak, and when
 # the envelope opens it, the response at the control's cutoff faded behind and an orange line to where the sound took it.
-# Run: jimos test. Goldens: golden/filter-*.png.
+# Run: jimos module test filter. Goldens: golden/filter-*.png.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
@@ -10,8 +9,7 @@ press t3
 down shift
 press t3
 up shift
-press enc4                                  # into the effects to add
-turn enc4 5                                 # drive, eq, delay, reverb, opto, filter
+press enc4                                  # into the effects to add: this one is the first row
 expect ui right.selected == filter
 press enc4
 expect ui bar.crumbs == synth / 1/1 filter

@@ -1,17 +1,15 @@
-boot seed bundled   # TODO: among the bundled set still
 # Halo (a lush, long reverb with a shimmer, an effect): on top, a halo of rings in perspective, born at the middle and
 # travelling out while the tail sounds, fading as they go (sooner with a dark tone), reaching as far as the space; the
 # shimmer puts white sparks on them; silent, a faint still halo; frozen (blue's click), the rings stop where they are.
 # Blue space (size and decay together, shown as the decay time), green tone, white shimmer, orange mix; shift:
-# pre-delay, low cut, motion, width. Run: jimos test. Goldens: golden/halo-*.png, looked at before committing.
+# pre-delay, low cut, motion, width. Run: jimos module test halo. Goldens: golden/halo-*.png, looked at before committing.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 down shift
 press t3
 up shift
-press enc4                                  # into the effects to add
-turn enc4 9
+press enc4                                  # into the effects to add: this one is the first row
 expect ui right.selected == halo
 press enc4                                  # add it: its page
 expect ui bar.crumbs == synth / 1/1 halo

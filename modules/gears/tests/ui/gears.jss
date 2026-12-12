@@ -1,10 +1,9 @@
-boot seed bundled   # TODO: among the bundled set still
 # Gears' own screen (E157; docs/plans/engine-series.md): a clock movement, isometric, each encoder a part in its
 # colour (the owner, 2026-12-07, as the mockup, E176). Blue the shape (the driver, whose teeth are the wave), green
 # the cutoff (how many gears turn), white the detune (the train out of line, the driver's ghost), orange the grind (the
 # hub's ring, sparks); with shift, blue the sub (the ring underneath), green the resonance (rings round the last),
 # white the envelope, orange grind after the filter (a choice: one detent flips it). Turning one changes only its
-# part, nothing dims (E177); a whole wave is named top left. The gears turn with the sound. Run: jimos test.
+# part, nothing dims (E177); a whole wave is named top left. The gears turn with the sound. Run: jimos module test gears.
 # Goldens: golden/gears-*.png, looked at before committing.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page

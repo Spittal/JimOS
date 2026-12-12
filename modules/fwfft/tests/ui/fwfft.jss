@@ -1,16 +1,14 @@
-boot seed bundled   # TODO: among the bundled set still
 # FWFFT, the spectral effect: added to the synth from the effects list, its page the UI kit's blocks under a picture
 # of stacked spectrum lines (the wet spectrum, newest at the front, each line hiding those behind it). Blue turns the
 # smear, a click freezes the spectrum (it sounds on after the keys are up, the lines held); green shifts every bin;
-# white gates (left: bands on 16ths, right: peaks); shift holds phase, scramble, blur/crush and hold. Run: jimos test. Goldens: golden/fwfft-*.png.
+# white gates (left: bands on 16ths, right: peaks); shift holds phase, scramble, blur/crush and hold. Run: jimos module test fwfft. Goldens: golden/fwfft-*.png.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 down shift
 press t3
 up shift
-press enc4                                  # orange click: into the effects to add
-turn enc4 6                                 # drive, eq, delay, reverb, opto, filter, FWFFT
+press enc4                                  # orange click: into the effects to add: this one is the first row
 press enc4
 expect ui bar.crumbs == synth / 1/1 FWFFT
 expect ui block.enc1.label == smear

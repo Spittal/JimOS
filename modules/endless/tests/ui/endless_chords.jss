@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # Endless's chords (the owner, 2026-12-03: "multiple notes per step by multi pressing and only advancing to the next
 # step when all keys are let go"): keys held together while recording are one step; the step moves on when every key
 # is up; playing sounds them together.

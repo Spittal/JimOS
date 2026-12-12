@@ -1,11 +1,9 @@
-boot seed bundled   # TODO: among the bundled set still
 # Toad's own screen (docs/drawing.md, "A portrait"; E368): a frog after late Picasso, too big for the screen. Blue the
 # profile down his face (the vowel: lips out at u, a long nose at i), green where it falls and how green the near half
 # is (murk), white the great eye (buzz: bigger, whiter, and more eyes open on him), orange his throat's stripes (size).
 # The sound is his mouth: shut in silence, open as far as it is loud, his tongue in it.
-# Run: jimos test. Goldens: golden/toad-*.png, looked at before committing.
+# Run: jimos module test toad. Goldens: golden/toad-*.png, looked at before committing.
 
-instrument synth toad
 press synth
 expect ui bar.crumbs == synth / toad
 expect ui toad.singing == no

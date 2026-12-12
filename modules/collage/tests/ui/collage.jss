@@ -1,9 +1,7 @@
-boot seed bundled   # TODO: among the bundled set still
 # Collage's own screen (docs/drawing.md; the mockup the owner chose): Polaroid portraits, the group centred. Blue the
 # frames (count), green the yarn and how far apart they hang (spread), white how the people move (the wave), orange
-# how hard (energy). They move only while it sounds. Run: jimos test. Goldens: golden/collage-*.png, looked at.
+# how hard (energy). They move only while it sounds. Run: jimos module test collage. Goldens: golden/collage-*.png, looked at.
 
-instrument synth collage
 press synth
 expect ui bar.crumbs == synth / collage
 expect screen golden/collage-start.png      # piled near the middle, still

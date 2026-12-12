@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The LFO's page (the owner, 2026-12-07): the UI kit's default look. On top, the wave scrolling right to left past a
 # red line (where it is now); below, a block an encoder: blue its shape, green its speed (a click: tempo sync, the
 # beats and bars then scrolling past with the wave), white and orange the host's target and its parameter. Shift
@@ -20,11 +19,11 @@ expect ui block.enc2 == 0.9hz
 expect ui block.enc3.label == target
 expect ui block.enc3 == none                # nothing moved yet
 expect ui block.enc4.label == param
-turn enc4 1                                # orange: a target, gears, and its first parameter
-expect ui block.enc3 == gears
-expect ui block.enc4 == shape
+turn enc4 1                                # orange: a target, the test synth (tone), and its first parameter
+expect ui block.enc3 == tone
+expect ui block.enc4 == level
 turn enc4 1                                # its next parameter
-expect ui block.enc4 == cutoff
+expect ui block.enc4 == shape
 wait 300ms
 expect screen golden/lfo-free.png
 turn enc2 20                               # faster: a hundredth of the range a detent

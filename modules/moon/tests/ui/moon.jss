@@ -1,18 +1,16 @@
-boot seed bundled   # TODO: among the bundled set still
 # Moon, the tape echo: added to the synth from the effects list, its page the UI kit's blocks under a picture: a block
 # of the moon seen from above at an angle (jim/iso.h) and an astronaut for each head playing, running laps round its
 # flag while its echoes sound (standing, dimmed, when they don't), faint green copies behind it for the echoes'
 # echoes. Blue turns the time,
 # green the feedback (past 0.9 it sings on by itself, held by the tape), white chooses the heads; shift holds wow,
-# tone, drive and spread. Run: jimos test. Goldens: golden/moon-*.png.
+# tone, drive and spread. Run: jimos module test moon. Goldens: golden/moon-*.png.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 down shift
 press t3
 up shift
-press enc4                                  # orange click: into the effects to add
-turn enc4 7                                 # drive, eq, delay, reverb, opto, filter, FWFFT, moon
+press enc4                                  # orange click: into the effects to add: this one is the first row
 press enc4
 expect ui bar.crumbs == synth / 1/1 moon
 expect ui block.enc1.label == time

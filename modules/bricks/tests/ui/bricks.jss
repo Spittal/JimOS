@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # Bricks' own screen: four operators as toy bricks building towers on a blue plate, seen from above at an angle (the
 # owner: isometric towers in the style of the stack page, keeping the hand), 1 blue, 2 green, 3 white, 4 orange; a
 # brick resting on another modulates it, bricks side by side on the plate are heard; each brick's height is its level.
@@ -6,8 +5,7 @@ boot seed bundled   # TODO: among the bundled set still
 # modulator's studs, one a harmonic), orange the feedback (a loop round the top brick); with shift, blue the detune
 # (the bricks out of line), green mod decay (in words), white mod sustain (the modulators' height at rest), orange the
 # top ratio (the top brick's studs; a small stud between harmonics). The hand holds the top brick above its place and
-# presses it home as the sound gets louder. Run: jimos test. Goldens: golden/bricks-*.png, looked at.
-instrument synth bricks
+# presses it home as the sound gets louder. Run: jimos module test bricks. Goldens: golden/bricks-*.png, looked at.
 press synth
 expect ui bar.crumbs == synth / bricks
 expect ui bricks.algorithm == stack

@@ -1,12 +1,10 @@
-boot seed bundled   # TODO: among the bundled set still
 # Sink's own screen (docs/drawing.md, jim/iso.h): a block of counter, a round basin and a square-piped tap, seen from
 # above at an angle. Blue the stream (sync: its ripples are the sound's wave, the slave's cycles in each master cycle,
 # torn where the master restarts it), green the tap's lever (shape, saw to triangle), white the rings on the water and
 # the splash (bright), orange the swirl in the basin (sweep). It flows with the sound: the stream thickens and falls,
-# the rings spread, the swirl turns; silent, it stands still. Run: jimos test. Goldens: golden/sink-*.png, looked at
+# the rings spread, the swirl turns; silent, it stands still. Run: jimos module test sink. Goldens: golden/sink-*.png, looked at
 # before committing.
 
-instrument synth sink
 press synth
 expect ui bar.crumbs == synth / sink
 expect ui sink.flowing == no

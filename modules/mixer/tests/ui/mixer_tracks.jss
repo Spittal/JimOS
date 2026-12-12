@@ -1,6 +1,6 @@
 boot seed bundled   # TODO: among the bundled set still
 # The mixer's tracks by the keys (once a part of m5_pages.jss, whose core part runs on the core's test modules now).
-# Run: jimos test.
+# Run: jimos module test mixer.
 # The mixer key: T1 the mixer, T3 the master's effects. On the mixer the number keys 1-8 choose a track, left and
 # right step through them (the owner, 2026-12-04); orange its level, white its pan, blue and green its sends (E350)
 press mixer

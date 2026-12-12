@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The key (E348; modules/key): a note effect, chosen from the sequencers (shift + the sequencer key), that moves every
 # note played into a key. Blue: the root; green: the scale (chromatic: every note as played); white: where a note
 # outside the key goes (the nearest note in it, halfway going down; down; up). Its picture: an octave from c, the
@@ -6,12 +5,10 @@ boot seed bundled   # TODO: among the bundled set still
 # What a note started, its note-off ends, whatever was turned meanwhile.
 # Goldens: golden/key.png, key-a-minor-pent.png, looked at.
 
-instrument synth bricks
 press synth
 down shift
 press seq
 up shift
-turn enc4 4
 press enc4                                      # key, on
 expect ui bar.crumbs == sequencer / key
 expect ui block.enc1 == c

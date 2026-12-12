@@ -1,13 +1,11 @@
-boot seed bundled   # TODO: among the bundled set still
 # Twin (E344): two pattern sequencers played from the keyboard. The left half (f3-e4) picks sequencer a's 12 patterns,
 # the right half (f4-e5) b's; both play on the clock. Held keys play while held; latch (orange) keeps them; a key picks
 # the pattern edited; shift + keys record steps into it, shift + the encoders edit the step under the cursor.
 
 press synth
 down shift
-press seq                                    # the sequencers: endless, arp, twin
+press seq                                    # the sequencers: twin first
 up shift
-turn enc4 2
 press enc4
 expect ui bar.crumbs == sequencer / twin
 expect ui twin.a == -

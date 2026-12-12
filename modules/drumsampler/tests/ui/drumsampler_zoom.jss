@@ -2,7 +2,7 @@ boot seed bundled   # TODO: among the bundled set still
 # The drum sampler's waveform zooms while an in or out point is turned (E162; the owner, 2026-12-06): a coarse turn
 # shows the key's part filling 70% of the width, a fine one (shift) max(part / 16, 10 ms) around the point, drawn from the
 # samples where a column is under 256 frames; 1.5 s without such a turn (or another control, another key) and it eases
-# back to the whole. Run: jimos test. Goldens: golden/drumsampler-zoom-*.png, looked at before committing.
+# back to the whole. Run: jimos module test drumsampler. Goldens: golden/drumsampler-zoom-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two hits, at 0 and 0.3 s
 press drum

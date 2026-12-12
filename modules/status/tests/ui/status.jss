@@ -1,7 +1,6 @@
-boot seed bundled   # TODO: among the bundled set still
 # The power, time, input and output services (ADR 0020, E244-E247), and the transport, screen and system services
-# (E257-E259) on its second page, through the status utility (modules/status: the services' example, not in the
-# bundled set; pushed here, isolated as every module that doesn't declare otherwise: E288). Each row is one service's
+# (E257-E259) on its second page, through the status utility (modules/status: the services' example; isolated as
+# every module that doesn't declare otherwise: E288). Each row is one service's
 # state: the page reads, the core keeps the states current, and a change is on screen at the next frame with nothing
 # asked. Then the power service's USB cable (E277).
 # The simulator's battery is the "battery" command's; its clock counts from 2010-01-01, never set, until "clock".
@@ -15,8 +14,7 @@ up shift
 turn enc4 4
 press enc4
 expect ui bar.crumbs == settings / utilities
-turn enc4 5
-expect ui list.selected == status
+expect ui list.selected == status          # the first row: installed first
 press enc4
 wait 400ms
 expect ui bar.crumbs == utilities / status

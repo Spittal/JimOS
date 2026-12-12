@@ -6,7 +6,7 @@ boot seed bundled   # TODO: among the bundled set still
 # which writes it into the WAV (a LIST/INFO chunk with INAM after the audio), when the recording is saved or, named
 # after, by copying the WAV in the background. A new recording starts unnamed. A recording is its WAV (the owner,
 # 2026-12-12): no file beside it; the recorder's saved state is a chunk in it ("jims"), kept through a rename, and
-# the name read back is the WAV's. Run: jimos test. Golden: golden/album-named.png, looked at.
+# the name read back is the WAV's. Run: jimos module test recorder. Golden: golden/album-named.png, looked at.
 
 wait 700ms
 press usb

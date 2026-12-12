@@ -1,6 +1,5 @@
-boot seed bundled   # TODO: among the bundled set still
 # The sequencer key with the endless sequencer (ADR 0009; once a part of m5_pages.jss, whose core part runs on the
-# core's test modules now). Run: jimos test. Goldens: golden/m5-endless*.png.
+# core's test modules now). Run: jimos module test endless. Goldens: golden/m5-endless*.png.
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 # The sequencer key (the owner, as stock): off, it comes on with its page; on, from another page, it opens its page;
@@ -27,17 +26,17 @@ down shift           # shift + it: the sequencers
 press seq
 up shift
 expect ui bar.crumbs == synth / sequencers
-expect ui list.rows == 5
+expect ui list.rows == 2                     # endless, and the test note effect (octave)
 expect ui list.selected == endless
 expect ui list.value == on
-expect ui row.4 == key
+expect ui row.1 == octave
 press enc1           # back
 press drum           # drum has its own: still none chosen
 press seq
 expect ui bar.crumbs == sequencer / endless
 press seq
 press synth          # the synth's still on
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 press seq            # on, from another page: its page, still on
 expect ui bar.crumbs == sequencer / endless
 press seq            # on its page: off

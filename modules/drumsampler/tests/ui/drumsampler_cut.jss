@@ -3,7 +3,7 @@ boot seed bundled   # TODO: among the bundled set still
 # sensitivity (1-9; 5 the rule before E162, +6 dB in under 12 ms over -18 dB of the loudest), and the lines show where
 # the slices it finds would start; a key plays the slice it would get; an orange click applies, a blue click leaves the
 # kit as it was. four_hits.wav: 1 s, a 200 Hz burst falling away over 20 ms at 0, 0.25, 0.5 and 0.75 s, at 0, -9, -21
-# and -27 dB. Run: jimos test. Goldens: golden/drumsampler-cut-*.png, looked at before committing.
+# and -27 dB. Run: jimos module test drumsampler. Goldens: golden/drumsampler-cut-*.png, looked at before committing.
 
 store put four_hits.wav samples/four hits.wav
 press drum
