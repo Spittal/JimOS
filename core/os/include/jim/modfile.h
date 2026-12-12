@@ -28,12 +28,12 @@
  *     bits 8-31: the capabilities its manifest declares ("capabilities": [...]), a bit each (JIM_MODFILE_CAP_*): the
  *       services the core gives it. Declared is given; none is given undeclared (E276).
  *
- * The format's version (bytes 4-5, JIM_MODFILE_VERSION) says how the header is laid out AND how the structs the module
- * was compiled against are (jim/module.h's: the descriptor, the config, the services' states). Until JimOS 1.0.0 the
- * ABI number stays 1 while those may change (ADR 0007), so this is what tells a file built before a change from one
- * built after: it goes up with every such change, and a file of another version is refused ("a module file of another
- * format version"), never loaded as if it fitted. 2: the layout before 1.0.0's freeze (the requests at 40; the events,
- * the storage's codes and the states' fields as jim/module.h has them now).
+ * The format's version (bytes 4-5, JIM_MODFILE_VERSION) is 1, the only one (the owner, 2026-12-12: no format history
+ * in beta software): a file of another version is refused ("a module file of another format version") before anything
+ * else is read. Until JimOS 1.0.0 the ABI number stays 1 too while the structs a module is compiled against
+ * (jim/module.h's: the descriptor, the config, the services' states) may change (ADR 0007): nothing in a file tells
+ * one built before such a change from one built after, so a module is rebuilt for the JimOS it runs on. The
+ * firmware's own set is: the package seeds the files built with it (ADR 0018, section 5).
  *
  * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
  * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
@@ -54,7 +54,7 @@
 #include "jim/module.h"
 
 #define JIM_MODFILE_MAGIC 0x444F4D4Au /* "JMOD" as bytes */
-#define JIM_MODFILE_VERSION 2u /* above: up with every change a module built before it can't fit */
+#define JIM_MODFILE_VERSION 1u /* above: the one format; any other number is refused */
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
 #define JIM_MODFILE_DESCRIPTOR 272u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */

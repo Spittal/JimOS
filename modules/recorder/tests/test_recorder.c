@@ -228,7 +228,7 @@ static void test_save_and_load(void)
     }
     jim_engine_recorder.init(state, &config);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE - 1u), -1); /* only its own version */
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE - 1u), -1); /* only its own number */
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n - 1u, JIM_RECORDER_STATE_SAVE), -1); /* and whole */
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
     CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 2500u * 4u);
@@ -271,7 +271,7 @@ static void test_t4_asks_for_the_name(void)
 
 /* E362: the name is the recorder's. A name typed in the core's entry (the album service's `name`, `named` counted) is
  * taken from background(), shown, told to the core for the WAV (until the core takes it), kept in the saved state
- * (version 2) and read back; a version 1 state loads unnamed; a new recording starts unnamed. */
+ * and read back; another version's state isn't loaded; a new recording starts unnamed. */
 static char told[JIM_ALBUM_NAME_MAX + 8u];
 static unsigned tells;
 static int tell_works;

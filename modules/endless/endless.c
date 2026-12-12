@@ -532,7 +532,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     endless_state *s = state;
     const uint8_t *b = in;
-    if (version != 2u || bytes < 1u || b[0] > JIM_ENDLESS_STEPS) {
+    if (version != 1u || bytes < 1u || b[0] > JIM_ENDLESS_STEPS) {
         return -1;
     }
     uint32_t at = 1u;
@@ -770,7 +770,7 @@ const jim_module jim_engine_endless = {
     .help = { "shift + keys: record steps", "keys together: a chord on a step", "a key plays it, from c4",
               "> with keys held: longer" },
     .key_help = key_help,
-    .state_version = 2,
+    .state_version = 1,
     .init = init,
     .handle_event = handle_event,
     .animating = animating,

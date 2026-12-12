@@ -15,7 +15,7 @@
  *       change alone isn't saved (a write at each press of a mode key); it goes with the next save, and the power
  *       switch's.
  * One version: a file of any other is not read (the unit starts fresh), and a record this version doesn't have ends
- * the reading. Nothing on a unit is kept until JimOS 1.0.0 (the owner, 2026-12-11).
+ * the reading. The number is 1 and nothing older is read (the owner, 2026-12-12: no format history in beta software).
  */
 #include "live.h"
 #include "modules.h"
@@ -30,7 +30,7 @@
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
-#define LIVE_VERSION 2u /* 2: the records in the order above; its sound files of format 2 (sound.h) */
+#define LIVE_VERSION 1u /* the one version: the records in the order above; any other number starts fresh */
 #define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */

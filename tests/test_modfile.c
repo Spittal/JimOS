@@ -72,6 +72,15 @@ static uint32_t minimal(void)
     return bytes;
 }
 
+static int says(const char *why, const char *text)
+{
+    unsigned i = 0;
+    while (why[i] && why[i] == text[i]) {
+        i++;
+    }
+    return why[i] == text[i];
+}
+
 static void checks_and_refusals(void)
 {
     jim_modfile_info f;
@@ -87,6 +96,18 @@ static void checks_and_refusals(void)
     {
         const char *why = jim_modfile_check(file, n, &f);
         CHECK(why != 0 && why[0] == 'b' && why[10] == 'a'); /* "built for another JimOS..." */
+    }
+    /* one format, number 1: a file of another number is refused for that, sealed or not, before the CRC is looked at */
+    CHECK_EQ_I(JIM_MODFILE_VERSION, 1);
+    for (unsigned other = 0; other <= 2u; other += 2u) {
+        n = minimal();
+        file[4] = (uint8_t)other;
+        seal(n);
+        const char *why = jim_modfile_check(file, n, &f);
+        CHECK(why != 0 && says(why, "a module file of another format version"));
+        file[300] ^= 1u; /* and a bad CRC behind it changes nothing: the format's number is read first */
+        why = jim_modfile_check(file, n, &f);
+        CHECK(why != 0 && says(why, "a module file of another format version"));
     }
     n = minimal();
     put32(file + 20, 77); /* an unknown kind */

@@ -303,14 +303,14 @@ static void test_cut_sensitivity(void)
         CHECK(jim_drumsampler_part_of(state, k).start <= hit && jim_drumsampler_part_of(state, k).start >= hit - 512);
     }
     CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
-    /* saved with the sound; the version before isn't loaded */
+    /* saved with the sound; another version isn't loaded */
     uint8_t blob[512];
     const uint32_t bytes = jim_engine_drumsampler.save(state, blob, sizeof blob);
-    CHECK_EQ_I(jim_engine_drumsampler.state_version, 2);
+    CHECK_EQ_I(jim_engine_drumsampler.state_version, 1);
     fresh();
-    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 2), 0);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), 0);
     CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
-    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), -1);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 2), -1);
     CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
     CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
 }

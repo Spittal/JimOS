@@ -22,7 +22,8 @@ The owner's decisions (2026-12-08):
    module; a file that changed is loaded again in place.
 2. **The file** (`.jmod`, `core/os/include/jim/modfile.h`, written by `tools/mkjmod.py` from the module's Blackfin
    object):
-   - A 128-byte header, then the image (code, rodata, data; bss zeroed at load), the relocations (absolute 32, high
+   - A 128-byte header (format version 1, the only one: a file of another number is refused before anything else
+     is read), then the image (code, rodata, data; bss zeroed at load), the relocations (absolute 32, high
      and low 16, PC-relative 24), the imports by name, the strings, and each callback's stack.
    - From the manifest ([ADR 0016](0016-module-manifest.md), `modules/<dir>/module.json`), the header carries the
      `id`, the `name`, the `kind`, the `abi` and the `version` (a byte each for major, minor and patch). The build

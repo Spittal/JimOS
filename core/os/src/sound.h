@@ -29,9 +29,8 @@
  *           preset) the channel keeps the expression module it has.
  *
  * One format: a file of any other format number is refused (JIM_SOUND_OTHER_FORMAT), and so is one with a chunk or a
- * count this format doesn't have (JIM_SOUND_MALFORMED). Nothing on a unit is kept until JimOS 1.0.0 (the owner,
- * 2026-12-11), so no older file is read; from 1.0.0 on a change to the format takes a new number and the reading of
- * the one before.
+ * count this format doesn't have (JIM_SOUND_MALFORMED). The number is 1 and nothing older is read (the owner,
+ * 2026-12-12: no format history in beta software).
  * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
  */
 #ifndef JIM_OS_SOUND_H
@@ -45,7 +44,7 @@
 
 #include "sdram.h" /* its buffers are the main loop's */
 
-#define JIM_SOUND_FORMAT 2u /* 2: the expression's settings in one chunk, the header's format 32 bits */
+#define JIM_SOUND_FORMAT 1u /* the one format; any other number is refused */
 #define JIM_SOUND_MAX 4096u    /* a whole sound file, at most (2048 until the endless sequencer's chords, 2026-12-03) */
 #define JIM_STATE_MAX 1024u    /* one module's state, at most (a drum kit: 384; endless with 128 steps of 4-note chords: 641) */
 #define JIM_SOUND_ID_MAX 48u   /* a module's id, with its terminator */

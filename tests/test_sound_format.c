@@ -322,7 +322,7 @@ static void test_exact_bytes(void)
     CHECK_EQ_I(file[86], 27);                /* the sample's path: its length, then it */
     CHECK(file[87] == 'c' && file[113] == 'w');
     CHECK_EQ_I(file[52 + 71], 0);            /* on */
-    CHECK_EQ_I(jim_crc32(file, (uint32_t)n), 0x3BCBAE34u); /* the whole file: changes only with the format */
+    CHECK_EQ_I(jim_crc32(file, (uint32_t)n), 0xF1145581u); /* the whole file: changes only with the format */
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -617,7 +617,7 @@ static void test_refusals(void)
     copy[30] ^= 1u; /* a byte of the body: the CRC catches it */
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_CORRUPT);
     copy[30] ^= 1u;
-    copy[4] = JIM_SOUND_FORMAT + 1u; /* a newer format, and the one before: only this JimOS's is read */
+    copy[4] = JIM_SOUND_FORMAT + 1u; /* another number, above or below: only the one format is read */
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OTHER_FORMAT);
     copy[4] = JIM_SOUND_FORMAT - 1u;
     CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_OTHER_FORMAT);

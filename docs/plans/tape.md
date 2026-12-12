@@ -64,7 +64,7 @@ track count is a single constant.
   point as always; each track's segment reads every other sample (`seg.wide`, the byte that was padding: every table
   written before reads as it did). The window, the chunks and the storage are unchanged. A take's peaks are the two
   sides', so both lanes draw the louder.
-- **Kept:** the links are in the tape's settings (version 2; version 1 loads with none).
+- **Kept:** the links are in the tape's settings (version 1, the only one).
 
 **Speed and tempo** (the owner, 2026-12-04; ABI 7, ADR 0012): the tape's speed moves the tempo. Its speed is the
 transport's rate (it posts `SET_RATE`), and the core runs the clock at the tempo times it: an octave up, the

@@ -99,7 +99,7 @@ One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of
   to the 24 keys (the keys past the last hit take the hits again); a **blue click cancels** (the confirm pop-up's pair,
   `jim_ui_confirm`), as do shift + orange click again and the mic key; cancelled, the kit is as it was. A key played
   on the page plays the slice it would get (that key's in and out points take it; cancel puts them back). No hits: apply
-  leaves the kit. The sensitivity is saved with the sound (state version 2; a version 1 save loads at 5).
+  leaves the kit. The sensitivity is saved with the sound (state version 1).
 - **Zoom while editing** (E162; the owner, 2026-12-06; the sampler's the same numbers): turning green or white shows
   the key's part filling 70% of the width (its middle at the middle, kept inside the recording); shift's fine turn
   max(part / 16, 441 frames = 10 ms) around the point moved. 1.5 s (66150 frames) without such a turn, another control,

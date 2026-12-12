@@ -2766,7 +2766,7 @@ static const jim_key_help key_help[] = {
 /* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, record level,
  * track, direction, count-in, the loop and what its end does to a recording, the zoom. Not what is on the tape. A
  * multitrack's load may be given the live state between process() calls (jim/module.h): it sets plain fields only. */
-#define SETTINGS_VERSION 3u
+#define SETTINGS_VERSION 1u
 #define SETTINGS_BYTES 25u
 
 static JIM_COLD void put_u32(uint8_t *o, uint32_t v)

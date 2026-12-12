@@ -54,7 +54,7 @@ BIN = Path(SDK["toolchain"]) / "bin" if SDK else ROOT / ".cache" / "toolchain" /
 EXPORTS = ROOT / "lib" / "exports.def" if SDK else ROOT / "core" / "os" / "exports.def"
 STACKS = ROOT / "lib" / "stacks.json"  # the SDK's: each export's deepest stack in the image it was made from
 
-MAGIC, VERSION, HEADER = 0x444F4D4A, 2, 128  # jim/modfile.h's JIM_MODFILE_VERSION: up with every layout change
+MAGIC, VERSION, HEADER = 0x444F4D4A, 1, 128  # jim/modfile.h's JIM_MODFILE_VERSION: the one format
 MACHINE_BLACKFIN, MACHINE_HOST = 0, 1  # bytes 46-47 (jim/modfile.h's JIM_MODFILE_MACHINE_*)
 HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4

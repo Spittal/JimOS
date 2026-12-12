@@ -1247,7 +1247,7 @@ static void test_stereo_pairs_saved(void)
     CHECK_EQ_I(lent.stereo, 0);
     jim_engine_tape.background(state); /* the main loop: the core told */
     CHECK_EQ_I(lent.stereo, 0x0A);
-    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, (uint16_t)(version - 1u)), -1); /* the version before: not read */
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, (uint16_t)(version + 1u)), -1); /* another version: not read */
     CHECK_EQ_I(jim_engine_tape.load(state, saved, 24u, version), -1); /* it is 25 bytes */
     CHECK(note_is("tape.stereo", "3-4 7-8"));
     saved[24] = 0xFF;

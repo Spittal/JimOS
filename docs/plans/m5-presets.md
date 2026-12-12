@@ -101,7 +101,7 @@ Our own chunked binary format. None of TE's .aif layout is used. All integers ar
 chunk is padded to 4 bytes. The encoder and decoder are pure functions, so the host tests them byte for byte.
 
 ```
-header   "JSND", u32 format (2), u32 bytes after the header, u32 CRC-32 of those bytes
+header   "JSND", u32 format (1), u32 bytes after the header, u32 CRC-32 of those bytes
 chunk    4-char tag, u32 length, data, padding
   NAME   the preset's name: 1-12 printable ASCII characters
   CHAN   u8: 0 synth, 1 drum (which channel's browser lists it)

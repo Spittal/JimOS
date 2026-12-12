@@ -133,10 +133,11 @@ own shape:
   - It is one `const jim_module` descriptor with your id, kind, name, parameters and memory.
   - It also holds the callbacks the OS calls: `init`, `handle_event`, `process`, and optionally `draw` or `visual`,
     `show`, `save`, `load` and others.
-  - Until JimOS 1.0.0 it is always ABI 1, and a module is built for the JimOS it runs on. What tells a file built
-    before a change to the contract from one built after is the `.jmod` header's format version
-    (`JIM_MODFILE_VERSION`, 2): the loader refuses any other ("a module file of another format version"), and so
-    does `jimos module info`. Rebuild the module.
+  - Until JimOS 1.0.0 it is always ABI 1, and a module is built for the JimOS it runs on: when the contract
+    changes, rebuild the module. Nothing in a file tells one built before a change from one built after (no format
+    history in beta software: the owner, 2026-12-12). The `.jmod` header's format version (`JIM_MODFILE_VERSION`) is
+    1, the only one: the loader refuses any other ("a module file of another format version"), and so does
+    `jimos module info`.
 - **Libraries** are code you call directly, as you would any C library: fixed point, oscillators, filters, envelopes,
   the FFT, drawing and the UI kit.
   - They have no state of their own: everything they work on is yours, in your state.

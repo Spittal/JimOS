@@ -565,7 +565,7 @@ static void test_save_and_load(void)
     CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "6"));
 }
 
-/* E350: the sends are kept and saved; a version 1 save (no sends) still loads, its sends 0. */
+/* E350: the sends are kept and saved; another version isn't read. */
 static void test_sends_saved(void)
 {
     static uint8_t saved[128];
@@ -585,7 +585,7 @@ static void test_sends_saved(void)
     CHECK((it = jim_ui_find("mixer.send2.3")) && jim_str_equal(it->value, "99"));
     CHECK((it = jim_ui_find("mixer.send1.1")) && jim_str_equal(it->value, "0"));
     start(8);
-    CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, 1u), -1);                     /* another version: not read */
+    CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, JIM_MIXER_STATE_SAVE + 1u), -1); /* another version: not read */
     CHECK_EQ_I(jim_engine_mixer.load(state, saved, 33u, JIM_MIXER_STATE_SAVE), -1); /* too short */
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);

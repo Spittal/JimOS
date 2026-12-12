@@ -175,16 +175,16 @@ static void test_save_load(void)
     static uint64_t other[2048];
     note_run_go(&run, &jim_engine_endless, other, sizeof other, &p, F(60), 64, 12000); /* empty: nothing */
     CHECK_EQ_I(run.count, 0);
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 3), -1); /* a version it doesn't know */
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), -1); /* nor the one before */
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 2), -1);     /* short */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 2), -1); /* a version it doesn't know */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 0), -1); /* nor none */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 1), -1);     /* short */
     /* note_run_go clears and inits the state, so load in between by hand: init, load, then play */
     jim_module_config config = { .max_frames = 64 };
     for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) {
         other[i] = 0;
     }
     jim_engine_endless.init(other, &config);
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 2), 0);
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), 0);
     CHECK_EQ_I(jim_engine_endless.save(other, saved + 150, 150), bytes);
     for (uint32_t i = 0; i < bytes; i++) {
         CHECK_EQ_I(saved[150 + i], saved[i]);
@@ -264,14 +264,14 @@ static void test_chords(void)
         other[i] = 0;
     }
     jim_engine_endless.init(other, &config);
-    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want, 2), 0);
+    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want, 1), 0);
     CHECK_EQ_I(jim_engine_endless.save(other, saved, sizeof saved), sizeof want);
     for (unsigned i = 0; i < sizeof want; i++) {
         CHECK_EQ_I(saved[i], want[i]);
     }
     static const uint8_t five[] = { 1, 0x80 | 60, 0x80 | 62, 0x80 | 64, 0x80 | 65, 67, 90 };
-    CHECK_EQ_I(jim_engine_endless.load(other, five, sizeof five, 2), -1);
-    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want - 1u, 2), -1);
+    CHECK_EQ_I(jim_engine_endless.load(other, five, sizeof five, 1), -1);
+    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want - 1u, 1), -1);
     CHECK_EQ_I(jim_engine_endless.save(other, saved, sizeof saved), sizeof want); /* refused: untouched */
 }
 

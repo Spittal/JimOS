@@ -128,7 +128,7 @@ static JIM_COLD void share_gain(drumsampler *s)
     }
 }
 
-/* What save() writes (state_version 2). */
+/* What save() writes (state_version 1). */
 typedef struct saved {
     uint32_t length;
     jim_drumsampler_part parts[KEYS];
@@ -590,7 +590,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->cut_apply = 0;
         return 0;
     }
-    if (version != 2u || bytes != sizeof(saved)) {
+    if (version != 1u || bytes != sizeof(saved)) {
         return -1;
     }
     const saved *i = in;
@@ -1289,7 +1289,7 @@ const jim_module jim_engine_drumsampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "cut at hits" },
     .help = { "a key plays its part, knobs edit it", "a new sample is cut in 24" },
     .key_help = kit_keys,
-    .state_version = 2,
+    .state_version = 1,
     .init = init,
     .handle_event = handle_event,
     .process = process,
