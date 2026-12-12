@@ -17,6 +17,7 @@ set(JIM_TESTS
     test_ui:jim_ui
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
+    test_gfx_text:jim_gfx
     test_os_tiles:jim_os
     test_graph:jim_os,jim_engine_eq,jim_engine_drive
     test_storage_page:jim_os

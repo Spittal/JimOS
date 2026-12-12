@@ -15135,7 +15135,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
-| 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
+| 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | done, E389 (1,688 cycles a glyph to 435 in the simulator; not on the unit) |
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | measured (E395): a pass at rest is 0.6 ms in all, 2.5 % of a late frame; the motion search done, the rest left |
 | 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
@@ -15840,7 +15840,64 @@ effect, as the audit counted.
 mille less with the input handed over, 5122 cycles a block), late blocks 0, and the sound at rest and through a turn
 of the volume knob.
 
-## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
+## E389: Text stored a glyph at a time; the audit's small fills and divisions (2026-12-11, perf lane; in progress)
+
+**The audit's 13, 6 and 20 (E373), drawing's smaller findings.** All figures here are simulator cycles of compiled
+code (no cache or SDRAM model); nothing here was run on the unit.
+
+**The benchmark made to see them:** `bench_path` has six new rows: a hundred glyphs of text at scale 1 and at 2, a
+solid disc of r 12 and sixty of them (1,380 fills of a row), 1,500 fills of a row as the calls themselves, and forty
+thin strokes of one piece; its list holds 16,384 words for them.
+
+### 13: text
+
+**Found:** `jim_text` found each glyph by a search of the font (55 entries, a letter 11 to 36 compares in) and drew
+each lit square with a `jim_fill` of its own, clipped each time: 1,688 cycles a glyph.
+
+**Changed (`core/gfx/src/gfx.c`):** the font is a table by character, ' ' to '_' (a character it lacks holds the box);
+`jim_glyph` is an index. At scale 1 a glyph's rows and columns on the canvas are worked out once and each lit pixel
+is a store. Larger, each run of lit squares in a row of the glyph is one rectangle, clipped and stored there, a
+column at a time. Through a list nothing changes in what is written (the text as it was given); the strips' playing
+is the same `jim_text`.
+
+| Simulator cycles | before | after |
+|---|---|---|
+| text, 100 glyphs, whole | 168,832 | 43,517 |
+| text, 100 glyphs, a list in 8 strips | 173,668 | 48,358 |
+| text, 100 glyphs at twice the size, whole | 228,878 | 151,098 |
+| text, 100 glyphs at twice the size, a list in 8 strips | 233,142 | 155,366 |
+| `bench_os_draw`: the synth page's frame | 452,044 | 259,885 |
+| `bench_os_frame`: gears, the list written and played | 427,315 | 335,863 |
+| `bench_os_frame`: mixer, the list written and played | 247,353 | 196,773 |
+| `bench_os_frame`: drum synth, two keys held, the list | 395,368 | 236,994 |
+| `bench_os_frame`: fwfft, a chord, the list | 1,332,724 | 1,208,422 |
+
+**Result: a glyph at scale 1 costs 435 cycles where it cost 1,688 (74 % less); at twice the size 34 % less; the synth
+page's whole frame 42.5 % less** (0.48 ms at 400 MHz in the simulator's cycles; gfx.c runs from SDRAM through the cache
+on the unit, where drawing has run 1.3 to 1.5 times these figures).
+
+**The pixels are the same.** No test compared text with anything but the sessions' goldens, so one was written first
+and run against the code as it was: `tests/test_gfx_text.c` keeps the font as it was first written down, found by a
+search, and sets each lit square a pixel at a time; against it, every value a `char` holds through `jim_glyph`; 4,000
+texts (150 in the Blackfin simulator) at random places off every edge, at scale 1 to 9, into a canvas that is the
+picture whole, a strip, a narrow part or a part down to one pixel, with a border round it that must not change, and
+the x returned; and a screen of text in a list played into strips of 20, 7 and 1 rows, some of it in a narrower clip.
+It fails with each of 13 faults put in on purpose (a glyph's row, a missing box, lower case, each clip of the small
+and the large glyph, a pixel's column, a run's end, the scale's choice). `./jimos test`: 99 of 99, no golden changed.
+
+**Tried and dropped:** each pixel read, chosen and stored with no branch: 64,657 cycles a hundred glyphs against
+43,517 (five loads and five stores a row where two or three pixels are lit). One jump a row of the glyph to the
+stores of its pattern (a `switch` of 32): 30,632 to 34,092, a fifth better, but its jump table is 128 bytes of L1's
+constants (bank B: 160 bytes left, under the check's 256). The large glyph's rectangle a row at a time: the compiler
+made word stores of it with tests for the ends, 168,274 against 151,098 a column at a time. Both glyph functions
+inlined in `jim_text`: the large one 7 % slower (out of registers), so it is not inlined.
+
+**L1:** code unchanged (gfx.c is not in L1), 616 bytes free; bank B's constants +8 bytes (the font is 448 bytes
+where it was 440; 288 free). **The stack:** 432 bytes free, as before.
+
+**Not measured: the unit.** Left: about 435 cycles a glyph, most of it the 35 tests of a glyph's bits (a branch
+taken costs several cycles in the simulator's count); the font in SDRAM would make room for the jump table, to try
+with the unit at hand.
 
 ## E390: USB's start of frame interrupts only while something is paced by it (2026-12-11, perf lane; the audit's 14)
 

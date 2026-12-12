@@ -16,7 +16,7 @@
 static jim_rgb565 screen[W * H] __attribute__((aligned(4)));
 static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
 static int16_t words[512];
-static uint16_t list_words[4096];
+static uint16_t list_words[16384]; /* E389: room for a frame of small fills (the unit's list: 24,576) */
 
 typedef void (*scene)(const jim_canvas *c, int i);
 
@@ -154,6 +154,61 @@ static void big_ring(const jim_canvas *c, int i) /* E385: r 50, 4 px, round join
     jim_stroke(c, &p, &s);
 }
 
+/* E389: what every page draws, and the small calls a frame has many of. */
+static void text_lines(const jim_canvas *c, int i) /* 100 glyphs, 7 rows high: five lines of twenty */
+{
+    for (int l = 0; l < 5; l++) {
+        (void)jim_text(c, 10 + i, 12 + l * 30, 1, "CUTOFF 12.5 KHZ -3DB", JIM_WHITE);
+    }
+}
+
+static void text_large(const jim_canvas *c, int i) /* 100 glyphs at twice the size: four lines of twenty-five */
+{
+    for (int l = 0; l < 4; l++) {
+        (void)jim_text(c, 8 + i, 6 + l * 40, 2, "TAPE 1 00:12.5 BAR 4 120%", JIM_WHITE);
+    }
+}
+
+static void solid_disc(const jim_canvas *c, int i) /* r 12, opaque: 24 fills of a row each */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_circle(&p, 60 * JIM_SUB + i, 70 * JIM_SUB + 8, 12 * JIM_SUB);
+    jim_fill_path_solid(c, &p, JIM_WHITE);
+}
+
+static void solid_discs(const jim_canvas *c, int i) /* sixty of them over the screen: about 1,440 fills of a row */
+{
+    for (int row = 0; row < 5; row++) {
+        for (int col = 0; col < 12; col++) {
+            jim_path p;
+            jim_path_begin(&p, words, 512);
+            jim_circle(&p, (16 + col * 26) * JIM_SUB + i, (16 + row * 32) * JIM_SUB + 8, 12 * JIM_SUB);
+            jim_fill_path_solid(c, &p, JIM_WHITE);
+        }
+    }
+}
+
+static void row_fills(const jim_canvas *c, int i) /* 1,500 fills of a row, 20 px each, as the calls themselves */
+{
+    for (int y = 0; y < 150; y++) {
+        for (int x = 10; x < 310; x += 30) {
+            jim_fill(c, x + i, y, x + 20 + i, y + 1, JIM_WHITE);
+        }
+    }
+}
+
+static void thin_strokes(const jim_canvas *c, int i) /* forty strokes of one piece, 60 rows high each: 3 or 4 strips */
+{
+    for (int n = 0, y = 10; n < 40; n++, y = y == 90 ? 10 : y + 20) {
+        jim_path p;
+        jim_path_begin(&p, words, 512);
+        jim_move(&p, (8 + n * 7) * JIM_SUB + i, y * JIM_SUB);
+        jim_line_to(&p, (28 + n * 7) * JIM_SUB + i, (y + 60) * JIM_SUB);
+        jim_stroke(c, &p, &JIM_STYLE(JIM_WHITE));
+    }
+}
+
 int main(void)
 {
     report("stroke 100 px, 1.5 px", line_path);
@@ -165,6 +220,12 @@ int main(void)
     report("disc r 50, filled", big_disc);
     report("rounded box 300 x 120, filled at half", wide_box);
     report("gear 14 teeth r 64, 4 px", gear_wide_stroke);
+    report("text, 100 glyphs", text_lines);
+    report("text, 100 glyphs at twice the size", text_large);
+    report("disc r 12, solid", solid_disc);
+    report("60 discs r 12, solid", solid_discs);
+    report("1500 fills of a row", row_fills);
+    report("40 thin strokes of one piece", thin_strokes);
     /* E377: the same with the cells the unit lends the filler (hal_op1.c: 2,688 bytes of L1, 672 cells; the rows above
      * have the library's own 4,096). A 100 px shape then gets 6 rows a band, a 300 px one 2. */
     static int32_t lent[672];

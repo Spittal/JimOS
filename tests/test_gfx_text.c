@@ -1,0 +1,269 @@
+/*
+ * Text (jim_text, jim_glyph: core/gfx/src/gfx.c), on the host and on the Blackfin, pixel for pixel against a
+ * reference kept here (E389): the font as it was written down first, found by a search, and each lit square of a
+ * glyph set a pixel at a time inside the canvas. The library may find a glyph and store its pixels any way it likes;
+ * the pixels, and the x it returns, are these.
+ */
+#include "jim/gfx.h"
+#include "support/test.h"
+
+/* ---- the reference ---- */
+
+static const struct {
+    char c;
+    uint8_t rows[JIM_GLYPH_H];
+} ref_font[] = {
+    { '0', { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E } }, { '1', { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { '2', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } }, { '3', { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E } },
+    { '4', { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } }, { '5', { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } },
+    { '6', { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } }, { '7', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } },
+    { '8', { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } }, { '9', { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } },
+    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } }, { 'B', { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } },
+    { 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } }, { 'D', { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C } },
+    { 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } }, { 'F', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'G', { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F } }, { 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'I', { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E } }, { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
+    { 'K', { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } }, { 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
+    { 'M', { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } }, { 'N', { 0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11 } },
+    { 'O', { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } }, { 'P', { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'Q', { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D } }, { 'R', { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } },
+    { 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } }, { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+    { 'U', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } }, { 'V', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 } },
+    { 'W', { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A } }, { 'X', { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 } },
+    { 'Y', { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 } }, { 'Z', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F } },
+    { ' ', { 0, 0, 0, 0, 0, 0, 0 } },                     { '-', { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } },
+    { ':', { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00 } }, { '.', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } },
+    { '?', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 } }, { '/', { 0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10 } },
+    { '=', { 0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00 } }, { '+', { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 } },
+    { '<', { 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 } }, { '>', { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 } },
+    { '%', { 0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03 } }, { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
+    { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } }, { '!', { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 } },
+    { ',', { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 } }, { '\'', { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 } },
+    { '_', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F } }, { '#', { 0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A } },
+    { '&', { 0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D } },
+};
+static const uint8_t ref_unknown[JIM_GLYPH_H] = { 0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F };
+
+static const uint8_t *ref_glyph(char ch)
+{
+    if (ch >= 'a' && ch <= 'z') {
+        ch = (char)(ch - 'a' + 'A');
+    }
+    for (unsigned g = 0; g < sizeof ref_font / sizeof ref_font[0]; g++) {
+        if (ref_font[g].c == ch) {
+            return ref_font[g].rows;
+        }
+    }
+    return ref_unknown;
+}
+
+/* The canvas's pixel at (x, y), if it has one. */
+static void ref_set(const jim_canvas *c, int x, int y, jim_rgb565 colour)
+{
+    if (x >= c->x0 && x < c->x0 + c->width && y >= c->y0 && y < c->y0 + c->height) {
+        c->pixels[(y - c->y0) * c->stride + (x - c->x0)] = colour;
+    }
+}
+
+static int ref_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rgb565 colour)
+{
+    for (; *s; s++, x += JIM_GLYPH_ADVANCE * scale) {
+        const uint8_t *rows = ref_glyph(*s);
+        for (int row = 0; row < JIM_GLYPH_H * scale; row++) {
+            for (int col = 0; col < JIM_GLYPH_W * scale; col++) {
+                if (rows[row / scale] & (0x10 >> (col / scale))) {
+                    ref_set(c, x + col, y + row, colour);
+                }
+            }
+        }
+    }
+    return x;
+}
+
+/* ---- the tests ---- */
+
+static void test_glyphs(void)
+{
+    int same = 1;
+    for (int ch = -128; ch < 128; ch++) { /* every value a char can hold, signed or not */
+        const uint8_t *got = jim_glyph((char)ch), *want = ref_glyph((char)ch);
+        for (int r = 0; r < JIM_GLYPH_H; r++) {
+            same &= got[r] == want[r];
+        }
+    }
+    CHECK(same);
+    CHECK(jim_glyph('a') == jim_glyph('A'));
+    CHECK(jim_glyph('~')[0] == 0x1F && jim_glyph(' ')[0] == 0); /* one the font lacks: a box; a space: nothing */
+}
+
+/* Two pictures W x H with a border of GUARD pixels all round: a canvas is a part of one, so a pixel stored outside
+ * the canvas shows as a difference. */
+#define W 96
+#define H 44
+#define GUARD 8
+#define FULL_W (W + 2 * GUARD)
+#define FULL_H (H + 2 * GUARD)
+static jim_rgb565 got[FULL_W * FULL_H] __attribute__((aligned(4)));
+static jim_rgb565 want[FULL_W * FULL_H] __attribute__((aligned(4)));
+static uint16_t list_words[2048];
+
+static uint32_t next_random(uint32_t *seed)
+{
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed >> 8;
+}
+
+static int range(uint32_t *seed, int lo, int hi) /* lo..hi */
+{
+    return lo + (int)(next_random(seed) % (uint32_t)(hi - lo + 1));
+}
+
+/* A canvas of `from`: the part x0..x0+w-1, y0..y0+h-1 of the picture, whose corner is at (ox, oy) on the screen. */
+static jim_canvas part(jim_rgb565 *from, int x0, int y0, int w, int h, int ox, int oy)
+{
+    return (jim_canvas){ from + (GUARD + y0) * FULL_W + GUARD + x0, w, h, FULL_W, ox + x0, oy + y0, 0 };
+}
+
+static void paint(jim_rgb565 *px)
+{
+    for (int i = 0; i < FULL_W * FULL_H; i++) {
+        px[i] = (jim_rgb565)(0x2104u + (uint32_t)i * 7u);
+    }
+}
+
+static int equal(void)
+{
+    int same = 1;
+    for (int i = 0; i < FULL_W * FULL_H; i++) {
+        same &= got[i] == want[i];
+    }
+    return same;
+}
+
+static const char *const lines[] = {
+    "CUTOFF 12.5 KHZ", "tape 1 00:12", "A#3 -3DB (50%)", "?!,'_&/<>=+", "~{x}\x7f\x01\xe9 [^]", "0123456789", "W", "",
+    "MIXER: L/R  PAN", "the quick brown fox",
+};
+
+#if defined(__bfin__)
+#define CASES 150u /* the Blackfin simulator: a few seconds */
+#else
+#define CASES 4000u
+#endif
+
+/* One text at a random place and size (off every edge too), into a canvas that is the picture whole, a strip of
+ * it, a narrow part of it, or a part that starts on an odd pixel; and the x returned. */
+static void test_text(void)
+{
+    uint32_t seed = 0x389u;
+    int same = 1, ends = 1;
+    for (uint32_t n = 0; n < CASES; n++) {
+        const char *s = lines[next_random(&seed) % (sizeof lines / sizeof lines[0])];
+        const int scale = n % 16u == 15u ? range(&seed, 3, 9) : range(&seed, 1, 2);
+        const int x = range(&seed, -40, W + 10), y = range(&seed, -20, H + 10);
+        const int ox = n % 5u == 4u ? range(&seed, -300, 300) : 0, oy = n % 5u == 4u ? range(&seed, -100, 100) : 0;
+        const jim_rgb565 colour = (jim_rgb565)next_random(&seed);
+        int px = 0, py = 0, pw = W, ph = H;
+        switch (n % 4u) {
+        case 1: /* a strip */
+            py = range(&seed, 0, H - 1);
+            ph = range(&seed, 1, H - py);
+            break;
+        case 2: /* a narrow part */
+            px = range(&seed, 0, W - 1);
+            pw = range(&seed, 1, W - px);
+            break;
+        case 3: /* any part, down to one pixel */
+            px = range(&seed, 0, W - 1);
+            pw = range(&seed, 1, W - px);
+            py = range(&seed, 0, H - 1);
+            ph = range(&seed, 1, H - py);
+            break;
+        default:
+            break;
+        }
+        paint(got);
+        paint(want);
+        const jim_canvas g = part(got, px, py, pw, ph, ox, oy), w = part(want, px, py, pw, ph, ox, oy);
+        const int end = jim_text(&g, x + ox, y + oy, scale, s, colour);
+        const int ref_end = ref_text(&w, x + ox, y + oy, scale, s, colour);
+        const int ok = equal();
+        if ((!ok || end != ref_end) && same && ends) {
+            test_print("  first difference at case ");
+            test_print_int(n);
+            test_print("\n");
+        }
+        same &= ok;
+        ends &= end == ref_end;
+    }
+    CHECK(same);
+    CHECK(ends);
+}
+
+/* A screen of text written down as a list and played into strips of 20, 7 and 1 rows: the reference's pixels. With
+ * a clip narrower than the screen for some of it (a module's own part of the screen). */
+static void screen(const jim_canvas *c, int (*text)(const jim_canvas *, int, int, int, const char *, jim_rgb565))
+{
+    uint32_t seed = 0x13u;
+    for (int n = 0; n < 24; n++) {
+        const char *s = lines[next_random(&seed) % (sizeof lines / sizeof lines[0])];
+        const int scale = n % 6 == 5 ? 3 : 1 + (n & 1);
+        const int x = range(&seed, -20, W - 10), y = range(&seed, -10, H);
+        if (n >= 16) { /* inside a narrower canvas: columns 20..69, rows 6..35 of the screen, where `c` has them */
+            jim_canvas in = *c;
+            const int x0 = c->x0 > 20 ? c->x0 : 20, y0 = c->y0 > 6 ? c->y0 : 6;
+            const int x1 = c->x0 + c->width < 70 ? c->x0 + c->width : 70;
+            const int y1 = c->y0 + c->height < 36 ? c->y0 + c->height : 36;
+            const jim_rgb565 colour = (jim_rgb565)next_random(&seed);
+            if (x0 >= x1 || y0 >= y1) {
+                continue;
+            }
+            in.x0 = x0;
+            in.y0 = y0;
+            in.width = x1 - x0;
+            in.height = y1 - y0;
+            if (in.pixels) {
+                in.pixels += (y0 - c->y0) * c->stride + (x0 - c->x0);
+            }
+            (void)text(&in, x, y, scale, s, colour);
+        } else {
+            (void)text(c, x, y, scale, s, (jim_rgb565)next_random(&seed));
+        }
+    }
+}
+
+static void test_text_list(void)
+{
+    static const int strips[] = { H, 20, 7, 1 };
+    paint(want);
+    const jim_canvas w = part(want, 0, 0, W, H, 0, 0);
+    screen(&w, ref_text);
+    for (unsigned k = 0; k < sizeof strips / sizeof strips[0]; k++) {
+        paint(got);
+        jim_list list;
+        const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+        screen(&rec, jim_text);
+        CHECK(!list.overflow);
+        for (int y = 0; y < H; y += strips[k]) {
+            const jim_canvas c = part(got, 0, y, W, y + strips[k] <= H ? strips[k] : H - y, 0, 0);
+            jim_list_play(&list, &c);
+        }
+        CHECK(equal());
+    }
+    /* and the same calls straight into the strips, no list */
+    paint(got);
+    for (int y = 0; y < H; y += 7) {
+        const jim_canvas c = part(got, 0, y, W, y + 7 <= H ? 7 : H - y, 0, 0);
+        screen(&c, jim_text);
+    }
+    CHECK(equal());
+}
+
+int main(void)
+{
+    test_print("test_gfx_text\n");
+    RUN(test_glyphs);
+    RUN(test_text);
+    RUN(test_text_list);
+    return test_summary();
+}
