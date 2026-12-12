@@ -1424,7 +1424,9 @@ of where it is kept, and JimOS's own modules are held to nothing more.
 
 In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_test`, labelled `module:<dir>`. They
 run on the host with `ctest --preset host`, and for the Blackfin in its instruction simulator (`./jimos module test
-modules/<dir> --device`; `SHARDS_BFIN K` splits a long one).
+modules/<dir> --device`; `SHARDS_BFIN K` splits a long one). `scripts/check.sh --device` is the core's run (its
+tests, its benchmarks, its test modules): a module's Blackfin test is part of it only if its `jim_module_test` says
+`DEVICE_CHECK`, for a test that is quick there and worth having beside every change to the core.
 
 A module's tests link no other module. An effect's test takes its input from the generated test signal
 (`test/support/signal.h`: four seconds of chords, bursts, a quiet and a loud passage, a sweep and noise, the same

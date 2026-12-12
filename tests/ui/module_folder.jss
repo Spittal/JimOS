@@ -3,6 +3,7 @@
 # tried again while it stays the same; a folder inside it, or a file that isn't a .jmod, is ignored, said at each
 # reading. Run: jimos test.
 
+boot seed tests                             # the core's test modules (tests/modules)
 store put data/chord.wav modules/broken.jmod
 store put data/chord.wav modules/effect/stray.jmod
 store put data/chord.wav modules/notes.txt

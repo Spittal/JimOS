@@ -4,14 +4,20 @@
 #   scripts/check.sh            about 11 s warm: safety, layering, tables, the Mac build and tests (ctest 7 s), the
 #                               Blackfin build.
 #                               Before every commit.
-#   scripts/check.sh --device   also the Blackfin tests in GDB's simulator and the cycle benchmark, in one parallel
-#                               run, only those whose compiled program changed since they last passed (the simulator
-#                               is deterministic: the same bytes, the same result): when core/ changes, and before a
-#                               release (a module alone: its author's choice, AGENTS.md). They never exercise the drivers (platform/op1). 15 s with none to
-#                               run; 4 to 6 minutes after a change to core/ (every program links it). A Mac is kept
-#                               awake while they run (caffeinate, E305).
-#   scripts/check.sh --device --full   every one of them (about 5.5 minutes on 14 cores; the longest, toad's and
-#                               collage's first shards, about 3 each): at milestones. (E328: measured 2026-12-10.)
+#   scripts/check.sh --device   also the core's Blackfin tests in GDB's simulator and the cycle benchmark, in one
+#                               parallel run, only those whose compiled program changed since they last passed (the
+#                               simulator is deterministic: the same bytes, the same result): when core/ changes, and
+#                               before a release. The run is the core's: its tests, its benchmarks, the test modules
+#                               (tests/modules), and a module's own test only if its folder asks (DEVICE_CHECK,
+#                               cmake/jim_module.cmake); a module alone is its author's choice (AGENTS.md; `jimos
+#                               module test DIR --device`). They never exercise the drivers (platform/op1). 15 s with
+#                               none to run; about 40 s after a change to core/ (every program links it; 54 programs,
+#                               300 CPU-seconds, measured 2026-12-12). A Mac is kept awake while they run
+#                               (caffeinate, E305).
+#   scripts/check.sh --device --full   every one of them again, changed or not: at milestones.
+#   scripts/check.sh --device --full --modules   and every module's own Blackfin tests with them (about 3 minutes on
+#                               14 cores, 1,860 CPU-seconds; the longest, gears' and hottub's shards, over a minute
+#                               each): at big milestones.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -77,7 +83,7 @@ if [[ "${1:-}" == "--device" ]]; then
   if [[ "$(uname)" == Darwin ]] && command -v caffeinate >/dev/null; then
     awake=(caffeinate -i)
   fi
-  ${awake[@]+"${awake[@]}"} python3 -I tools/check_device.py build/bfin-sim "$jobs" ${2:-}
+  ${awake[@]+"${awake[@]}"} python3 -I tools/check_device.py build/bfin-sim "$jobs" "${@:2}"
 fi
 
 say "all checks passed"

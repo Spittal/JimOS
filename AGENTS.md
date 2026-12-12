@@ -77,8 +77,8 @@ python3 -I tools/synths_report.py LOG   # a jimos-os-synths run's log as a table
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~11 s warm: safety, layering, tables, host build + tests, Blackfin build (before every commit)
-scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (15 s with none; 4-6 min after a core/ change): core/ changed, releases; for a module alone, its author's choice
-scripts/check.sh --device --full   # every Blackfin test (~5.5 min on 14 cores): milestones
+scripts/check.sh --device   # also the core's Blackfin simulator tests and benchmark (the test modules, and a module's own only if its folder asks: DEVICE_CHECK), only those whose program changed (15 s with none; about 40 s after a core/ change): core/ changed, releases; for a module alone, its author's choice
+scripts/check.sh --device --full   # every one of them again (~40 s on 14 cores); with --modules, every module's Blackfin tests too (~3 min): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: gears (default), toad, collage, sink, hottub, bricks; INDEX=VALUE sets a parameter (gears' 3: grind)
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
@@ -92,7 +92,7 @@ python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); chec
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
   commit: `scripts/check.sh` passes (about 11 s) and the experiment log is
   current. `scripts/check.sh --device` (the Blackfin simulator tests whose
-  program changed: 4 to 6 minutes for `core/`) too when `core/` changed, and
+  program changed: about 40 seconds for `core/`) too when `core/` changed, and
   before a release. A change to a module alone doesn't need it (the owner,
   2026-12-12: every module equal): the Blackfin simulator is a tool its
   author may use (`./jimos module test DIR --device`, seconds). The safety
@@ -228,6 +228,11 @@ no flags (ADR 0020, section 3; docs/modules.md, "The manifest by type").
   only where the owner chose it (docs/plans/ui-kit.md).
 - Build and check in the simulator first (ADR 0006): write or extend a
   session in `tests/ui/`, run `./jimos test`, look at the screenshots.
+- **The core's tests use the core's test modules** (`tests/modules/`: small ones, a kind each, ids `test.<name>`;
+  never bundled, never on a unit), never a real module (the owner, 2026-12-12): a core session starts with
+  `boot seed tests` (or another of their sets, tests/modules/CMakeLists.txt), a core C test links `jim_test_<name>`.
+  A real module's sound or page must be free to change without failing a core test. A session about one module is
+  that module's own.
 - New goldens: `./jimos test --update-goldens NAME`, then look at every
   changed PNG before committing; a golden is a claim that the screen is right.
 - Draw with the UI kit (`jim/ui.h`) so what is drawn is recorded (`expect ui`).
