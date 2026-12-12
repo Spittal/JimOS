@@ -375,8 +375,8 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         const jim_canvas c = { strip + x0, x1 - x0, th, stride, x0, sy, 0 };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
-        if (!list->overflow) {
-            jim_list_play(list, &c);
+        if (!list->overflow) { /* E389: the strip's calls from the index made above (the walk, if it has no such band) */
+            jim_list_play_band(list, &list_bands[list_at], si, &c);
         } else { /* too long a list: the scene itself, as before */
             jim_os_draw(&c);
         }

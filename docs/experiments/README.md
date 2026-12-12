@@ -15128,7 +15128,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 3 | An isolated call searched for its module twice | isolate.c | about 17 K cycles a block on a full set | done, E374 |
 | 4 | Every process() is called twice a block (64-frame chunks in a 128-frame block) | audio.c:25 | 20-25 K cycles a block; not bit-exact | the owner: no, 64 stays (E380) |
 | 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | done, E378 (2.7-2.8 ms on the unit); the check read by page mode left (E383) |
-| 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | open |
+| 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | the walk done, E389 (a strip played from the index: 22 % less in the simulator; not on the unit); a solid shape as one call open |
 | 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | done (E393): no scan, no walk after the core's own saves |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | done (E394): 1 to 5 ms off it on the unit |
@@ -15840,7 +15840,7 @@ effect, as the audit counted.
 mille less with the input handed over, 5122 cycles a block), late blocks 0, and the sound at rest and through a turn
 of the volume knob.
 
-## E389: Text stored a glyph at a time; the audit's small fills and divisions (2026-12-11, perf lane; in progress)
+## E389: Text stored a glyph at a time; a strip played from the list's index; the audit's divisions (2026-12-11, perf lane; in progress)
 
 **The audit's 13, 6 and 20 (E373), drawing's smaller findings.** All figures here are simulator cycles of compiled
 code (no cache or SDRAM model); nothing here was run on the unit.
@@ -15898,6 +15898,63 @@ where it was 440; 288 free). **The stack:** 432 bytes free, as before.
 **Not measured: the unit.** Left: about 435 cycles a glyph, most of it the 35 tests of a glyph's bits (a branch
 taken costs several cycles in the simulator's count); the font in SDRAM would make room for the jump table, to try
 with the unit at hand.
+
+### 6: one-row fills through the list
+
+**Found, by its parts (1,500 fills of a row, 20 px each, `bench_path`):** a fill straight to the pixels 152 cycles;
+through the list 519: 165 to write it (the clip, the call's seven words), 21 for each strip that passes over its
+header (seven of the eight), 195 to play it in its own. The unit's present also indexes every call by strip
+(`jim_list_bands_make`, E201, to leave unchanged strips unplayed): 118 more. A solid disc of r 12 is 22,288 cycles
+drawn straight, of which its 23 fills about 3,500: most of a solid shape is its path, not its fills.
+
+**Changed:** `jim_list_play_band` (`core/gfx/src/list.c`) plays a strip from the index the present has made
+already: the band's calls in order, each in the clip the index holds for it, where `jim_list_play` reads every
+call's header in every strip. A band with more calls than the index holds (400), a canvas with rows outside the
+band, or a list that overflowed is played by the walk. The unit's present (`platform/op1/src/hal_op1.c`, one line)
+and the simulator's (`platform/sim/main.c`, which makes the index as the unit does) use it, so the sessions'
+goldens are frames played this way. A call's body is one inlined function for both players, its kinds told apart by
+tests where a `switch` was (the compiler's table for it was 28 bytes of L1's constants, and a second player a
+second table). On the unit the new player is beside the cold code in SDRAM, compiled for speed (L1 has no room for
+it); the drawing it calls is where it was.
+
+| Simulator cycles a frame: the list written, indexed and played in 8 strips | the walk (before) | from the index |
+|---|---|---|
+| 1,500 fills of a row | 955,959 | 745,471 |
+| 60 solid discs of r 12 (1,380 fills) | 2,009,249 | 1,813,521 |
+| 40 thin strokes of one piece | 555,382 | 558,659 |
+| text, 100 glyphs (5 calls) | 49,266 | 49,030 |
+| `bench_os_frame`, a frame played as the unit does: tape, rolling (329 calls) | 416,188 | 373,196 |
+| `bench_os_frame`: drum synth, two keys held (54 calls) | 256,732 | 251,752 |
+| `bench_os_frame`: fwfft, a chord (336 calls) | 1,153,596 | 1,139,179 |
+
+("Before" is the walk's figure plus the index's, which the unit made already: 778,641 + 177,318 for the fills. The
+walk itself is as it was: 778,641 to 774,135.)
+
+**Result: a frame of 1,500 small fills costs 22 % less to play; the tape's page 10 % less; a frame of few calls the
+same within 1 %.** The pixels are the same: `test_gfx_path`'s new `test_play_band` plays 60 random frames (3 in the
+Blackfin simulator) of every kind of call, some in narrower clips and in empty ones, both ways into each band's
+rows, some of its rows, a narrower canvas and rows across two bands, with bands of 20 and of 7 rows; a band of 450
+calls; a call of no known kind; and the first 8 frames against the calls drawn straight to the pixels. It fails with
+each of 13 faults put in on purpose (each kind's test, the clip, the band's bounds, the count, the first call, a
+call's place). `./jimos test`: 99 of 99, no golden changed.
+
+**Tried and dropped:** the call's body as a function of its own, to share: 48 cycles more a call played by the walk
+(778,641 to 850,678). The new player `cold`: compiled for size, 3 % slower. The walk for frames of few calls: no
+gain (what looked like the index's loss on five calls was the benchmark's own division, 300 cycles a strip).
+
+**Seen on the way, not changed:** after a path or a text written in an empty clip (a canvas of no width), a list's
+fills and images are not played until the next clip is written (`now` is the last clip written, but a fill is
+played in the whole canvas); drawing straight to the pixels draws them. No session shows it. Changing it changes
+pixels, so it is left for its own change.
+
+**L1:** code 680 bytes free (616 before: the walk is 32 bytes shorter without its table's jump), bank B 316 free
+(288). **The stack:** 432 free, unchanged.
+
+**Not done, not measured:** the unit (there the index is 16 KB in cached SDRAM and the walk reads the whole list a
+strip, 21 KB of it for 1,500 fills: the data cache may make the gain larger, or the SDRAM player smaller; `display:
+play` in the 10 s line will say). The emulator's gate was not run (this worktree has no `local/`). What is left of
+a small fill is its writing (165), its index (118) and its playing (195): a solid shape as one call of spans, not
+a call a row, would take most of the three, and needs a new kind of call checked for isolated modules.
 
 ## E390: USB's start of frame interrupts only while something is paced by it (2026-12-11, perf lane; the audit's 14)
 

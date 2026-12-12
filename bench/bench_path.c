@@ -106,6 +106,51 @@ static uint32_t strips(scene s)
     return (jim_cycles() - t0) / REPS;
 }
 
+/* E389: as the unit's present: the list written, its calls indexed by strip (jim_list_bands_make), each strip played
+ * from the index. */
+static jim_list_bands bands;
+
+static uint32_t strips_indexed(scene s)
+{
+    jim_list list;
+    const uint32_t t0 = jim_cycles();
+    for (int i = 0; i < REPS; i++) {
+        const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+        s(&rec, i);
+        jim_list_bands_make(&list, &bands, STRIP, H / STRIP);
+        for (int band = 0, y = 0; y < H; band++, y += STRIP) { /* no division: one costs 300 cycles here */
+            const jim_canvas c = { strip, W, STRIP, W, 0, y, 0 };
+            jim_list_play_band(&list, &bands, band, &c);
+        }
+    }
+    return (jim_cycles() - t0) / REPS;
+}
+
+static uint32_t index_made(scene s) /* the index alone: the unit made it before E389 too, to compare strips (E201) */
+{
+    jim_list list;
+    const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    s(&rec, 0);
+    const uint32_t t0 = jim_cycles();
+    jim_list_bands_make(&list, &bands, STRIP, H / STRIP);
+    return jim_cycles() - t0;
+}
+
+static void report_frame(const char *what, scene s)
+{
+    jim_sim_puts("path | ");
+    jim_sim_puts(what);
+    jim_sim_puts(" | whole ");
+    jim_sim_put_u32(whole(s));
+    jim_sim_puts(" | 8 strips via a list ");
+    jim_sim_put_u32(strips(s));
+    jim_sim_puts(" | via its index ");
+    jim_sim_put_u32(strips_indexed(s));
+    jim_sim_puts(" (the index ");
+    jim_sim_put_u32(index_made(s));
+    jim_sim_puts(") | cycles a call\n");
+}
+
 static void report(const char *what, scene s)
 {
     jim_sim_puts("path | ");
@@ -220,12 +265,12 @@ int main(void)
     report("disc r 50, filled", big_disc);
     report("rounded box 300 x 120, filled at half", wide_box);
     report("gear 14 teeth r 64, 4 px", gear_wide_stroke);
-    report("text, 100 glyphs", text_lines);
+    report_frame("text, 100 glyphs", text_lines);
     report("text, 100 glyphs at twice the size", text_large);
     report("disc r 12, solid", solid_disc);
-    report("60 discs r 12, solid", solid_discs);
-    report("1500 fills of a row", row_fills);
-    report("40 thin strokes of one piece", thin_strokes);
+    report_frame("60 discs r 12, solid", solid_discs);
+    report_frame("1500 fills of a row", row_fills);
+    report_frame("40 thin strokes of one piece", thin_strokes);
     /* E377: the same with the cells the unit lends the filler (hal_op1.c: 2,688 bytes of L1, 672 cells; the rows above
      * have the library's own 4,096). A 100 px shape then gets 6 rows a band, a 300 px one 2. */
     static int32_t lent[672];

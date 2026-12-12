@@ -830,6 +830,178 @@ static void test_same_rows(void)
     CHECK(!jim_list_band_same(&c, &ic, &c, &ic, 0));
 }
 
+/* E389: a strip played from the list's index (jim_list_play_band) holds the pixels jim_list_play gives it: frames of
+ * every kind of call at random, some in narrower clips (one of them empty), into each band's rows, a few rows of a
+ * band, a narrower canvas, rows that cross two bands (the walk), and a band of more calls than the index holds. */
+static void band_frame(const jim_canvas *c, uint32_t seed, int calls, int empty_clips)
+{
+    static const jim_rgb565 picture[4 * 4] = { 0xF800, 0x07E0, 0x001F, 0xFFFF, 0x1234, 0x4321, 0x0F0F, 0xF0F0,
+                                               0xAAAA, 0x5555, 0x00FF, 0xFF00, 0x8001, 0x1008, 0x7BEF, 0x0841 };
+    jim_canvas in = *c;
+    for (int n = 0; n < calls; n++) {
+        const int x = (int)(next_random(&seed) % 340u) - 10, y = (int)(next_random(&seed) % 180u) - 10;
+        const int w = 1 + (int)(next_random(&seed) % 60u), h = 1 + (int)(next_random(&seed) % 30u);
+        const jim_rgb565 colour = (jim_rgb565)(next_random(&seed) | 0x0841u);
+        jim_path p;
+        jim_path_begin(&p, words, 1024);
+        switch (next_random(&seed) % 9u) {
+        case 0:
+            jim_fill(&in, x, y, x + w, y + h, colour);
+            break;
+        case 1:
+            (void)jim_text(&in, x, y, 1 + (int)(next_random(&seed) % 2u), "BAND 12", colour);
+            break;
+        case 2: { /* a thin stroke: runs */
+            jim_move(&p, PX(x), PX(y));
+            jim_line_to(&p, PX(x + w), PX(y + h) + 5);
+            jim_line_to(&p, PX(x + w / 2), PX(y - h));
+            jim_style s = JIM_STYLE(colour);
+            jim_stroke(&in, &p, &s);
+            break;
+        }
+        case 3: { /* a wide one: a path */
+            jim_move(&p, PX(x), PX(y));
+            jim_line_to(&p, PX(x + w), PX(y + h / 2));
+            jim_style s = JIM_STYLE(colour);
+            s.width = 70;
+            jim_stroke(&in, &p, &s);
+            break;
+        }
+        case 4:
+            jim_circle(&p, PX(x), PX(y), PX(2 + h / 3));
+            jim_fill_path(&in, &p, colour, 64 + (int)(next_random(&seed) % 193u));
+            break;
+        case 5: /* solid: a fill a row */
+            jim_circle(&p, PX(x), PX(y), PX(2 + h / 4));
+            jim_fill_path_solid(&in, &p, colour);
+            break;
+        case 6:
+            jim_image(&in, picture, 4, x, y, 4, 4);
+            break;
+        default: { /* another clip: a part of the screen, the whole of it, or nothing */
+            const uint32_t kind = next_random(&seed) % 4u;
+            in = *c;
+            if (kind == 0) {
+                break;
+            }
+            in.x0 = x < 0 ? 0 : x > W - 1 ? W - 1 : x;
+            in.y0 = y < 0 ? 0 : y > H - 1 ? H - 1 : y;
+            in.width = kind == 3 && empty_clips ? 0 : 4 * w > W - in.x0 ? W - in.x0 : 4 * w;
+            in.height = 4 * h > H - in.y0 ? H - in.y0 : 4 * h;
+            if (in.pixels) {
+                in.pixels += in.y0 * W + in.x0;
+            }
+            break;
+        }
+        }
+    }
+}
+
+/* The canvas of rows y0..y1-1, columns x0..x1-1 of a W x H picture. */
+static jim_canvas rows_of(jim_rgb565 *px, int x0, int y0, int x1, int y1)
+{
+    return (jim_canvas){ px + y0 * W + x0, x1 - x0, y1 - y0, W, x0, y0, 0 };
+}
+
+static int band_plays_same(const jim_list *list, const jim_list_bands *index, int band, int x0, int y0, int x1, int y1)
+{
+    for (int i = 0; i < W * H; i++) {
+        pixels[i] = whole[i] = (jim_rgb565)(0x18C3u + (uint32_t)i * 5u);
+    }
+    const jim_canvas walked = rows_of(whole, x0, y0, x1, y1), indexed = rows_of(pixels, x0, y0, x1, y1);
+    jim_list_play(list, &walked);
+    jim_list_play_band(list, index, band, &indexed);
+    int same = 1;
+    for (int i = 0; i < W * H; i++) {
+        same &= pixels[i] == whole[i];
+    }
+    return same;
+}
+
+#if defined(__bfin__)
+#define BAND_FRAMES 3u /* the Blackfin simulator: its paths are about a second each */
+#else
+#define BAND_FRAMES 60u
+#endif
+
+static void test_play_band(void)
+{
+    static jim_list_bands index;
+    jim_list list;
+    int same = 1, drawn = 0;
+    for (uint32_t f = 0; f < BAND_FRAMES; f++) {
+        const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+        band_frame(&rec, 0x6b1u + f * 977u, 70, f >= 8u);
+        CHECK(!list.overflow);
+        if (f < 8u) { /* and the list is the frame: played whole, the pixels of the calls themselves. (With no
+                       * clip that is empty: after a path or a text in one, a list's fills and images are not played
+                       * until the next clip is written, which drawing straight to the pixels doesn't share.) */
+            clear();
+            band_frame(&canvas, 0x6b1u + f * 977u, 70, 0);
+            for (int i = 0; i < W * H; i++) {
+                whole[i] = pixels[i];
+            }
+            clear();
+            jim_list_play(&list, &canvas);
+            int equal = 1;
+            for (int i = 0; i < W * H; i++) {
+                equal &= pixels[i] == whole[i];
+            }
+            CHECK(equal);
+        }
+        const int band_h = f % 3u == 2u ? 7 : 20, bands = band_h == 7 ? JIM_LIST_BANDS : H / 20;
+        jim_list_bands_make(&list, &index, band_h, bands);
+        for (int b = 0; b < bands; b++) {
+            const int y = b * band_h;
+            int ok = band_plays_same(&list, &index, b, 0, y, W, y + band_h);      /* the band's rows */
+            ok &= band_plays_same(&list, &index, b, 0, y + 2, W, y + band_h - 1); /* some of them */
+            ok &= band_plays_same(&list, &index, b, 37, y, 251, y + band_h);      /* a narrower canvas */
+            if (y + band_h + 3 <= H) {
+                ok &= band_plays_same(&list, &index, b, 0, y + 3, W, y + band_h + 3); /* across two bands: walked */
+            }
+            if (y >= 3) {
+                ok &= band_plays_same(&list, &index, b, 0, y - 3, W, y + band_h - 3); /* and the band above */
+            }
+            if (!ok && same) {
+                test_print("  first difference at frame ");
+                test_print_int(f);
+                test_print(" band ");
+                test_print_int(b);
+                test_print("\n");
+            }
+            same &= ok;
+        }
+        for (int i = 0; i < W * H; i++) {
+            drawn |= pixels[i] != (jim_rgb565)(0x18C3u + (uint32_t)i * 5u);
+        }
+    }
+    CHECK(same);
+    CHECK(drawn);
+    /* no such band, and a band of more calls than the index holds: walked, the same pixels */
+    CHECK(band_plays_same(&list, &index, -1, 0, 0, W, 20));
+    CHECK(band_plays_same(&list, &index, JIM_LIST_BANDS, 0, 0, W, 20));
+    jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    for (int n = 0; n < JIM_LIST_BAND_CALLS + 50; n++) {
+        jim_fill(&rec, n % 300, n % 19, n % 300 + 9, n % 19 + 2, (jim_rgb565)(n * 73 + 1));
+    }
+    jim_fill(&rec, 10, 30, 90, 35, JIM_WHITE);
+    CHECK(!list.overflow);
+    jim_list_bands_make(&list, &index, 20, H / 20);
+    CHECK(index.count[0] > JIM_LIST_BAND_CALLS && index.count[1] == 1);
+    CHECK(band_plays_same(&list, &index, 0, 0, 0, W, 20));
+    CHECK(band_plays_same(&list, &index, 1, 0, 20, W, 40));
+    /* a kind that is no call's: a strip with its rows stops there, walked or from the index; the others pass it */
+    rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    jim_fill(&rec, 10, 2, 90, 8, JIM_WHITE);
+    jim_fill(&rec, 10, 22, 90, 28, JIM_WHITE);
+    jim_fill(&rec, 10, 24, 90, 30, JIM_RGB(0x40, 0x80, 0xC0));
+    list_words[7] = 77; /* the second call's kind */
+    jim_list_bands_make(&list, &index, 20, H / 20);
+    CHECK(band_plays_same(&list, &index, 0, 0, 0, W, 20));
+    CHECK(band_plays_same(&list, &index, 1, 0, 20, W, 40));
+    CHECK(whole[25 * W + 50] == (jim_rgb565)(0x18C3u + (uint32_t)(25 * W + 50) * 5u)); /* nothing after it drawn */
+}
+
 int main(void)
 {
     test_print("test_gfx_path\n");
@@ -844,5 +1016,6 @@ int main(void)
     RUN(test_wide_strokes);
     RUN(test_same);
     RUN(test_same_rows);
+    RUN(test_play_band);
     return test_summary();
 }

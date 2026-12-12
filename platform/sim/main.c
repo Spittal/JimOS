@@ -175,6 +175,7 @@ static uint32_t draw_cost_us; /* "draw-cost US" (E89): what a present claims to 
  * rows, so a golden is the frame the unit shows. A list that overflows: the scene drawn into each strip. */
 static uint16_t frame_words[32768]; /* as the unit (E170) */
 static jim_list frame_list;
+static jim_list_bands frame_bands; /* E389: as the unit, a strip's calls from the list's index */
 
 static void present(int x0, int y0, int x1, int y1)
 {
@@ -183,12 +184,13 @@ static void present(int x0, int y0, int x1, int y1)
     rec.y0 = y0;
     frame_list.clip = (jim_rect){ x0, y0, x1, y1 };
     jim_os_draw(&rec);
+    jim_list_bands_make(&frame_list, &frame_bands, 20, JIM_LIST_BANDS < 8 ? JIM_LIST_BANDS : 8);
     for (int y = y0; y < y1; y += 20) {
         const jim_canvas c = { shown_pixels + y * screen_w + x0, x1 - x0, y1 - y < 20 ? y1 - y : 20, screen_w, x0, y, 0 };
         if (frame_list.overflow) {
             jim_os_draw(&c);
         } else {
-            jim_list_play(&frame_list, &c);
+            jim_list_play_band(&frame_list, &frame_bands, y / 20, &c);
         }
     }
 }

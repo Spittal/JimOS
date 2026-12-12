@@ -110,6 +110,11 @@ typedef struct jim_list_bands {
 void jim_list_bands_make(const jim_list *list, jim_list_bands *out, int band_h, int bands);
 int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_list *b, const jim_list_bands *bb,
                        int band);
+/* jim_list_play for a canvas whose rows lie in band `band` of the list's index (`bands`: made from this list as it
+ * is now): the same pixels, from the band's calls alone, where jim_list_play passes over every call of the frame
+ * (E389). A band with more calls than the index holds, or a canvas with rows outside the band, is played by
+ * jim_list_play. */
+void jim_list_play_band(const jim_list *list, const jim_list_bands *bands, int band, const jim_canvas *c);
 
 #define JIM_GLYPH_W 5
 #define JIM_GLYPH_H 7

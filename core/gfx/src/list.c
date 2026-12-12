@@ -15,6 +15,12 @@ enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
 #define PTR_WORDS ((sizeof(void *) + 1u) / 2u)
 /* Once a frame or a test's (E201): out of L1 on the unit (.text.unlikely, op1.ld), through the instruction cache */
 #define LIST_COLD __attribute__((cold))
+/* E389: beside the cold code on the unit, but compiled for speed (`cold` compiles for size) */
+#if defined(__bfin__)
+#define LIST_SDRAM __attribute__((section(".text.unlikely.jim_list")))
+#else
+#define LIST_SDRAM
+#endif
 
 static uint16_t *take(jim_list *l, int kind, uint32_t words, int y0, int y1)
 {
@@ -365,6 +371,58 @@ static jim_canvas narrowed(const jim_canvas *c, jim_rect r)
     return n;
 }
 
+/* One drawing call (`w`: its first word; not a clip) into the canvas `c`, in its clip `now`. 0: not a call's kind.
+ * Inlined in both players (E389: as a function of its own it cost the walk 48 cycles a call played). */
+static inline __attribute__((always_inline)) int play_call(const uint16_t *w, const jim_canvas *c,
+                                                           const jim_canvas *now)
+{
+    const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1], kind = w[W_KIND];
+    const uint16_t *a = w + W_HEAD;
+    /* Tests, not a switch (the compiler makes a switch of tests in a row, too): a switch's table is 28 bytes of L1's
+     * constants a player. A fill first, a frame's most; then the kinds in two halves. */
+    if (kind == L_FILL) {
+        jim_fill(c, (int16_t)a[0], y0, (int16_t)a[1], y1, a[2]); /* clipped to its canvas when written */
+        return 1;
+    }
+    if (kind >= L_PATH) {
+        if (kind == L_RUNS) {
+            jim_path_runs(now, a[0], (int16_t)a[1], (int16_t)a[2], y0, (int16_t)a[3], y1, a + 4,
+                          ((int)w[W_WORDS] - W_HEAD - 4) / JIM_RUN_WORDS);
+            return 1;
+        }
+        if (kind != L_PATH) {
+            return 0;
+        }
+        jim_path p = { .words = (int16_t *)(uintptr_t)(a + 9), .used = (int)w[W_WORDS] - W_HEAD - 9 };
+        p.max = p.used;
+        for (int i = 0; i < 4; i++) {
+            p.box[i] = (int16_t)a[5 + i];
+        }
+        if (a[0]) {
+            const jim_style s = { (int16_t)a[0], a[1], a[2], a[3], (int16_t)a[4] };
+            jim_stroke(now, &p, &s);
+        } else {
+            jim_fill_path(now, &p, a[3], (int16_t)a[4]);
+        }
+        return 1;
+    }
+    if (kind == L_TEXT) {
+        (void)jim_text(now, (int16_t)a[0], (int16_t)a[1], a[2], (const char *)(a + 4), a[3]);
+        return 1;
+    }
+    if (kind != L_IMAGE) {
+        return 0;
+    }
+    const jim_rgb565 *pixels;
+    for (size_t i = 0; i < sizeof pixels; i++) {
+        ((unsigned char *)&pixels)[i] = ((const unsigned char *)(a + 5))[i];
+    }
+    const int x = (int16_t)a[3], y = (int16_t)a[4];
+    jim_image(c, pixels + (y0 - y) * (int)a[2] + ((int16_t)a[0] - x), a[2], (int16_t)a[0], y0,
+              (int16_t)a[1] - (int16_t)a[0], y1 - y0);
+    return 1;
+}
+
 void jim_list_play(const jim_list *list, const jim_canvas *c)
 {
     if (list->overflow) {
@@ -376,12 +434,11 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
     const uint16_t *w = list->words, *const end = w + list->used;
     for (; w < end; w += w[W_WORDS]) {
         /* E201: the rows first, the one test most calls end at (a clip's rows are all of them) */
-        const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
-        if (y1 <= top || y0 >= bottom) {
+        if ((int16_t)w[W_Y1] <= top || (int16_t)w[W_Y0] >= bottom) {
             continue;
         }
-        const uint16_t *a = w + W_HEAD;
         if (w[W_KIND] == L_CLIP) {
+            const uint16_t *a = w + W_HEAD;
             now = narrowed(c, (jim_rect){ (int16_t)a[0], (int16_t)a[1], (int16_t)a[2], (int16_t)a[3] });
             now.list = 0;
             continue;
@@ -389,42 +446,43 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
         if (now.height <= 0 || now.width <= 0) {
             continue;
         }
-        switch (w[W_KIND]) {
-        case L_FILL:
-            jim_fill(c, (int16_t)a[0], y0, (int16_t)a[1], y1, a[2]); /* clipped to its canvas when written */
-            break;
-        case L_TEXT:
-            (void)jim_text(&now, (int16_t)a[0], (int16_t)a[1], a[2], (const char *)(a + 4), a[3]);
-            break;
-        case L_IMAGE: {
-            const jim_rgb565 *pixels;
-            for (size_t i = 0; i < sizeof pixels; i++) {
-                ((unsigned char *)&pixels)[i] = ((const unsigned char *)(a + 5))[i];
-            }
-            const int x = (int16_t)a[3], y = (int16_t)a[4];
-            jim_image(c, pixels + (y0 - y) * (int)a[2] + ((int16_t)a[0] - x), a[2], (int16_t)a[0], y0,
-                      (int16_t)a[1] - (int16_t)a[0], y1 - y0);
-            break;
+        if (!play_call(w, c, &now)) {
+            return;
         }
-        case L_PATH: {
-            jim_path p = { .words = (int16_t *)(uintptr_t)(a + 9), .used = (int)w[W_WORDS] - W_HEAD - 9 };
-            p.max = p.used;
-            for (int i = 0; i < 4; i++) {
-                p.box[i] = (int16_t)a[5 + i];
-            }
-            if (a[0]) {
-                const jim_style s = { (int16_t)a[0], a[1], a[2], a[3], (int16_t)a[4] };
-                jim_stroke(&now, &p, &s);
-            } else {
-                jim_fill_path(&now, &p, a[3], (int16_t)a[4]);
-            }
-            break;
+    }
+}
+
+/* E389: a strip's calls from the index, not from a walk of every call's header. Out of L1 on the unit (L1 has no
+ * room for a second player; compiled for size, as `cold` would have it, 1,500 fills cost 3 % more); the drawing it
+ * calls is where it was. */
+LIST_SDRAM void jim_list_play_band(const jim_list *list, const jim_list_bands *bands, int band, const jim_canvas *c)
+{
+    const int top = c->y0, bottom = c->y0 + c->height;
+    if (band < 0 || band >= bands->bands || bands->count[band] > JIM_LIST_BAND_CALLS || top < band * bands->band_h ||
+        bottom > (band + 1) * bands->band_h || list->overflow || list->used > 65535u) {
+        jim_list_play(list, c); /* no index of these rows: the walk */
+        return;
+    }
+    jim_canvas now = *c;
+    now.list = 0;
+    const uint16_t *const call = bands->call[band], *const clip = bands->clip[band];
+    uint16_t in = 0xFFFFu; /* the clip `now` is: none yet, the canvas's own */
+    for (uint32_t i = 0, n = bands->count[band]; i < n; i++) {
+        const uint16_t *w = list->words + call[i];
+        if ((int16_t)w[W_Y1] <= top || (int16_t)w[W_Y0] >= bottom) {
+            continue; /* a canvas of fewer rows than the band's */
         }
-        case L_RUNS:
-            jim_path_runs(&now, a[0], (int16_t)a[1], (int16_t)a[2], y0, (int16_t)a[3], y1, a + 4,
-                          ((int)w[W_WORDS] - W_HEAD - 4) / JIM_RUN_WORDS);
-            break;
-        default:
+        if (clip[i] != in) { /* the last clip written before the call: the one the walk would be in */
+            in = clip[i];
+            const uint16_t *a = list->words + in + W_HEAD;
+            now = in == 0xFFFFu ? *c
+                                : narrowed(c, (jim_rect){ (int16_t)a[0], (int16_t)a[1], (int16_t)a[2], (int16_t)a[3] });
+            now.list = 0;
+        }
+        if (now.height <= 0 || now.width <= 0) {
+            continue;
+        }
+        if (!play_call(w, c, &now)) {
             return;
         }
     }

@@ -77,7 +77,7 @@ static uint32_t draw_frame(void)
             }
             played_strips++;
             const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-            jim_list_play(now, &c);
+            jim_list_play_band(now, &pair_bands[pair_at], s, &c); /* E389: as the unit, from the index */
             const uint32_t t = jim_cycles(); /* not timed: the strip into the panel's frame */
             for (int i = 0; i < W * STRIP; i++) {
                 panel[panel_back][s * STRIP * W + i] = strip[i];
