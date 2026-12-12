@@ -16659,3 +16659,8 @@ its sessions) with the SDK alone: 37 of 44 at first (`jim/iso.h` and `jim/spline
 missing from the stack list), 44 of 44 now, 26 s. arp, delay, drive, eq and reverb have a C test and no session.
 
 **Found, not fixed:** chef's high-mid meter reads 2 for ever in silence after a loud square at +30 dB.
+
+**The "flake" of E406 explained:** the computer's idle sleep. `pmset -g log` shows a sleep from 13:49:19 to 14:06:18
+(1,019 s), the run in which `ui_live` "timed out at 1,010 s"; a second sleep at 15:18 gave five tests the same
+956.81 s in a `scripts/check.sh` run. Each passed when run again under `caffeinate -i`. A check that waits on the
+simulator runs under `caffeinate -i`, the plain `scripts/check.sh` too when nobody is at the keyboard.
