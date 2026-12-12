@@ -15321,7 +15321,7 @@ free). The stack's worst case 3,672 of 4,080 (408 free; the margin is 400: 4 byt
 cells. drawing.md's advice stands (two or three thin strokes side by side); the cure is the outline built once a
 strip, or more rows a band. Open.
 
-**On the unit: owed** (`display: play` with a page of large fills, before and after).
+**On the unit:** measured with E385 (there): Hot Tub's page, 1 % less in `display: play`; no page that ships draws large fills.
 
 ## E378: The NAND driver keeps the blocks it erased, sixteen of them (2026-12-11, perf lane; the owner's approval)
 
@@ -15628,7 +15628,19 @@ edges clipped away. A smaller reach gains little (with none at all, wrong pixels
 take more L1 for cells. drawing.md's advice stands: a wide line of many pieces is cheaper as thin strokes side by
 side.
 
-**On the unit: owed**, with E377's (a page of large fills and a wide stroke, `display: play` before and after).
+**On the unit (E377 and this together), on a page that ships:** two images from RAM, main and main with the filler
+as it was before E377 (`core/gfx/src/path.c` of 381fca25's parent), the owner's set, Hot Tub's page, four notes
+held, 45 s of the 10 s lines each (`jimos perf capture`): `display: play` 7,185 us a frame to 7,103 (1.1 % less),
+`draw mean us` 15,211 to 15,123, frames 160.7 to 161.0 in 10 s, late 0 in both. **No gain to speak of on this
+page:** it draws no large `jim_fill_path` shape and no stroke wider than 2.5 px (no module in the tree sets a
+literal width above 40), so the benchmark's gains are for screens that do; the two changes cost this one nothing.
+Not measured on the unit: a page of large fills or wide strokes (none ships; compiled L1 code ran within 1 % of
+the simulator's cycles in E11). Seen on the way: this page with a chord is 16 frames a second (list 8.0 ms, play
+7.1 ms a frame, the audio at about half the processor).
+
+**Each run from RAM of `jimos-os` wrote its modules to the storage** (`seed: ... a newer version written`, 12 to 17
+files a run; Hot Tub `replaced by yours: kept`): the unit's default modules are now main's builds, under the
+installed 0.1.8.
 
 ## E386: E384's interrupt hung the unit at the first note sent to the computer; it clears every transmit bit now (2026-12-11, perf lane)
 
