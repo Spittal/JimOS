@@ -371,9 +371,8 @@ controller has registers that look like its own power supply
   as TE-BOOT does: nonzero means the SAMSUNG script, and zero or no answer
   means the parallel-bus family. Within that family, it continues past the
   probe where TE-BOOT's paths part only in a variant the answers positively
-  identify; any other answer stops it. An image built for a unit whose owner
-  confirmed the variant (S7) may continue in that variant's script and no
-  other (`--confirmed`). No frame is sent unless a whole script has played.
+  identify; any other answer stops it. No frame is sent unless a whole
+  script has played.
 - **Pin settings beyond the panel's script** (amended 2026-12-01, the
   owner's decision: TE's firmware means the stock application as much as
   TE-BOOT, a boot loader):
