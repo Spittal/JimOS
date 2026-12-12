@@ -133,7 +133,10 @@ own shape:
   - It is one `const jim_module` descriptor with your id, kind, name, parameters and memory.
   - It also holds the callbacks the OS calls: `init`, `handle_event`, `process`, and optionally `draw` or `visual`,
     `show`, `save`, `load` and others.
-  - Until JimOS 1.0.0 it is always ABI 1, and a module is built for the JimOS it runs on.
+  - Until JimOS 1.0.0 it is always ABI 1, and a module is built for the JimOS it runs on. What tells a file built
+    before a change to the contract from one built after is the `.jmod` header's format version
+    (`JIM_MODFILE_VERSION`, 2): the loader refuses any other ("a module file of another format version"), and so
+    does `jimos module info`. Rebuild the module.
 - **Libraries** are code you call directly, as you would any C library: fixed point, oscillators, filters, envelopes,
   the FFT, drawing and the UI kit.
   - They have no state of their own: everything they work on is yours, in your state.
@@ -534,7 +537,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->transport` | `transport` | `clock` (`tick`, `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`, `changed_by`, `groove`; the table's `who` | `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove` |
 | `config->screen` | `screen` | `width`, `height`, `safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes` | none |
 | `config->screen_set` | `screen-set` | none | `jim_screen_set_safe_area(set, left, top, right, bottom)` |
-| `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `unit`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
+| `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
 | `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
@@ -757,16 +760,15 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
 
 - `state->os_version` is JimOS's version as text and `state->os_version_number` as major << 16 | minor << 8 | patch.
   `state->abi` is the module ABI the core speaks.
-- `state->unit` is the unit's name, or null: JimOS keeps none yet.
 - `state->fast_free` of `state->fast_bytes` is the shared fast memory (L1 on the unit) not yet given to a module's
   state; `state->big_free` is the largest block of big memory a module's `bulk_size` could still be given. The core
   asks about once a second. No signal: a page showing them says `animating`.
 - The table's own fields are about you: `system->id` (your descriptor's) and `system->version` (your file's, as
-  major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
+  major << 16 | minor << 8 | patch).
 - `system->installed` and `installed_count` list every module the unit has (E288), each a `jim_system_installed`:
-  its `name` (24 characters), `kind` and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
-  `_PRIVILEGED`), the capability bits its manifest `declared`, and of those the ones that change the unit or keep
-  something on it, `changes`. They are the core's copies, read only: no module is handed another's descriptor.
+  its `name` (24 characters), `kind` and `state_size`, how it `runs` (`JIM_SYSTEM_ISOLATED` or
+  `JIM_SYSTEM_PRIVILEGED`), the capability bits its manifest `declared`, and of those the ones that change the unit
+  or keep something on it, `changes`. They are the core's copies, read only: no module is handed another's descriptor.
   `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows them.
 - `modules/status` shows all three on its second page (orange turned).
 

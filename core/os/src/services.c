@@ -967,12 +967,11 @@ JIM_COLD static uint32_t system_installed_fill(void)
     for (uint32_t i = 0; i < n; i++) {
         const jim_module *m = list[i];
         jim_system_installed *out = &system_installed[i];
-        const int privileged = jim_os_module_privileged(m); /* -1: not a loaded module file */
+        /* -1: not a loaded module file (one a host linked in and added, a test's): the core's own code, privileged */
+        const int privileged = jim_os_module_privileged(m);
         const uint32_t declared = privileged < 0 ? 0u : jim_os_module_capabilities(m); /* E276: declared is given */
         *out = (jim_system_installed){ .kind = (uint8_t)m->kind,
-                                       .runs = (uint8_t)(privileged < 0   ? JIM_SYSTEM_BUILT_IN
-                                                         : privileged != 0 ? JIM_SYSTEM_PRIVILEGED
-                                                                           : JIM_SYSTEM_ISOLATED),
+                                       .runs = (uint8_t)(privileged ? JIM_SYSTEM_PRIVILEGED : JIM_SYSTEM_ISOLATED),
                                        .state_size = m->state_size,
                                        .declared = declared,
                                        .changes = declared & JIM_MODFILE_CAPS_CHANGING };

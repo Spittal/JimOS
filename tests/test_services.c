@@ -358,7 +358,7 @@ static int asks_open; /* a main-loop call is in progress */
 int32_t jim_isolate_ask(uint32_t op, const char *text, void *p, uint32_t a, uint32_t b)
 {
     if (!asks_open || asks_used >= 2u) {
-        return -7;
+        return JIM_STORAGE_NOT_NOW;
     }
     jim_ask *ask = &asks[asks_used++];
     ask->op = op;
@@ -1411,7 +1411,6 @@ static void system_only_with_the_capability(void)
     CHECK_EQ_I(version_number("1.2.3"), 0x010203);
     CHECK_EQ_I(version_number("0.10.255"), 0x000AFF);
     CHECK_EQ_I(s->abi, JIM_MODULE_ABI_VERSION);
-    CHECK(s->unit == 0);
     CHECK(c.system->id == hum.id); /* its own id and its file's version */
     CHECK_EQ_I(c.system->version, 0x010203);
     CHECK(c.system->installed == 0); /* not a utility */
@@ -1455,7 +1454,7 @@ static void system_only_with_the_capability(void)
         CHECK_EQ_I(in[0].changes, 0);
         module_privileged = -1; /* not a module file */
         jim_services_config(&page, &u);
-        CHECK_EQ_I(in[0].runs, JIM_SYSTEM_BUILT_IN);
+        CHECK_EQ_I(in[0].runs, JIM_SYSTEM_PRIVILEGED); /* linked in, not a file: the core's own code */
         CHECK_EQ_I(in[0].declared, 0);
         CHECK(jim_str_equal(u.system->capability(JIM_MODFILE_CAP_STORAGE), "storage"));
         CHECK(u.system->capability(0x80000000u) == 0);

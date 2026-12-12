@@ -21,8 +21,8 @@
 #include "jim/module.h"
 
 /* In a host's own timeline of events: expression setting `param` becomes `value`. Never given to a module: the host
- * applies it to its expression (jim_runner_render does). */
-#define JIM_HOST_EVENT_EXPRESSION 7
+ * applies it to its expression (jim_runner_render does). A number no module's event has (jim_event_type). */
+#define JIM_HOST_EVENT_EXPRESSION 0x80
 
 enum { JIM_HOST_ATTACK, JIM_HOST_DECAY, JIM_HOST_SUSTAIN, JIM_HOST_RELEASE };
 

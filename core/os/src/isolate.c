@@ -258,11 +258,11 @@ JIM_COLD int32_t jim_isolate_ask(uint32_t op, const char *text, void *p, uint32_
 {
     ask_queue *q = asks_now;
     if (!q || asks_of != queue_now) {
-        return -7; /* JIM_STORAGE_NOT_NOW: the audio path's call, or none */
+        return JIM_STORAGE_NOT_NOW; /* the audio path's call, or none */
     }
     const uint32_t n = q->count;
     if (n >= ASKS) {
-        return -7;
+        return JIM_STORAGE_NOT_NOW;
     }
     jim_ask *ask = &q->ask[n];
     ask->op = op;

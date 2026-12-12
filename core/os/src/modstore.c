@@ -126,7 +126,7 @@ JIM_COLD int32_t jim_modstore_list(const char *id, uint32_t index, jim_storage_e
         }
         if (index-- == 0u) {
             jim_str_copy(out->name, (int)sizeof out->name, entry);
-            out->reserved[0] = out->reserved[1] = out->reserved[2] = 0;
+            out->padding[0] = out->padding[1] = out->padding[2] = 0;
             out->bytes = size;
             return 0;
         }

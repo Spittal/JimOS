@@ -101,9 +101,9 @@ typedef enum jim_module_kind {
      * settings as they are. */
     JIM_MODULE_SYNTH_EXPRESSION = 12,
     JIM_MODULE_DRUM_EXPRESSION = 13,
-    /* The master (E300's "master secondary", renamed and moved by the owner's decisions 4-5 of 2026-12-10: E332):
-     * the master's own page, "open for whatever module developers want to do" (the owner, 2026-12-09): mixer mode's
-     * T2, shift + T2 the list of those installed (and "none"). The place is empty until the owner chooses one. A page
+    /* The master: the master's own page, "open for whatever module developers want to do" (the owner, 2026-12-09;
+     * ADR 0020, section 3): mixer mode's T2, shift + T2 the list of those installed (and "none"). The place is empty
+     * until the owner chooses one. A page
      * as any module's (draw() or the kit's blocks from its parameters and `show`; turns, taps, the keys it asks for,
      * JIM_EVENT_SHOWN; idle(); the services its manifest declares). process() is optional: with one, it is given the
      * mixer's stereo sound BEFORE the master's effects and returns it in place (`in` and `out` are the same buffers,
@@ -139,26 +139,28 @@ typedef struct jim_key_help {
 } jim_key_help;
 
 typedef enum jim_event_type {
+    /* playing */
     JIM_EVENT_NOTE_ON = 1,
     JIM_EVENT_NOTE_OFF = 2,
-    JIM_EVENT_PARAM = 3,
-    JIM_EVENT_TAP = 4, /* an encoder pressed: `param` the tap, 0..JIM_TAP_COUNT-1 (4-7 with shift) */
-    JIM_EVENT_TURN = 6, /* an endless parameter turned (the module's `endless` mask): `param` which, `value` the detents
+    JIM_EVENT_BEND = 3,  /* pitch bend, `value` signed Q15: -1..+1 of the bend range */
+    JIM_EVENT_EXPRESSION = 4, /* one note's own expression (per-note expression; MPE at the USB edge): `param` which
+                               * (JIM_EXPRESS_*), `velocity` the note's id (0: `note` names it, by number, or
+                               * JIM_NOTE_ALL: every note sounding), `value` a bend as JIM_EVENT_BEND's (signed Q15 of
+                               * the expression's note bend range), a pressure or a timbre 0..Q15_MAX. An instrument
+                               * with the shared voices hands the four to jim_voices_express */
+    JIM_EVENT_STOP = 5,  /* all notes off, now (a note effect off, swapped or removed) */
+    /* the controls */
+    JIM_EVENT_PARAM = 6,
+    JIM_EVENT_TURN = 7, /* an endless parameter turned (the module's `endless` mask): `param` which, `value` the detents
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
-    JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
+    JIM_EVENT_TAP = 8, /* an encoder pressed: `param` the tap, 0..JIM_TAP_COUNT-1 (4-7 with shift) */
+    JIM_EVENT_KEY = 9, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
                         * shift was held */
-    /* 7 was JIM_EVENT_VOICE until E283: the expression is a service's state now (config.expression), read, not sent */
-    JIM_EVENT_BEND = 8,  /* pitch bend, `value` signed Q15: -1..+1 of the bend range */
-    JIM_EVENT_STOP = 9,  /* all notes off, now (a note effect off, swapped or removed) */
+    /* the page */
     JIM_EVENT_SHOWN = 10, /* the module's page came on screen (`value` 1) or went (0); a module that doesn't care
                            * ignores it, as it must every event type it doesn't know */
     JIM_EVENT_SETTING = 11, /* one of its `settings` changed on the settings page: `param` which, `value` the choice
                              * (0..n-1) */
-    JIM_EVENT_EXPRESSION = 12, /* E314: one note's own expression (per-note expression; MPE at the USB edge): `param`
-                                * which (JIM_EXPRESS_*), `velocity` the note's id (0: `note` names it, by number,
-                                * or JIM_NOTE_ALL: every note sounding), `value` a bend as JIM_EVENT_BEND's (signed
-                                * Q15 of the expression's note bend range), a pressure or a timbre 0..Q15_MAX. An
-                                * instrument with the shared voices hands the four to jim_voices_express */
 } jim_event_type;
 /* JIM_EVENT_EXPRESSION's `param` (jim/dsp/voice.h's jim_voice_expression, the same numbers). */
 enum {
@@ -285,7 +287,7 @@ typedef struct jim_motion {
  * may read the tracks in its process(): what the multitrack wrote for this chunk if it runs after it (the master's
  * effects, the recorder), the chunk before's otherwise. A track is written by the multitrack alone: an isolated
  * module that isn't it can't.
- *   stereo  E353: bit p set: tracks 2p and 2p + 1 are a stereo pair, 2p its left and 2p + 1 its right (a mixer pans
+ *   stereo  bit p set: tracks 2p and 2p + 1 are a stereo pair, 2p its left and 2p + 1 its right (a mixer pans
  *           them hard left and right); each is still a mono track. The multitrack's word: it asks for it with
  *           jim_tracks_link (below), and the core keeps it here for everyone; 0 when no multitrack is placed
  * In the main loop (draw) read `count` and `stereo` only. Keep `config->tracks->state` in your state at init. */
@@ -293,8 +295,8 @@ typedef struct jim_motion {
 typedef struct jim_tracks_status {
     uint8_t count;
     uint8_t lent;
-    volatile uint8_t stereo; /* E353: was reserved (0) */
-    uint8_t reserved;
+    volatile uint8_t stereo;
+    uint8_t padding; /* 0 */
     q31 *track[JIM_TRACKS_MAX];
 } jim_tracks_status;
 /* The levels (capability "levels"; ADR 0020, E356): how loud the live sound and each of the tape's tracks were, read
@@ -315,7 +317,7 @@ typedef struct jim_levels_status {
     uint32_t chunks;
     uint16_t live;
     uint8_t tracks;
-    uint8_t reserved;
+    uint8_t padding; /* 0 */
     uint16_t track[JIM_TRACKS_MAX];
 } jim_levels_status;
 typedef struct jim_levels_service {
@@ -349,8 +351,7 @@ typedef struct jim_levels_service {
  *   table   the table read back, at most `max` bytes
  * So a song on the storage is always whole: a table is written after the chunks it names and before the ones it
  * dropped are removed.
- * E353, after them (appended: the table's earlier fields keep their places): the multitrack's alone, null for every
- * other module, with or without a song:
+ * And one request that needs no song: the multitrack's alone, null for every other module:
  *   link    which neighbouring tracks are stereo pairs (the state's `stereo`, bit p: tracks 2p and 2p + 1). Taken
  *           at once, or for an isolated multitrack asked from the main loop (handle_event, background) and taken
  *           after the call: ask again while the state's `stereo` isn't yet what you asked. */
@@ -360,7 +361,7 @@ typedef struct jim_levels_service {
 #define JIM_SONG_TABLE_MAX (64u * 1024u)
 typedef struct jim_tracks_song {
     volatile uint8_t ready;
-    uint8_t reserved[3];
+    uint8_t padding[3]; /* 0 */
     uint32_t chunks, chunk_max;
     volatile uint32_t table_bytes, room_kb;
     volatile uint32_t asked, done;
@@ -373,7 +374,7 @@ typedef struct jim_tracks_service {
     int (*keep)(const struct jim_tracks_service *tracks, uint32_t chunk, uint32_t at, uint32_t bytes);
     int (*commit)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t bytes, uint32_t used_at);
     int (*table)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t max);
-    int (*link)(const struct jim_tracks_service *tracks, uint32_t stereo); /* E353 */
+    int (*link)(const struct jim_tracks_service *tracks, uint32_t stereo);
 } jim_tracks_service;
 /* The song's requests: -1 where there is no song (another module's table, a platform without storage). */
 static inline int jim_tracks_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
@@ -392,7 +393,7 @@ static inline int jim_tracks_table(const jim_tracks_service *t, uint32_t at, uin
 {
     return t && t->table ? t->table(t, at, max) : -1;
 }
-/* E353: the stereo pairs (the state's `stereo`): -1 where it isn't the multitrack's table. */
+/* The stereo pairs (the state's `stereo`): -1 where it isn't the multitrack's table. */
 static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
 {
     return t && t->link ? t->link(t, stereo) : -1;
@@ -421,13 +422,13 @@ static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
 #define JIM_ALBUM_NAME_MAX 16u
 typedef struct jim_album_status {
     volatile uint32_t saved, first, end;
-    char name[JIM_ALBUM_NAME_MAX + 1u]; /* E360 */
-    volatile uint32_t named;            /* E362 */
+    char name[JIM_ALBUM_NAME_MAX + 1u];
+    volatile uint32_t named;
 } jim_album_status;
 typedef struct jim_album_service {
     const jim_album_status *state;
-    int (*name)(const struct jim_album_service *a);                   /* E360 */
-    int (*tell)(const struct jim_album_service *a, const char *name); /* E362 */
+    int (*name)(const struct jim_album_service *a);
+    int (*tell)(const struct jim_album_service *a, const char *name);
 } jim_album_service;
 static inline int jim_album_name(const jim_album_service *a)
 {
@@ -441,7 +442,7 @@ static inline int jim_album_tell(const jim_album_service *a, const char *name)
 /* ---- services (ADR 0020, section 2): what a module uses from the OS, each a small table in its config, given only to
  * a module that declares its capability in module.json (null otherwise, and null on a platform without it). ---- */
 
-#ifndef JIM_LOG_LEVEL_DEFINED /* also in jim/hal.h (the same definition) */
+#ifndef JIM_LOG_LEVEL_DEFINED /* also in jim/hal.h, the same definition: the two headers share no layer to keep it in */
 #define JIM_LOG_LEVEL_DEFINED
 typedef enum jim_log_level {
     JIM_LOG_DEBUG,
@@ -504,13 +505,12 @@ static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
 }
 
 /* The power (capability "power"; null on a platform without a battery): read only. The core keeps it from the
- * platform's gauge and its USB port, about once a second. `computer` was added at the end (E277): the four before it
- * are where they were. */
+ * platform's gauge and its USB port, about once a second. */
 typedef struct jim_power_status {
     int8_t percent;   /* the battery's charge, 0-100 (an estimate); -1: not known yet */
     uint8_t charging; /* the battery is charging */
     uint8_t low;      /* it is about to run out: the unit goes to standby soon */
-    uint8_t usb;      /* the USB cable carries power: a computer or a charger, the battery full or not (E277) */
+    uint8_t usb;      /* the USB cable carries power: a computer or a charger, the battery full or not */
     uint8_t computer; /* a computer is talking on the USB cable (0 for a charger, and for a computer asleep) */
 } jim_power_status;
 typedef struct jim_power_service {
@@ -562,7 +562,7 @@ typedef struct jim_input_status {
     uint8_t route;        /* JIM_ROUTE_*: the platform's input heard; JIM_ROUTE_NONE: an input module makes the sound */
     uint8_t monitor;      /* heard (and so recorded) */
     uint8_t cable;        /* a cable is in the input jack */
-    uint8_t reserved;
+    uint8_t padding;      /* 0 */
     int16_t gain_half_db; /* asked for: -48 to +80 (-24 to +40 dB) */
     int16_t gain_applied; /* what the hardware gave, half dB */
     uint16_t peak;        /* the input channel's level, 0-32767 (full scale): each chunk's peak, falling back over about
@@ -595,15 +595,14 @@ static inline int jim_input_take(const jim_input_service *input, int32_t id)
     return input ? input->take_sample(input, id) : -1;
 }
 
-/* The output (capability "output"): what the unit's sound goes out through and how loud it is. Read only
- * (switching the speaker or what a computer hears over USB will be a capability of its own: ADR 0020's
- * `output-set`). The core keeps it in the main loop but the peak, which the audio path measures on what leaves the
+/* The output (capability "output"): what the unit's sound goes out through and how loud it is. Read only: there
+ * are no requests. The core keeps it in the main loop but the peak, which the audio path measures on what leaves the
  * core (after the master's effects, the recorder and the click; before the volume knob, which is the platform's). */
 typedef struct jim_output_status {
     uint8_t speaker;   /* the built-in speaker plays (off while a cable is in the output jack) */
     uint8_t cable;     /* a cable is in the output jack */
     uint8_t usb_input; /* a computer hears the input over USB audio, not the master */
-    uint8_t reserved;
+    uint8_t padding;   /* 0 */
     int16_t volume;    /* the volume knob, 0 (down) to 1000 (up); -1: the platform reads none */
     int16_t load;      /* the audio path's share of its time over the last second, per mille; -1: not measured here.
                         * Not signalled. */
@@ -744,39 +743,37 @@ typedef struct jim_system_status {
     const char *os_version;  /* JimOS's version, "0.1.4" */
     uint32_t os_version_number; /* the same: major << 16 | minor << 8 | patch */
     uint32_t abi;            /* the module ABI the core speaks (JIM_MODULE_ABI_VERSION when the core was built) */
-    const char *unit;        /* the unit's name, or null: none is kept yet */
     /* Free memory by kind (docs/memory.md), bytes: fast memory (L1 on the unit) not yet given to a module's state, of
      * `fast_bytes` in all; the largest block of big memory (SDRAM) a module's `bulk_size` could still be given. Roles'
      * own shares aren't counted. */
     uint32_t fast_free, fast_bytes;
     uint32_t big_free;
 } jim_system_status;
-/* One installed module, as the core copied it when the table was given (E288): never a pointer into another module's
- * file, so a utility reads it isolated as well as privileged. `runs`: how it runs (E271). `declared`: the capabilities
- * its file's manifest declares, as bits, which it therefore has (ADR 0020, section 1: declared is given, E276);
- * `changes`: those of `declared` that keep or change something on the unit (storage, screen-set, time-set), for a page
- * that names them. Both 0 for a module that isn't a file. */
+/* One installed module, as the core copied it when the table was given: never a pointer into another module's file,
+ * so a utility reads it isolated as well as privileged. `runs`: how it runs (ADR 0019): isolated, or privileged (its
+ * manifest's `"privileged": true`). `declared`: the capabilities its file's manifest declares, as bits, which it
+ * therefore has (ADR 0020, section 1: declared is given); `changes`: those of `declared` that keep or change something
+ * on the unit (storage, screen-set, time-set), for a page that names them. */
 #define JIM_SYSTEM_NAME_MAX 24u
-enum { JIM_SYSTEM_BUILT_IN = 0, JIM_SYSTEM_ISOLATED = 1, JIM_SYSTEM_PRIVILEGED = 2 };
+enum { JIM_SYSTEM_ISOLATED = 0, JIM_SYSTEM_PRIVILEGED = 1 };
 typedef struct jim_system_installed {
     char name[JIM_SYSTEM_NAME_MAX]; /* its descriptor's name, cut to fit, ended */
     uint8_t kind;                   /* jim_module_kind */
     uint8_t runs;                   /* JIM_SYSTEM_* */
-    uint8_t reserved[2];
+    uint8_t padding[2];             /* 0 */
     uint32_t state_size; /* its descriptor's */
     uint32_t declared, changes;
 } jim_system_installed;
 typedef struct jim_system_service {
     const jim_system_status *state;
     const char *id;   /* the module's own id (its descriptor's) */
-    uint32_t version; /* its file's version: major << 16 | minor << 8 | patch; 0: not from a file */
-    /* What is installed, for a utility (the stack): every module the platform gave the core (its instruments, the
-     * effects and the rest it offers, the modules in its fixed places, the utilities), each once, in the order given,
-     * as the core copied them when the utility was given this table (its page opened). Read-only; null and 0 for the
+    uint32_t version; /* its file's version (its manifest's): major << 16 | minor << 8 | patch */
+    /* What is installed, for a utility (the stack): every module loaded, each once, in the order they were read, as
+     * the core copied them when the utility was given this table (its page opened). Read-only; null and 0 for the
      * others. */
     const jim_system_installed *installed;
     uint32_t installed_count;
-    /* For the same utility (null for the others), E271: a capability bit's manifest name ("storage"; null: no such
+    /* For the same utility (null for the others): a capability bit's manifest name ("storage"; null: no such
      * capability. The bits are 0x100 << n, n from 0). */
     const char *(*capability)(uint32_t bit);
 } jim_system_service;
@@ -786,7 +783,7 @@ typedef struct jim_system_service {
  * carries every request out with its own store (ADR 0011):
  *   names   1 to JIM_STORAGE_NAME_MAX characters of a-z, 0-9, space, '.', '_' and '-', not starting with '.': no path,
  *           no folder inside the folder (the core's own rule for a file name, jim/store.h)
- *   sizes   none of JimOS's making (the owner, 2026-12-09; E276): a file is as large as the store takes, the folder
+ *   sizes   none of JimOS's making (the owner, 2026-12-09): a file is as large as the store takes, the folder
  *           holds as many as the drive has room for, and nothing rations the writes. A write that doesn't fit is
  *           answered JIM_STORAGE_FAILED. A read gives at most JIM_STORAGE_READ_MAX bytes: ask again from where it
  *           ended. The flash wears with every write, and the drive is everyone's: save when something has settled,
@@ -803,16 +800,14 @@ typedef struct jim_system_service {
 enum {
     JIM_STORAGE_BAD_NAME = -1,  /* not a file name (above) */
     JIM_STORAGE_NOT_READY = -2, /* the storage isn't mounted yet, or a computer has it (disk mode): ask again later */
-    JIM_STORAGE_NO_FILE = -3,      /* no such file (or, for list, no entry at that index) */
-    /* -4 and -5 were a file's and a folder's limits until E276: there are none */
-    JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive, or for a file that large at once) */
-    JIM_STORAGE_NOT_NOW = -7,   /* asked from the audio path or outside idle() and background(), or a third request */
-    JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it didn't declare storage */
-    /* -9 was the ration of writes until E276: there is none */
+    JIM_STORAGE_NO_FILE = -3,   /* no such file (or, for list, no entry at that index) */
+    JIM_STORAGE_FAILED = -4,    /* the storage refused it (no room on the drive, or for a file that large at once) */
+    JIM_STORAGE_NOT_NOW = -5,   /* asked from the audio path or outside idle() and background(), or a third request */
+    JIM_STORAGE_REFUSED = -6,   /* an isolated module's pointer isn't its own memory, or it didn't declare storage */
 };
 typedef struct jim_storage_entry {
     char name[JIM_STORAGE_NAME_MAX + 1u];
-    uint8_t reserved[3];
+    uint8_t padding[3]; /* 0 */
     uint32_t bytes;
 } jim_storage_entry;
 typedef struct jim_storage_status {
@@ -874,7 +869,7 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  *     16 note bend  default 16383   the range of a note's own bend (JIM_EVENT_EXPRESSION): 0 .. 96 semitones,
  *                                   rounded to whole ones (the default: 48, MPE's)
  *     17 pressure   default 32767   a choice of two: 0 off, 32767 level: what a note's pressure does to its level
- *     18 bend glide default 5242    E352: how long a bend (the channel's, a note's own) takes to arrive, as the
+ *     18 bend glide default 5242    how long a bend (the channel's, a note's own) takes to arrive, as the
  *                                   LFO's speed: 0..16383 free, 0 at once, otherwise a time constant of 1 ms .. 2 s
  *                                   exponential in the value; 16384..32767 synced to the tempo, a choice of six at
  *                                   16384 + i * 16383 / 5: 1/32, 1/16, 1/8, 1/4, 1/2 note, a bar. The default is the
@@ -891,8 +886,8 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  *     2 release     default 32767   the level at the hit's end
  *     3 region      default 16383   where the plateau sits: it starts at value x 2/3 of the hit and lasts a third
  *
- *   The tempo a synced setting follows (`frames_per_tick_q16`, `beats_per_bar`: the transport's clock's, as heard;
- *   E352): published with the synth channel's settings, and kept current (the serial moved on) while setting 18 is
+ *   The tempo a synced setting follows (`frames_per_tick_q16`, `beats_per_bar`: the transport's clock's, as heard):
+ *   published with the synth channel's settings, and kept current (the serial moved on) while setting 18 is
  *   synced; JIM_EXPRESSION_FOLLOW hands it to the voices.
  * The defaults and the values the pages step through are on a grid of 101 (n * Q15_MAX / 100, rounded down), as every
  * parameter's; the state takes any value in range. Settings are only ever added at the end of a channel's row
@@ -924,20 +919,19 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  * does, and the page shows what the state says, never its own copy. */
 typedef struct jim_curve jim_curve;   /* jim/dsp/curve.h */
 typedef struct jim_tuning jim_tuning; /* jim/dsp/voice.h */
-#define JIM_EXPRESSION_MAX 20u           /* settings a channel's expression can ever have (E314: 16 until then) */
-#define JIM_EXPRESSION_SYNTH_SETTINGS 19u /* the synth channel's today (E293: eight more; E314: two more; E352: one) */
-#define JIM_EXPRESSION_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
+#define JIM_EXPRESSION_MAX 20u           /* settings a channel's expression can ever have */
+#define JIM_EXPRESSION_SYNTH_SETTINGS 19u /* the synth channel's (the table above) */
+#define JIM_EXPRESSION_DRUM_SETTINGS 4u  /* the drum channel's (JIM_DRUM_ENV_SETTINGS) */
 #define JIM_EXPRESSION_OWN 4u            /* the synth channel's first settings: the expression module's own */
 typedef struct jim_expression_status {
     volatile uint32_t serial; /* changes with every change of a setting or a shape; never 0 */
     uint8_t channel;          /* 0: the synth channel's; 1: the drum channel's */
     uint8_t count;            /* how many settings the channel's expression has */
-    q15 setting[JIM_EXPRESSION_MAX]; /* 0..Q15_MAX each; those from `count` on are 0 */
     uint16_t shapes;          /* changes with every change of the curve or the tuning; never 0 */
+    q15 setting[JIM_EXPRESSION_MAX]; /* 0..Q15_MAX each; those from `count` on are 0 */
     const jim_curve *curve;   /* the synth channel's envelope; null for the drum channel */
     const jim_tuning *tuning; /* the synth channel's tuning; null for the drum channel */
-    /* E352, added at the end: the tempo for a synced setting (the bend glide), the clock's; 0 none (taken as 120 BPM
-     * and 4 beats) */
+    /* The tempo for a synced setting (the bend glide), the clock's; 0 none (taken as 120 BPM and 4 beats) */
     uint32_t frames_per_tick_q16;
     uint8_t beats_per_bar;
 } jim_expression_status;
@@ -1000,7 +994,7 @@ static inline int jim_expression_changed(jim_expression_reader *r)
 #define JIM_SENDS 2u
 typedef struct jim_sends_status {
     uint8_t lent;
-    uint8_t reserved[3];
+    uint8_t padding[3]; /* 0 */
     q31 *bus[JIM_SENDS][2];
 } jim_sends_status;
 typedef struct jim_sends_service {
@@ -1111,7 +1105,7 @@ typedef struct jim_midi_message {
     uint8_t number;  /* the note, the controller or the program */
     uint8_t value;   /* the velocity, the controller's value or the pressure, 0-127 */
     int16_t bend;    /* JIM_MIDI_BEND: -8192..8191; JIM_MIDI_SONG_POSITION: 0..16383 */
-    uint8_t reserved[2];
+    uint8_t padding[2]; /* 0 */
 } jim_midi_message;
 typedef struct jim_midi_status {
     volatile uint32_t received; /* messages taken since start */
@@ -1120,7 +1114,7 @@ typedef struct jim_midi_status {
     uint32_t dropped;           /* messages that found the queue out full */
     uint16_t listen;            /* bit n: channel n is taken (0xFFFF: every channel) */
     uint8_t send_channel;       /* the channel the unit's own keys go out on (0: MIDI's channel 1) */
-    uint8_t mpe;                /* E314: member channels of the MPE lower zone the controller declared (0: none) */
+    uint8_t mpe;                /* member channels of the MPE lower zone the controller declared (0: none) */
     jim_midi_message queue[JIM_MIDI_QUEUE];
 } jim_midi_status;
 typedef struct jim_midi_service {
@@ -1216,26 +1210,29 @@ typedef struct jim_module_config {
     uint32_t idle_scratch_bytes;
     void *audio_scratch;         /* fast memory valid only inside process(): shared, not kept; null if none */
     uint32_t audio_scratch_bytes;
-    const jim_tracks_service *tracks; /* the multitrack's tracks ("tracks"), or null */
-    const jim_samples *samples;  /* the sample library ("samples"), or null */
-    const jim_motion *motion;    /* the unit's motion ("motion"), or null */
-    const jim_album_service *album; /* a recorder's ring over a long recording ("album"), or null */
-    const jim_log_service *log; /* the log service ("log"), or null */
-    const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
-    const jim_power_service *power; /* the battery and USB power ("power"), or null */
-    const jim_time_service *time;   /* the date, the time of day, the time since start ("time"), or null */
-    const jim_input_service *input; /* the input channel ("input"), or null */
-    const jim_output_service *output; /* the speaker, the output jack, the volume, the master's level ("output") */
-    const jim_transport_service *transport; /* the tempo, the meter, the position, play and record ("transport") */
-    const jim_screen_service *screen;       /* the screen's size, its safe area, its refresh ("screen"), or null */
-    const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set"), or null */
-    const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
-    const jim_storage_service *storage;     /* its own folder of files ("storage"), or null */
-    const jim_time_set_service *time_set;   /* setting the clock ("time-set"), or null */
-    const jim_expression_service *expression; /* its channel's expression ("expression"), or null */
-    const jim_midi_service *midi;           /* USB MIDI: what arrives, and messages out ("midi"), or null */
-    const jim_sends_service *sends;         /* the two send buses to the master's send effects ("sends"), or null */
-    const jim_levels_service *levels;       /* the live sound's and each tape track's level ("levels"), or null */
+    /* The services (ADR 0020), each null unless the module's manifest declares its capability (in quotes), and on a
+     * platform that hasn't it. The unit: */
+    const jim_system_service *system;         /* JimOS's version, free memory, the module's own id ("system") */
+    const jim_log_service *log;               /* a line into JimOS's log ("log") */
+    const jim_storage_service *storage;       /* its own folder of files ("storage") */
+    const jim_time_service *time;             /* the date, the time of day, the time since start ("time") */
+    const jim_time_set_service *time_set;     /* setting the clock ("time-set") */
+    const jim_power_service *power;           /* the battery and USB power ("power") */
+    const jim_screen_service *screen;         /* the screen's size, its safe area, its refresh ("screen") */
+    const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set") */
+    const jim_motion *motion;                 /* the unit's motion ("motion") */
+    /* The song and the sound: */
+    const jim_transport_service *transport;   /* the tempo, the meter, the position, play and record ("transport") */
+    const jim_expression_service *expression; /* its channel's expression ("expression") */
+    const jim_midi_service *midi;             /* USB MIDI: what arrives, and messages out ("midi") */
+    const jim_input_service *input;           /* the input channel ("input") */
+    const jim_output_service *output;         /* the speaker, the output jack, the volume, the master's level ("output") */
+    const jim_radio_service *radio;           /* the FM receiver ("radio") */
+    const jim_samples *samples;               /* the sample library ("samples") */
+    const jim_levels_service *levels;         /* the live sound's and each tape track's level ("levels") */
+    const jim_sends_service *sends;           /* the two send buses to the master's send effects ("sends") */
+    const jim_tracks_service *tracks;         /* the multitrack's tracks ("tracks") */
+    const jim_album_service *album;           /* a recorder's ring over a long recording ("album") */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

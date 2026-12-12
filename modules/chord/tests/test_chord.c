@@ -8,7 +8,7 @@
 #include "jim/engines/chord.h"
 #include "support/test.h"
 
-#define GOLDEN_SCRIPT 0x1fb0b642u
+#define GOLDEN_SCRIPT 0xa7bca79eu
 
 static uint64_t memory[256];
 

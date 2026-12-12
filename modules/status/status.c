@@ -336,10 +336,6 @@ JIM_COLD static void system_rows(const status_state *s, const jim_canvas *c, int
     jim_str_append(text, sizeof text, v->os_version);
     jim_str_append(text, sizeof text, "  abi ");
     number(text, (int32_t)v->abi);
-    if (v->unit) {
-        jim_str_append(text, sizeof text, "  ");
-        jim_str_append(text, sizeof text, v->unit);
-    }
     row(c, x, y, "jimos", text, JIM_UI_TEXT);
     text[0] = 0;
     jim_str_append(text, sizeof text, s->system->id);

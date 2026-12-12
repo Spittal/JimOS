@@ -715,21 +715,17 @@ static jim_ui_row runs_rows[MODS];
 static char runs_text[MODS][RUNS_TEXT];
 
 /* A module in words: "privileged"; isolated: each capability it declares that keeps or changes something on the unit
- * ("storage", "screen-set"), or "isolated" with neither; "built in": not a module file. */
+ * ("storage", "screen-set"), or "isolated" with neither. */
 JIM_COLD static void runs_words(const stack_state *s, const jim_system_installed *m, char *text)
 {
     const jim_system_service *sys = s->system;
-    if (!sys || !sys->capability || m->runs == JIM_SYSTEM_BUILT_IN) {
-        jim_str_copy(text, RUNS_TEXT, "built in");
-        return;
-    }
     if (m->runs == JIM_SYSTEM_PRIVILEGED) {
         jim_str_copy(text, RUNS_TEXT, "privileged");
         return;
     }
     text[0] = 0;
     for (uint32_t bit = 0x100u; bit; bit <<= 1) {
-        const char *name = m->changes & bit ? sys->capability(bit) : 0;
+        const char *name = (m->changes & bit) && sys && sys->capability ? sys->capability(bit) : 0;
         if (name) {
             jim_str_append(text, RUNS_TEXT, text[0] ? ", " : "");
             jim_str_append(text, RUNS_TEXT, name);
