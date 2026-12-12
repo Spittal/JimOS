@@ -107,11 +107,6 @@ target_compile_definitions(jimos-os-isolatetest PRIVATE JIM_TEST_ISOLATE=1 JIM_D
 jim_op1_image(jimos-os-nostore SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
-# jimos-os-unmark (E383; SAFETY.md S3's one exception, the owner's): jimos-os-nostore that erases, once, the 41 blocks
-# JimOS marked bad through E380's fault (their numbers are in the write driver). Run from RAM only, never installed.
-jim_op1_image(jimos-os-unmark SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-unmark PRIVATE JIM_DIAG_NO_STORE=1 JIM_NAND_UNMARK_SET=1)
 # jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
 # the drum's arpeggiator holding): the audio's worst case, measured from RAM with notes from `jimos do` (docs/memory.md).
 jim_op1_image(jimos-os-load SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
