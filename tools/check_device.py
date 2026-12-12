@@ -3,7 +3,10 @@
 
 The simulator is deterministic: a test whose program (its ELF), the simulator and the command are the same bytes as
 when it last passed gives the same result, so it isn't run again (the owner, 2026-12-04: test what changed; the whole
-suite at milestones). A change to shared code (core/dsp, a header, a flag, the toolchain) changes every program that
+suite at milestones). The run is the core's: its tests, its benchmarks and the test modules they use. A module's
+own test (ctest's label `module:<dir>`) is part of it only if its folder asks (`DEVICE_CHECK` in its jim_module_test,
+the label `device-check`: cmake/jim_module.cmake); `jimos module test DIR --device` runs any module's, asked or not.
+A change to shared code (core/dsp, a header, a flag, the toolchain) changes every program that
 compiled it, so those run. `--full` runs everything and refreshes the record. The benchmark's lines are kept with the
 record, so its table is always whole.
 
@@ -41,6 +44,7 @@ def main():
         with open(record_path) as f:
             record = json.load(f)
     tests = []  # (name, key, is_bench)
+    modules_own = 0
     for t in listing["tests"]:
         command = t.get("command") or []
         labels = []
@@ -52,6 +56,9 @@ def main():
             if os.path.isfile(c):
                 parts.append(sha(c))
         key = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+        if any(l.startswith("module:") for l in labels) and "device-check" not in labels:
+            modules_own += 1  # a module's own, and its folder didn't ask: `jimos module test DIR --device`
+            continue
         tests.append((t["name"], key, "bench" in labels))
     # a test or benchmark that no longer exists leaves the record, so its lines aren't printed (or read by
     # `jimos perf sim`) until the next --full
@@ -60,7 +67,8 @@ def main():
         del record[name]
     run = [n for n, k, _ in tests if record.get(n, {}).get("key") != k]
     print(f"{len(run)} of {len(tests)} to run" + ("" if full else
-          f" ({len(tests) - len(run)} unchanged since they passed: skipped; --full runs all)"), flush=True)
+          f" ({len(tests) - len(run)} unchanged since they passed: skipped; --full runs all)")
+          + f"; {modules_own} more are modules' own, not asked for here (jimos module test DIR --device)", flush=True)
     if run:
         pattern = "^(" + "|".join(re.escape(n) for n in run) + ")$"
         with open(log_path, "w") as log:
