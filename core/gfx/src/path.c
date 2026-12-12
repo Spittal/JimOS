@@ -623,6 +623,8 @@ static inline void blend(jim_rgb565 *px, uint32_t fg, uint32_t al)
     *px = (jim_rgb565)(m | (m >> 16));
 }
 
+typedef uint32_t __attribute__((may_alias)) pixel_pair; /* two RGB565 pixels stored as a word (E377) */
+
 static inline uint32_t alpha_of(int32_t s, int alpha)
 {
     int32_t cover = s < 0 ? -s : s;
@@ -657,11 +659,36 @@ static __attribute__((noinline)) void sweep(band *b, const jim_canvas *c, int x,
                         }
                     }
                 } else if (s) {
+                    /* E377: a shape's inside. The groups no edge touched, up to the next one touched, are one span at
+                     * one coverage (it changes only where an edge is); at full coverage the blend's result is the
+                     * colour itself, stored two pixels a word. */
                     const uint32_t al = alpha_of(s, alpha);
-                    const int e = k0 + 8 < bw ? k0 + 8 : bw;
-                    for (int k = k0; k < e; k++) {
-                        blend(&px[k], fg, al);
+                    const int last = hi >> 3;
+                    int next = g + 1;
+                    while (next <= last && !r->group[next]) {
+                        next++;
                     }
+                    const int e = (next << 3) < bw ? (next << 3) : bw;
+                    jim_rgb565 *p = px + k0, *const pe = px + e;
+                    if (al == 32u) {
+                        if (p < pe && ((uintptr_t)p & 2u)) {
+                            *p++ = colour;
+                        }
+                        const uint32_t two = (uint32_t)colour | (uint32_t)colour << 16;
+                        pixel_pair *w = (pixel_pair *)(void *)p;
+                        int n = (int)(pe - p);
+                        for (; n >= 2; n -= 2) {
+                            *w++ = two;
+                        }
+                        if (n) {
+                            *(jim_rgb565 *)(void *)w = colour;
+                        }
+                    } else if (al) {
+                        for (; p < pe; p++) {
+                            blend(p, fg, al);
+                        }
+                    }
+                    g = next - 1;
                 }
             }
             if (s) { /* E368: a shape that runs off the band's right side (its edges out there aren't walked): the
@@ -1487,6 +1514,20 @@ static void walk(sink *k, const jim_path *p)
             to(k, x, y);
         } else if (op == P_CUBIC) {
             const int32_t x3 = w[4] * 16, y3 = w[5] * 16;
+            if (k->stroke == 0 && !k->b->inside) {
+                /* E377: a fill's curve wholly above or below the band (a curve lies within its four points) adds
+                 * nothing to the band's rows: not flattened, the pen moved to its end. A fill wider than its cells
+                 * hold in a strip is walked once a band (2 rows of a 300 px shape on the unit's 672 cells), and most
+                 * of its curves are outside each. */
+                const int32_t top = k->b->oy, bottom = k->b->oy + k->b->h, y1 = w[1] * 16, y2 = w[3] * 16;
+                if ((y <= top && y1 <= top && y2 <= top && y3 <= top) ||
+                    (y >= bottom && y1 >= bottom && y2 >= bottom && y3 >= bottom)) {
+                    x = k->cx = x3;
+                    y = k->cy = y3;
+                    w += 6;
+                    continue;
+                }
+            }
             cubic(k, x, y, w[0] * 16, w[1] * 16, w[2] * 16, w[3] * 16, x3, y3, 0);
             x = x3;
             y = y3;

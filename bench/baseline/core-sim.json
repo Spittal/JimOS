@@ -1,5 +1,5 @@
 {
- "label": "the core's benchmarks after E374",
+ "label": "the core's benchmarks after E377",
  "metrics": {
   "fft: complex fft 1024 | cycles": {
    "max": 316901.0,
@@ -470,15 +470,15 @@
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | a frame played": {
-   "max": 1330601.0,
-   "mean": 1330601.0,
-   "min": 1330601.0,
+   "max": 1334081.0,
+   "mean": 1334081.0,
+   "min": 1334081.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | a frame played #2": {
-   "max": 1181728.0,
-   "mean": 1181728.0,
-   "min": 1181728.0,
+   "max": 1185208.0,
+   "mean": 1185208.0,
+   "min": 1185208.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | bytes": {
@@ -494,9 +494,9 @@
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | eight strips": {
-   "max": 3133747.0,
-   "mean": 3133747.0,
-   "min": 3133747.0,
+   "max": 3142116.0,
+   "mean": 3142116.0,
+   "min": 3142116.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | frames not played": {
@@ -512,9 +512,9 @@
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | list": {
-   "max": 1333004.0,
-   "mean": 1333004.0,
-   "min": 1333004.0,
+   "max": 1336487.0,
+   "mean": 1336487.0,
+   "min": 1336487.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | list over strips, per cent": {
@@ -560,9 +560,9 @@
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | strips kept": {
-   "max": 908596.0,
-   "mean": 908596.0,
-   "min": 908596.0,
+   "max": 912076.0,
+   "mean": 912076.0,
+   "min": 912076.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | strips kept #2": {
@@ -572,27 +572,27 @@
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | two lists": {
-   "max": 982994.0,
-   "mean": 982994.0,
-   "min": 982994.0,
+   "max": 986474.0,
+   "mean": 986474.0,
+   "min": 986474.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | whole": {
-   "max": 1085662.0,
-   "mean": 1085662.0,
-   "min": 1085662.0,
+   "max": 1089169.0,
+   "mean": 1089169.0,
+   "min": 1089169.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | written": {
-   "max": 601555.0,
-   "mean": 601555.0,
-   "min": 601555.0,
+   "max": 605038.0,
+   "mean": 605038.0,
+   "min": 605038.0,
    "n": 1
   },
   "os_frame: os frame | fwfft, a chord (moving) | written and compared": {
-   "max": 618556.0,
-   "mean": 618556.0,
-   "min": 618556.0,
+   "max": 622036.0,
+   "mean": 622036.0,
+   "min": 622036.0,
    "n": 1
   },
   "os_frame: os frame | gears, at rest | a frame played": {
@@ -1226,75 +1226,171 @@
    "n": 1
   },
   "path: path | circle r 12, 1.5 px | eight strips via a list": {
-   "max": 61720.0,
-   "mean": 61720.0,
-   "min": 61720.0,
+   "max": 61969.0,
+   "mean": 61969.0,
+   "min": 61969.0,
    "n": 1
   },
   "path: path | circle r 12, 1.5 px | whole": {
-   "max": 52851.0,
-   "mean": 52851.0,
-   "min": 52851.0,
+   "max": 53100.0,
+   "mean": 53100.0,
+   "min": 53100.0,
    "n": 1
   },
   "path: path | disc r 12, filled | eight strips via a list": {
-   "max": 84233.0,
-   "mean": 84233.0,
-   "min": 84233.0,
+   "max": 72345.0,
+   "mean": 72345.0,
+   "min": 72345.0,
    "n": 1
   },
   "path: path | disc r 12, filled | whole": {
-   "max": 65044.0,
-   "mean": 65044.0,
-   "min": 65044.0,
+   "max": 64401.0,
+   "mean": 64401.0,
+   "min": 64401.0,
+   "n": 1
+  },
+  "path: path | disc r 50, filled | eight strips via a list": {
+   "max": 251586.0,
+   "mean": 251586.0,
+   "min": 251586.0,
+   "n": 1
+  },
+  "path: path | disc r 50, filled | whole": {
+   "max": 218512.0,
+   "mean": 218512.0,
+   "min": 218512.0,
    "n": 1
   },
   "path: path | dot r 2, filled | eight strips via a list": {
-   "max": 15582.0,
-   "mean": 15582.0,
-   "min": 15582.0,
+   "max": 15827.0,
+   "mean": 15827.0,
+   "min": 15827.0,
    "n": 1
   },
   "path: path | dot r 2, filled | whole": {
-   "max": 14033.0,
-   "mean": 14033.0,
-   "min": 14033.0,
+   "max": 14278.0,
+   "mean": 14278.0,
+   "min": 14278.0,
    "n": 1
   },
   "path: path | gear 14 teeth r 64, 1.5 px, round joins | eight strips via a list": {
-   "max": 291269.0,
-   "mean": 291269.0,
-   "min": 291269.0,
+   "max": 291918.0,
+   "mean": 291918.0,
+   "min": 291918.0,
    "n": 1
   },
   "path: path | gear 14 teeth r 64, 1.5 px, round joins | whole": {
-   "max": 257936.0,
-   "mean": 257936.0,
-   "min": 257936.0,
+   "max": 258585.0,
+   "mean": 258585.0,
+   "min": 258585.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, 4 px | eight strips via a list": {
+   "max": 1637304.0,
+   "mean": 1637304.0,
+   "min": 1637304.0,
+   "n": 1
+  },
+  "path: path | gear 14 teeth r 64, 4 px | whole": {
+   "max": 1370913.0,
+   "mean": 1370913.0,
+   "min": 1370913.0,
    "n": 1
   },
   "path: path | gear 14 teeth r 64, filled | eight strips via a list": {
-   "max": 688203.0,
-   "mean": 688203.0,
-   "min": 688203.0,
+   "max": 579223.0,
+   "mean": 579223.0,
+   "min": 579223.0,
    "n": 1
   },
   "path: path | gear 14 teeth r 64, filled | whole": {
-   "max": 598952.0,
-   "mean": 598952.0,
-   "min": 598952.0,
+   "max": 544036.0,
+   "mean": 544036.0,
+   "min": 544036.0,
+   "n": 1
+  },
+  "path: path | rounded box 300 x 120, filled at half | eight strips via a list": {
+   "max": 916848.0,
+   "mean": 916848.0,
+   "min": 916848.0,
+   "n": 1
+  },
+  "path: path | rounded box 300 x 120, filled at half | whole": {
+   "max": 918435.0,
+   "mean": 918435.0,
+   "min": 918435.0,
    "n": 1
   },
   "path: path | stroke 100 px, 1.5 px | eight strips via a list": {
-   "max": 25181.0,
-   "mean": 25181.0,
-   "min": 25181.0,
+   "max": 25195.0,
+   "mean": 25195.0,
+   "min": 25195.0,
    "n": 1
   },
   "path: path | stroke 100 px, 1.5 px | whole": {
-   "max": 17861.0,
-   "mean": 17861.0,
-   "min": 17861.0,
+   "max": 17875.0,
+   "mean": 17875.0,
+   "min": 17875.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: disc r 12, filled | eight strips via a list": {
+   "max": 72345.0,
+   "mean": 72345.0,
+   "min": 72345.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: disc r 12, filled | whole": {
+   "max": 62359.0,
+   "mean": 62359.0,
+   "min": 62359.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: disc r 50, filled | eight strips via a list": {
+   "max": 452473.0,
+   "mean": 452473.0,
+   "min": 452473.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: disc r 50, filled | whole": {
+   "max": 419654.0,
+   "mean": 419654.0,
+   "min": 419654.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: gear 14 teeth r 64, 4 px | eight strips via a list": {
+   "max": 5508497.0,
+   "mean": 5508497.0,
+   "min": 5508497.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: gear 14 teeth r 64, 4 px | whole": {
+   "max": 5497018.0,
+   "mean": 5497018.0,
+   "min": 5497018.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: gear 14 teeth r 64, filled | eight strips via a list": {
+   "max": 870043.0,
+   "mean": 870043.0,
+   "min": 870043.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: gear 14 teeth r 64, filled | whole": {
+   "max": 857362.0,
+   "mean": 857362.0,
+   "min": 857362.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: rounded box 300 x 120, filled at half | eight strips via a list": {
+   "max": 1234464.0,
+   "mean": 1234464.0,
+   "min": 1234464.0,
+   "n": 1
+  },
+  "path: path | the unit's 672 cells: rounded box 300 x 120, filled at half | whole": {
+   "max": 1230510.0,
+   "mean": 1230510.0,
+   "min": 1230510.0,
    "n": 1
   },
   "recorder: recorder | playing | block mean": {

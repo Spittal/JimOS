@@ -423,6 +423,69 @@ static void test_screen(void)
     CHECK(same);
 }
 
+/* E377: the filler with few cells (the unit lends it 672: hal_op1.c), so a large shape is walked in bands of 2 to 6
+ * rows, each skipping the curves outside it, and its inside is stored in spans: the same pixels as with the library's
+ * own cells, where the shapes fit a band whole. Over a colour, so the half-covered spans are blends. */
+static void big_shapes(const jim_canvas *c)
+{
+    jim_path p;
+    jim_fill(c, 0, 0, W, H, JIM_RGB(0x30, 0x10, 0x48));
+    jim_path_begin(&p, words, 1024);
+    jim_rect_path(&p, PX(10) + 3, PX(20) + 5, PX(300), PX(120), PX(20));
+    jim_fill_path(c, &p, ORANGE, 128);
+    jim_path_begin(&p, words, 1024);
+    jim_circle(&p, PX(110) + 7, PX(80) + 2, PX(50));
+    jim_fill_path(c, &p, JIM_WHITE, 256);
+    jim_path_begin(&p, words, 1024);
+    jim_circle(&p, PX(230) + 1, PX(84) + 9, PX(44));
+    jim_circle(&p, PX(230) + 1, PX(84) + 9, PX(20)); /* a second ring inside the first */
+    jim_fill_path(c, &p, GREEN, 200);
+    jim_path_begin(&p, words, 1024);
+    jim_move(&p, PX(20), PX(150));
+    jim_curve_to(&p, PX(90), PX(-40), PX(200), PX(220), PX(300), PX(12));
+    jim_style wide = JIM_STYLE(BLUE);
+    wide.width = 64;
+    jim_stroke(c, &p, &wide);
+    gear(c, 160, 80, 60, 48, 14, 300, JIM_WHITE);
+}
+
+static void test_few_cells(void)
+{
+    static int32_t lent[672];
+    big_shapes(&canvas);
+    const uint32_t own = hash(pixels);
+    test_print("  big shapes hash ");
+    test_print_hex(own);
+    test_print("\n");
+    CHECK_EQ_I(own, 0x9f09b527u); /* the same before E377's filler and after, on every target */
+    jim_path_scratch(lent, sizeof lent);
+    clear();
+    big_shapes(&canvas);
+    CHECK_EQ_I(hash(pixels), own);
+    for (int rows = 20; rows >= 7; rows -= 13) {
+        clear();
+        for (int y = 0; y < H; y += rows) {
+            const jim_canvas strip = { pixels + y * W, W, H - y < rows ? H - y : rows, W, 0, y, 0 };
+            big_shapes(&strip);
+        }
+        CHECK_EQ_I(hash(pixels), own);
+    }
+    jim_list list;
+    const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    big_shapes(&rec);
+    CHECK(!list.overflow);
+    clear();
+    for (int y = 0; y < H; y += 20) {
+        const jim_canvas strip = { pixels + y * W, W, 20, W, 0, y, 0 };
+        jim_list_play(&list, &strip);
+    }
+    CHECK_EQ_I(hash(pixels), own);
+    jim_path_scratch(0, 0); /* the library's own again */
+    clear();
+    big_shapes(&canvas);
+    CHECK_EQ_I(hash(pixels), own);
+}
+
 /* E180: a solid fill lights exactly the pixels whose centres are inside (nonzero), up to an edge passing within 2/16
  * of a centre; the same written down as a list and played in strips; a comb with more crossings than a row holds is
  * drawn the usual way. */
@@ -705,6 +768,7 @@ int main(void)
     RUN(test_degenerate);
     RUN(test_solid);
     RUN(test_screen);
+    RUN(test_few_cells);
     RUN(test_same);
     RUN(test_same_rows);
     return test_summary();

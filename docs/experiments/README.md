@@ -15282,7 +15282,46 @@ that loop (they never begin a mount): their frame and pass figures were worse th
   What fills the buffer and why it never drains is not understood. Until it is, a run from RAM is measured without
   the storage: `jimos-os-load`, whose modules come from its own payload.
 
-## E377: reserved (perf lane)
+## E377: Large fills on the unit's few cells: curves outside a band skipped, the inside in spans (2026-12-11, perf lane)
+
+**Found by the audit (E373, the screen's reader).** The filler keeps its coverage cells for a band of rows at a time.
+The library has 4,096 cells of its own, and every benchmark used them; the unit lends it 672 (2,688 bytes of L1,
+hal_op1.c, E173, when Gears' fills were small). A band is then 672 / (width + 2) rows: 6 of a 100 px shape, 2 of a
+300 px one, and the whole path was walked (every curve flattened) once a band: four to ten times a 20-row strip.
+
+**The benchmark made to see it:** `bench_path` has three larger shapes now (a disc of r 50, a rounded box 300 x 120
+filled at half, a gear stroked 4 px wide), and draws the filled ones again with 672 cells lent, as the unit.
+
+**Changed (`core/gfx/src/path.c`):**
+
+- `walk()`: a fill's curve whose four points are all above or all below the band is not flattened; the pen moves to
+  its end. (A curve lies within its points; an edge outside the band's rows adds nothing to them.)
+- `sweep()`: the groups of cells no edge touched, up to the next one touched, are one span at one coverage, where each
+  group of 8 pixels was a loop of its own; at full coverage the pixels are stored, two a word, where each was blended
+  (the blend's result at full coverage is the colour itself).
+
+| Simulator cycles a call, 8 strips through a list | before | after |
+|---|---|---|
+| disc r 12, filled (the library's cells) | 84,233 | 72,345 |
+| gear r 64, filled (the library's cells) | 688,203 | 579,223 |
+| disc r 50, filled, 672 cells | 824,193 | 452,473 |
+| gear r 64, filled, 672 cells | 1,406,293 | 870,043 |
+| rounded box 300 x 120 at half, 672 cells | 2,569,793 | 1,234,464 |
+| gear r 64 stroked 4 px, 672 cells | 5,465,988 | 5,508,497 |
+| stroke 100 px, 1.5 px (thin: not the filler) | 25,181 | 25,195 |
+
+**Result: a large fill on the unit's cells costs 38 to 52 % less.** The pixels are the same: `./jimos test` 99 of 99
+with no golden changed; `test_gfx_path`'s new `test_few_cells` draws large shapes over a colour (fills at full, half
+and 200 of 256, a ring, a 4 px stroke, a gear) with the library's cells, with 672 lent whole and in strips of 20 and
+7 rows, and through a list, to one hash, 0x9f09b527, the same with the filler as it was. L1 code +400 bytes (1,416
+free). The stack's worst case 3,672 of 4,080 (408 free; the margin is 400: 4 bytes more in the main loop's drawing).
+
+**Not helped: a stroke wider than 2.5 px.** It goes through the filler too, its outline built again for every band:
+5.5 M cycles for a gear at 4 px on the unit's cells (13.7 ms in the simulator's cycles), 3.4 times the library's
+cells. drawing.md's advice stands (two or three thin strokes side by side); the cure is the outline built once a
+strip, or more rows a band. Open.
+
+**On the unit: owed** (`display: play` with a page of large fills, before and after).
 
 ## E378: reserved (perf lane)
 

@@ -117,6 +117,32 @@ static void report(const char *what, scene s)
     jim_sim_puts(" | cycles a call\n");
 }
 
+/* E377: larger shapes through the filler: what it costs depends on how many rows of the shape its cells hold. */
+static void big_disc(const jim_canvas *c, int i) /* r 50, filled */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_circle(&p, 160 * JIM_SUB + i, 80 * JIM_SUB, 50 * JIM_SUB);
+    jim_fill_path(c, &p, JIM_WHITE, 256);
+}
+
+static void wide_box(const jim_canvas *c, int i) /* a rounded box 300 x 120, filled, its edge shaded */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_rect_path(&p, 10 * JIM_SUB + i, 20 * JIM_SUB, 300 * JIM_SUB, 120 * JIM_SUB, 20 * JIM_SUB);
+    jim_fill_path(c, &p, JIM_WHITE, 128);
+}
+
+static void gear_wide_stroke(const jim_canvas *c, int i) /* 4 px: wider than the thin strokes' 2.5, so the filler's */
+{
+    jim_path p;
+    gear_path(&p, i);
+    jim_style s = JIM_STYLE(JIM_WHITE);
+    s.width = 64;
+    jim_stroke(c, &p, &s);
+}
+
 int main(void)
 {
     report("stroke 100 px, 1.5 px", line_path);
@@ -125,5 +151,17 @@ int main(void)
     report("dot r 2, filled", small_dot);
     report("gear 14 teeth r 64, 1.5 px, round joins", gear_stroke);
     report("gear 14 teeth r 64, filled", gear_fill);
+    report("disc r 50, filled", big_disc);
+    report("rounded box 300 x 120, filled at half", wide_box);
+    report("gear 14 teeth r 64, 4 px", gear_wide_stroke);
+    /* E377: the same with the cells the unit lends the filler (hal_op1.c: 2,688 bytes of L1, 672 cells; the rows above
+     * have the library's own 4,096). A 100 px shape then gets 6 rows a band, a 300 px one 2. */
+    static int32_t lent[672];
+    jim_path_scratch(lent, sizeof lent);
+    report("the unit's 672 cells: disc r 12, filled", disc);
+    report("the unit's 672 cells: gear 14 teeth r 64, filled", gear_fill);
+    report("the unit's 672 cells: disc r 50, filled", big_disc);
+    report("the unit's 672 cells: rounded box 300 x 120, filled at half", wide_box);
+    report("the unit's 672 cells: gear 14 teeth r 64, 4 px", gear_wide_stroke);
     return 0;
 }
