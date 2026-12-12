@@ -7,6 +7,8 @@
 #include "jim/gfx.h"
 #include "support/test.h"
 
+#include <limits.h>
+
 /* ---- the reference ---- */
 
 static const struct {
@@ -259,11 +261,95 @@ static void test_text_list(void)
     CHECK(equal());
 }
 
+/* E389: jim_decimal against digits worked out here with the compiler's own division: every value to +-100,000, the
+ * ends of the range, powers of ten and their neighbours, and values at random. */
+static int ref_decimal(char *out, int32_t value)
+{
+    char digits[11];
+    int n = 0, len = 0;
+    /* through a volatile: the Blackfin compiler otherwise takes the size in 32 bits with ABS, which stops at
+     * 2147483647, and the reference would be as wrong as what it checks */
+    volatile int64_t wide = value;
+    int64_t magnitude = wide;
+    if (magnitude < 0) {
+        magnitude = -magnitude;
+    }
+    do {
+        digits[n++] = (char)('0' + (int)(magnitude % 10));
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) {
+        out[len++] = '-';
+    }
+    while (n) {
+        out[len++] = digits[--n];
+    }
+    out[len] = 0;
+    return len;
+}
+
+static int decimal_same(int32_t value)
+{
+    char got_text[16], want_text[16];
+    for (int i = 0; i < 16; i++) {
+        got_text[i] = want_text[i] = 'x';
+    }
+    const int n = jim_decimal(got_text, value), m = ref_decimal(want_text, value);
+    int same = n == m;
+    for (int i = 0; i < 16; i++) { /* the digits, the end, and nothing written past it */
+        same &= got_text[i] == want_text[i];
+    }
+    return same;
+}
+
+#if defined(__bfin__)
+#define DECIMAL_STEP 37 /* the Blackfin simulator: every 37th value */
+#else
+#define DECIMAL_STEP 1
+#endif
+
+static void test_decimal(void)
+{
+    int same = 1;
+    for (int32_t v = -100000; v <= 100000; v += DECIMAL_STEP) {
+        same &= decimal_same(v);
+    }
+    for (int32_t v = 81900; v <= 81940; v++) { /* where the quick tenth stops being exact */
+        same &= decimal_same(v) & decimal_same(-v);
+    }
+    CHECK(same);
+    same = 1;
+    int32_t ten = 1;
+    for (int p = 0; p < 10; p++, ten = p < 10 ? ten * 10 : ten) {
+        for (int d = -2; d <= 2; d++) {
+            same &= decimal_same(ten + d) & decimal_same(-ten + d);
+        }
+    }
+    same &= decimal_same(INT32_MAX) & decimal_same(INT32_MIN) & decimal_same(INT32_MIN + 1) & decimal_same(INT32_MAX - 1);
+    CHECK(same);
+    char text[16];
+    CHECK_EQ_I(jim_decimal(text, INT32_MIN), 11); /* and as written down, whatever the reference makes of it */
+    CHECK(jim_str_equal(text, "-2147483648"));
+    CHECK_EQ_I(jim_decimal(text, INT32_MAX), 10);
+    CHECK(jim_str_equal(text, "2147483647"));
+    CHECK_EQ_I(jim_decimal(text, -81920), 6);
+    CHECK(jim_str_equal(text, "-81920"));
+    same = 1;
+    uint32_t seed = 0xdecu;
+    for (int n = 0; n < 20000 / DECIMAL_STEP; n++) {
+        const uint32_t hi = next_random(&seed), lo = next_random(&seed);
+        same &= decimal_same((int32_t)((hi << 12) ^ lo));           /* all 32 bits */
+        same &= decimal_same((int32_t)(lo >> (next_random(&seed) % 24u))); /* and every length */
+    }
+    CHECK(same);
+}
+
 int main(void)
 {
     test_print("test_gfx_text\n");
     RUN(test_glyphs);
     RUN(test_text);
     RUN(test_text_list);
+    RUN(test_decimal);
     return test_summary();
 }

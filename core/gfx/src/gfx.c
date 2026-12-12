@@ -225,10 +225,16 @@ int jim_decimal(char *out, int32_t value)
 {
     char digits[11];
     int n = 0, len = 0;
-    uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
+    /* The size by a mask, not by `value < 0 ? -value : value`: the compiler makes the Blackfin's ABS of that, which
+     * stops at 2147483647 (E389: it began to when the division below changed; test_ui's -2147483648 caught it). */
+    const uint32_t bits = (uint32_t)value, minus = 0u - (bits >> 31);
+    uint32_t magnitude = (bits ^ minus) + (minus & 1u);
     do {
-        digits[n++] = (char)('0' + magnitude % 10u);
-        magnitude /= 10u;
+        /* E389: a tenth by a multiply where that is exact (under 81,920: a page's numbers), not libgcc's division
+         * twice a digit (the Blackfin has no divider: about 200 cycles each) */
+        const uint32_t tenth = magnitude < 81920u ? (magnitude * 52429u) >> 19 : magnitude / 10u;
+        digits[n++] = (char)('0' + (magnitude - tenth * 10u));
+        magnitude = tenth;
     } while (magnitude);
     if (value < 0) {
         out[len++] = '-';

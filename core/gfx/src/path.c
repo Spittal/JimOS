@@ -1437,6 +1437,58 @@ static const uint16_t solid_recip[SOLID_RECIP] SDRAM_RODATA = {
     RECIP16(128), RECIP16(144), RECIP16(160), RECIP16(176), RECIP16(192), RECIP16(208), RECIP16(224), RECIP16(240),
 };
 
+/* A crossing at x (JIM_SUB) in screen row r; 0: the row has no room for it. */
+static inline int solid_cross(solid_rows *solid, int r, int32_t x, int down)
+{
+    x = x < solid->x_lo ? solid->x_lo : x > solid->x_hi ? solid->x_hi : x;
+    const int i = r - solid->r0;
+    if (solid->n[i] >= SOLID_CROSS) {
+        solid->full = 1;
+        return 0;
+    }
+    solid->at[i][solid->n[i]++] = (int16_t)(x * 2 + down);
+    return 1;
+}
+
+/* E389: an edge of 16 px and more (an isometric box's sides) crosses row r's centre at x0 + (along dx) / dy, and
+ * along goes up JIM_SUB a row: divided once (udiv16: the quotient is under |dx|), then stepped by (JIM_SUB |dx|) / dy
+ * and its remainder: the same quotient, exactly. It was libgcc's division a row (about 200 cycles; an upright edge's
+ * too, of nothing). Toward zero, as that division: the size is divided, the sign put back. A function of its own,
+ * so the short edges' loop (a round shape's, most of them) keeps its registers; and on the unit beside the cold code
+ * in SDRAM, compiled for speed (350 bytes that L1 doesn't have: in L1 it left 400 free). */
+#if defined(__bfin__)
+#define SOLID_SDRAM __attribute__((noinline, section(".text.unlikely.jim_solid_tall")))
+#else
+#define SOLID_SDRAM __attribute__((noinline))
+#endif
+static SOLID_SDRAM void solid_tall(solid_rows *solid, int r, int end, int32_t x0, int32_t y0, int32_t dx, int32_t dy,
+                                   int down)
+{
+    const uint32_t size = (uint32_t)(dx < 0 ? -dx : dx), tall = (uint32_t)dy;
+    const int32_t one = dx < 0 ? -1 : 1;
+    int32_t x = x0, x_step = 0;
+    uint32_t rem = 0, rem_step = 0;
+    if (size) {
+        const uint32_t n = (uint32_t)(r * JIM_SUB + JIM_SUB / 2 - y0) * size, q = udiv16(n, tall);
+        const uint32_t q_step = udiv16(JIM_SUB * size, tall);
+        x += one * (int32_t)q;
+        rem = n - q * tall;
+        x_step = one * (int32_t)q_step;
+        rem_step = JIM_SUB * size - q_step * tall;
+    }
+    for (; r < end; r++) {
+        if (!solid_cross(solid, r, x, down)) {
+            return;
+        }
+        x += x_step;
+        rem += rem_step;
+        if (rem >= tall) {
+            rem -= tall;
+            x += one;
+        }
+    }
+}
+
 /* An edge, Q8, into the rows whose centres it crosses: y0 <= centre < y1, x where it crosses. */
 static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
@@ -1462,17 +1514,16 @@ static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         return;
     }
     const int32_t dx = x1 - x0, dy = y1 - y0;
-    const int32_t inv = dy < SOLID_RECIP ? solid_recip[dy] : 0;
+    if (dy >= SOLID_RECIP) {
+        solid_tall(solid, r, end, x0, y0, dx, dy, down);
+        return;
+    }
+    const int32_t inv = solid_recip[dy];
     for (; r < end; r++) {
         const int32_t along = r * JIM_SUB + JIM_SUB / 2 - y0; /* 0 <= along < dy */
-        int32_t x = inv ? x0 + (((((along * inv) >> 4) * dx) + 2048) >> 12) : x0 + (along * dx) / dy;
-        x = x < solid->x_lo ? solid->x_lo : x > solid->x_hi ? solid->x_hi : x;
-        const int i = r - solid->r0;
-        if (solid->n[i] >= SOLID_CROSS) {
-            solid->full = 1;
+        if (!solid_cross(solid, r, x0 + (((((along * inv) >> 4) * dx) + 2048) >> 12), down)) {
             return;
         }
-        solid->at[i][solid->n[i]++] = (int16_t)(x * 2 + down);
     }
 }
 

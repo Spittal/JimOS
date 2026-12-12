@@ -222,6 +222,38 @@ static void solid_disc(const jim_canvas *c, int i) /* r 12, opaque: 24 fills of 
     jim_fill_path_solid(c, &p, JIM_WHITE);
 }
 
+static void solid_diamond(const jim_canvas *c, int i) /* 120 x 60, opaque: an isometric top, four edges of 30 rows */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_move(&p, 160 * JIM_SUB + i, 50 * JIM_SUB);
+    jim_line_to(&p, 220 * JIM_SUB + i, 80 * JIM_SUB);
+    jim_line_to(&p, 160 * JIM_SUB + i, 110 * JIM_SUB);
+    jim_line_to(&p, 100 * JIM_SUB + i, 80 * JIM_SUB);
+    jim_close(&p);
+    jim_fill_path_solid(c, &p, JIM_WHITE);
+}
+
+static void solid_wall(const jim_canvas *c, int i) /* 40 x 50, opaque: an isometric side, two upright edges of 50 rows */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_move(&p, 100 * JIM_SUB + i, 60 * JIM_SUB);
+    jim_line_to(&p, 140 * JIM_SUB + i, 80 * JIM_SUB);
+    jim_line_to(&p, 140 * JIM_SUB + i, 130 * JIM_SUB);
+    jim_line_to(&p, 100 * JIM_SUB + i, 110 * JIM_SUB);
+    jim_close(&p);
+    jim_fill_path_solid(c, &p, JIM_WHITE);
+}
+
+static void rounded_box(const jim_canvas *c, int i) /* 60 x 30, corners of r 6, 1.5 px: a block's outline */
+{
+    jim_path p;
+    jim_path_begin(&p, words, 512);
+    jim_rect_path(&p, 40 * JIM_SUB + i, 60 * JIM_SUB, 60 * JIM_SUB, 30 * JIM_SUB, 6 * JIM_SUB);
+    jim_stroke(c, &p, &JIM_STYLE(JIM_WHITE));
+}
+
 static void solid_discs(const jim_canvas *c, int i) /* sixty of them over the screen: about 1,440 fills of a row */
 {
     for (int row = 0; row < 5; row++) {
@@ -268,9 +300,27 @@ int main(void)
     report_frame("text, 100 glyphs", text_lines);
     report("text, 100 glyphs at twice the size", text_large);
     report("disc r 12, solid", solid_disc);
+    report("diamond 120 x 60, solid", solid_diamond);
+    report("wall 40 x 50, solid", solid_wall);
+    report("rounded box 60 x 30, 1.5 px", rounded_box);
     report_frame("60 discs r 12, solid", solid_discs);
     report_frame("1500 fills of a row", row_fills);
     report_frame("40 thin strokes of one piece", thin_strokes);
+    {   /* E389: a page's numbers in digits: jim_decimal divides by ten a digit */
+        static const int32_t values[10] = { 0, 7, 42, 120, 999, 1250, 4096, 20000, -12, -3750 };
+        char text[12];
+        uint32_t digits = 0;
+        const uint32_t t0 = jim_cycles();
+        for (int n = 0; n < 100; n++) {
+            digits += (uint32_t)jim_decimal(text, values[n % 10] + n);
+        }
+        const uint32_t t = jim_cycles() - t0;
+        jim_sim_puts("path | 100 numbers in digits (jim_decimal) | cycles ");
+        jim_sim_put_u32(t);
+        jim_sim_puts(" | digits ");
+        jim_sim_put_u32(digits);
+        jim_sim_puts("\n");
+    }
     /* E377: the same with the cells the unit lends the filler (hal_op1.c: 2,688 bytes of L1, 672 cells; the rows above
      * have the library's own 4,096). A 100 px shape then gets 6 rows a band, a 300 px one 2. */
     static int32_t lent[672];

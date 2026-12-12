@@ -15129,20 +15129,20 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 4 | Every process() is called twice a block (64-frame chunks in a 128-frame block) | audio.c:25 | 20-25 K cycles a block; not bit-exact | the owner: no, 64 stays (E380) |
 | 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | done, E378 (2.7-2.8 ms on the unit); the check read by page mode left (E383) |
 | 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | the walk done, E389 (a strip played from the index: 22 % less in the simulator; not on the unit); a solid shape as one call open |
-| 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
+| 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | done for the volume knob (E392: the sensors' stage 3 % of the loop to 1 %); the accelerometer's, the gauge's and the clock's left |
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | done (E393): no scan, no walk after the core's own saves |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | done (E394): 1 to 5 ms off it on the unit |
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
 | 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | done, E389 (1,688 cycles a glyph to 435 in the simulator; not on the unit) |
-| 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
+| 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | done, E390 |
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | measured (E395): a pass at rest is 0.6 ms in all, 2.5 % of a late frame; the motion search done, the rest left |
-| 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
+| 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | done, E391 |
 | 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | done in part, E388 (a meter 506 cycles a block less; staying on, and the platform's own peak, left) |
 | 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | left (E396): it behaved sensibly when watched |
 | 19 | Disk mode at full speed's ceiling, 0.7 MB/s; the RAM run's upload 56 bytes a pass | usb.c:1485, jimos.py:410 | 3-5 MB/s; an upload in 1-3 s | left for the owner's say (E396): both change how the unit answers USB |
-| 20 | Divisions through libgcc on hot paths (a thin stroke a strip) | list.c:424 | 0.15 ms a frame | open |
+| 20 | Divisions through libgcc on hot paths (a thin stroke a strip) | list.c:424 | 0.15 ms a frame | done, E389 (a stroke's runs, a tall solid edge, a number's digits: 5 %, 44 % and 70 % less in the simulator; not on the unit); the arcs' three and the clip's two left |
 
 Checked and found sound: the summing loops (hardware loops, saturating adds), no 64-bit multiply on the render, the
 voice kernels in L1, the build's flags (the anomaly workarounds cost 0 to 16 bytes a file), the instruction CPLBs (no
@@ -15840,7 +15840,7 @@ effect, as the audit counted.
 mille less with the input handed over, 5122 cycles a block), late blocks 0, and the sound at rest and through a turn
 of the volume knob.
 
-## E389: Text stored a glyph at a time; a strip played from the list's index; the audit's divisions (2026-12-11, perf lane; in progress)
+## E389: Text stored a glyph at a time; a strip played from the list's index; the audit's divisions (2026-12-11, perf lane)
 
 **The audit's 13, 6 and 20 (E373), drawing's smaller findings.** All figures here are simulator cycles of compiled
 code (no cache or SDRAM model); nothing here was run on the unit.
@@ -15947,14 +15947,84 @@ fills and images are not played until the next clip is written (`now` is the las
 played in the whole canvas); drawing straight to the pixels draws them. No session shows it. Changing it changes
 pixels, so it is left for its own change.
 
-**L1:** code 680 bytes free (616 before: the walk is 32 bytes shorter without its table's jump), bank B 316 free
-(288). **The stack:** 432 free, unchanged.
+**L1:** code 680 bytes free (616 before), bank B 316 free (288). **The stack:** 432 free, unchanged.
 
 **Not done, not measured:** the unit (there the index is 16 KB in cached SDRAM and the walk reads the whole list a
 strip, 21 KB of it for 1,500 fills: the data cache may make the gain larger, or the SDRAM player smaller; `display:
 play` in the 10 s line will say). The emulator's gate was not run (this worktree has no `local/`). What is left of
 a small fill is its writing (165), its index (118) and its playing (195): a solid shape as one call of spans, not
 a call a row, would take most of the three, and needs a new kind of call checked for isolated modules.
+
+### 20: divisions through libgcc
+
+**Found (a division is a call into libgcc, about 200 simulator cycles; the chip has no divide instruction, only the
+16 steps of DIVS and DIVQ, ADSP-BF5xx Programming Reference, "DIVS, DIVQ"):** three on paths that run often.
+A thin stroke's call in a list (its runs) divided its words by a run's ten to count them, in every strip that plays
+it. A solid shape's edge taller than 16 px divided once a row of pixels to find where it crosses (its reciprocal
+table stops at 256 sixteenths): an upright wall as much as a slope. `jim_decimal` divided twice a digit (the quotient
+and the remainder), 396 cycles a digit, and the pages write numbers every frame.
+
+**Changed:** the runs' count is a multiply and a shift (`core/gfx/src/list.c`; exact for every count a call can
+hold, and a `_Static_assert` on the run's ten words). A tall solid edge (`solid_tall`, `core/gfx/src/path.c`) divides
+twice with the chip's own 16 steps (`udiv16`, as the short edges' table was made) for its first crossing and its step
+a row, then adds: the step's whole part and its remainder carried, so each row's crossing is the floor it was. It is
+a function of its own beside the cold code in SDRAM on the unit (L1 has no room; the short edges are as they were, in
+L1). `jim_decimal` (`core/gfx/src/gfx.c`) divides by ten with a multiply and a shift below 81,920 (exact there) and
+takes the remainder by a multiply; a larger number still divides, once a digit, until it is below.
+
+| Simulator cycles | before | after |
+|---|---|---|
+| 100 numbers in digits (331 digits) | 131,016 | 38,652 |
+| 40 thin strokes of one piece, a list in 8 strips | 547,598 | 518,158 |
+| the same, indexed and played from the index | 558,659 | 528,435 |
+| diamond 120 x 60, solid, whole | 48,801 | 27,821 |
+| diamond 120 x 60, solid, a list in 8 strips | 71,523 | 50,543 |
+| wall 40 x 50, solid, whole | 54,482 | 29,760 |
+| wall 40 x 50, solid, a list in 8 strips | 81,184 | 56,462 |
+| disc r 12, solid, whole (short edges) | 22,288 | 22,117 |
+| 60 discs r 12, solid, whole | 1,334,483 | 1,324,223 |
+| stroke 100 px, 1.5 px, a list in 8 strips | 25,208 | 24,656 |
+| circle r 12, 1.5 px, whole | 52,730 | 52,730 |
+| `bench_os_frame`: mixer, the list written and played | 196,623 | 193,411 |
+| `bench_os_frame`: drum synth, two keys held, the list | 236,990 | 231,585 |
+| `bench_os_frame`: fwfft, a chord, the list | 1,208,001 | 1,198,236 |
+| `bench_os_frame`: gears, the list | 335,138 | 335,243 |
+
+**Result: a number costs 117 cycles a digit where it cost 396 (70 % less); a solid shape with tall edges 43 to 45 %
+less; a thin stroke through a list 5 % less; the pages' frames 0 to 2 % less.** The audit's "0.15 ms a frame" was
+the strokes' count alone; a page's numbers and tall solid edges were the larger part.
+
+**The pixels are the same.** Tests first, each against the code as it was: `test_gfx_path`'s `test_solid_tall`
+(solid shapes with edges of 16 to 150 rows, upright and slanted, 120 slivers a pixel wide that turn on one crossing's
+rounding, whole and in strips of 20 and 7; its hash taken from the code before the change) and `test_arc_words`;
+`test_gfx_text`'s `test_decimal` (every number to 100,000 either side of nought, every 37th in the Blackfin simulator, the powers of ten and
+their neighbours, random numbers of every length, against a 64-bit reference, and the ends written out: -2147483648,
+2147483647, -81920). They fail with each of 17 faults put in on purpose. `./jimos test`: 99 of 99, no golden
+changed.
+
+**A wrong digit caught on the way:** `value < 0 ? 0u - (uint32_t)value : (uint32_t)value`, as it stood, became the Blackfin's `ABS`
+in the compiler's hands once the division below it changed, and that saturates: the most negative number printed as -2147483647, in the Blackfin
+simulator only (`test_ui` failed there; my own reference, compiled the same way, agreed with it). The magnitude is
+now a mask and an add, the test's reference is held in a `volatile` 64-bit and the ends are literal strings; with the
+first form put back the test fails in the Blackfin simulator.
+
+**Tried and dropped:** the arcs' divisions (`jim_arc`: the steps from the radius, the angle a step) by a multiply
+and a table: a circle was already free of them (the compiler makes a copy of `jim_arc` for a whole turn with the
+divisions done), and the change either overflowed L1 (by 8 bytes, then 832 with the copies kept) or slowed the
+circle; a gear's 28 arcs would have gained 3.9 %. Arcs are as they were. A tall edge's crossing with the
+remainder by `%`: the compiler called `___modsi3` beside the division (four calls an edge), L1 down to 296 bytes
+free and the short edges 1 % slower; in L1 with `udiv16`: 264 to 400 free.
+
+**Left:** `edge()`'s two divisions (a segment clipped at the canvas's edge: once a clipped segment), `jim_arc`'s three
+for an arc that is not a whole turn (about 360 cycles an arc; the gears' teeth), `jim_list_bands_make`'s one a
+frame.
+
+**L1:** code 752 bytes free (680: the tall edge's loop left L1), bank B 316 free, unchanged. **The stack:** 432
+free, unchanged (`check_stack`: 3,648 of 4,080).
+
+**Not measured: the unit.** `solid_tall` and the indexed player run from SDRAM through the instruction cache there;
+a tall solid edge is two short divisions and an add a row either way, but the figure is the simulator's. The
+emulator's gate was not run (no `local/` in this worktree).
 
 ## E390: USB's start of frame interrupts only while something is paced by it (2026-12-11, perf lane; the audit's 14)
 

@@ -386,8 +386,12 @@ static inline __attribute__((always_inline)) int play_call(const uint16_t *w, co
     }
     if (kind >= L_PATH) {
         if (kind == L_RUNS) {
+            /* E389: its runs counted by a multiply ((n * 52429) >> 19 is n / 10 for every n a call's 16 bits hold),
+             * not libgcc's division a call a strip; fewer words than a call's own: none, as the division gave */
+            _Static_assert(JIM_RUN_WORDS == 10, "the multiply below divides by ten");
+            const uint32_t words = w[W_WORDS];
             jim_path_runs(now, a[0], (int16_t)a[1], (int16_t)a[2], y0, (int16_t)a[3], y1, a + 4,
-                          ((int)w[W_WORDS] - W_HEAD - 4) / JIM_RUN_WORDS);
+                          words > W_HEAD + 4u ? (int)(((words - W_HEAD - 4u) * 52429u) >> 19) : 0);
             return 1;
         }
         if (kind != L_PATH) {

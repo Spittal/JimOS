@@ -1002,6 +1002,132 @@ static void test_play_band(void)
     CHECK(whole[25 * W + 50] == (jim_rgb565)(0x18C3u + (uint32_t)(25 * W + 50) * 5u)); /* nothing after it drawn */
 }
 
+/* E389: the divisions taken out of the arcs and the solid fill's tall edges leave every word and pixel as it was:
+ * these hashes are the code's before the change (libgcc's division for every arc piece and every row of an edge
+ * taller than 16 px). */
+static void test_arc_words(void)
+{
+    uint32_t seed = 0x20u, h = 2166136261u;
+    for (int n = 0; n < 3000; n++) {
+        jim_path p;
+        jim_path_begin(&p, words, 1024);
+        const int cx = (int)(next_random(&seed) % (uint32_t)PX(W)), cy = (int)(next_random(&seed) % (uint32_t)PX(H));
+        const int r = (int)(next_random(&seed) % (uint32_t)PX(90));
+        const int q = JIM_TURN / 4;
+        int a0 = (int)(next_random(&seed) % (uint32_t)(2 * JIM_TURN)) - JIM_TURN, a1;
+        switch (n % 8) {
+        case 0: /* a circle */
+            jim_circle(&p, cx, cy, r);
+            break;
+        case 1: /* a rounded box: four quarter turns from the axes */
+            jim_rect_path(&p, cx, cy, r, PX(20) + r / 2, (int)(next_random(&seed) % (uint32_t)PX(12)));
+            break;
+        case 2: /* a quarter, a half or a whole turn from anywhere, either way */
+            a1 = a0 + q * (1 << (next_random(&seed) % 3u)) * ((next_random(&seed) & 1u) ? 1 : -1);
+            jim_arc(&p, cx, cy, r, a0, a1);
+            break;
+        case 3: /* three pieces: more than half a turn, less than three quarters */
+            a1 = a0 + (2 * q + 1 + (int)(next_random(&seed) % (uint32_t)(q - 1))) * ((next_random(&seed) & 1u) ? 1 : -1);
+            jim_arc(&p, cx, cy, r, a0, a1);
+            break;
+        default: /* any span, to more than a turn either way */
+            a1 = a0 + (int)(next_random(&seed) % (uint32_t)(3 * JIM_TURN)) - 3 * JIM_TURN / 2;
+            jim_arc(&p, cx, cy, r, a0, a1);
+            break;
+        }
+        CHECK(!p.bad);
+        for (int i = 0; i < p.used; i++) {
+            h = (h ^ (uint16_t)p.words[i]) * 16777619u;
+        }
+        for (int i = 0; i < 4; i++) {
+            h = (h ^ (uint32_t)p.box[i]) * 16777619u;
+        }
+    }
+    test_print("  arcs hash ");
+    test_print_hex(h);
+    test_print("\n");
+    CHECK_EQ_I(h, 0x850693dcu);
+}
+
+/* Solid shapes with edges of 16 to 150 rows, upright ones and slanted, some off the screen's sides, drawn whole and
+ * in strips of 20 and 7 rows. */
+static void tall_solids(const jim_canvas *c)
+{
+    uint32_t seed = 0x51u;
+    for (int n = 0; n < 40; n++) {
+        jim_path p;
+        jim_path_begin(&p, words, 1024);
+        const int x = (int)(next_random(&seed) % (uint32_t)PX(W + 40)) - PX(20);
+        const int y = (int)(next_random(&seed) % (uint32_t)PX(H)) - PX(20);
+        const int w = PX(4) + (int)(next_random(&seed) % (uint32_t)PX(70)), h = PX(17) + (int)(next_random(&seed) % (uint32_t)PX(130));
+        const int lean = (int)(next_random(&seed) % (uint32_t)PX(60)) - PX(30);
+        const jim_rgb565 colour = (jim_rgb565)(next_random(&seed) | 0x0841u);
+        switch (n % 4) {
+        case 0: /* a wall: two upright edges */
+            jim_move(&p, x, y);
+            jim_line_to(&p, x + w, y + w / 2);
+            jim_line_to(&p, x + w, y + w / 2 + h);
+            jim_line_to(&p, x, y + h);
+            break;
+        case 1: /* a diamond */
+            jim_move(&p, x, y);
+            jim_line_to(&p, x + w, y + h / 2);
+            jim_line_to(&p, x, y + h);
+            jim_line_to(&p, x - w, y + h / 2);
+            break;
+        case 2: /* a leaning sliver: steep edges, a few sixteenths a row */
+            jim_move(&p, x, y);
+            jim_line_to(&p, x + PX(3) + 5, y + 3);
+            jim_line_to(&p, x + PX(3) + lean / 8, y + h);
+            jim_line_to(&p, x + lean / 8 - 7, y + h - 9);
+            break;
+        default: /* a triangle, wound the other way */
+            jim_move(&p, x, y);
+            jim_line_to(&p, x + lean, y + h);
+            jim_line_to(&p, x + w + lean, y + h / 3);
+            break;
+        }
+        jim_close(&p);
+        jim_fill_path_solid(c, &p, colour);
+    }
+    /* Slivers whose left edge is chosen, its top on a pixel's centre: leans of k sixteenths over 2 k px (the
+     * crossing lands on a whole sixteenth every other row: a remainder of exactly the divisor), and edges 255 and
+     * 256 sixteenths tall (the last the table of reciprocals has, the first it hasn't) at every lean. */
+    for (int n = 0; n < 120; n++) {
+        jim_path p;
+        jim_path_begin(&p, words, 1024);
+        const int k = 8 + n % 6, exact = n < 40;
+        const int x = PX(4 + (n % 40) * 7) + 8 + (exact ? 0 : n % 16), y = PX(3 + n % 5) + 8;
+        const int h = exact ? 32 * k : 255 + (n & 1), lean = exact ? (n & 1 ? -k : k) : (n - 80) * 13;
+        jim_move(&p, x, y);
+        jim_line_to(&p, x + PX(5), y);
+        jim_line_to(&p, x + PX(5) + lean, y + h);
+        jim_line_to(&p, x + lean, y + h);
+        jim_close(&p);
+        jim_fill_path_solid(c, &p, (jim_rgb565)(0x0841u + (uint32_t)n * 2113u));
+    }
+}
+
+static void test_solid_tall(void)
+{
+    clear();
+    tall_solids(&canvas);
+    const uint32_t direct = hash(pixels);
+    test_print("  tall solids hash ");
+    test_print_hex(direct);
+    test_print("\n");
+    CHECK_EQ_I(direct, 0xecfa833eu);
+    CHECK(lit_count() > W * H / 4);
+    for (int rows = 20; rows >= 7; rows -= 13) {
+        clear();
+        for (int y = 0; y < H; y += rows) {
+            const jim_canvas strip = { pixels + y * W, W, H - y < rows ? H - y : rows, W, 0, y, 0 };
+            tall_solids(&strip);
+        }
+        CHECK_EQ_I(hash(pixels), direct);
+    }
+}
+
 int main(void)
 {
     test_print("test_gfx_path\n");
@@ -1017,5 +1143,7 @@ int main(void)
     RUN(test_same);
     RUN(test_same_rows);
     RUN(test_play_band);
+    RUN(test_arc_words);
+    RUN(test_solid_tall);
     return test_summary();
 }
