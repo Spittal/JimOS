@@ -5,6 +5,9 @@
  * for the settings page (its speed, what its end does), kept in its state and said on its page.
  * Built with TEST_HUM ("reel hum", test.reel.hum): track 1 carries a 220 Hz square at -18 dBFS while the transport
  * runs, and nothing at rest: for a session that must hear a track (a mute scene, a send, a meter).
+ * Built with TEST_PAIRS ("reel pairs", test.reel.pairs): eight tracks that link in pairs, for a session about a mixer's
+ * linked strips. Track key n links or parts tracks 2n - 1 and 2n: it asks the tracks service (jim_tracks_link) and
+ * asks again from background() until the core's word is its own, as a multitrack must. Its page says the word.
  */
 #include "modules.h"
 
@@ -22,6 +25,7 @@ typedef struct reel_state {
     uint32_t keys; /* rec, play and stop presses, counted */
     uint32_t hum; /* TEST_HUM: the square's phase */
     uint8_t setting[2];
+    uint8_t stereo; /* TEST_PAIRS: the pairs it wants linked (bit p: tracks 2p and 2p + 1) */
 } reel_state;
 
 static void init(void *state, const jim_module_config *config)
@@ -38,7 +42,23 @@ static void handle_event(void *state, const jim_event *e)
     if (e->type == JIM_EVENT_SETTING && e->param < 2u) {
         s->setting[e->param] = (uint8_t)e->value;
     }
+#ifdef TEST_PAIRS
+    if (e->type == JIM_EVENT_KEY && e->velocity && e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) {
+        s->stereo ^= (uint8_t)(1u << (e->param - JIM_MKEY_T1));
+        (void)jim_tracks_link(s->tracks, s->stereo);
+    }
+#endif
 }
+
+#ifdef TEST_PAIRS
+static JIM_COLD void background(void *state)
+{
+    const reel_state *s = state;
+    if (s->tracks && s->tracks->state->stereo != s->stereo) { /* an isolated one's request lands after the call */
+        (void)jim_tracks_link(s->tracks, s->stereo);
+    }
+}
+#endif
 
 static const char *const speeds[] = { "slow", "fast", 0 };
 static const char *const ends[] = { "stops", "loops", "falls off", 0 };
@@ -93,6 +113,12 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
     jim_ui_note("reel.state", word, x0 + 4, y0 + 4, jim_text_width(1, word), JIM_GLYPH_H);
     jim_ui_note("reel.keys", keys, x0 + 4, y0 + 4, 1, 1);
     jim_ui_note("reel.end", ends[s->setting[1]], x0 + 4, y0 + 4, 1, 1);
+#ifdef TEST_PAIRS
+    char pairs[12];
+    jim_decimal(pairs, s->tracks ? s->tracks->state->stereo : -1); /* the core's word, as a mixer reads it */
+    jim_text(canvas, x0 + 4, y0 + 16, 1, pairs, JIM_UI_TEXT);
+    jim_ui_note("reel.stereo", pairs, x0 + 4, y0 + 16, jim_text_width(1, pairs), JIM_GLYPH_H);
+#endif
 }
 
 const jim_module jim_test_reel = {
@@ -102,8 +128,15 @@ const jim_module jim_test_reel = {
     .name = TEST_NAME,
     .state_size = sizeof(reel_state),
     .state_align = _Alignof(reel_state),
+#ifdef TEST_PAIRS
+    .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP) |
+            JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) | JIM_MKEY_BIT(JIM_MKEY_T4),
+    .tracks = 8,
+    .background = background,
+#else
     .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP),
     .tracks = 4,
+#endif
     .params = { { "value", 16384 } },
     .help = { "the core's test multitrack" },
     .init = init,

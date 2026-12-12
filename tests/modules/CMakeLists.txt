@@ -33,6 +33,9 @@ set(JIM_TEST_MODULES
     "reel|reel|tape|transport,tracks|test.reel|reel|"
     "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
     "reel_hum|reel|tape|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
+    "reel_pairs|reel|tape|transport,tracks|test.reel.pairs|reel pairs|TEST_PAIRS=1"   # eight tracks that link in pairs
+    "take|take|synth||test.take|take|"   # an instrument that takes a sample
+    "hand|hand|input|input,samples|test.hand|hand|"   # an input that hands a sample over
     "disc|disc|recorder||test.disc|disc|"
     "disc2|disc|recorder||test.disc2|disc 2|"
     "count|count|utility||test.count|count|"
@@ -46,7 +49,8 @@ set(JIM_TEST_MODULES
 # The sets of them a simulator session starts with (`boot seed NAME`: seed-NAME.bin beside jimos-sim), each in the
 # order its lists show: "tests", one of each kind a place needs and a second of the kinds with lists; "tests-two",
 # for each fixed place two to choose between (tests/live/places); "tests-many", nine instruments for one channel (a
-# column longer than the screen).
+# column longer than the screen). The modules in no set (reel hum, reel pairs, take, hand, the further ones of a
+# kind) are loaded by the session that needs one: `module load build:jmod/test/<id>.jmod`.
 set(JIM_TEST_SEED_tests tone tone2 hit hit2 style drumstyle gain gain2 octave ramp feed feed2 reel disc count card
     desk tick)
 set(JIM_TEST_SEED_tests-two reel reel2 desk desk2 disc disc2 tick tick2 style style2 drumstyle drumstyle2 tone tone2

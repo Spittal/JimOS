@@ -1610,9 +1610,18 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
 - A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules with
   yours after them (the test modules fill the places); `boot seed bundled` JimOS's bundled set, as on a unit your
   module was installed on.
-- A session that is about working with one particular other module says so by loading it:
-  `module load build:jmod/org.jimos.tape.jmod` (the SDK's `host/sim/jmod/`). It then fails when that module
-  changes what the session looks at: keep such sessions few, and say why at the top.
+- Three more test modules are in no set, for a session about two modules working together to load:
+  `module load build:jmod/test/test.take.jmod`. **take** (`test.take`) is an instrument that takes a sample (big
+  memory the core fills, `load` and `bulk_used`: its page says `take.length`); **hand** (`test.hand`) is an input
+  that makes its own sound and hands a sample over (an orange click: the first file of the library's folder
+  `samples`, through the samples service and `jim_input_take`; its page says `hand.sample`); **reel pairs**
+  (`test.reel.pairs`) is a tape of eight tracks that link in pairs (track key n links or parts tracks 2n - 1 and
+  2n, through `jim_tracks_link`; its page says the word as `reel.stereo`). **reel hum** (`test.reel.hum`) is a tape
+  whose track 1 sounds while it runs. So an instrument's session about its input, an input's about the instrument
+  it hands to and a mixer's about linked tracks need no other author's module.
+- A session can still load one particular other module: `module load build:jmod/org.jimos.tape.jmod` (the SDK's
+  `host/sim/jmod/`). It then fails when that module changes what the session looks at. None of JimOS's own
+  modules' sessions does.
 - `--update-goldens` writes the goldens; a session's name after `DIR` runs that one. Look at every PNG it writes.
 
 **The moved-state check** (ADR 0013, docs/memory.md): `jimos-module build` builds the SDK's `test/support/moved.c`

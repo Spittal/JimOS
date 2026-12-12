@@ -18,8 +18,8 @@ core's in tests/ui/data/.
                      count: read back by its header
     stub.wav         20 bytes: the start of a WAV's header and nothing more, no recording
     placeholder.raw  1 byte: a placeholder the library leaves out
-    long.raw         24 s of silence, 2 MB: a drum sample that loads over 33 passes, past the setup's baseline at a
-                     restore (E147; silence: a few KB in git)
+    long.raw         24 s of silence, 2 MB: a sample that loads over 33 passes, past the setup's baseline at a
+                     restore (E147, tests/ui/restore_quiet.jss; silence: a few KB in git)
 
 Run from anywhere: python3 -I tools/gen_test_samples.py (the files are committed; rerun only to change them).
 """
@@ -39,7 +39,7 @@ USED = {
     "trailing.wav": ["recorder"],
     "stub.wav": ["recorder"],
     "placeholder.raw": ["", "library"],
-    "long.raw": ["drumsampler"],
+    "long.raw": [""],
 }
 
 

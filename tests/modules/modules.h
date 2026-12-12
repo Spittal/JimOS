@@ -27,5 +27,7 @@ extern const jim_module jim_test_style;  /* expression page (the synth's; TEST_D
 extern const jim_module jim_test_reel;   /* tape: four silent tracks, the live sound passed on */
 extern const jim_module jim_test_desk;   /* mixer: the tracks and the live sound summed */
 extern const jim_module jim_test_disc;   /* recorder: a page, the master passed on */
+extern const jim_module jim_test_take;   /* synth that takes a sample: big memory the core fills, played from the start */
+extern const jim_module jim_test_hand;   /* input that hands a sample over: the library's first, on an orange click */
 
 #endif

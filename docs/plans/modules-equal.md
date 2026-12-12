@@ -55,18 +55,17 @@ by a newer firmware's copy: an update channel, not a privilege. The core never n
    loads one. The simulator (`platform/sim/main.c`) names no module: an instrument is chosen by name or id, a file
    by its path.
 
-**The ties that are left,** each a session about two modules working together, saying so at its top and loading the
-other with `module load`:
-- `modules/sampler/tests/ui/sampler_input.jss` and `modules/drumsampler/tests/ui/drumsampler_input.jss` load the
-  library: it is the only input that hands an instrument a sample.
-- `modules/library/tests/ui/library_sampler.jss` loads the sampler: the library's side of the same hand-over needs
-  an instrument that takes a sample.
-- `modules/mixer/tests/ui/mixer_stereo.jss` loads the tape: the mixer's linked strips need a multitrack that links
-  pairs.
+**No session of a module loads another real module** (2026-12-12). The four that did (the sampler's and the drum
+sampler's input sessions, the library's hand-over, the mixer's stereo session) run on three more test modules, each
+in no set and loaded by the session that needs it: `test.take`, an instrument that takes a sample; `test.hand`, an
+input that hands one over; `test.reel.pairs`, a tape whose tracks link in pairs. Each uses the public ABI and
+services alone (the descriptor's big memory, `load` and `bulk_used`; the samples service and `jim_input_take`;
+`jim_tracks_link`). `restore_quiet` (the core's restore with a sample that loads over many passes) is the core's
+session, on `test.take`.
 
-A test module that takes a sample, one that hands one over and one whose tracks link in pairs would end them. A
-test module that takes a sample would also let `modules/drumsampler/tests/ui/restore_quiet.jss` (the core's restore
-with a sample that loads over many passes) be the core's.
+**The tie that is left:** `modules/mixer/tests/test_mixer.c` installs the real tape beside the mixer
+(`jim_host_install("org.jimos.tape")`): takes recorded on it, played through the mixer and without it, bit for bit
+the same. It needs a multitrack that records and sums its own tracks; no test module does.
 
 ## The phases
 
