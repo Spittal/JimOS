@@ -13,13 +13,8 @@
 
 #include "support/test.h"
 
-/* Its own minimal HAL (and storage: support/hal_store_none.c), and the host's readability (any memory: nothing is
+/* Its own minimal HAL (and storage: support/hal_none.c), and the host's readability (any memory: nothing is
  * isolated here), so the core's isolate.c and os.c stay out. */
-void jim_hal_log(jim_log_level level, const char *module, const char *text)
-{
-    (void)level, (void)module, (void)text;
-}
-
 int jim_isolate_readable(const void *p, uint32_t bytes)
 {
     (void)bytes;

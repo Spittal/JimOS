@@ -19,17 +19,6 @@
 
 static uint32_t fake_cycles, cycles_step;
 
-uint32_t jim_hal_present(void)
-{
-    return 0;
-}
-
-uint32_t jim_hal_refreshes(uint32_t *period_us)
-{
-    *period_us = 0; /* no refresh to lock to (E179): the core's own frame clock */
-    return 0;
-}
-
 uint32_t jim_hal_cycles(void)
 {
     fake_cycles += cycles_step; /* each read a step on: a process() between two reads "costs" one step */
@@ -39,31 +28,6 @@ uint32_t jim_hal_cycles(void)
 uint32_t jim_hal_cycles_hz(void)
 {
     return JIM_SAMPLE_RATE * 1000u; /* 1000 cycles a frame */
-}
-
-void jim_hal_clear(void *p, uint32_t bytes)
-{
-    uint8_t *b = p;
-    for (uint32_t i = 0; i < bytes; i++) {
-        b[i] = 0;
-    }
-}
-
-int jim_hal_sound_in_select(jim_sound_in source)
-{
-    (void)source;
-    return -1;
-}
-
-int jim_hal_usb_out(jim_usb_out what)
-{
-    (void)what;
-    return -1;
-}
-
-int jim_hal_battery_low(void)
-{
-    return 0;
 }
 
 /* M7: the input gain asked of the platform (test_input_gain) */
@@ -78,83 +42,12 @@ int jim_hal_input_gain(int32_t half_db)
 /* M7: a settable accelerometer (test_motion) */
 static int16_t fake_motion[3];
 static int fake_motion_on;
-int jim_hal_radio_tune(uint16_t freq)
-{
-    (void)freq;
-    return -1;
-}
-
-int jim_hal_radio_seek(int up)
-{
-    (void)up;
-    return -1;
-}
-
-int jim_hal_usb_power(void)
-{
-    return -1;
-}
-
-int jim_hal_clock_set(const jim_hal_datetime *to)
-{
-    (void)to;
-    return JIM_CLOCK_SET_FAILED;
-}
-
-int jim_hal_clock(jim_hal_datetime *out)
-{
-    (void)out;
-    return -1;
-}
-
-int jim_hal_volume(void)
-{
-    return -1;
-}
-
-int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
-{
-    (void)freq;
-    (void)rssi;
-    (void)snr;
-    (void)busy;
-    return -1;
-}
-
 int jim_hal_motion(int16_t mg[3])
 {
     for (unsigned axis = 0; axis < 3; axis++) {
         mg[axis] = fake_motion[axis];
     }
     return fake_motion_on ? 0 : -1;
-}
-
-int jim_hal_jacks(void)
-{
-    return -1;
-}
-
-int jim_hal_speaker(int on)
-{
-    (void)on;
-    return -1;
-}
-
-int jim_hal_battery_charging(void)
-{
-    return -1;
-}
-
-int jim_hal_battery_percent(void)
-{
-    return -1;
-}
-
-void jim_hal_log(jim_log_level level, const char *module, const char *text)
-{
-    (void)level;
-    (void)module;
-    (void)text;
 }
 
 /* ---- test modules ---- */
@@ -1360,7 +1253,6 @@ static void test_unloaded_isolated_requests(void)
 }
 #endif
 
-
 /* ABI 7 amendment (2026-12-05): load() gets its saved state 8-byte aligned, however the host held it (SOUND22 crashed at
  * start on the unit, which faults on a misaligned 32-bit read: a sampler's sound restored from a misaligned buffer). */
 static uintptr_t loaded_at;
@@ -1398,7 +1290,6 @@ static void test_load_aligned(void)
         jim_os_tick(0);
     }
 }
-
 
 /* Memory by role (memory.h, the owner 2026-12-05): a source swapped while its role's fast share is held starts in slow
  * memory and is moved into the share once the old one is let go, without a change in its sound; swapping again and

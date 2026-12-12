@@ -20,11 +20,6 @@ static int hal_ready = 1, hal_disk = JIM_DISK_MODE_OFF, hal_none, hal_full;
 static unsigned writes, removes;
 static char last_path[JIM_STORE_PATH_MAX + 1u];
 
-void jim_hal_log(jim_log_level level, const char *module, const char *text)
-{
-    (void)level, (void)module, (void)text;
-}
-
 static int find_file(const char *p)
 {
     for (unsigned i = 0; i < FILES; i++) {
@@ -126,22 +121,6 @@ int jim_hal_store_write(const char *p, const void *head, uint32_t head_bytes, co
     }
     put(p, head, head_bytes, 0);
     return 0;
-}
-
-int jim_hal_store_write_begin(const char *p, uint32_t part_bytes)
-{
-    (void)p, (void)part_bytes;
-    return -1;
-}
-
-int32_t jim_hal_store_write_part(const void *d, uint32_t part_bytes)
-{
-    (void)d, (void)part_bytes;
-    return -1;
-}
-
-void jim_hal_store_write_abort(void)
-{
 }
 
 int jim_hal_store_remove(const char *p)

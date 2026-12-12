@@ -211,18 +211,7 @@ static uint32_t draw_frame(void)
     return jim_cycles() - t0;
 }
 
-/* ---- the HAL, as little as the core needs ---- */
-
-uint32_t jim_hal_present(void)
-{
-    return 0; /* the frames are drawn by screen(), timed */
-}
-
-uint32_t jim_hal_refreshes(uint32_t *period_us)
-{
-    *period_us = 0; /* no refresh to lock to (E179): the core's own frame clock */
-    return 0;
-}
+/* ---- the HAL: what this program needs of it (the rest: tests/support/hal_none.c) ---- */
 
 uint32_t jim_hal_cycles(void)
 {
@@ -232,102 +221,6 @@ uint32_t jim_hal_cycles(void)
 uint32_t jim_hal_cycles_hz(void)
 {
     return 400000000u;
-}
-
-void jim_hal_clear(void *p, uint32_t bytes)
-{
-    uint8_t *b = p;
-    for (uint32_t i = 0; i < bytes; i++) {
-        b[i] = 0;
-    }
-}
-
-int jim_hal_sound_in_select(jim_sound_in source)
-{
-    (void)source;
-    return -1;
-}
-
-int jim_hal_usb_out(jim_usb_out what)
-{
-    (void)what;
-    return -1;
-}
-
-int jim_hal_battery_low(void)
-{
-    return 0;
-}
-
-/* M7: no accelerometer here */
-int jim_hal_radio_tune(uint16_t freq)
-{
-    (void)freq;
-    return -1;
-}
-
-int jim_hal_radio_seek(int up)
-{
-    (void)up;
-    return -1;
-}
-
-int jim_hal_usb_power(void)
-{
-    return -1;
-}
-
-int jim_hal_clock_set(const jim_hal_datetime *to)
-{
-    (void)to;
-    return JIM_CLOCK_SET_FAILED;
-}
-
-int jim_hal_clock(jim_hal_datetime *out)
-{
-    (void)out;
-    return -1;
-}
-
-int jim_hal_volume(void)
-{
-    return -1;
-}
-
-int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
-{
-    (void)freq;
-    (void)rssi;
-    (void)snr;
-    (void)busy;
-    return -1;
-}
-
-int jim_hal_motion(int16_t mg[3])
-{
-    (void)mg;
-    return -1;
-}
-
-int jim_hal_jacks(void)
-{
-    return -1;
-}
-
-int jim_hal_speaker(int on)
-{
-    (void)on;
-    return -1;
-}
-
-int jim_hal_battery_charging(void)
-{
-    return -1;
-}
-
-int jim_hal_battery_percent(void)
-{
-    return -1;
 }
 
 void jim_hal_log(jim_log_level level, const char *from, const char *text)
@@ -340,13 +233,6 @@ void jim_hal_log(jim_log_level level, const char *from, const char *text)
         jim_sim_puts("\n");
     }
 }
-
-
-int jim_hal_input_gain(int32_t half_db)
-{
-    return half_db;
-}
-
 
 /* ---- what the module hears: a saw on the synth channel (an effect's input, a note effect's and a modulator's
  * channel), and for a mixer a tape that lends eight tracks, each a constant (bench_os_audio's) ---- */

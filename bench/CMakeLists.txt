@@ -19,7 +19,7 @@ function(jim_bench name)
     set_tests_properties(bench_${name} PROPERTIES LABELS bench)
 endfunction()
 
-set(no_store ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c) # a HAL with no storage, for a bench of the core
+set(no_store ${PROJECT_SOURCE_DIR}/tests/support/hal_none.c) # a HAL with no storage, for a bench of the core
 
 jim_bench(voice LIBS jim_dsp) # the shared voice (jim/dsp/voice.h): its tick, pitch and note-on alone
 jim_bench(fft LIBS jim_dsp)   # the FFTs (jim/dsp/fft.h): one transform at each size

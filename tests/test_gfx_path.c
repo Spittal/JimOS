@@ -1,15 +1,10 @@
 /*
  * Paths (core/gfx/src/path.c, jim/path.h, E165): exact coverage, caps and joins, degenerate input, a list played
  * whole and into strips against drawing directly, and a golden hash of an OP-1-style screen, the same bits on the
- * host and the Blackfin. On the host, with JIM_PATH_PPM set to a file name, the screen is also written there.
+ * host and the Blackfin.
  */
 #include "jim/path.h"
 #include "support/test.h"
-
-#ifdef JIM_TEST_HOST
-#include <stdio.h>
-#include <stdlib.h>
-#endif
 
 #define W 320
 #define H 160
@@ -361,32 +356,12 @@ static uint32_t hash(const jim_rgb565 *px)
     return h;
 }
 
-static void save(void)
-{
-#ifdef JIM_TEST_HOST
-    const char *path = getenv("JIM_PATH_PPM");
-    FILE *f = path ? fopen(path, "wb") : 0;
-    if (!f) {
-        return;
-    }
-    fprintf(f, "P6 %d %d 255\n", W, H);
-    for (int i = 0; i < W * H; i++) {
-        const unsigned v = pixels[i];
-        const unsigned char rgb[3] = { (unsigned char)((v >> 11) << 3), (unsigned char)(((v >> 5) & 63u) << 2),
-                                       (unsigned char)((v & 31u) << 3) };
-        fwrite(rgb, 1, 3, f);
-    }
-    fclose(f);
-#endif
-}
-
 /* The screen drawn directly, written into a list and played whole, played into strips of 20 rows (the unit's) and of
  * 7: the same pixels each way; and the same bits on the host and the Blackfin. */
 static void test_screen(void)
 {
     clear();
     screen(&canvas);
-    save();
     const uint32_t direct = hash(pixels);
     test_print("  screen hash ");
     test_print_hex(direct);

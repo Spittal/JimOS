@@ -1,7 +1,6 @@
 /*
  * The Time lane's pages, drawn and read back through the UI kit's record (what `expect ui` will see once the host
- * shows them): the metronome's tempo page, endless's steps and settings, the arpeggiator's settings. On the host, with
- * JIM_TIME_SCREENS set to a directory, each page is also written there as a PPM to look at.
+ * shows them): the metronome's tempo page, endless's steps and settings, the arpeggiator's settings.
  */
 #include "jim/engines/arp.h"
 #include "jim/engines/endless.h"
@@ -10,11 +9,6 @@
 #include "jim/ui.h"
 #include "support/state_host.h"
 #include "support/test.h"
-
-#ifdef JIM_TEST_HOST
-#include <stdio.h>
-#include <stdlib.h>
-#endif
 
 static uint64_t state[2048];
 static jim_rgb565 pixels[320 * 160];
@@ -36,33 +30,7 @@ static void send(const jim_module *m, uint8_t type, uint8_t note, uint8_t param,
     m->handle_event(state, &e);
 }
 
-static void save(const char *name)
-{
-#ifdef JIM_TEST_HOST
-    const char *dir = getenv("JIM_TIME_SCREENS");
-    if (!dir) {
-        return;
-    }
-    char path[512];
-    snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        return;
-    }
-    fprintf(f, "P6 320 160 255\n");
-    for (int i = 0; i < 320 * 160; i++) {
-        const unsigned p = pixels[i];
-        const unsigned char rgb[3] = { (unsigned char)((p >> 11) << 3), (unsigned char)(((p >> 5) & 63u) << 2),
-                                       (unsigned char)((p & 31u) << 3) };
-        fwrite(rgb, 1, 3, f);
-    }
-    fclose(f);
-#else
-    (void)name;
-#endif
-}
-
-static void draw(const jim_module *m, const char *name)
+static void draw(const jim_module *m)
 {
     for (int i = 0; i < 320 * 160; i++) {
         pixels[i] = 0;
@@ -74,7 +42,6 @@ static void draw(const jim_module *m, const char *name)
     } else { /* endless and the arp: their picture over the core's blocks */
         m->visual(state, &c, 6, 2, 314, 66);
     }
-    save(name);
 }
 
 static int shows(const char *name, const char *want)
@@ -98,7 +65,7 @@ static void test_metronome(void)
 {
     const jim_module *m = &jim_engine_metronome;
     start(m);
-    draw(m, "metronome");
+    draw(m);
     CHECK(shows("metronome.bpm", "120.0"));
     CHECK(shows("metronome.meter", "4/4"));
     CHECK(shows("metronome.click", "click: play"));
@@ -106,14 +73,14 @@ static void test_metronome(void)
     send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_METER, 6553);
     const jim_action play = { JIM_ACTION_START, 0, 0, 0 }; /* the shell's, for the play key */
     host_post(0, &play);
-    draw(m, "metronome_playing");
+    draw(m);
     CHECK(shows("metronome.bpm", "118.5"));
     CHECK(shows("metronome.meter", "3/4"));
     CHECK(shows("metronome.click", "click on"));
     CHECK_EQ_I(host_state.tempo_x100, 11850);
     CHECK_EQ_I(host_state.clock.beats_per_bar, 3);
     send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_LEVEL, 0);
-    draw(m, "metronome_off");
+    draw(m);
     CHECK(shows("metronome.click", "click off"));
 }
 
@@ -121,7 +88,7 @@ static void test_endless(void)
 {
     const jim_module *m = &jim_engine_endless;
     start(m);
-    draw(m, "endless_empty");
+    draw(m);
     CHECK(shows("endless.steps", "0/128"));
     CHECK(shows("endless.state", "empty"));
     CHECK(shows("endless.step", "1/16"));
@@ -136,7 +103,7 @@ static void test_endless(void)
     send(m, JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_SWING, 19661);
     send(m, JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_PATTERN, 8192); /* the 3rd: x... */
     send(m, JIM_EVENT_PARAM, 0, JIM_ENDLESS_PARAM_HOLD, Q15_MAX);
-    draw(m, "endless");
+    draw(m);
     CHECK(shows("endless.steps", "13/128"));
     CHECK(shows("endless.swing", "65%"));
     CHECK(shows("endless.pattern", "x..."));
@@ -148,7 +115,7 @@ static void test_endless(void)
     m->show(state, JIM_ENDLESS_PARAM_CRANK, block, sizeof block);
     CHECK(jim_str_equal(block, "1 of 13"));
     send(m, JIM_EVENT_NOTE_ON, 62, 0, 0);
-    draw(m, "endless_playing");
+    draw(m);
     CHECK(shows("endless.state", "d4 playing"));
 }
 
@@ -161,7 +128,7 @@ static void test_arp(void)
     send(m, JIM_EVENT_NOTE_ON, 60, 0, 0);
     send(m, JIM_EVENT_NOTE_ON, 64, 0, 0);
     send(m, JIM_EVENT_NOTE_ON, 67, 0, 0);
-    draw(m, "arp");
+    draw(m);
     CHECK(shows("arp.notes", "12"));
     CHECK(shows("arp.step", "1/16"));
     CHECK(shows("arp.mode", "each"));

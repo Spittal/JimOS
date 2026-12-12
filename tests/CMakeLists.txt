@@ -39,19 +39,26 @@ set(JIM_TESTS
 
 # Shards in the Blackfin simulator: test:K builds K programs, test_s0 .. test_s(K-1), each running every K-th RUN
 # (tests/support/test.h), so `ctest -j` spreads a long test over K cores. Host builds are not sharded (they are fast).
-# K comes from each function's simulator time (one function per shard, 14 at a time, 2026-12-04), chosen so a long
-# function shares its shard with short ones only. One function can't be split, and these set the floor: test_eq's
-# golden_and_block_size_invariance (about 105 s), test_engine_gears' golden and play modes (about a minute each, as Sub's were), the golden or
-# block-size test of delay, reverb and drive (about 74 s each), endless's tempo_and_random (42 s).
-# A module's own tests give theirs in its folder (jim_module_test's SHARDS_BFIN, cmake/jim_module.cmake).
+# K is chosen from each function's simulator time so a long function shares its shard with short ones only; one
+# function can't be split, so the longest (a module's golden render) sets the floor. A module's own tests give
+# theirs in its folder (jim_module_test's SHARDS_BFIN, cmake/jim_module.cmake).
 set(JIM_TEST_SHARDS_BFIN
     test_clock:4
 )
 
 # One test (its shards on Blackfin): NAME from SOURCE, linking DEPS (a list), with LABELS (a list) beside `unit`.
+# Then, by name: SOURCES more files compiled in (plain C from platform/op1, a support file), INCLUDES more include
+# directories, HOST_ONLY for a test that can't run in the Blackfin simulator (megabytes of NAND in memory, libc),
+# TIMEOUT seconds (300).
 function(jim_make_test name source deps shards labels)
+    cmake_parse_arguments(PARSE_ARGV 5 arg "HOST_ONLY" "TIMEOUT" "SOURCES;INCLUDES")
+    if(NOT arg_TIMEOUT)
+        set(arg_TIMEOUT 300)
+    endif()
     if(JIM_TARGET STREQUAL "host")
         set(shards 1)
+    elseif(arg_HOST_ONLY)
+        return()
     endif()
     foreach(shard RANGE 1 ${shards})
         math(EXPR shard "${shard} - 1")
@@ -61,19 +68,19 @@ function(jim_make_test name source deps shards labels)
             set(target ${name}_s${shard})
         endif()
         if(JIM_TARGET STREQUAL "host")
-            add_executable(${target} ${source} support/test.c support/test_io_host.c)
+            add_executable(${target} ${source} ${arg_SOURCES} support/test.c support/test_io_host.c)
             target_compile_definitions(${target} PRIVATE JIM_TEST_HOST)
             target_link_libraries(${target} PRIVATE m)
         else()
-            jim_add_sim_executable(${target} ${source} support/test.c support/test_io_sim.c)
+            jim_add_sim_executable(${target} ${source} ${arg_SOURCES} support/test.c support/test_io_sim.c)
         endif()
         if(NOT shards EQUAL 1)
             target_compile_definitions(${target} PRIVATE JIM_TEST_SHARDS=${shards} JIM_TEST_SHARD=${shard})
         endif()
-        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${arg_INCLUDES})
         target_link_libraries(${target} PRIVATE ${deps})
         add_test(NAME ${target} COMMAND ${target})
-        set_tests_properties(${target} PROPERTIES LABELS "unit;${labels}" TIMEOUT 300)
+        set_tests_properties(${target} PROPERTIES LABELS "unit;${labels}" TIMEOUT ${arg_TIMEOUT})
     endforeach()
 endfunction()
 
@@ -158,79 +165,40 @@ target_include_directories(test_log_service PRIVATE ${PROJECT_SOURCE_DIR}/core/o
 # The audio interrupt's output loop (platform/op1/src/audio_out.h, E388): plain C from platform/op1, on both targets.
 target_include_directories(test_audio_out PRIVATE ${PROJECT_SOURCE_DIR}/platform/op1/include)
 
-# Tests with their own minimal HAL: no storage (ADR 0009).
-target_sources(test_graph PRIVATE support/hal_store_none.c)
-target_sources(test_isolate PRIVATE support/hal_store_none.c)
-target_sources(test_os_tiles PRIVATE support/hal_store_none.c)
+# Tests of the core with no hardware behind it: support/hal_none.c, every jim/hal.h function doing nothing (weak: a
+# test defines the ones it needs to do something).
+foreach(test IN ITEMS test_graph test_isolate test_os_tiles test_modstore)
+    target_sources(${test} PRIVATE support/hal_none.c)
+endforeach()
 target_link_libraries(test_relocate PRIVATE jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
 
-# The device log's ring (E37): plain C from platform/op1, tested on both targets.
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_log_ring test_log_ring.c ../platform/op1/src/log_ring.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_log_ring PRIVATE JIM_TEST_HOST)
-else()
-    jim_add_sim_executable(test_log_ring test_log_ring.c ../platform/op1/src/log_ring.c support/test.c
-                           support/test_io_sim.c)
-endif()
-target_include_directories(test_log_ring PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-add_test(NAME test_log_ring COMMAND test_log_ring)
-set_tests_properties(test_log_ring PROPERTIES LABELS unit TIMEOUT 300)
+# Plain C from platform/op1, tested on both targets: the device log's ring (E37); the OP-1's key map and encoder
+# decoding (E38).
+jim_make_test(test_log_ring test_log_ring.c "" 1 "" SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/log_ring.c)
+jim_make_test(test_keys_decode test_keys_decode.c "jim_hal" 1 "" SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/keys_decode.c)
 
-# Storage (ADR 0011): the core's store, the sample library and the files over USB, over the unit's storage on a NAND
-# in memory. Host only (a 6.5 MB NAND).
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_store test_store.c ../platform/op1/src/store_nand.c ../platform/op1/src/store_usb.c
-                   ../platform/op1/src/yaffs_fs.c ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c
-                   support/test_io_host.c)
-    target_compile_definitions(test_store PRIVATE JIM_TEST_HOST)
-    target_include_directories(test_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(test_store PRIVATE jim_os jim_gfx)
-    add_test(NAME test_store COMMAND test_store)
-    set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
-endif()
+# The unit's storage over a NAND in memory (support/nand_ram.c; megabytes: host only), the filesystem's sources
+# from platform/op1:
+set(jim_yaffs ${PROJECT_SOURCE_DIR}/platform/op1/src/yaffs_fs.c ${PROJECT_SOURCE_DIR}/platform/op1/src/yaffs_format.c support/nand_ram.c)
+# JimOS's filesystem on the NAND (ADR 0011)
+jim_make_test(test_yaffs test_yaffs.c "jim_engine_api" 1 "" HOST_ONLY SOURCES ${jim_yaffs} INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src)
+# the core's store, the sample library and the files over USB (ADR 0011)
+jim_make_test(test_store test_store.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
+              SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/store_nand.c ${PROJECT_SOURCE_DIR}/platform/op1/src/store_usb.c ${jim_yaffs})
+# the song (E302; core/os/src/song.c): the multitrack's chunks and table, power cuts included
+jim_make_test(test_song test_song.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
+              SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/store_nand.c ${jim_yaffs})
+# disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit
+jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
+              SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/disk.c ${PROJECT_SOURCE_DIR}/platform/op1/src/disk_scsi.c ${jim_yaffs})
 
-# The song on the storage (E302; core/os/src/song.c): the multitrack's chunks and table over the unit's storage on a
-# NAND in memory, power cuts included. Host only.
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_song test_song.c ../platform/op1/src/store_nand.c ../platform/op1/src/yaffs_fs.c
-                   ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_song PRIVATE JIM_TEST_HOST)
-    target_include_directories(test_song PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(test_song PRIVATE jim_os jim_gfx)
-    add_test(NAME test_song COMMAND test_song)
-    set_tests_properties(test_song PROPERTIES LABELS unit TIMEOUT 300)
-endif()
-
-
-# Disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit.
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_disk test_disk.c ../platform/op1/src/disk.c ../platform/op1/src/disk_scsi.c ../platform/op1/src/yaffs_fs.c
-                   ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_disk PRIVATE JIM_TEST_HOST)
-    target_include_directories(test_disk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(test_disk PRIVATE jim_engine_api)
-    add_test(NAME test_disk COMMAND test_disk)
-    set_tests_properties(test_disk PROPERTIES LABELS unit TIMEOUT 600)
     # the same against macOS's FAT driver: tools/disk_mac_test.sh (not a ctest: it needs hdiutil)
     add_executable(disk_mac disk_mac.c ../platform/op1/src/disk.c ../platform/op1/src/yaffs_fs.c
                    ../platform/op1/src/yaffs_format.c support/nand_ram.c)
     target_include_directories(disk_mac PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
     target_link_libraries(disk_mac PRIVATE jim_engine_api)
 endif()
-
-# The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
-                   support/test_io_host.c)
-    target_compile_definitions(test_keys_decode PRIVATE JIM_TEST_HOST)
-else()
-    jim_add_sim_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
-                           support/test_io_sim.c)
-endif()
-target_include_directories(test_keys_decode PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_keys_decode PRIVATE jim_hal)
-add_test(NAME test_keys_decode COMMAND test_keys_decode)
-set_tests_properties(test_keys_decode PROPERTIES LABELS unit TIMEOUT 300)
 
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
 if(JIM_TARGET STREQUAL "host")
@@ -244,18 +212,6 @@ if(JIM_TARGET STREQUAL "host")
     add_test(NAME ui_live COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/run.sh $<TARGET_FILE:jimos-sim>)
     set_tests_properties(ui_live PROPERTIES LABELS ui TIMEOUT 120)
 endif()
-
-# JimOS's filesystem on the NAND (ADR 0011): host only (a 9.7 MB NAND in memory, support/nand_ram.c).
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_fs.c ../platform/op1/src/yaffs_format.c
-                   support/nand_ram.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_yaffs PRIVATE JIM_TEST_HOST)
-    target_include_directories(test_yaffs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(test_yaffs PRIVATE jim_engine_api)
-    add_test(NAME test_yaffs COMMAND test_yaffs)
-    set_tests_properties(test_yaffs PROPERTIES LABELS unit TIMEOUT 300)
-endif()
-
 
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the
 # tree, built with an SDK exported for the host, its own tests run, pushed into a folder the simulator watches, put at
