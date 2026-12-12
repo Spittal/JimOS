@@ -21,8 +21,8 @@ expect ui recorder.state == play
 expect audio active
 wait 1s
 expect audio silent                         # to its end
-press t3
-expect ui recorder.state == stop
+expect ui recorder.state == stop            # stopped by itself there, and the page says so with no key pressed
+expect ui recorder.time == 0:00.5
 expect no log album: renaming                # left as it is
 expect no store album/recording.wav holds jims
 
