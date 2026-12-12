@@ -288,7 +288,7 @@ static void encoders_start(void)
     }
     const jim_twi_status status = jim_op1_twi_read_start(ENCODER_EXPANDER, GPIO_PAIR, 2);
     if (status == JIM_TWI_BUSY) {
-        return; /* not ours: never left so (keys.c is the only user), but then the next call */
+        return; /* not ours (E392: the volume knob's read is running, or its result not yet taken): the next call */
     }
     read_at = now; /* E151: a failure waits too */
     if (status == JIM_TWI_OK) {

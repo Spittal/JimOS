@@ -15896,3 +15896,27 @@ than 10,000 times through writes, deletes, renames, the collector, power cuts an
 when the step is made wrong by one on purpose. `scripts/emu-yaffs-write.sh` and `scripts/emu-store-yaffs.sh` pass.
 **Not measured on the unit:** the report has no figure for it (the count ran inside other stages).
 
+## E392: The volume knob read by the TWI's interrupt: the sensors' stage 3 % of the main loop's time to 1 % (2026-12-11, perf lane; the audit's 7)
+
+**The audit's finding 7**, what was left of it: the encoders' expander has been read split-phase since E181 (started
+in one pass, run by the TWI's interrupt, taken in a later pass). The volume knob was still a blocking read, about
+2 ms of the main loop (E92) 16 times a second at rest and 50 while it turns.
+
+**Changed:** volume.c reads the knob with the same split-phase read (`jim_op1_twi_read_start`, `_result`: the same
+two transfers on the wire as the blocking read, the same listed read; twi.c is not changed). The first read at
+start is still the blocking one, so the gain is set before anything plays. The encoders' read and the knob's share
+the one read at a time: whichever finds the other's running or untaken waits a pass. A new line in the 10 s report,
+`loop: passes N, sensors per mille M`: the sensors' stage as a share of the time, where only its worst was known.
+
+**On the unit (two images from RAM, at rest, the same three reports):**
+
+| | before | after |
+|---|---|---|
+| sensors per mille of the time | 28 / 31 / 28 | 10 / 10 / 9 |
+| main-loop passes in 10 s | 10,604 / 10,699 / 10,686 | 10,857 / 10,954 / 10,960 |
+
+No read failed in either run; the encoders' line as before. The knob was not turned in these runs (nobody at the
+unit): its first, blocking read set the gain as before (`volume: knob ...`); **a turn of the knob by hand is owed.**
+What is left of the stage: the accelerometer's, the gauge's and the clock's blocking reads (a few a second or
+fewer; the gauge's needs a repeated start, which the split-phase read doesn't do).
+

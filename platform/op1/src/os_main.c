@@ -932,6 +932,7 @@ int jim_hal_speaker(int on)
 }
 
 static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
+static uint32_t sum_sensors, passes; /* E392: the sensors' stage in all (cycles / 256), and the passes, a 10 s */
 static uint32_t idle_cycles __attribute__((section(".sdram"))); /* E203: this 10 s's: cycles idled, IDLEs, the lines up */
 static uint32_t idles __attribute__((section(".sdram")));
 static uint32_t idle_woke[2] __attribute__((section(".sdram")));
@@ -1002,6 +1003,14 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
         jim_decimal(n, (int32_t)(idle_cycles / 4000000u)); /* of 10 s at 400 MHz (E203) */
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "loop", line);
+        jim_str_copy(line, sizeof line, "passes "); /* E392 */
+        jim_decimal(n, (int32_t)passes);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", sensors per mille ");
+        jim_decimal(n, (int32_t)(sum_sensors / 15625u)); /* of 10 s: 4e9 cycles / 256 / 1000 */
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "loop", line);
+        sum_sensors = passes = 0;
         jim_str_copy(line, sizeof line, "idles ");
         jim_decimal(n, (int32_t)idles);
         jim_str_append(line, sizeof line, n);
@@ -1819,6 +1828,8 @@ static void __attribute__((noinline, noreturn)) run(void)
         jim_rtc_poll(now_ms);   /* the real-time clock: logged (E82), a set carried on (E278) */
         c1 = jim_op1_cycles();
         worst_sensors = c1 - c0 > worst_sensors ? c1 - c0 : worst_sensors;
+        sum_sensors += (c1 - c0) >> 8;
+        passes++;
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             const jim_input *event = &injected[injected_tail & 31u];
             if (event->kind == JIM_INPUT_TURN) {
