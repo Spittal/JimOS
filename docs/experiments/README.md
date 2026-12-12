@@ -15130,7 +15130,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 5 | The NAND program's check reads the page back by the core unless the block is the one last erased | nand_write.c:246 | the store's stage 3.8-4.6 ms to about 1.7 | done, E378 (2.7-2.8 ms on the unit); the check read by page mode left (E383) |
 | 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | open |
 | 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
-| 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | open |
+| 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | done (E393): no scan, no walk after the core's own saves |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
@@ -15919,4 +15919,37 @@ No read failed in either run; the encoders' line as before. The knob was not tur
 unit): its first, blocking read set the gain as before (`volume: knob ...`); **a turn of the knob by hand is owed.**
 What is left of the stage: the accelerometer's, the gauge's and the clock's blocking reads (a few a second or
 fewer; the gauge's needs a repeated start, which the split-phase read doesn't do).
+
+## E393: The core's own saves no longer set off the modules folder's scan and the library's walk (2026-12-11, perf lane; the audit's 8)
+
+**The audit's finding 8.** The storage counts every change to its files' names (E139); the modules folder's scan and
+the sample library's walk each start again when the count moves. E302 took the tape's chunks out of it. Every other
+file the core writes still moved it: the live setup (saved 4 to 6 s after any edit), a sound saved or deleted, the
+album's state, a module's own file (the `storage` service). Neither listing holds such a file.
+
+**Changed:** store.c counts the changes its own writes and removals make, by who needn't look again
+(`jim_store_own_changes`): for the scan, every own change outside `modules/`; for the library, every own change it
+doesn't list (in `modules/`, `system/` or `tape/`, or no audio file by its name). modules.c and the library take
+them off the count they compare, beside the song's. A module's own files go through the same two calls
+(`jim_store_write_path`, `jim_store_remove_path`). The album's recordings and a sample the core writes are the
+library's and are not in it; a file from a computer (disk mode, `jimos push`) is counted by nobody, so both look,
+as before. `test_store`'s `test_own_changes` covers each case and fails when the folder test is broken.
+
+**On the unit (two images from RAM; the synth's sound browser opened, a sound chosen, the setup saved by itself):**
+
+| | before | after |
+|---|---|---|
+| after `live: setup saved` | `samples: library: ... steps 20` 0.4 s later (a walk of 20 passes, and the scan) | nothing |
+| after `sound: saved SINK 01` | (not run) | nothing |
+
+The longest pass of those 10 s was the save itself both times (see below), so the report's worst figure doesn't
+show the gain: it is 20 library steps (about 2 ms each, E139) and a scan of the 39 module files (up to 8 ms a pass)
+that no longer run after every edit.
+
+**Seen on the way, not changed:** the pass that saves the live setup was 14.3 ms in one run (`longest pass: us 16172,
+live 14284`) and under 7.8 ms in the other. A file of a few hundred bytes should not hold the loop that long: to
+look at.
+
+**The unit:** the test moved sound 1 from Gears to Sink's init and saved a sound "SINK 01"; sound 1 was put back
+on Gears' init afterwards (the edits it had are gone; the owner, 2026-12-11: nothing on the unit is kept).
 

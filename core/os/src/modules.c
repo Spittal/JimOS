@@ -1251,7 +1251,9 @@ JIM_COLD void jim_modules_tick(void)
         seed_run();
         (void)jim_hal_storage_info(&info); /* what it wrote isn't a change to read again */
     }
-    info.changes -= jim_song_own_changes(); /* E302: nor are the tape's chunks (E301: a scan a chunk held the loop) */
+    /* E302: nor are the tape's chunks (E301: a scan a chunk held the loop); E393: nor any file the core wrote outside
+     * this folder */
+    info.changes -= jim_song_own_changes() + jim_store_own_changes(0);
     if (!mods.scanning && (!mods.ready || info.changes != mods.changes || mods.rescan)) {
         mods.scanning = 1;
         mods.rescan = 0;

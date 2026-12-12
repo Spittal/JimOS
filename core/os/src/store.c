@@ -98,13 +98,13 @@ JIM_COLD int32_t jim_store_read(const char *dir, const char *name, uint32_t offs
 JIM_COLD int jim_store_write(const char *dir, const char *name, const void *buf, uint32_t bytes)
 {
     char path[JIM_STORE_PATH_MAX + 1u];
-    return join(path, dir, name) ? -1 : jim_hal_store_write(path, buf, bytes, 0, 0);
+    return join(path, dir, name) ? -1 : jim_store_write_path(path, buf, bytes);
 }
 
 JIM_COLD int jim_store_remove(const char *dir, const char *name)
 {
     char path[JIM_STORE_PATH_MAX + 1u];
-    return join(path, dir, name) ? -1 : jim_hal_store_remove(path);
+    return join(path, dir, name) ? -1 : jim_store_remove_path(path);
 }
 
 
@@ -214,6 +214,68 @@ JIM_COLD static int kind_of(const char *name, unsigned *stem)
         }
     }
     return KIND_NONE;
+}
+
+/* E393 (the audit's 8): the files the core writes itself (a sound saved, the live setup, the album's state, a module's
+ * own file) change the storage's count like anyone's, and each change set the modules folder's scan and the library's
+ * walk going for nothing: neither lists such a file. Counted here by who could care, and taken off the count each
+ * compares (as the song's are, E302): `modules` is every own change outside modules/, `library` every own change
+ * the library doesn't list (in a folder it doesn't walk, or no audio file by its name). */
+static struct {
+    uint32_t modules, library;
+} own;
+
+JIM_COLD static uint32_t changes_now(void)
+{
+    jim_storage_info info;
+    return jim_hal_storage_info(&info) == 0 ? info.changes : 0u;
+}
+
+JIM_COLD static int under(const char *path, const char *top)
+{
+    unsigned i = 0;
+    while (top[i] && path[i] == top[i]) {
+        i++;
+    }
+    return !top[i] && (path[i] == '/' || !path[i]);
+}
+
+JIM_COLD static void own_count(const char *path, uint32_t changes)
+{
+    const int in_modules = under(path, "modules");
+    unsigned last = 0;
+    for (unsigned i = 0; path[i]; i++) {
+        if (path[i] == '/') {
+            last = i + 1u;
+        }
+    }
+    if (!in_modules) {
+        own.modules += changes;
+    }
+    if (in_modules || under(path, "system") || under(path, "tape") || !kind_of(path + last, 0)) {
+        own.library += changes;
+    }
+}
+
+JIM_COLD int jim_store_write_path(const char *path, const void *buf, uint32_t bytes)
+{
+    const uint32_t before = changes_now();
+    const int r = jim_hal_store_write(path, buf, bytes, 0, 0);
+    own_count(path, changes_now() - before);
+    return r;
+}
+
+JIM_COLD int jim_store_remove_path(const char *path)
+{
+    const uint32_t before = changes_now();
+    const int r = jim_hal_store_remove(path);
+    own_count(path, changes_now() - before);
+    return r;
+}
+
+JIM_COLD uint32_t jim_store_own_changes(int library)
+{
+    return library ? own.library : own.modules;
 }
 
 /* A name the library shows: printable ASCII, not hidden, no '/'. */
@@ -526,7 +588,8 @@ JIM_COLD void jim_samples_step(uint32_t now_ms)
     if (jim_hal_storage_info(&info) != 0 || !info.ready) {
         return;
     }
-    info.changes -= jim_song_own_changes(); /* E302: the tape's chunks aren't the library's (E301: a walk a chunk) */
+    /* E302: the tape's chunks aren't the library's (E301: a walk a chunk); E393: nor the core's other files */
+    info.changes -= jim_song_own_changes() + jim_store_own_changes(1);
     if (walk.have && !walk.dirty && info.changes == walk.changes) {
         return;
     }

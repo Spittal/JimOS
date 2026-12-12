@@ -23,6 +23,12 @@ int32_t jim_store_read(const char *dir, const char *name, uint32_t offset, void 
 /* The whole file, atomically (the old one or the new, never half); its directories made. 0, or -1. */
 int jim_store_write(const char *dir, const char *name, const void *buf, uint32_t bytes);
 int jim_store_remove(const char *dir, const char *name);
+/* E393: the same by a whole path ("data/com.x.y/file"), for the core's other writers; and the changes to the storage's
+ * count (jim_storage_info) these four made that a listing needn't look at again: 0: all outside modules/ (the
+ * modules folder's scan), 1: all the sample library doesn't list. */
+int jim_store_write_path(const char *path, const void *buf, uint32_t bytes);
+int jim_store_remove_path(const char *path);
+uint32_t jim_store_own_changes(int library);
 /* 1 if `name` is a valid file name. */
 int jim_store_name_ok(const char *name);
 

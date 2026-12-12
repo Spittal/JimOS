@@ -415,6 +415,42 @@ static int push(const char *p, const uint8_t *bytes, uint32_t size, uint32_t crc
     return (int32_t)status_word(0) == 0 ? 0 : -1;
 }
 
+/* E393: the core's own writes are counted by who needn't look again: the modules folder's scan sees only changes in
+ * modules/, the library only an audio file where it walks; anyone else's change both see. */
+static uint32_t seen(int library)
+{
+    jim_storage_info info;
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    return info.changes - jim_store_own_changes(library);
+}
+
+static void test_own_changes(void)
+{
+    start(1);
+    uint32_t scan = seen(0), walk = seen(1);
+    CHECK_EQ_I(jim_store_write("live", "setup", "abc", 3), 0); /* made */
+    CHECK_EQ_I(jim_store_write("live", "setup", "abcd", 4), 0); /* replaced */
+    CHECK_EQ_I(jim_store_write_path("data/com.x.y/notes", "abc", 3), 0);
+    CHECK_EQ_I(jim_store_write_path("tape/take.wav", "abc", 3), 0); /* audio by name, where the library doesn't walk */
+    CHECK_EQ_I(jim_store_remove("live", "setup"), 0);
+    CHECK_EQ_I(jim_store_remove("live", "setup"), -1); /* none: no change, none counted */
+    CHECK_EQ_I(seen(0), scan);
+    CHECK_EQ_I(seen(1), walk);
+    CHECK_EQ_I(jim_store_write_path("data/com.x.y/hit.wav", "abc", 3), 0); /* audio: the library's, not the scan's */
+    CHECK_EQ_I(seen(0), scan);
+    CHECK(seen(1) != walk);
+    walk = seen(1);
+    CHECK_EQ_I(jim_store_write_path("modules/x.jmod", "abc", 3), 0); /* a module file: the scan's, not the library's */
+    CHECK(seen(0) != scan);
+    CHECK_EQ_I(seen(1), walk);
+    scan = seen(0);
+    CHECK_EQ_I(jim_store_write_path("modulesx/a", "abc", 3), 0); /* another folder whose name begins the same */
+    CHECK_EQ_I(seen(0), scan);
+    CHECK_EQ_I(jim_hal_store_write("live/other", "abc", 3, 0, 0), 0); /* not through the core: both look */
+    CHECK(seen(0) != scan);
+    CHECK(seen(1) != walk);
+}
+
 static void test_usb(void)
 {
     static uint8_t out[400000];
@@ -467,6 +503,7 @@ int main(void)
     RUN(test_names);
     RUN(test_files);
     RUN(test_samples);
+    RUN(test_own_changes);
     RUN(test_usb);
     return test_summary();
 }

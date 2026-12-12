@@ -156,7 +156,7 @@ JIM_COLD int32_t jim_modstore_write(const char *id, const char *name, const void
     /* E276 (the owner, 2026-12-09): no limit of JimOS's on a file's size, the folder's or its count of files. What
      * the store can't take (no room on the drive, or in its queue for a file that large) is its refusal. */
     (void)path_of(id, name);
-    r = jim_hal_store_write(path, data, bytes, 0, 0) == 0 ? 0 : JIM_STORAGE_FAILED;
+    r = jim_store_write_path(path, data, bytes) == 0 ? 0 : JIM_STORAGE_FAILED;
     count(id, status);
     return r;
 }
@@ -176,7 +176,7 @@ JIM_COLD int32_t jim_modstore_remove(const char *id, const char *name, jim_stora
         return JIM_STORAGE_NO_FILE; /* no such file (a folder of that name is not the module's to remove) */
     }
     (void)path_of(id, name);
-    r = jim_hal_store_remove(path) == 0 ? 0 : JIM_STORAGE_FAILED;
+    r = jim_store_remove_path(path) == 0 ? 0 : JIM_STORAGE_FAILED;
     count(id, status);
     return r;
 }
