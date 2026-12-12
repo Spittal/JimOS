@@ -184,3 +184,8 @@ uint16_t jim_nand_stat(void)
 {
     return MMR16(NFC_STAT);
 }
+
+uint16_t jim_nand_irqstat(void)
+{
+    return MMR16(NFC_IRQSTAT);
+}

@@ -28,5 +28,7 @@ int jim_nand_status(void);
 uint16_t jim_nand_ctl(void);
 /* E376: NFC_STAT as it is (a read): for the log when the reset isn't answered. */
 uint16_t jim_nand_stat(void);
+/* E380: its interrupt status (HRM rev 1.2 p20-18: RD_RDY, WB_OVF, WB_EDGE, NBUSYIRQ), a read. */
+uint16_t jim_nand_irqstat(void);
 
 #endif

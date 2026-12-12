@@ -750,6 +750,19 @@ static void nand_dma_test_step(void)
 }
 #endif
 
+/* E380: the NAND controller's status in the log (a read). */
+static __attribute__((unused)) void nand_stat_line(const char *what)
+{
+    char line[96], n[12];
+    jim_str_copy(line, sizeof line, what);
+    jim_hex(n, jim_nand_stat(), 4);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, ", its interrupt status ");
+    jim_hex(n, jim_nand_irqstat(), 4);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "store", line);
+}
+
 #if defined(JIM_DIAG_LOAD)
 /* jimos-os-load: the heaviest setup there is, the audio's worst case (docs/memory.md), put a module a main-loop pass
  * once the graph has taken the one before (a put waits for the audio path). */
@@ -1111,6 +1124,8 @@ static int __attribute__((noinline)) start(void)
         if (0) /* the storage's code still referenced, never run */
 #endif
         { /* E200: which step failed, said apart (seen once, on the RAM run after one that never came back on USB) */
+            /* E380: the controller as the image before left it (a run from RAM: nothing resets it), before a command */
+            nand_stat_line("the controller's status at start ");
             if (jim_nand_reset()) {
                 jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer its reset (timed out)");
                 { /* E376: what the controller says then (seen on runs from RAM: E200, E362) */
@@ -1579,6 +1594,22 @@ static void __attribute__((noinline, noreturn)) run(void)
 #endif
         usb_pass(now_ms); /* M7: the keyboard's notes to the host as USB MIDI, and USB's counts */
         rejoin_check(now_ms); /* E361 */
+#ifndef JIM_DIAG_NO_STORE
+        { /* E380: between passes the controller is at rest (0x0011: not busy, its write buffer empty); said when not */
+            static uint16_t was = 0x0011u;
+            static uint8_t said;
+            const uint16_t st = jim_nand_stat();
+            if (st != was && said < 16u) {
+                said++;
+                was = st;
+                nand_stat_line("between passes: the controller's status ");
+            }
+        }
+        if (jim_op1_ramrun_pending()) { /* E380: what the next image will find */
+            nand_stat_line(jim_fs_idle(jim_op1_store_fs()) ? "handing over, the storage idle: the controller's status "
+                                                           : "handing over, the storage at work: the controller's status ");
+        }
+#endif
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
 #ifndef JIM_TEST_NMI
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */

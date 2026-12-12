@@ -50,6 +50,8 @@ const volatile uint8_t *jim_op1_ramrun_staged(uint32_t *received);
 uint32_t jim_op1_ramrun_staged_crc(uint32_t n);
 /* Call from the main loop: after a run request, a few more USB polls (the status stage), then the jump. */
 void jim_op1_ramrun_service(void);
+/* A run was asked for: the next jim_op1_ramrun_service() hands over. */
+int jim_op1_ramrun_pending(void);
 
 /* At start: 1 and the record, if this image was just loaded by the loader (the record is consumed), else 0. */
 int jim_op1_ramrun_handoff_take(jim_op1_ramrun_handoff *out);

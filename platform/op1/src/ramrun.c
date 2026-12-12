@@ -218,6 +218,11 @@ void jim_op1_ramrun_set_script(char script)
     running_script = script;
 }
 
+int jim_op1_ramrun_pending(void)
+{
+    return run_length != 0;
+}
+
 void jim_op1_ramrun_service(void)
 {
     if (!run_length) {

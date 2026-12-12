@@ -15399,4 +15399,48 @@ audio's good module never failed), and two new ones:
 one run would make it four); the core's own accesses into the arena, about 2,700 a second through 1 KB pages
 (entry 10).
 
-## E380: reserved (perf lane)
+## E380: The NAND driver's waits fail when the audio preempts them: found, not yet fixed (2026-12-11, perf lane)
+
+Looked for because a run from RAM over the owner's set never has its storage (E376). **Not fixed: the driver is
+SAFETY.md S3's; the change waits for the owner.**
+
+**What the unit says** (reads only; `jim_nand_stat`, the new `jim_nand_irqstat`, logged before the image's first
+command: "store: the controller's status at start"):
+- Three runs of jimos-os from RAM over the installed 0.1.7 with the owner's set, 20 s to 4 min after its start: each
+  time **status 0x0003, interrupt status 0x000C before any command**: the write buffer full, and RD_RDY set, a byte
+  waiting in NFC_READ. HRM rev 1.2 p20-3: "In the case of a read data request, the entry is not removed until the
+  returned data is read from the NFC_READ register", and nothing behind it goes out. So the image before left a read
+  request it never collected, and three more entries behind it. Nothing in the hand-over or the loader touches the
+  controller (ramrun.c, read).
+- The installed image's own log, both starts still in the ring: "nand: a read by the core, page mode state -2" at
+  1.6 s and 1.7 s: a page-mode read failed as the owner's set began to play, and page mode stayed off.
+- "blocks: bad 309". E119 and E134 (2026-12-04) counted 268 on this unit: **41 more blocks marked bad in a week.**
+
+**The cause, read in the code.** Every wait in nand_read.c and nand_write.c is
+`while (!done) { if (expired(start, us)) return -1; }`, with 2,000 us for a buffer slot, a byte, a page part and a
+program (`TIMEOUT_US`, `PART_US`, `PROGRAM_US`; an erase has 10,000). The waits run in the main loop; the audio
+interrupt preempts them. The owner's set renders 599 per mille of a block on average and 731 at worst: 1.74 ms and
+2.12 ms. A render that lands between the test and `expired()` makes the wait fail though the chip answered long
+before. A lighter set (a render under 2 ms less the wait so far) never shows it, which is why a run from RAM from an
+image just started mounted (E362) and the test images never saw it.
+- A byte's wait that fails so leaves its read request in the buffer: the controller is stuck until a hardware reset.
+  This is what the next image finds.
+- A page part's: page mode off for the session (the log line above).
+- A program's (it takes 200 to 600 us, its wait gives up at 2,000): the page is on the chip, the filesystem is told
+  it failed, moves the block's pages and **marks a good block bad** (yaffs_fs.c). Not seen directly: the filesystem
+  logs nothing when it retires a block. The 41 are the evidence.
+
+**The fix proposed** (logic only; nothing that reaches the chip changes): in every wait, when the time is up, test
+the condition once more before failing, so that being preempted can't fail a wait. Then a read-only survey of the
+bad blocks (which marks are the factory's or TE's, which are ours), and what to do about ours is the owner's to say.
+
+**In the tree now:** the log lines only: the controller's status at start, between passes when it isn't at rest
+(0x0011), and at a hand-over with whether the storage was idle (`jim_op1_ramrun_pending`).
+
+**Apart from this, 128-frame chunks tried in the simulator, not kept** (the owner approved the change; what was found
+is for the owner first). `CHUNK` 128: the core's audio with a tape of 8 tracks and a mixer 18,844 to 15,826 cycles a
+block, isolated 25,300 to 19,182 (the benchmark's isolation is a stub: on the unit each call saved is about 700
+cycles more). For the heaviest setup that is about 20 per mille of the audio's time. Against it: the clock's promise
+of one tick's start a chunk holds only up to 215 BPM at 128 frames (the tempo goes to 300: 91.9 frames a tick), so
+faster tempos would keep 64; modulators run once a chunk, 345 times a second where they run 689; a sequencer's notes
+land on a 2.9 ms grid where it is 1.45 ms; the working buffers in L1 double; every session's audio changes.
