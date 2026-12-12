@@ -63,11 +63,6 @@ int jim_sim_store_open(const char *dir)
     return 0;
 }
 
-const char *jim_sim_store_root(void)
-{
-    return root;
-}
-
 static int full(char *out, size_t max, const char *path)
 {
     return root[0] && (size_t)snprintf(out, max, "%s/%s", root, path) < max ? 0 : -1;

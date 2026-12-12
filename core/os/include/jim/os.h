@@ -177,10 +177,6 @@ int jim_os_midi_out(uint8_t message[3]);
  * and the keyboard plays the source again. 0, or -1 (none there). */
 int jim_os_note_on(jim_unit channel, int on);
 int jim_os_note_is_on(jim_unit channel);
-/* The library's sample at `path` (jim/store.h's jim_samples_*) into the keyboard's sampler (a source with bulk_used),
- * its controls kept: what the input service's take_sample asks (ADR 0020; the shell does it, from the sample's id). A long
- * sample is read a piece a pass, the old sampler playing meanwhile ("loading" in the bar; E139). 0, or -1. */
-int jim_os_take_sample(const char *path);
 /* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter
  * `param` of the module at (target, place) (-1: none). Its base is what that parameter's screen shows; each chunk the
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
@@ -279,11 +275,6 @@ int jim_os_module_add(const jim_module *module, const char *origin, void *handle
                       char *why, uint32_t max);
 /* The loaded module of `id` gone (what it replaced back); `why` is logged after its id. 0, or -1: none, or busy. */
 int jim_os_module_unload(const char *id, const char *why);
-/* The loaded module whose code or data holds `address` (a crash's PC), or null. */
-const jim_module *jim_os_module_at(uintptr_t address);
-/* The modules loaded now, and where each came from. */
-unsigned jim_os_module_count(void);
-const jim_module *jim_os_module_loaded(unsigned i, const char **origin);
 /* What the last load or unload did, as a line (the developer's push reads it back). */
 const char *jim_os_module_last(void);
 /* The module of `id` in the lists or at a place, or null. */

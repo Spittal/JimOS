@@ -440,7 +440,8 @@ void jim_ui_block_draw(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_
     }
 }
 
-jim_rect jim_ui_page_area(void)
+/* The space a page's blocks and picture share: the safe area inside the margins, above the bottom bar. */
+static jim_rect page_area(void)
 {
     const jim_rect a = safe;
     const jim_rect r = { a.x0 + JIM_UI_MARGIN, a.y0 + JIM_UI_MARGIN, a.x1 - JIM_UI_MARGIN,
@@ -461,7 +462,7 @@ static void block_row(const jim_canvas *c, const jim_rect *r, int y0, int y1, co
 jim_rect jim_ui_blocks(const jim_canvas *c, const jim_ui_block primary[4], const jim_ui_block *shifted, int shift,
                        int visual)
 {
-    const jim_rect r = jim_ui_page_area();
+    const jim_rect r = page_area();
     const int half = (r.y1 - r.y0 - JIM_UI_BLOCK_GAP) / 2;
     const int mid = r.y0 + half, low = mid + JIM_UI_BLOCK_GAP;
     jim_rect picture = { r.x0, r.y0, r.x1, r.y0 };
@@ -707,7 +708,8 @@ void jim_ui_mark_sized(const jim_canvas *c, int x, int y, jim_ui_key key, int w,
     }
 }
 
-const char *jim_ui_key_name(jim_ui_key key)
+/* Its name in the record ("1", "in", "lift"...). */
+static const char *key_name(jim_ui_key key)
 {
     return (unsigned)key < JIM_UI_KEY_COUNT ? marks[key].name : "";
 }
@@ -768,7 +770,7 @@ static void hint_note(const jim_ui_hint *h, char *note)
         jim_str_copy(control, sizeof control, encoder_names[h->encoder]);
         jim_str_append(control, sizeof control, h->press ? " click" : " turn");
     } else {
-        jim_str_copy(control, sizeof control, jim_ui_key_name((jim_ui_key)h->key));
+        jim_str_copy(control, sizeof control, key_name((jim_ui_key)h->key));
     }
     if (h->text && h->text[0]) {
         jim_str_copy(note, JIM_UI_VALUE_MAX, h->shift ? "shift+" : "");

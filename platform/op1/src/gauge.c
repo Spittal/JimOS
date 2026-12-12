@@ -54,10 +54,6 @@ void jim_gauge_read(jim_gauge_reading *out)
 static uint32_t next_poll, last_count, failures;
 static int restarted; /* E207: control written back to the stock firmware's 0xE0 once, if it read otherwise */
 
-uint32_t jim_gauge_last_count(void)
-{
-    return last_count;
-}
 static int have_last;
 
 void jim_gauge_poll(uint32_t now_ms)

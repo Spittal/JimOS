@@ -3704,7 +3704,10 @@ static void sample_title(const char *path, char *out, int max)
     jim_str_copy(out, keep + 1 < max ? keep + 1 : max, name);
 }
 
-int jim_os_take_sample(const char *path)
+/* The library's sample at `path` (jim/store.h's jim_samples_*) into the keyboard's sampler (a source with bulk_used),
+ * its controls kept: what the input service's take_sample asks (ADR 0020; the shell does it, from the sample's id). A
+ * long sample is read a piece a pass, the old sampler playing meanwhile ("loading" in the bar; E139). 0, or -1. */
+static int take_sample(const char *path)
 {
     const jim_unit u = keyboard_channel();
     const jim_module *m = jim_os_slot_module(u, 0);
@@ -3771,7 +3774,7 @@ static void follow_input(void)
             os.notice_until = os.now_ms + 3000u;
             os.dirty = 1;
             jim_hal_log(JIM_LOG_WARN, "library", "a sample from an older index: refused");
-        } else if (jim_os_take_sample(path) != 0) {
+        } else if (take_sample(path) != 0) {
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
             jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* back to the instrument, its sample in it */

@@ -78,7 +78,6 @@ typedef struct jim_input {
 /* op1emu's names: "synth", "t1", "s3", "f3#", "enc1". "" for an id out of range. A key "enc1" is the encoder
  * pressed; an encoder "enc1" is the same encoder turned. */
 const char *jim_key_name(jim_key key);
-const char *jim_encoder_name(jim_encoder encoder);
 /* The inverse, or JIM_KEY_NONE / JIM_ENCODER_COUNT for an unknown name. Case-sensitive. */
 jim_key jim_key_from_name(const char *name);
 jim_encoder jim_encoder_from_name(const char *name);

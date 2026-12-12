@@ -44,7 +44,6 @@ typedef struct {
     const jim_module *before;   /* what it replaced that wasn't a file (a module the platform added itself): put back
                                  * when it goes */
     void *block;                /* its code and data (a .jmod), or null */
-    uint32_t block_bytes;
     void *handle;               /* the platform's (a host library), or null */
     void (*release)(void *handle);
     uint32_t crc;
@@ -55,7 +54,6 @@ typedef struct {
     uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
-    char origin[8];
 } loaded_t;
 
 static struct {
@@ -361,7 +359,6 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     }
     l->m = m;
     l->block = block;
-    l->block_bytes = 0;
     l->handle = handle;
     l->release = release;
     l->crc = crc;
@@ -375,7 +372,6 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     if (!stands_in) {
         jim_str_copy(l->path, (int)sizeof l->path, path ? path : "");
     }
-    jim_str_copy(l->origin, (int)sizeof l->origin, origin ? origin : "");
     char from[40] = "";
     if (origin && origin[0]) {
         jim_str_copy(from, (int)sizeof from, " (");
@@ -394,7 +390,6 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     return 0;
 }
 
-/* `s` past `prefix`, or null if it doesn't start with it. */
 /* 0 loaded, -1 refused (said), 1 left: a module of its id pushed into RAM stands until it is unloaded. */
 JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *origin, const char *path, char *why,
                               uint32_t max)
@@ -478,8 +473,6 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
-    } else if (!no) {
-        find(m->id)->block_bytes = block ? f.block_bytes : 0u;
     }
     mods.entering = 0;
     if (isolating && no) {
@@ -509,15 +502,14 @@ JIM_COLD int jim_os_module_add(const jim_module *m, const char *origin, void *ha
                                char *why, uint32_t max)
 {
     char reason[80] = "";
-    const int privileged = 0; /* a host library has no file, so no manifest to declare privileges: isolated */
-    const char *w = 0;
-    if (m && !privileged && jim_isolate_open(m, 0, 0, &w) != 0) {
+    const char *w = 0; /* a host library has no file, so no manifest to declare privileges: isolated */
+    if (m && jim_isolate_open(m, 0, 0, &w) != 0) {
         set_why(why, max, w);
         say(JIM_LOG_WARN, m->id ? m->id : "a module", " refused: ", w);
         return -1;
     }
-    if (!m || enter(m, 0, handle, release, origin, 0, 0, privileged, reason, sizeof reason) != 0) {
-        if (m && !privileged) {
+    if (!m || enter(m, 0, handle, release, origin, 0, 0, 0, reason, sizeof reason) != 0) {
+        if (m) {
             jim_isolate_close(m);
         }
         set_why(why, max, m ? reason : "no module");
@@ -555,33 +547,6 @@ JIM_COLD int jim_os_module_unload(const char *id, const char *why)
     retire(l->block, l->handle, l->release, l->privileged ? 0 : l->m);
     *l = mods.loaded[--mods.count];
     return 0;
-}
-
-JIM_COLD const jim_module *jim_os_module_at(uintptr_t address)
-{
-    for (unsigned i = 0; i < mods.count; i++) {
-        const loaded_t *l = &mods.loaded[i];
-        if (l->block && address >= (uintptr_t)l->block && address - (uintptr_t)l->block < l->block_bytes) {
-            return l->m;
-        }
-    }
-    return 0;
-}
-
-JIM_COLD unsigned jim_os_module_count(void)
-{
-    return mods.count;
-}
-
-JIM_COLD const jim_module *jim_os_module_loaded(unsigned i, const char **origin)
-{
-    if (i >= mods.count) {
-        return 0;
-    }
-    if (origin) {
-        *origin = mods.loaded[i].origin;
-    }
-    return mods.loaded[i].m;
 }
 
 JIM_COLD void jim_modules_missing(const char *what, const char *id)

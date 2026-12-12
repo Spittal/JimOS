@@ -89,48 +89,6 @@ int jim_op1_mdma_zero(void *p, uint32_t bytes)
     return status ? status : done < bytes ? jim_op1_mdma_zero((uint8_t *)p + done, bytes - done) : 0;
 }
 
-int jim_op1_mdma_gather(void *dst, const void *src, uint16_t row_words, uint16_t rows, int16_t row_modify)
-{
-    const uint32_t bytes = (uint32_t)row_words * rows * 4u;
-    if (!bytes) {
-        return 0;
-    }
-    jim_op1_dcache_before_dma(dst, bytes); /* E171: no write-back line lands over what the DMA writes */
-    MMR16(MDMA_S0(CONFIG)) = 0;
-    MMR16(MDMA_D0(CONFIG)) = 0;
-    MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-    MMR32(MDMA_S0(START_ADDR)) = (uint32_t)src;
-    MMR16(MDMA_S0(X_COUNT)) = row_words;
-    MMR16(MDMA_S0(X_MODIFY)) = 4;
-    MMR16(MDMA_S0(Y_COUNT)) = rows;
-    MMR16(MDMA_S0(Y_MODIFY)) = (uint16_t)row_modify; /* signed: rows may go down through memory (HRM p6-80) */
-    MMR32(MDMA_D0(START_ADDR)) = (uint32_t)dst;
-    MMR16(MDMA_D0(X_COUNT)) = row_words;
-    MMR16(MDMA_D0(X_MODIFY)) = 4;
-    MMR16(MDMA_D0(Y_COUNT)) = rows;
-    MMR16(MDMA_D0(Y_MODIFY)) = 4;
-    MMR16(MDMA_S0(CONFIG)) = DMA_WDSIZE_32 | DMA_2D | DMA_EN;
-    MMR16(MDMA_D0(CONFIG)) = DMA_WNR | DMA_WDSIZE_32 | DMA_2D | DMA_DI_EN | DMA_EN;
-    __asm__ volatile("SSYNC;");
-    const uint32_t start = jim_op1_cycles();
-    int status = 1;
-    for (;;) {
-        const uint16_t s = MMR16(MDMA_D0(IRQ_STATUS));
-        if (s & DMA_DONE) {
-            status = 0;
-            break;
-        }
-        if ((s & DMA_ERR) || jim_op1_cycles() - start >= 100u * JIM_OP1_CYCLES_PER_MS) {
-            break;
-        }
-    }
-    MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-    MMR16(MDMA_S0(CONFIG)) = 0;
-    MMR16(MDMA_D0(CONFIG)) = 0;
-    jim_op1_dcache_invalidate(dst, bytes); /* the core reads what the DMA wrote, not its copies */
-    return status;
-}
-
 static volatile int mdma1_running;
 
 void jim_op1_mdma1_gather_start(void *dst, const void *src, uint16_t row_words, uint16_t rows, int16_t row_modify)
@@ -183,10 +141,6 @@ void jim_op1_mdma1_stop(void)
     mdma1_running = 0;
 }
 
-int jim_op1_bulk_zero(void)
-{
-    return jim_op1_mdma_zero(jim_op1_bulk, JIM_OP1_BULK_BYTES);
-}
 
 void jim_op1_sdram_dma_first(void)
 {

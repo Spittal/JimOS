@@ -64,8 +64,6 @@ void jim_clock_set_tempo(jim_clock_counter *c, uint16_t bpm_x100);
 void jim_clock_follow(jim_clock_counter *c, uint16_t tempo_x100, uint32_t rate_q16);
 /* The rate for a tempo, as jim_clock_set_tempo posts it: the division, done here. */
 jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100);
-/* Heard at tempo x rate, the grid at the tempo. */
-jim_clock_rate jim_clock_rate_at(uint16_t tempo_x100, uint32_t rate_q16);
 
 /* Audio path. */
 const jim_clock *jim_clock_publish(jim_clock_counter *c);

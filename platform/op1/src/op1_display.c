@@ -223,12 +223,6 @@ int jim_op1_display_copy_finish(void)
     return copy_wait();
 }
 
-int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
-                         int width, int height)
-{
-    const int failed = jim_op1_display_copy_start(frame, screen, src, stride, x0, y0, width, height);
-    return copy_wait() || failed;
-}
 
 void jim_op1_display_stop(void)
 {

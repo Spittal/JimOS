@@ -158,12 +158,8 @@ const jim_controls *jim_isolated_controls(const jim_module *m, const void *state
 
 /* Whether a supervisor read of [p, p + bytes) is harmless (the platform's answer; 1 without one). */
 int jim_isolate_readable(const void *p, uint32_t bytes);
-/* What ended a dead module, in words: "stopped: <why> at <pc>". */
-void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t max);
 /* The main loop: a dead module named (the log, the screen), and its id returned for the loader to unload (one a call),
  * or null. */
 const char *jim_isolate_service(void);
-/* For the log's cpu line and `jimos module list`: calls, gates and cycles of `m` since the last read (reset). */
-void jim_isolate_counts(const jim_module *m, uint32_t *calls, uint32_t *gates, uint32_t *cycles);
 
 #endif

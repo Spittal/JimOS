@@ -16384,3 +16384,33 @@ and 400 (fabric): under 689 with room, though Toad's and Collage's room is not l
 **No setting stops a synth.** Not covered: a sample in belt and the sampler (their work is in the samples), more
 than eight voices' worth of release tails (the shared voice has eight), the note-on block (in `bench_instruments`:
 Collage's 113,121 cycles a block of 32 is the largest), and none of these cases was run on the unit.
+
+## E402: The core read for leanness before 1.0.0: what was removed, a browser bug found on the way (2026-12-12, perf lane)
+
+The owner: the core as the minimum viable code before 1.0.0, no loose ends from when modules were part of it. Four
+readings in parallel (the shell and the graph; the rest of `core/os` and the module ABI; the libraries; the platform,
+build, tools and benches) and two mechanical lists (global symbols nothing else in the release image refers to; the
+export table against what the built modules import). The findings that need a decision went to the owner as a
+report; this entry is what was provable and done.
+
+**Removed, no behaviour changed** (nothing in the repository referred to any of them: `grep` over core, platform,
+modules, tests, bench and tools):
+- core: `jim_audio_idle_scratch`; `jim_os_module_at`, `_count`, `_loaded` and the module record's `origin` and
+  `block_bytes` only they read; `jim_live_master_now`; `jim_isolate_counts` and the three counters every isolated
+  call added to for it; `jim_encoder_name`; `end()`'s unused parameter in `isolate.c` (16 calls); a constant
+  `privileged = 0` and its two tests in `jim_os_module_add`; an orphan comment and a repeated forward declaration.
+- made static (one file used each): `jim_os_take_sample`, `jim_isolate_describe`, `jim_clock_rate_at`,
+  `jim_ui_page_area`, `jim_ui_key_name` (neither is in the export table).
+- platform: `jim_op1_mdma_gather` (stream 0's gather: stream 1's replaced it, E188), `jim_op1_bulk_zero`,
+  `jim_op1_writable`, `jim_op1_display_copy` (E387's two halves replaced it), `jim_gauge_last_count`,
+  `jim_op1_disk_active`, the simulator's `jim_sim_store_root`, and `isolate_test.c`'s `JIM_TEST_ISOLATE_DUMP` block
+  (no target defines it).
+About 190 lines. Left for the owner though unreferenced: `jim_yaffs_correct_part` and `jim_op1_twi_refused` (in
+files SAFETY.md guards), `jim_op1_usb_restart_asked` (beside the restart request).
+
+**A bug found by the reading:** the sound browser's left column held eight instruments (`ENGINES_MAX 8`), and the
+default set has nine synths: **hottub could not be reached in the browser** (its sounds, its presets). The
+session `presets.jss` expected 8 rows with the comment "hottub below", which it never was. Now 16, the graph's own
+limit; the column scrolls. A new session, `browser_engines.jss`, reaches the ninth (it fails on the code before).
+
+**Checks:** `scripts/check.sh --device` and `jimos test` (100 sessions) pass.

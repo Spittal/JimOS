@@ -26,11 +26,6 @@ const char *jim_key_name(jim_key key)
     return "";
 }
 
-const char *jim_encoder_name(jim_encoder encoder)
-{
-    return (unsigned)encoder < JIM_ENCODER_COUNT ? encoder_names[encoder] : "";
-}
-
 jim_key jim_key_from_name(const char *name)
 {
     for (int k = JIM_KEY_NONE + 1; k < JIM_KEY_COUNT; k++) {

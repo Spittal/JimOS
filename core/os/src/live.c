@@ -521,11 +521,6 @@ JIM_COLD int jim_live_master_flip(void)
     return live.master_now;
 }
 
-JIM_COLD int jim_live_master_now(void)
-{
-    return live.master_now;
-}
-
 JIM_COLD int jim_live_restored(void)
 {
     return live.restored;

@@ -6,7 +6,5 @@
 
 /* Every main-loop pass: starting, serving the computer (most of the pass), or saving its changes. */
 void jim_op1_disk_service(uint32_t now_ms);
-/* 1 while disk mode is anything but off. */
-int jim_op1_disk_active(void);
 
 #endif

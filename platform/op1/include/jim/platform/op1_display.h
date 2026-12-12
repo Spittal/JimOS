@@ -60,14 +60,11 @@ int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen);
  * Copies a block of the landscape screen, `width` x `height` pixels at screen position (x0, y0), from `src` (rows
  * `stride` pixels apart; a tile in L1, E41) into the rotated frame by memory DMA (E40): bands of 32 rows, split
  * at the frame's wrap. Memory DMA has a lower priority than the PPI's DMA0, so the copy cannot starve the video;
- * the core waits, touching no SDRAM. Returns 0, or 1 if a transfer failed (the block may be partly copied).
+ * the core waits, touching no SDRAM. E387: in two parts, so the caller can work while the last transfer runs (on
+ * nothing it reads or writes: not the source, not the frame). _start: every transfer but the last waited for, the last
+ * begun; 1 if one failed (the block may be partly copied). _finish: the last waited for; 1 if it failed, 0 if none
+ * runs. A _start waits for the one before it.
  */
-int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
-                         int width, int height);
-
-/* E387: the same in two parts, so the caller can work while the last transfer runs (on nothing it reads or writes:
- * not the source, not the frame). _start: every transfer but the last waited for, the last begun; 1 if one failed.
- * _finish: the last waited for; 1 if it failed, 0 if none runs. A _start waits for the one before it. */
 int jim_op1_display_copy_start(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0,
                                int y0, int width, int height);
 int jim_op1_display_copy_finish(void);

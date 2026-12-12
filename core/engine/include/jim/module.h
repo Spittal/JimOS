@@ -1246,8 +1246,6 @@ typedef struct jim_module_preset {
     uint32_t state_bytes;
 } jim_module_preset;
 
-struct jim_key_help;
-
 /* The controls of the page a module shows now (`controls`), for the host's labels and help. */
 typedef struct jim_controls {
     const jim_param_info *params; /* JIM_PARAM_COUNT */

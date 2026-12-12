@@ -173,7 +173,3 @@ JIM_COLD void jim_op1_disk_service(uint32_t now_ms)
     }
 }
 
-JIM_COLD int jim_op1_disk_active(void)
-{
-    return state != JIM_DISK_MODE_OFF && state != JIM_DISK_MODE_FAILED;
-}

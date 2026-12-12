@@ -68,7 +68,6 @@ typedef struct {
     uint8_t reported, closing, open;
     uint8_t sends; /* E357: it was given the sends: its process() gets the buses lent in its exchange */
     jim_isolate_end end;
-    uint32_t calls, gates, cycles;
     char id[65], name[JIM_NAME_MAX + 1u];
 } rec_t;
 
@@ -198,9 +197,8 @@ __attribute__((noinline)) JIM_COLD static void asks_carried(const jim_module *wh
 
 /* The call's requests, to the services (E257: every one is a service's; they check the module's capability and post
  * it to the core's own queue as that module's, where the reducer decides as for any module). */
-static void end(exchange_t *x, const void *self)
+static void end(exchange_t *x)
 {
-    (void)self;
     queue_now = x->was;
     const jim_module *who = who_now;
     who_now = x->was_who;
@@ -325,7 +323,6 @@ static uint8_t init_now; /* the main loop's call being made is an init(): its bu
 static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, uint32_t flags,
                       jim_isolate_end *e)
 {
-    r->calls++;
     who_now = r->m; /* ADR 0020: the call's log lines are its */
     if (!ops) { /* nothing to isolate it with (the simulator): called directly */
         uintptr_t a[6] = { 0 };
@@ -350,8 +347,6 @@ static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t 
 /* 0 and *ret, or -1: it ended otherwise and is dead from now on (the main loop names and unloads it). */
 static int ended(rec_t *r, uint32_t status, const jim_isolate_end *e, uint32_t *ret)
 {
-    r->gates += e->gates;
-    r->cycles += e->elapsed;
     if (status != JIM_ISOLATE_RETURNED) {
         r->end = *e;
         r->end.status = status;
@@ -434,7 +429,7 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         done += n;
     }
     jim_service_sends_lent.lent = 0;
-    end(&x, state);
+    end(&x);
 }
 
 /* E285: the multitrack's process() while a mixer mixes its tracks, in place over the live sound. Its tracks are lent
@@ -478,7 +473,7 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
         lent->lent = 0;
         done += n;
     }
-    end(&x, state);
+    end(&x);
 }
 
 JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_module_config *config)
@@ -492,7 +487,7 @@ JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_modu
     init_now = !x.audio;
     (void)(r ? run(r, FN(m->init), a, 2, x.audio, 0) : -1);
     init_now = 0;
-    end(&x, state);
+    end(&x);
 }
 
 void jim_isolated_event(const jim_module *m, void *state, const jim_event *event)
@@ -501,7 +496,7 @@ void jim_isolated_event(const jim_module *m, void *state, const jim_event *event
     exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(event) };
     (void)(r ? run(r, FN(m->handle_event), a, 2, x.audio, 0) : -1);
-    end(&x, state);
+    end(&x);
 }
 
 static void one(const jim_module *m, const void *fn, void *state)
@@ -515,7 +510,7 @@ static void one(const jim_module *m, const void *fn, void *state)
         asks_of = x.queue;
     }
     (void)(r ? run(r, fn, a, 1, x.audio, 0) : -1);
-    end(&x, state);
+    end(&x);
     asks_carried(m);
 }
 
@@ -615,7 +610,7 @@ JIM_COLD void jim_isolated_draw(const jim_module *m, const void *state, const st
     if (r) {
         drawing(r, FN(m->draw), a, 2, c, all);
     }
-    end(&x, state);
+    end(&x);
 }
 
 JIM_COLD void jim_isolated_visual(const jim_module *m, const void *state, const struct jim_canvas *c, int x0, int y0,
@@ -635,7 +630,7 @@ JIM_COLD void jim_isolated_visual(const jim_module *m, const void *state, const 
     if (r) {
         drawing(r, FN(m->visual), a, 6, c, in);
     }
-    end(&x, state);
+    end(&x);
 }
 
 JIM_COLD int jim_isolated_show(const jim_module *m, const void *state, uint32_t param, char *text, uint32_t max)
@@ -656,7 +651,7 @@ JIM_COLD int jim_isolated_show(const jim_module *m, const void *state, uint32_t 
         copy_bytes(text, t, room);
         text[room - 1u] = 0;
     }
-    end(&x, state);
+    end(&x);
     const int shown = (int)v;
     return shown < -2 ? -2 : shown > 1000 ? 1000 : shown;
 }
@@ -670,7 +665,7 @@ JIM_COLD int jim_isolated_animating(const jim_module *m, const void *state)
     if (!r || run(r, FN(m->animating), a, 1, x.audio, &v) != 0) {
         v = 0;
     }
-    end(&x, state);
+    end(&x);
     return v != 0;
 }
 
@@ -687,7 +682,7 @@ JIM_COLD uint32_t jim_isolated_save(const jim_module *m, const void *state, void
         n = 0;
     }
     copy_bytes(out, b, n);
-    end(&x, state);
+    end(&x);
     return n;
 }
 
@@ -700,7 +695,7 @@ int jim_isolated_load(const jim_module *m, void *state, const void *in, uint32_t
     if (!r || run(r, FN(m->load), a, 4, x.audio, &v) != 0) {
         v = (uint32_t)-1;
     }
-    end(&x, state);
+    end(&x);
     return (int)v;
 }
 
@@ -713,7 +708,7 @@ uint32_t jim_isolated_word(const jim_module *m, const void *fn, const void *stat
     if (!r || run(r, fn, a, 1, x.audio, &v) != 0) {
         v = 0;
     }
-    end(&x, state);
+    end(&x);
     return v;
 }
 
@@ -726,7 +721,7 @@ JIM_COLD uint32_t jim_isolated_setting(const jim_module *m, const void *state, u
     if (!r || run(r, FN(m->setting), a, 2, x.audio, &v) != 0) {
         v = 0;
     }
-    end(&x, state);
+    end(&x);
     return v;
 }
 
@@ -746,7 +741,7 @@ uint32_t jim_isolated_notes(const jim_module *m, void *state, uint32_t frames, j
         out[i] = e[i];
         out[i].frame = out[i].frame < frames ? out[i].frame : frames ? frames - 1u : 0u; /* inside the chunk */
     }
-    end(&x, state);
+    end(&x);
     return n;
 }
 
@@ -759,7 +754,7 @@ q15 jim_isolated_modulate(const jim_module *m, void *state, uint32_t frames)
     if (!r || run(r, FN(m->modulate), a, 2, x.audio, &v) != 0) {
         v = 0;
     }
-    end(&x, state);
+    end(&x);
     const int32_t s = (int32_t)(int16_t)(uint16_t)v;
     return (q15)(s < -Q15_MAX ? -Q15_MAX : s);
 }
@@ -944,7 +939,7 @@ JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const vo
     if (!r || run(r, FN(m->controls), a, 1, x.audio, &v) != 0) {
         v = 0;
     }
-    end(&x, state);
+    end(&x);
     const jim_controls *c = (const jim_controls *)(uintptr_t)v;
     if (c && r && mine(r, c, sizeof *c) &&
         mine_controls(r, c->params, c->taps, JIM_TAP_COUNT, c->help, c->key_help)) {
@@ -1230,7 +1225,7 @@ JIM_COLD static const char *why(const jim_isolate_end *e)
     }
 }
 
-JIM_COLD void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t max)
+JIM_COLD static void describe(const jim_isolate_end *e, char *out, uint32_t max)
 {
     char n[12];
     jim_str_copy(out, (int)max, why(e));
@@ -1275,7 +1270,7 @@ JIM_COLD const char *jim_isolate_service(void)
             continue;
         }
         r->reported = 1;
-        jim_isolate_describe(&r->end, said.reason, sizeof said.reason);
+        describe(&r->end, said.reason, sizeof said.reason);
         jim_str_copy(said.text, sizeof said.text, r->name);
         jim_str_append(said.text, sizeof said.text, " stopped: ");
         jim_str_append(said.text, sizeof said.text, said.reason);
@@ -1288,15 +1283,4 @@ JIM_COLD const char *jim_isolate_service(void)
         return said.id; /* one a pass */
     }
     return 0;
-}
-
-JIM_COLD void jim_isolate_counts(const jim_module *m, uint32_t *calls, uint32_t *gates, uint32_t *cycles)
-{
-    rec_t *r = find(m);
-    *calls = r ? r->calls : 0u;
-    *gates = r ? r->gates : 0u;
-    *cycles = r ? r->cycles : 0u;
-    if (r) {
-        r->calls = r->gates = r->cycles = 0;
-    }
 }

@@ -49,7 +49,7 @@ JIM_COLD jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100)
     return r;
 }
 
-JIM_COLD jim_clock_rate jim_clock_rate_at(uint16_t tempo_x100, uint32_t rate_q16)
+JIM_COLD static jim_clock_rate rate_at(uint16_t tempo_x100, uint32_t rate_q16)
 {
     if (!rate_q16 || rate_q16 == 65536u) {
         return jim_clock_rate_for(tempo_x100);
@@ -111,7 +111,7 @@ JIM_COLD void jim_clock_follow(jim_clock_counter *c, uint16_t tempo_x100, uint32
     if (!tempo_x100 || (clamp_bpm(tempo_x100) == c->followed_tempo && rate_q16 == c->followed_rate)) {
         return;
     }
-    post(c, jim_clock_rate_at(tempo_x100, rate_q16));
+    post(c, rate_at(tempo_x100, rate_q16));
     c->followed_tempo = clamp_bpm(tempo_x100);
     c->followed_rate = rate_q16;
 }

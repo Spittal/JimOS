@@ -119,9 +119,6 @@ void *jim_op1_isolate_draw_window(uint32_t *bytes);
 /* 1 if [p, p + bytes) is memory a supervisor read never harms: SDRAM below 64 MB, L1 data banks A and B, the
  * scratchpad. Never an MMR (a read may change one: a FIFO), the async banks, L1 code (a data read faults) or a hole. */
 int jim_op1_readable(uint32_t p, uint32_t bytes);
-/* 1 if [p, p + bytes) is inside one of the domain's pages, what it is lent, or the stack and exchange of the call being
- * made. */
-int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes);
 /* fn(args...) in user mode with the domain's windows and its context (from the main loop, the draw window with it),
  * at most `budget` cycles; up to 6 arguments. From the main loop or an interrupt handler (the audio's). The result's
  * status as above. A main-loop call asked while one is open is REFUSED. */

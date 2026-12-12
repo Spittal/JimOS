@@ -171,8 +171,6 @@ typedef struct jim_ui_block {
 /* A block in x0..x1, y0..y1, in `encoder`'s colour; `dim`: the layer the encoders don't reach now. */
 void jim_ui_block_draw(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_encoder encoder, const jim_ui_block *b,
                        int dim);
-/* The space a page's blocks and picture share: the safe area inside the margins, above the bottom bar. */
-jim_rect jim_ui_page_area(void);
 #define JIM_UI_BLOCK_GAP 4
 /* A page of blocks (above). `primary` the encoders' four, `shifted` the shift layer's (null: none, every block of
  * that row empty); `shift` whether shift is held; `visual` whether the page has a picture. Returns where the picture
@@ -236,8 +234,6 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
 void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, jim_rgb565 colour);
 /* The same stretched to `w` x `h` pixels (nearest pixel of the 5 x 7: an icon between the whole scales). */
 void jim_ui_mark_sized(const jim_canvas *c, int x, int y, jim_ui_key key, int w, int h, jim_rgb565 colour);
-/* Its name in the record ("1", "in", "lift"...). */
-const char *jim_ui_key_name(jim_ui_key key);
 
 typedef struct jim_ui_hint {
     uint8_t shift;       /* 1: with shift held (its arrow first) */

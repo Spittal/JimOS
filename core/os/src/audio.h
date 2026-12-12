@@ -94,8 +94,6 @@ unsigned jim_audio_installed(const jim_module *const **list);
 /* What a utility is given at init besides its services: the idle scratch, the sample library. Main loop. */
 void jim_audio_utility_config(jim_module_config *config);
 
-/* The platform's fast memory for main-loop work outside the present (jim_os_idle_scratch), or null. */
-void *jim_audio_idle_scratch(uint32_t *bytes);
 
 /* ADR 0018 (module files, core/os/src/modules.c): why the host refuses a module (null: it doesn't); the module of an
  * id in the lists or the places; a new one added to its kind's list; `old` replaced by `now` (null: forgotten)

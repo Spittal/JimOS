@@ -533,23 +533,6 @@ int jim_op1_readable(uint32_t p, uint32_t bytes)
            inside(p, bytes, 0xFFB00000u, 0xFFB01000u);    /* the scratchpad (HRM rev 1.2 Fig. 2-1's memory map) */
 }
 
-COLD int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes)
-{
-    if (!arena) {
-        return 0;
-    }
-    const uint32_t ctx = context_now();
-    for (uint32_t i = 0; d && i < JIM_OP1_PAGES; i++) {
-        if (d->page[i].end && inside(p, bytes, d->page[i].start, d->page[i].end)) {
-            return 1;
-        }
-    }
-    if (d && d->lent_hi && inside(p, bytes, d->lent_lo, d->lent_hi)) {
-        return 1;
-    }
-    return inside(p, bytes, ctx, ctx + (ctx == main_ctx() ? JIM_OP1_STACK_MAIN + JIM_OP1_EXCHANGE_MAIN : SMALL));
-}
-
 static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
 {
     /* E222: the windows stay as they are after a call (the next call of the same module, the audio path's next
