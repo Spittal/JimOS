@@ -15140,8 +15140,8 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | measured (E395): a pass at rest is 0.6 ms in all, 2.5 % of a late frame; the motion search done, the rest left |
 | 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
 | 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | done in part, E388 (a meter 506 cycles a block less; staying on, and the platform's own peak, left) |
-| 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | open |
-| 19 | Disk mode at full speed's ceiling, 0.7 MB/s; the RAM run's upload 56 bytes a pass | usb.c:1485, jimos.py:410 | 3-5 MB/s; an upload in 1-3 s | open |
+| 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | left (E396): it behaved sensibly when watched |
+| 19 | Disk mode at full speed's ceiling, 0.7 MB/s; the RAM run's upload 56 bytes a pass | usb.c:1485, jimos.py:410 | 3-5 MB/s; an upload in 1-3 s | left for the owner's say (E396): both change how the unit answers USB |
 | 20 | Divisions through libgcc on hot paths (a thin stroke a strip) | list.c:424 | 0.15 ms a frame | open |
 
 Checked and found sound: the summing loops (hardware loops, saturating adds), no 64-bit multiply on the render, the
@@ -16005,4 +16005,22 @@ the given list a place). Now not at all when no open module was given it, and at
 
 **To look at with the modules (the next campaign):** the tape's and the recorder's `background` calls are 27 % of an
 idle loop, about 55 K cycles a pass between them.
+
+## E396: The audit's findings left as they are, and why (2026-12-11, perf lane)
+
+- **18, the frame lock.** Watched in E387's recording run: it fell to 21 frames a second for 12 s while frames
+  averaged 21.5 ms of wall time against the panel's 23.67 ms, and came back when they shortened. With frames that
+  close to the refresh, half rate is the steady choice (a frame late every few is a stutter; 21 a second is even).
+  No change; to look at again only if a page is seen stuck at 21 with frames well under 20 ms.
+- **19, disk mode's speed and the RAM run's upload.** Disk mode enumerates with 64-byte bulk packets (full speed's
+  size) and moves one packet a main-loop step, 16 steps a pass: 0.7 MB/s. 3 to 5 MB/s needs a high-speed
+  configuration for the disk (512-byte packets, the other-speed descriptor) and then a computer mounting it. The
+  upload sends 56 bytes a control transfer (17,000 for an image, 12 to 17 s); faster needs a data stage of many
+  packets on endpoint 0. **Both change what the unit says to a computer's USB stack, and E384 hung the unit that
+  way; disk mode carries the owner's files. Not done unattended:** for a session with the owner there, a computer
+  mounting the disk, and a file compared after the copy.
+- **The older plan's items 6 and 7** (the core's own reads into a module's memory; FWFFT's fifth page): together
+  about 5,400 data-cache misses a second at 221 cycles each (E371's figures), 0.3 % of the processor. Left.
+- **E388 on the unit:** the output loop's 4,616 cycles a block (simulator, compiled code in L1: within 1 % of the
+  unit by E11) were not measured apart on the unit: tonight's runs before and after it differ in the sound playing.
 
