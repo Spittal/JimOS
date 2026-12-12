@@ -1842,7 +1842,15 @@ static void __attribute__((noinline, noreturn)) run(void)
         c0 = jim_op1_cycles();
         module_service(); /* ADR 0018: a module file pushed over USB, loaded before the pass */
         clock_service();  /* E278: a time for the clock sent over USB (`jimos clock set`) */
+        const uint32_t tick0 = jim_op1_cycles();
         jim_os_tick(now_ms);
+        /* E394 (the audit's 9): a pass whose tick was long (a frame drawn: 15 to 20 ms) leaves the storage's step to
+         * the next pass, which comes at once: the step is 3 ms of NAND while recording and 8 ms when the collector
+         * moves a block (E378), and it made the longest pass 34 ms. Never two passes running, so a screen that
+         * draws in every pass still has its storage. */
+        static int store_waited;
+        const int store_waits = !store_waited && jim_op1_cycles() - tick0 > 8u * JIM_OP1_CYCLES_PER_MS;
+        store_waited = store_waits;
 #if defined(JIM_DIAG_LOAD)
         diag_load_step();
 #endif
@@ -1852,9 +1860,12 @@ static void __attribute__((noinline, noreturn)) run(void)
 #if defined(JIM_DIAG_NO_STORE)
         (void)store_service; /* jimos-os-nostore: never started, never stepped */
 #else
-        store_service(now_ms); /* ADR 0011: the storage's step */
+        if (!store_waits) {
+            store_service(now_ms); /* ADR 0011: the storage's step */
+        }
         jim_op1_disk_service(now_ms); /* disk mode: the computer served, or its changes saved */
 #endif
+        (void)store_waits;
 #ifdef JIM_TEST_TAPESTORE
         jim_op1_tapestore_test(now_ms, (uint8_t *)jim_op1_bulk); /* jimos-os-tapetest (E301) */
 #endif

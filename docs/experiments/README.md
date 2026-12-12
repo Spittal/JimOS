@@ -15131,7 +15131,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 6 | One-row fills through the list: 520 cycles each; strips walk every call's header | path.c:1662, list.c:377 | about 1.5 ms a frame of 1500 small fills | open |
 | 7 | Blocking I2C reads in the main loop (the key expander 60 a second, the volume knob, the accelerometer) | keys.c, volume.c, accel.c | 6-13 % of the main loop's time; 0.5-2 ms off a pass | open (twi.c: S4 to check) |
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | done (E393): no scan, no walk after the core's own saves |
-| 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
+| 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | done (E394): 1 to 5 ms off it on the unit |
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
 | 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
@@ -15952,4 +15952,27 @@ look at.
 
 **The unit:** the test moved sound 1 from Gears to Sink's init and saved a sound "SINK 01"; sound 1 was put back
 on Gears' init afterwards (the edits it had are gone; the owner, 2026-12-11: nothing on the unit is kept).
+
+## E394: The storage's step waits a pass after a frame was drawn (2026-12-11, perf lane; the audit's 9)
+
+**The audit's finding 9.** The main loop ran the storage's step at the end of every pass, the pass that had just
+drawn a frame included. While recording to tape the step is 2 to 3 ms of NAND (E378) and 8 ms when the collector
+moves a block: earlier tonight the longest pass was 34.5 ms, `draw 20635, store 8481` (E387's run).
+
+**Changed (os_main.c):** when the pass's tick took over 8 ms (a frame drawn, or any other long tick), the storage's
+step is left to the next pass, which starts at once. Never two passes running, so a page that draws in every pass
+keeps its storage. The work is the same; the longest pass loses it.
+
+**On the unit (two images from RAM, recording to tape, two notes held, the same four reports):**
+
+| the longest pass of each 10 s | before | after |
+|---|---|---|
+| | 17,073 us (draw 12,427, store 2,060) | 16,151 (draw 11,668) |
+| | 16,675 (draw 11,046, store 5,150) | 15,368 (draw 12,018) |
+| | 11,503 (draw 8,996) | 12,366 (draw 10,818) |
+| | 11,547 (draw 9,590) | 11,374 (draw 9,442) |
+
+No store stage in any longest pass after. Frames 422 to 423 in 10 s both, no late block, the audio's share the
+same (337/338 per mille). The collector's 8 ms step did not come up in either run, so the 34 ms case is argued,
+not shown: its pass would now be the draw alone.
 
