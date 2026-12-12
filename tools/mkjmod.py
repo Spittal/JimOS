@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkjmod: a module's Blackfin object into a module file, a .jmod (ADR 0018; the format: core/os/include/jim/modfile.h).
 
-  mkjmod.py build DIR [--out FILE] [--build BUILD] [--manifest JSON] [--descriptor JSON] [--version X.Y.Z]
+  mkjmod.py build DIR [--out FILE] [--build BUILD] [--manifest JSON] [--descriptor JSON] [--version X.Y.Z] [--lib LIB]
   mkjmod.py host LIB --manifest JSON --out FILE [--version X.Y.Z]
   mkjmod.py info FILE [--json]
 
@@ -29,6 +29,9 @@ address, must equal byte for byte what the loader's relocation (done here as the
 module built for this computer: platform/sim's modules/NAME.so) as its image, id, name, kind, ABI and version from the
 manifest (--version: another version of it, for the seed's tests). The simulator loads it with dlopen; the unit refuses
 it.
+
+`--lib LIB`: the module's Blackfin library when it isn't BUILD/modules/NAME's (the core's test modules, tests/modules:
+their sources are DIR's).
 
 `--image ELF`: the image the stack is measured against (default: the image without modules, jimos-os-empty.elf).
 
@@ -722,7 +725,8 @@ def cstring(image: bytes, relocs: list, at: int) -> str:
     raise Refused(f"the descriptor's string at +{at} isn't the module's own")
 
 
-def stack_depth(build: Path, lib: Path, obj: Path, fields: dict, image_elf: Path | None = None) -> dict:
+def stack_depth(build: Path, lib: Path, obj: Path, fields: dict, image_elf: Path | None = None,
+                src_dir: Path | None = None) -> dict:
     """field -> the stack its callback takes with what it calls (tools/check_stack.py's model), against the image
     without modules (jimos-os-empty: the same core as jimos-os, which carries the module files and so is built after
     them)."""
@@ -750,7 +754,7 @@ def stack_depth(build: Path, lib: Path, obj: Path, fields: dict, image_elf: Path
     # what tools/stack_calls.json says the core never reaches (bricks' render_on_stack: the core always gives
     # audio_scratch), as the image's check counts it
     walk.unreached = {cs.title_for(k, g) for k in listed.get("unreached", {})}
-    sources = {os.path.realpath(str(c)) for c in (ROOT / "modules" / lib.parent.name).glob("*.c")}
+    sources = {os.path.realpath(str(c)) for c in (src_dir or ROOT / "modules" / lib.parent.name).glob("*.c")}
     depth = {}
     for field, fn in fields.items():
         title = next((t for t in g.frames if ":" in t and t.rsplit(":", 1) == [t.rsplit(":", 1)[0], fn]
@@ -945,7 +949,7 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
 
 def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | None, facts: dict | None,
                version: str, image_elf: Path | None = None, objects: list[str] | None = None,
-               checked: bool = True) -> tuple[Path, dict]:
+               checked: bool = True, lib_path: Path | None = None) -> tuple[Path, dict]:
     """`objects`: the module's Blackfin objects, compiled by the SDK (tools/jimos_module_sdk.py) with their .ci files
     beside them; without, the library a JimOS tree's build made (BUILD/modules/NAME). `checked` False: the code's check
     left out (tools/test_modcheck.py's deliberately bad files, for the loader's check to refuse)."""
@@ -959,7 +963,9 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
         if done.returncode:
             raise Refused(f"bfin-elf-ar failed: {done.stderr.strip()}")
     else:
-        lib = build / "modules" / name / f"libjim_engine_{name}.a"
+        lib = lib_path or build / "modules" / name / f"libjim_engine_{name}.a"
+        if lib_path:
+            name = lib_path.stem
         if not lib.exists():
             raise Refused(f"no Blackfin build of {name}: {lib} (cmake --build --preset bfin-sim)")
         work = build / "jmod" / name
@@ -1001,7 +1007,7 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     if objects is not None:
         depth = stack_depth_sdk(objects, obj, callbacks(src_dir, dname), src_dir)
     else:
-        depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf)
+        depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf, src_dir if lib_path else None)
     limits = check_stack().module_file_stacks()
     if (manifest or {}).get("privileged") is True:  # it runs on the core's stack: JIM_MODFILE_STACKS
         for field, need in depth.items():
@@ -1116,7 +1122,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     verb, rest = args[0], args[1:]
-    values = {option(rest, o) for o in ("--out", "--build", "--manifest", "--descriptor", "--version", "--image")}
+    values = {option(rest, o) for o in ("--out", "--build", "--manifest", "--descriptor", "--version", "--image", "--lib")}
     plain = [a for a in rest if not a.startswith("--") and a not in values]
     try:
         if verb == "build" and len(plain) == 1:
@@ -1130,7 +1136,8 @@ def main(argv: list[str]) -> int:
                                     json.loads(Path(manifest).read_text()) if manifest else None,
                                     json.loads(Path(facts).read_text()) if facts else None,
                                     option(rest, "--version", "0.0.0"),
-                                    Path(option(rest, "--image")).resolve() if option(rest, "--image") else None)
+                                    Path(option(rest, "--image")).resolve() if option(rest, "--image") else None,
+                                    lib_path=Path(option(rest, "--lib")).resolve() if option(rest, "--lib") else None)
             print(f"mkjmod: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {info['id']} "
                   f"{info['version']}, {info['bytes']} bytes (code {info['code']}, rodata {info['rodata']}, data "
                   f"{info['data']}, bss {info['bss']}), {info['relocations']} relocations, {len(info['imports'])} "

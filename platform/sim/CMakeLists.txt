@@ -177,7 +177,7 @@ add_custom_command(OUTPUT ${seed_new}
   DEPENDS ${new_files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
 
 add_custom_target(jim_sim_seed ALL DEPENDS ${seed} ${seed_old} ${seed_new} ${seed_places} ${jim_sim_jmods} ${jim_sim_test_jmods})
-add_dependencies(jimos-sim jim_sim_seed)
+add_dependencies(jimos-sim jim_sim_seed jim_test_seeds) # and the test modules' sets (tests/modules)
 
 # The core's calls a library makes are found in jimos-sim: all of the DSP, the UI kit and drawing linked in (a module
 # may call what no other does), and exported.

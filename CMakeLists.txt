@@ -95,6 +95,7 @@ add_subdirectory(core/hal)        # the hardware layer's interface and the contr
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn
 add_subdirectory(core/os)         # the JimOS core
 add_subdirectory(tests/support/host) # test support: the module host, the core around a module's test
+add_subdirectory(tests/modules)      # the core's test modules: never bundled (tests/modules/modules.h)
 
 if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)
