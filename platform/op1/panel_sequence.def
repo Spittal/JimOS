@@ -5,7 +5,8 @@
  * step by step, in order, and puts nothing else on the panel's bus. Each is
  * what the stock TE-BOOT v2.30 put on it for one panel variant, word for word,
  * with the I2C writes that power and reset the panel in their places,
- * generated from pin-level and I2C traces by tools/panel_script.py; the driver
+ * generated from pin-level and I2C traces by tools/panel_script.py (ADR 0021: in
+ * this repository's history until 2026-12-12); the driver
  * never waits less than TE-BOOT did.
  *
  * Variants (docs/hardware/display.md): TE-BOOT probes the panel and takes a
@@ -19,8 +20,7 @@
  * those of 0x00A1 are 0x57, 0x61; C2, the low byte of the read after 0x0F15
  * is 0xEF.
  *
- * Sources: TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
- * scripts/bootstrap-emulator.sh) with patches/op1emu 0005 (pin trace) and
+ * Sources: TE-BOOT v2.30 booted to its menu in op1emu (commit 26495706; op1emu and JimOS's patches to it are in this repository's history until 2026-12-12 (ADR 0021)) with patches/op1emu 0005 (pin trace) and
  * 0006 (panel variants) and 0011 (port H stores), deterministic, erased NAND,
  * synthetic OTP. "#n" is the transaction's number in the pin trace, "twi c"
  * an I2C write's guest cycle, "porth c" a port H store's. Caveat for all: op1emu answers reads other than the probes with the
@@ -133,7 +133,7 @@
  *                                  control 0x381F. Its per-frame interrupt stays
  *                                  masked
  *
- * Generated: python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> <P1|P2|P3> <DEFAULT|A|SAMSUNG>
+ * Generated (2026-11/12): python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> <P1|P2|P3> <DEFAULT|A|SAMSUNG>
  */
 
 JIM_PANEL_SCRIPT(DEFAULT, "P1 script")

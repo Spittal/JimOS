@@ -1,6 +1,6 @@
 # ADR 0004: Emulator first, four test tiers
 
-**Status:** accepted, 2026-11-28
+**Status:** accepted, 2026-11-28; the op1emu tier and the gate superseded by ADR 0021, 2026-12-12
 
 ## Context
 

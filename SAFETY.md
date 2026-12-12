@@ -104,10 +104,9 @@ Hence:
   - `tools/stock_fw.py`: hash-verified extraction;
   - `tools/mkpkg.py`, which refuses a package breaking any point above: one
     member, `OP1_vdk.ldr`; the name; the sizes; and no block TE-BOOT's INIT
-    would decrypt with the unit's key;
-  - the emulator gate (S5): it installs the exact package with TE-BOOT's own
-    installer in op1emu and shows NAND blocks 0–3 byte-identical before and
-    after, spare bytes included.
+    would decrypt with the unit's key. TE-BOOT's installer was shown to leave
+    blocks 0–3 byte-identical for such a package in op1emu (E15 and the
+    emulator gate's runs until 2026-12-12, ADR 0021).
 
 ### S3. The NAND: TE-BOOT's blocks never, the storage area by a proven driver
 
@@ -143,30 +142,32 @@ never touched.
     computer sends names a block or a page. TE-BOOT's files aren't on the disk it sees, and the filesystem refuses
     them anyway. The room it is offered keeps the reserve. The disk is named JIMOS, never OP-1, the name of TE-BOOT's
     upload disk that S5's copy procedure looks for.
-- **Proved before it reaches a unit:** the driver's emulator suite (refusals outside the area, on bad blocks and on
-  protected files; writes, removal and garbage collection read back), then TE-BOOT in op1emu mounting the result,
-  opening its files, installing a package, and booting JimOS after it, with blocks 0–131 unchanged but for the
-  installer's own writes. The emulator gate (S5) runs over a drive JimOS has written.
+- **How the driver was proved** (E134, until 2026-12-12): its emulator suite (refusals outside the area, on bad
+  blocks and on protected files; writes, removal and garbage collection read back), then TE-BOOT in op1emu mounting
+  the result, opening its files, installing a package, and booting JimOS after it, with blocks 0–131 unchanged but
+  for the installer's own writes. Since then it has run on the unit. op1emu is no longer part of this repository
+  (ADR 0021): a change to the driver's checks (the block ranges, the page and erase rules, the protected files, the
+  reserve) needs the owner's approval, and the owner may ask for it to be re-proved in op1emu, run locally, first.
 - **No code sends SET FEATURES (EFh):** a feature survives the NAND's RESET and lasts until power-off (Micron
   MT29F4G08ABBDA, "Feature Operations", p. 49), so a watchdog restart would leave it set while the boot ROM reads
   TE-BOOT. No code sends the NAND's OTP commands.
-- A new file in `NAND_DRIVER_FILES` needs its emulator suite passing and the owner's approval.
+- A new file in `NAND_DRIVER_FILES` needs the owner's approval.
 - **Enforced by:** `tools/check_safety.py` (the controller's files and commands), the driver's run-time checks.
 
-### S5. The emulator gate, and what reaches the unit
+### S5. What reaches the unit
 
-Every image meant for the unit first installs and boots through the real
-TE-BOOT in op1emu.
+The owner's decision, 2026-12-12 (ADR 0021): the emulator gate, which
+installed and booted every image through TE-BOOT in op1emu before it could
+reach the unit, is gone, and op1emu with it. The core is stable, modules are
+built on it and fenced from the hardware (S10), and JimOS installs only
+through TE-BOOT's own installer, which a package can't redirect (S2). The
+checks that remain are the ones that run everywhere: `tools/check_safety.py`
+on the source and `tools/mkpkg.py` on the package. Work on the guarded
+drivers is checked on the unit with the owner (S3, S4, S8); op1emu may be
+run locally for it, but nothing in the repository needs it.
 
-- **The gate** is `scripts/emu-gate.sh <package>`:
-  1. TE-BOOT's installer installs the exact package on a NAND laid out as a
-     unit's.
-  2. Blocks 0–3 must be unchanged and the image written as is.
-  3. The boot ROM then boots it for every panel variant, and the traffic
-     must pass S8's checks.
-  4. Only then is a record written: `build/gate/<package SHA-256>.json`.
-- `tools/mkpkg.py release` refuses a package without a passing record for
-  its exact SHA-256. Only released packages (`build/release/`) are
+- **Releases.** `tools/mkpkg.py release` checks a package against every S2
+  rule and copies it to `build/release/`. Only released packages are
   installed.
 - **Copying to the unit.** No tool in this repository writes to a device or
   to a `/Volumes/` path. A released package is copied to TE-BOOT's upload
@@ -220,8 +221,9 @@ TE-BOOT in op1emu.
     stay in the real-time clock, written as S11 says and no other way.
   - The loader arms an 8-second watchdog. An image that hangs restarts the
     unit into the installed image (tested, E45).
-  - An image run from RAM is built with the same rules compiled in, and
-    must have a passing gate record for its exact bytes.
+  - An image run from RAM is built with the same rules compiled in;
+    `jimos run` builds it, runs `tools/check_safety.py` and checks its
+    package (S2) before sending it.
   - A module can only link against the core's exported API, which has no
     I²C, NAND or OTP access. Isolated, that and user mode are a fence. A
     module whose manifest says privileged is not fenced (S10): push one only
@@ -231,7 +233,7 @@ TE-BOOT in op1emu.
   A RAM run is a warm start. It inherits the chips' state from the image
   before it, so a power-up sequence is judged only from a cold boot (E55).
 - **Enforced by:**
-  - `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
+  - `tools/mkpkg.py`, `tools/jimos.py`'s `run`;
   - `tools/check_safety.py`, which rejects code addressing `/Volumes/`
     outside `tools/device/`;
   - review.
@@ -388,9 +390,6 @@ controller has registers that look like its own power supply
     with S4's values seen on the bus.
   - **Only read in TE's code** (static reading, a saved copy): this needs the
     owner's approval, recorded in the experiment log.
-  - The emulator gate still compares the start-up with TE-BOOT's, the only
-    TE firmware it can run. A stock-application setting must be listed
-    there, in `tools/panel_script.py`, with its citation.
 
   The settings so far, all on the Samsung path, each approved by the owner
   before this amendment:
@@ -420,17 +419,13 @@ controller has registers that look like its own power supply
     over a second; every I²C step in S4's allowlist; nothing after the
     hand-over but the per-frame command; each variant's script equal to
     DEFAULT's up to the probe that names it.
-  - The emulator gate's compare (`scripts/emu-panel-check.sh`, `emu-gate.sh`,
-    `tools/panel_script.py`). For each variant, in op1emu, the image's
-    traffic must equal TE-BOOT's:
-    - panel bus and SPI packets;
-    - writes to the panel's I²C devices;
-    - timer, PPI and DMA values;
-    - final pin functions and multiplexing;
-    - port G's final directions.
-
-    The only differences allowed are the ones listed above.
   - Review of the driver.
+  - **A change to the start-up** (`panel.c`, `twi.c`, `panel_sequence.def`,
+    the pin set-up before the hand-over, or the order they run in) is run
+    first on the unit with the owner present, from a cold boot (E55). Until
+    2026-12-12 the emulator gate compared each image's start-up with
+    TE-BOOT's in op1emu for every variant (ADR 0021); the owner may ask for
+    that compare, run locally, before a change of this kind.
 
 ### S11. The real-time clock: only the time, set when the owner asks
 
@@ -670,7 +665,7 @@ What is true now:
 
 - Changes to this file, `tools/check_safety.py` or `panel_sequence.def` go
   in a dedicated commit that explains the change and its evidence. A change
-  that touches goal B's hard lines (S1–S3, S5's NAND check) needs the
+  that touches goal B's hard lines (S1–S3, S5's release check) needs the
   owner.
 - Allowlist and read entries may go in the commit that needs them, each with
   its source. A power device's inferred value needs the owner's approval,

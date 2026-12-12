@@ -375,15 +375,15 @@ int jim_nand_mark_bad(uint32_t block)
  * E380: this driver's waits gave up when the audio preempted them, and the filesystem retired 41 blocks the chip had
  * not failed (E382's survey: each filled in order by JimOS, the next page blank, the mark on pages 0 and 1 as
  * jim_nand_mark_bad writes it; the 268 marks from before JimOS are on page 0 alone). Only a test image defines
- * JIM_NAND_UNMARK_SET: 1, the unit's 41 blocks (jimos-os-unmark, run from RAM once); 2, the emulator suite's. No block
- * number comes from outside this list. */
+ * JIM_NAND_UNMARK_SET: 1, the unit's 41 blocks (jimos-os-unmark, run from RAM once); the only set. No block number
+ * comes from outside this list. */
 static const uint16_t unmark_blocks[] = {
 #if JIM_NAND_UNMARK_SET == 1
     148, 149, 150, 151, 152, 153, 154, 156, 158, 160, 161, 164, 169, 193, 194, 196, 197, 199, 204, 208,
     214, 215, 216, 220, 221, 225, 226, 231, 234, 238, 239, 240, 257, 267, 268, 272, 276, 278, 280, 304,
     307,
 #else
-    4000, 4007, 4008, /* jimos-emu-nandwrite: 4000 marked on page 0 alone by the script, 4007 by this driver, 4008 not */
+#error "JIM_NAND_UNMARK_SET: 1 is the only set"
 #endif
 };
 

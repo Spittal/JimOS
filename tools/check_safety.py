@@ -31,11 +31,11 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
              (0xFFC00500, 0xFFC005FF))  # and the SPI controller: the Samsung panel's set-up (E25)
 
 # S3: files allowed to touch the NAND controller.
-# The write driver (ADR 0011, E134): the storage area only, its checks before every command, proved in op1emu. Linked
-# only where the build files name it as NAND_WRITE_IMAGES allows: emulator images, and JIM_OS_NAND_SOURCES (the
-# storage in every jimos-os image: the owner's approval after the first write, E115, 2026-12-03; ADR 0011).
+# The write driver (ADR 0011, E134): the storage area only, its checks before every command. Linked only where the
+# build files name it as NAND_WRITE_IMAGES allows: JIM_OS_NAND_SOURCES (the storage in every jimos-os image: the
+# owner's approval after the first write, E115, 2026-12-03; ADR 0011).
 NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
-NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\(jimos-emu-[a-z0-9-]+ |^set\(JIM_OS_NAND_SOURCES ")
+NAND_WRITE_IMAGES = re.compile(r"^set\(JIM_OS_NAND_SOURCES ")
 # S3 (the owner's approval, 2026-12-03, docs/plans/m6-storage.md): read-only NAND code. It may touch the controller
 # but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
 # the controller's data-write or page-control registers.
@@ -483,7 +483,7 @@ def check_any_file(path: str, data: bytes) -> list[Finding]:
 
 
 def check_build_file(path: str, text: str) -> list[Finding]:
-    """S3: the NAND write driver linked only into an emulator image (jimos-emu-*) until the owner approves a unit."""
+    """S3: the NAND write driver linked only through JIM_OS_NAND_SOURCES, the storage the owner approved."""
     findings: list[Finding] = []
     for number, line in enumerate(text.splitlines(), 1):
         if any(Path(f).name in line for f in NAND_DRIVER_FILES) and not NAND_WRITE_IMAGES.search(line):

@@ -6,8 +6,9 @@
  * observing Teenage Engineering's own firmware; the last field records where.
  *
  * Sources:
- *   E3  TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
- *       scripts/bootstrap-emulator.sh) with the patches/op1emu TWI trace.
+ *   E3  TE-BOOT v2.30 booted to its menu in op1emu (commit 26495706) with the
+ *       patches/op1emu TWI trace (ADR 0021: both in this repository's history
+ *       until 2026-12-12).
  *       Caveat: the emulator answers reads from unmodelled chips with 0x00,
  *       so firmware branches that depend on chip state may differ on hardware.
  *   E25 TE-BOOT v2.30 in op1emu with the codec answering as a BF524C's does

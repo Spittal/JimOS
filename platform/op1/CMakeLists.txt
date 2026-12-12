@@ -1,5 +1,5 @@
-# JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
-# exists (SAFETY.md S5): no tool in this repository writes an image to a device.
+# JimOS images for the OP-1's processor. No tool in this repository writes an
+# image to a device (SAFETY.md S5).
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
 add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/isolate.c src/isolate_entry.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
@@ -9,8 +9,8 @@ target_include_directories(jim_op1_screen PRIVATE include)
 target_link_libraries(jim_op1_screen PRIVATE jim_gfx)
 
 # jim_op1_image(name source... [LIBS lib...]): an image linked with the platform and
-# converted to name.ldr by tools/mkldr.py. To hardware only through mkpkg.py and
-# scripts/emu-gate.sh (SAFETY.md S2, S5).
+# converted to name.ldr by tools/mkldr.py. To hardware only through mkpkg.py or
+# jimos run (SAFETY.md S2, S5).
 function(jim_op1_image name)
     cmake_parse_arguments(IMG "" "" "SOURCES;LIBS" ${ARGN})
     add_executable(${name} ${IMG_SOURCES} $<TARGET_OBJECTS:jim_platform_op1> $<TARGET_OBJECTS:jim_op1_screen>)
@@ -24,8 +24,8 @@ function(jim_op1_image name)
         VERBATIM)
 endfunction()
 
-# jimos-emu-hello (E14): boots, draws, and renders the gears engine (Sub's, until E154).
-jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runtime jim_scenarios)
+# jimos-hello (E14): boots, draws, and renders the gears engine (Sub's, until E154).
+jim_op1_image(jimos-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runtime jim_scenarios)
 
 # ADR 0018: no jimos-os image links a module (the owner, 2026-12-08: "ZERO built-in modules"). The core and the names
 # module files may import (core/os/exports.def); the modules are files, the image's default set a payload (below).
@@ -183,16 +183,6 @@ set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus pr
 jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
-
-# jimos-emu-nandread (M6 stage 4): the read-only NAND driver in op1emu, before a unit: booted from the emulated NAND
-# (scripts/emu-e6.sh --boot-rom), the results on screen. Never installed.
-jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
-
-# jimos-emu-nandwrite (E134): the NAND driver's suite in op1emu (scripts/emu-nand-write.sh): its refusals, its writes
-# read back. Never run on a unit, never installed.
-jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/yaffs_format.c
-              LIBS jim_engine_api)
-target_compile_definitions(jimos-emu-nandwrite PRIVATE JIM_NAND_UNMARK_SET=2) # E383: the suite's own blocks
 
 # jimos-os-nandread (M6 stage 4, E119): jimos-os that also logs the NAND's ID and the application area's blocks, and
 # answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run). Run from RAM.
