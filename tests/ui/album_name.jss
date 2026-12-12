@@ -1,10 +1,11 @@
 # Naming the album (E360; the owner, 2026-12-10). On the album's page (COM) T4 asks the album service to name it: the
 # core's text entry (the UI kit's, E355) opens over the page with the name in it ("ALBUM" while it has none). An orange
 # click gives the name typed back to the recorder, a blue click leaves it as it was, a key that leaves the page leaves
-# the entry. E362 (the owner, 2026-12-11): the name is the recorder's, kept in its saved state (recording.state) and
-# shown under the overview; it tells the core, which writes it into the WAV (a LIST/INFO chunk with INAM after the
-# audio), when the recording is saved or, named after, by copying the WAV in the background. A new recording starts
-# unnamed. Run: jimos test. Golden: golden/album-named.png, looked at.
+# the entry. E362 (the owner, 2026-12-11): the name is the recorder's, shown under the overview; it tells the core,
+# which writes it into the WAV (a LIST/INFO chunk with INAM after the audio), when the recording is saved or, named
+# after, by copying the WAV in the background. A new recording starts unnamed. A recording is its WAV (the owner,
+# 2026-12-12): no file beside it; the recorder's saved state is a chunk in it ("jims"), kept through a rename, and
+# the name read back is the WAV's. Run: jimos test. Golden: golden/album-named.png, looked at.
 
 wait 700ms
 press usb
@@ -72,6 +73,8 @@ up help
 # ---- an orange click gives it to the recorder: shown on its page, kept in its state, and into the WAV ----
 expect store album/recording.wav riff
 expect no store album/recording.wav holds INAM   # saved unnamed
+expect store album/recording.wav holds jims      # the recorder's saved state, in the WAV
+expect no store album/recording.state            # nothing beside it
 press enc4
 expect log album: named LIVE 1
 expect no ui text
@@ -84,7 +87,8 @@ expect log album: renamed the recording: LIVE 1
 expect store album/recording.wav riff       # the LIST chunk counted in RIFF's size
 expect store album/recording.wav holds INAM
 expect store album/recording.wav holds LIVE 1
-expect store album/recording.state holds LIVE 1
+expect store album/recording.wav holds org.jimos.recorder   # its saved state copied with it
+expect no store album/recording.state
 expect no store album/name                  # nothing of the core's beside it (E360's file)
 
 # ---- a blue click leaves it as it was ----
@@ -110,7 +114,7 @@ press usb
 expect ui recorder.name == LIVE 1
 expect no ui text
 
-# ---- read back: the recorder put again (as at start), the name with its state, the WAV left as it is ----
+# ---- read back: the recorder put again (as at start), the name from the WAV, the WAV left as it is ----
 module load build:jmod/org.jimos.recorder.jmod
 wait 300ms
 press synth
@@ -133,7 +137,6 @@ wait 300ms
 expect no ui recorder.name
 expect store album/recording.wav riff
 expect no store album/recording.wav holds INAM
-expect no store album/recording.state holds LIVE
 
 # ---- named, then named again while that rename runs: it is left, the newest written; playback goes on ----
 press t4
@@ -164,7 +167,7 @@ press t3
 expect store album/recording.wav riff
 expect store album/recording.wav holds ALB
 expect no store album/recording.wav holds ALBU
-expect store album/recording.state holds ALB
+expect store album/recording.wav holds jims
 
 # ---- named while recording: the name goes in as it is saved, no rewrite ----
 press t1

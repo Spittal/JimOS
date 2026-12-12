@@ -8,13 +8,16 @@
  * playhead (half a second and 10 ms a detent) when not recording, T3 again while stopped goes to the start, white
  * trims what is recorded, orange sets the playback's level. T4 names the recording (E360, E362): it asks the album
  * service, and the core's text entry opens over this page with the name in it. The name is the recorder's (the owner,
- * 2026-12-11): the entry gives the name typed back, the recorder keeps it in its state (saved beside the recording),
- * shows it under the overview and tells the core, which writes it into the WAV. A new recording starts unnamed.
+ * 2026-12-11): the entry gives the name typed back, the recorder shows it under the overview and tells the core,
+ * which writes it into the WAV. A new recording starts unnamed.
  *
  * The recording is in the module's bulk (the slow arena: SDRAM on the unit), interleaved stereo 16-bit frames,
  * rounded and saturated from Q31. Playback is added to the master after the capture point, so playing never records
  * into itself, and recording stops playback. The module never touches storage: the host writes the recording to
- * "recording.wav" when bulk_used() turns nonzero (it is 0 while recording), and fills bulk from it at start.
+ * "recording.wav" when bulk_used() turns nonzero (it is 0 while recording). A recording is its WAV (the owner,
+ * 2026-12-12): read back, its length and its name are the file's, given through the album service (frames, given;
+ * name, named), and what save() wrote (the overview) comes back through load() when the file holds it. A WAV without
+ * it (one copied in) plays the same, its overview empty.
  *
  * Fixed point throughout; no 64-bit products, no division on the audio path (AGENTS.md).
  */
@@ -56,6 +59,7 @@ typedef struct {
     /* E362: the recording's name (the main loop's: background(), load(), draw()); the audio path only counts takes */
     char name[JIM_ALBUM_NAME_MAX + 1u];
     uint32_t named_seen;        /* the album service's `named` taken so far */
+    uint32_t given_seen;        /* and its `given`: the lengths taken */
     uint32_t takes, takes_seen; /* recordings begun (the audio path's), and those background() has unnamed */
     uint32_t tell;              /* the name changed: to tell the core (background()) */
 } recorder_state;
@@ -68,6 +72,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->window = config && config->album ? config->album->state : 0;
     s->album = config ? config->album : 0;
     s->named_seen = s->window ? s->window->named : 0u; /* a name typed before this recorder isn't its */
+    s->given_seen = s->window ? s->window->given : 0u; /* nor a length given before it */
     s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
     s->per_column = FIRST_PER_COLUMN;
     s->trim = s->level = Q15_MAX;
@@ -299,12 +304,40 @@ static JIM_COLD uint32_t bulk_recording(const void *state)
     return s->mode == RECORDING ? s->length * 4u : 0u;
 }
 
+/* A length given by the core (the album service's frames): a recording read back, or one the storage cut short. The
+ * overview keeps its columns; when they span less than the length (no saved state came with it: 10 s), they merge
+ * in pairs as a recording's do, until they do. */
+static JIM_COLD void take_length(recorder_state *s, uint32_t frames)
+{
+    s->length = frames > s->most ? s->most : frames;
+    if (s->pos > s->length) {
+        s->pos = s->length;
+    }
+    while (s->per_column < s->length / COLUMNS + 1u) {
+        for (unsigned c = 0; c < COLUMNS / 2u; c++) {
+            const uint8_t a = s->overview[2u * c], b = s->overview[2u * c + 1u];
+            s->overview[c] = a > b ? a : b;
+        }
+        for (unsigned c = COLUMNS / 2u; c < COLUMNS; c++) {
+            s->overview[c] = 0;
+        }
+        s->per_column *= 2u;
+    }
+}
+
 /* E360: the name's entry asked for once T4 was pressed (the album service asks from the main loop only). E362: a new
- * recording unnamed, a name typed in the entry taken as the recording's, and the name told to the core when it
- * changed (for the WAV), until it is taken. */
+ * recording unnamed, a name typed in the entry (or a recording read back's) taken as the recording's, and the name
+ * told to the core when it changed (for the WAV), until it is taken. A length the core gives taken, unless recording
+ * (that recording replaces the one it is of). */
 static JIM_COLD void background(void *state)
 {
     recorder_state *s = state;
+    if (s->window && s->window->given != s->given_seen) {
+        s->given_seen = s->window->given;
+        if (s->mode != RECORDING) {
+            take_length(s, s->window->frames);
+        }
+    }
     if (s->name_asked) {
         s->name_asked = 0;
         (void)jim_album_name(s->album);
@@ -330,11 +363,9 @@ static JIM_COLD uint32_t bulk_wanted(const void *state)
     return ((const recorder_state *)state)->pos;
 }
 
-/* What it keeps (state version JIM_RECORDER_STATE_SAVE): the recording's length in frames, its overview (a byte a
- * column), its name (JIM_ALBUM_NAME_MAX + 1 bytes, ended with zeros) and the overview's zoom (frames a column). The
- * audio itself is the host's file. */
-#define SAVED_NAME (4u + COLUMNS)
-#define SAVED_ZOOM (SAVED_NAME + JIM_ALBUM_NAME_MAX + 1u)
+/* What it keeps (state version JIM_RECORDER_STATE_SAVE): the overview (a byte a column) and its zoom (frames a
+ * column). The host keeps it inside the recording's file. The audio, the length and the name are that file's. */
+#define SAVED_ZOOM COLUMNS
 #define SAVED_BYTES (SAVED_ZOOM + 4u)
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
@@ -344,18 +375,8 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     if (s->mode == RECORDING || max < SAVED_BYTES) {
         return 0;
     }
-    for (unsigned k = 0; k < 4u; k++) {
-        o[k] = (uint8_t)(s->length >> (8u * k));
-    }
     for (unsigned c = 0; c < COLUMNS; c++) {
-        o[4u + c] = s->overview[c];
-    }
-    unsigned i = 0;
-    for (; i < JIM_ALBUM_NAME_MAX && s->name[i]; i++) {
-        o[SAVED_NAME + i] = (uint8_t)s->name[i];
-    }
-    for (; i <= JIM_ALBUM_NAME_MAX; i++) {
-        o[SAVED_NAME + i] = 0u;
+        o[c] = s->overview[c];
     }
     for (unsigned k = 0; k < 4u; k++) {
         o[SAVED_ZOOM + k] = (uint8_t)(s->per_column >> (8u * k));
@@ -367,25 +388,17 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     recorder_state *s = state;
     const uint8_t *b = in;
-    if (version != JIM_RECORDER_STATE_SAVE || bytes != SAVED_BYTES) { /* the host keeps no version beside it: its size too */
+    const uint32_t z = bytes == SAVED_BYTES ? (uint32_t)b[SAVED_ZOOM] | (uint32_t)b[SAVED_ZOOM + 1u] << 8 |
+                                                  (uint32_t)b[SAVED_ZOOM + 2u] << 16 | (uint32_t)b[SAVED_ZOOM + 3u] << 24
+                                            : 0u;
+    /* its own version, whole, a zoom a recording can have; never over a recording being made */
+    if (version != JIM_RECORDER_STATE_SAVE || !z || z > JIM_RECORDER_MAX_FRAMES || s->mode == RECORDING) {
         return -1;
     }
-    const uint32_t length = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
-    s->length = length > s->most ? s->most : length;
-    s->pos = 0;
-    s->mode = STOPPED;
     for (unsigned c = 0; c < COLUMNS; c++) {
-        s->overview[c] = b[4u + c];
+        s->overview[c] = b[c] > 128u ? 128u : b[c];
     }
-    unsigned i = 0;
-    for (; i < JIM_ALBUM_NAME_MAX && b[SAVED_NAME + i] >= 32u && b[SAVED_NAME + i] <= 126u; i++) {
-        s->name[i] = (char)b[SAVED_NAME + i];
-    }
-    s->name[i] = 0;
-    const uint32_t z = (uint32_t)b[SAVED_ZOOM] | (uint32_t)b[SAVED_ZOOM + 1u] << 8 |
-                       (uint32_t)b[SAVED_ZOOM + 2u] << 16 | (uint32_t)b[SAVED_ZOOM + 3u] << 24;
-    s->per_column = z ? z : s->most / COLUMNS + 1u; /* 0: none kept, the columns span the longest recording */
-    s->tell = 1;
+    s->per_column = z;
     return 0;
 }
 

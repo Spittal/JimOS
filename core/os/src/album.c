@@ -2,9 +2,20 @@
  * The album (ADR 0010, M7; inside core/os): the recorder's recording on the storage. Its recording lives in storage
  * (streamed as it grows); the recorder's memory is a ring over it (the album service's state, E285: services.c's
  * jim_service_album, read by the recorder a few times a block): filled behind the head while recording (streamed out),
- * ahead of the playhead otherwise (read in). Written as a stereo 16-bit 44.1 kHz WAV, the recorder's name in a
- * LIST/INFO chunk after the audio (E362), the recorder's saved state in a file beside it. Main loop only; the audio
- * path (audio.c) knows none of it: it hands over the recorder it has placed.
+ * ahead of the playhead otherwise (read in). Main loop only; the audio path (audio.c) knows none of it: it hands over
+ * the recorder it has placed.
+ *
+ * A recording is its WAV (the owner, 2026-12-12): no second file beside it. The file, album/recording.wav:
+ *   the 44-byte header: RIFF, WAVE, fmt (PCM, stereo, 16 bits, 44.1 kHz), data
+ *   the audio: the recording's length is its bytes / 4
+ *   LIST/INFO with INAM: the recording's name (E362), when it has one
+ *   "jims": the recorder's saved state, when its save() gives one: u8 the module's id's length, the id, u16 its
+ *           state_version, then what save() wrote, which the core never reads (the recorder's: its overview)
+ * Read back at start from the WAV alone: the length from the data's size and the name from INAM, both given to the
+ * recorder through the album service's state (frames, given; name, named); the "jims" chunk, when the recorder placed
+ * has that id and state version, to its load(). A WAV with neither chunk (one copied in over USB) is read back the
+ * same: its length, no name, whatever the recorder shows without a saved state. A chunk the core doesn't know is
+ * skipped (a WAV is anyone's format); a file that isn't 16-bit stereo 44.1 kHz behind a plain header isn't read back.
  */
 #include "album.h"
 
@@ -31,9 +42,6 @@ static struct {
     char wav_name[JIM_ALBUM_NAME_MAX + 1u], saving_name[JIM_ALBUM_NAME_MAX + 1u];
     uint32_t tail_bytes, tail_at;
     int tail_set;
-    /* and the name in the recorder's saved state beside it (state_known: the recorder told it since it was put) */
-    char state_name[JIM_ALBUM_NAME_MAX + 1u];
-    int state_known;
 } album_load MAIN_LOOP_DATA; /* not loaded: set when the recorder is put (jim_album_put), nothing before */
 
 JIM_COLD void jim_album_put(const jim_module *e)
@@ -45,8 +53,7 @@ JIM_COLD void jim_album_put(const jim_module *e)
     album_load.tried = album_load.ending = album_load.full = 0;
     album_load.written = 1;
     album_load.sent = 0;
-    album_load.wav_name[0] = 0; /* E362: read with the recording's state */
-    album_load.state_known = 0;
+    album_load.wav_name[0] = 0; /* E362: read with the recording */
     album_window.saved = album_window.first = album_window.end = 0;
     jim_services_album_untold(); /* E362: until this recorder tells its name, the WAV's stays */
 }
@@ -61,9 +68,19 @@ JIM_COLD void jim_album_replaced(const jim_module *old, const jim_module *now)
 #define ALBUM_PIECE 8192u                   /* bytes pushed to storage a pass while recording (it takes 2 pages) */
 #define ALBUM_READ 2048u                    /* bytes read a pass for playback: a page, ~3 ms on the unit, so the
                                              * main loop stays smooth (E129: 8 KB made 12 ms passes); 176 KB/s needed */
-#define ALBUM_STATE "recording.state"        /* the recorder's saved state beside the recording: length, overview */
-#define ALBUM_STATE_MAX 320u                 /* its bytes at most (the recorder's: 281) */
-#define ALBUM_TAIL_MAX 40u                   /* E362: the LIST chunk with the name: 38 bytes at most */
+#define ALBUM_STATE_TAG "jims"               /* the chunk with the recorder's saved state (above) */
+#define ALBUM_STATE_MAX 320u                 /* a saved state's bytes at most (the recorder's: 260) */
+#define ALBUM_ID_MAX 47u                     /* a module's id in that chunk, at most */
+#define ALBUM_NAME_CHUNK 40u                 /* E362: the LIST chunk with the name: 38 bytes at most */
+/* the chunks after the audio, at most: the name's, then the state's (its header, the id's length, the id, the
+ * version, the state, a padding byte) */
+#define ALBUM_TAIL_MAX (ALBUM_NAME_CHUNK + 8u + 1u + ALBUM_ID_MAX + 2u + ALBUM_STATE_MAX + 1u)
+#define ALBUM_HEAD 128u                      /* bytes of a chunk read to find what it holds */
+#define ALBUM_CHUNKS 8u                      /* chunks looked at after the audio, at most */
+
+/* The chunks after the audio, being written (a recording's end, or a rename's: never both at once, a rename runs only
+ * with no recording streaming and is dropped when one begins), and a chunk being read back at start. */
+_Alignas(8) static uint8_t album_chunks[ALBUM_TAIL_MAX] MAIN_LOOP_DATA;
 
 JIM_COLD static int is_tag(const uint8_t *at, const char *tag)
 {
@@ -72,7 +89,7 @@ JIM_COLD static int is_tag(const uint8_t *at, const char *tag)
 
 /* E362: the recorder's name as the chunk that follows the WAV's audio: LIST, its size, INFO, then INAM with the name
  * ended by a zero, padded to an even size (RIFF's rule). Its bytes; 0 for no name (no chunk). */
-JIM_COLD static uint32_t album_tail(uint8_t t[ALBUM_TAIL_MAX], const char *name)
+JIM_COLD static uint32_t album_name_chunk(uint8_t t[ALBUM_NAME_CHUNK], const char *name)
 {
     uint32_t len = 0;
     while (name && name[len] && len < JIM_ALBUM_NAME_MAX) {
@@ -94,61 +111,155 @@ JIM_COLD static uint32_t album_tail(uint8_t t[ALBUM_TAIL_MAX], const char *name)
     return 8u + list;
 }
 
-/* E362: the name in the WAV's LIST/INFO chunk after its `data` bytes of audio, into `out` ("" none); -2 while the
- * storage mounts, else 0. */
-JIM_COLD static int album_wav_name(char out[JIM_ALBUM_NAME_MAX + 1u], uint32_t data)
+/* The recorder's saved state as the chunk after that (the file's layout, above): what save() gives now, behind the
+ * module's id and state version. Its bytes; 0 for none (no save(), nothing saved, an id too long). */
+JIM_COLD static uint32_t album_state_chunk(uint8_t *t, const jim_module *e, void *state)
 {
-    uint8_t t[64];
-    out[0] = 0;
-    const int32_t n = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 44u + data, t, sizeof t);
-    if (n == -2) {
-        return -2;
+    _Alignas(8) uint8_t saved[ALBUM_STATE_MAX];
+    uint32_t id = 0;
+    while (e->id && e->id[id] && id <= ALBUM_ID_MAX) {
+        id++;
     }
-    if (n < 12 || !is_tag(t, "LIST") || !is_tag(t + 8, "INFO")) {
-        return 0; /* none: unnamed */
+    const uint32_t n = e->save && id && id <= ALBUM_ID_MAX ? jim_module_call_save(e, state, saved, sizeof saved) : 0u;
+    if (!n || n > ALBUM_STATE_MAX) {
+        return 0;
     }
-    const uint32_t list = jim_get32(t + 4), end = list < (uint32_t)n - 8u ? 8u + list : (uint32_t)n;
+    const uint32_t size = 1u + id + 2u + n;
+    for (unsigned i = 0; i < 4u; i++) {
+        t[i] = (uint8_t)ALBUM_STATE_TAG[i];
+    }
+    jim_put32(t + 4, size);
+    t[8] = (uint8_t)id;
+    for (uint32_t i = 0; i < id; i++) {
+        t[9u + i] = (uint8_t)e->id[i];
+    }
+    t[9u + id] = (uint8_t)e->state_version;
+    t[10u + id] = (uint8_t)(e->state_version >> 8);
+    for (uint32_t i = 0; i < n; i++) {
+        t[11u + id + i] = saved[i];
+    }
+    if (size & 1u) {
+        t[8u + size] = 0u; /* RIFF's rule: an even size */
+    }
+    return 8u + size + (size & 1u);
+}
+
+/* Both, into album_chunks: the name's chunk ("" none), then the recorder's state's. Their bytes. */
+JIM_COLD static uint32_t album_tail(const char *name, const jim_module *e, void *state)
+{
+    const uint32_t named = album_name_chunk(album_chunks, name);
+    return named + album_state_chunk(album_chunks + named, e, state);
+}
+
+/* A plain header of what the album writes: PCM, stereo, 16 bits, 44.1 kHz, the audio right behind it. */
+JIM_COLD static int album_header_ok(const uint8_t h[44])
+{
+    return is_tag(h, "RIFF") && is_tag(h + 8, "WAVE") && is_tag(h + 12, "fmt ") && jim_get32(h + 16) == 16u &&
+           jim_get32(h + 20) == (1u | 2u << 16) && jim_get32(h + 24) == JIM_SAMPLE_RATE &&
+           jim_get32(h + 32) == (4u | 16u << 16) && is_tag(h + 36, "data");
+}
+
+/* E362: the name in a LIST/INFO chunk, `n` bytes of it at `t` (its header first), into `out`. */
+JIM_COLD static void album_list_name(char out[JIM_ALBUM_NAME_MAX + 1u], const uint8_t *t, uint32_t n)
+{
+    if (n < 12u || !is_tag(t + 8, "INFO")) {
+        return;
+    }
+    const uint32_t list = jim_get32(t + 4), end = list < n - 8u ? 8u + list : n;
     for (uint32_t at = 12u; at + 8u <= end;) {
         const uint32_t size = jim_get32(t + at + 4u);
         if (is_tag(t + at, "INAM")) {
             jim_album_name_clean(out, (const char *)(t + at + 8u), size < end - at - 8u ? size : end - at - 8u);
-            return 0;
+            return;
         }
         if (size > end) {
             break;
         }
         at += 8u + size + (size & 1u);
     }
-    return 0;
 }
 
-/* At start: the recording's length, overview and name, from the recorder's state file beside it. A recording
- * without one the recorder loads isn't read back (the next recording replaces it). 1 if still waiting for storage. */
-JIM_COLD static int album_read_state(const jim_module *e, void *state)
+/* The recorder's saved state in a "jims" chunk at byte `at` of the file, `n` bytes of it at `t`: given to the
+ * recorder's load() when the chunk names its id and state version and holds a whole state. 1 if it loaded. */
+JIM_COLD static int album_state_back(const jim_module *e, void *state, uint32_t at, uint8_t *t, uint32_t n)
 {
-    _Alignas(8) uint8_t saved[ALBUM_STATE_MAX];
-    const int32_t n = jim_store_read(JIM_ALBUM_DIR, ALBUM_STATE, 0, saved, sizeof saved);
+    const uint32_t size = jim_get32(t + 4), id = n > 8u ? t[8] : 0u;
+    if (!e->load || !e->id || !id || id > ALBUM_ID_MAX || n < 11u + id || size < 3u + id ||
+        size - 3u - id > ALBUM_STATE_MAX) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < id; i++) {
+        if (!e->id[i] || e->id[i] != (char)t[9u + i]) {
+            return 0; /* another module's state */
+        }
+    }
+    if (e->id[id]) {
+        return 0;
+    }
+    const uint32_t version = (uint32_t)t[9u + id] | (uint32_t)t[10u + id] << 8, bytes = size - 3u - id;
+    if (version != e->state_version || !bytes) {
+        return 0;
+    }
+    /* the state alone, at the buffer's start (aligned as a module may expect what it saved) */
+    if (jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, at + 11u + id, t, bytes) != (int32_t)bytes) {
+        return 0;
+    }
+    return jim_module_call_load(e, state, t, bytes, e->state_version) == 0;
+}
+
+/* At start: the recording read back from its WAV alone (the file's layout, above): the length from the audio's size,
+ * the name from INAM, the recorder's saved state from its chunk, if it is there and this recorder's. 1 if still
+ * waiting for storage. */
+JIM_COLD static int album_read_back(const jim_module *e, void *state)
+{
     uint8_t h[44];
     const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h);
-    if (n == -2 || wav == -2) {
+    if (wav == -2) {
         return 1; /* the storage still mounting */
     }
     if (wav != (int32_t)sizeof h) {
         return 0; /* no recording */
     }
-    const uint32_t data = jim_get32(h + 40);
-    if (album_wav_name(album_load.wav_name, data) == -2) { /* E362: the name it holds */
-        return 1;
-    }
-    if (n <= 0 || jim_module_call_load(e, state, saved, (uint32_t)n, e->state_version) != 0) {
-        jim_hal_log(JIM_LOG_WARN, "album", "a recording without its state: not read back");
+    const uint32_t data = jim_get32(h + 40), frames = data / 4u;
+    if (!album_header_ok(h) || !frames) {
+        jim_hal_log(JIM_LOG_WARN, "album", "a recording that isn't a plain 16-bit stereo 44.1 kHz WAV: not read back");
         return 0;
     }
-    album_load.length = data / 4u;
-    char line[48], num[12];
+    int stated = 0;
+    uint32_t at = 44u + data + (data & 1u);
+    album_load.wav_name[0] = 0;
+    for (unsigned k = 0; k < ALBUM_CHUNKS && at >= 44u; k++) {
+        uint8_t *t = album_chunks;
+        const int32_t n = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, at, t, ALBUM_HEAD);
+        if (n < 8) {
+            break; /* the file's end */
+        }
+        const uint32_t size = jim_get32(t + 4), next = at + 8u + size + (size & 1u);
+        if (is_tag(t, "LIST")) {
+            if (!album_load.wav_name[0]) {
+                album_list_name(album_load.wav_name, t, (uint32_t)n); /* E362: the name it holds */
+            }
+        } else if (is_tag(t, ALBUM_STATE_TAG) && !stated) {
+            stated = album_state_back(e, state, at, t, (uint32_t)n);
+        }
+        if (next <= at) {
+            break; /* a size that wraps: not a chunk */
+        }
+        at = next;
+    }
+    /* the length and the name to the recorder, through the album service's state: it takes them in its main loop */
+    album_load.length = frames;
+    album_window.frames = frames;
+    album_window.given++;
+    if (album_load.wav_name[0]) {
+        jim_str_copy(album_window.name, sizeof album_window.name, album_load.wav_name);
+        album_window.named++;
+    }
+    char line[64], num[12];
     jim_str_copy(line, sizeof line, "recording read back: frames ");
-    jim_decimal(num, (int32_t)(data / 4u));
+    jim_decimal(num, (int32_t)frames);
     jim_str_append(line, sizeof line, num);
+    jim_str_append(line, sizeof line, stated ? "" : ", no saved state");
     jim_hal_log(JIM_LOG_INFO, "album", line);
     return 0;
 }
@@ -210,8 +321,7 @@ JIM_COLD static void album_header(uint8_t h[44], uint32_t used, uint32_t after)
 static struct {
     uint8_t active, ending, waiting, failed_set;
     char name[JIM_ALBUM_NAME_MAX + 1u], failed[JIM_ALBUM_NAME_MAX + 1u];
-    uint32_t data, copied, have, at, tail_bytes, tail_at;
-    uint8_t tail[ALBUM_TAIL_MAX];
+    uint32_t data, copied, have, at, tail_bytes, tail_at; /* its tail: album_chunks */
     _Alignas(4) uint8_t buf[ALBUM_READ];
 } album_rename MAIN_LOOP_DATA;
 
@@ -241,28 +351,10 @@ JIM_COLD static void album_rename_failed(void)
     album_rename_log(JIM_LOG_WARN, "renaming failed, the recording kept as it was: ", album_rename.name);
 }
 
-/* E362: the recorder's state written again beside the recording when the name it told differs from the one the state
- * holds (the first name told after it is put is the one it loaded). */
-JIM_COLD static void album_state_follow(const jim_module *e, void *state)
-{
-    const char *told = jim_services_album_told();
-    if (!told || (album_load.state_known && jim_str_equal(told, album_load.state_name))) {
-        return;
-    }
-    if (album_load.state_known && album_load.length && e->save) {
-        _Alignas(8) uint8_t saved[ALBUM_STATE_MAX];
-        const uint32_t n = jim_module_call_save(e, state, saved, sizeof saved);
-        if (n && jim_store_write(JIM_ALBUM_DIR, ALBUM_STATE, saved, n) != 0) {
-            return; /* again next pass */
-        }
-    }
-    jim_str_copy(album_load.state_name, sizeof album_load.state_name, told);
-    album_load.state_known = 1;
-}
-
 /* A step: started when the name told differs from the WAV's, a piece copied, or its end. `fed`: playback read this
- * pass, so no piece is read (one storage read a pass). */
-JIM_COLD static void album_rename_step(int fed)
+ * pass, so no piece is read (one storage read a pass). The new file's chunks after the audio are made as a
+ * recording's are: the name, then the recorder's state as it saves it now. */
+JIM_COLD static void album_rename_step(const jim_module *e, void *state, int fed)
 {
     const char *told = jim_services_album_told();
     if (album_rename.active && !album_rename.ending && (!told || !jim_str_equal(told, album_rename.name))) {
@@ -275,8 +367,7 @@ JIM_COLD static void album_rename_step(int fed)
             return;
         }
         uint8_t h[44];
-        if (jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h) != (int32_t)sizeof h || !is_tag(h, "RIFF") ||
-            !is_tag(h + 36, "data")) {
+        if (jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h) != (int32_t)sizeof h || !album_header_ok(h)) {
             return;
         }
         char path[JIM_STORE_PATH_MAX + 1u];
@@ -294,7 +385,7 @@ JIM_COLD static void album_rename_step(int fed)
         jim_str_copy(album_rename.name, sizeof album_rename.name, told);
         album_rename.data = jim_get32(h + 40);
         album_rename.copied = album_rename.have = album_rename.at = album_rename.tail_at = 0;
-        album_rename.tail_bytes = album_tail(album_rename.tail, album_rename.name);
+        album_rename.tail_bytes = album_tail(album_rename.name, e, state);
         album_rename_log(JIM_LOG_INFO, "renaming the recording: ", album_rename.name);
         return;
     }
@@ -344,8 +435,8 @@ JIM_COLD static void album_rename_step(int fed)
     if (album_rename.copied < album_rename.data) {
         return;
     }
-    if (album_rename.tail_at < album_rename.tail_bytes) { /* the audio all there: the name's chunk */
-        const int32_t took = jim_hal_store_stream(0, album_rename.tail + album_rename.tail_at,
+    if (album_rename.tail_at < album_rename.tail_bytes) { /* the audio all there: the chunks after it */
+        const int32_t took = jim_hal_store_stream(0, album_chunks + album_rename.tail_at,
                                                   album_rename.tail_bytes - album_rename.tail_at);
         if (took < 0) {
             album_rename_failed();
@@ -357,10 +448,10 @@ JIM_COLD static void album_rename_step(int fed)
     album_rename.ending = 1; /* the header, then the file whole: next pass on */
 }
 
-/* Every main-loop pass: the album. At start the recording's length and overview; while recording, the audio out of the
- * ring to storage as it comes (the owner: saved as it records, up to a side; ADR 0010), then its end, its header and
- * the recorder's state beside it; otherwise the ring kept full around the playhead. Without streaming (a platform may
- * not have it) the recording is what fits the memory, written whole once stopped, as before. */
+/* Every main-loop pass: the album. At start the recording read back; while recording, the audio out of the ring to
+ * storage as it comes (the owner: saved as it records, up to a side; ADR 0010), then its end: the name's chunk, the
+ * recorder's state's, the header; otherwise the ring kept full around the playhead. Without streaming (a platform may
+ * not have it) the recording is what fits the memory, written whole once stopped: the audio alone. */
 JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, uint32_t bulk_bytes)
 {
     const uint32_t ring_frames = bulk_bytes / 4u, ring_bytes = ring_frames * 4u;
@@ -368,13 +459,17 @@ JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, ui
         album_rename_drop("renaming left, the recorder gone: "); /* E362 */
         return; /* no recorder, or not put the way that sets the album up (album_load's fields are set then) */
     }
-    if (album_load.pending) {
-        if (!album_read_state(e, state)) {
-            album_load.pending = 0;
-        }
-        return;
-    }
     const uint32_t growing = e->bulk_recording ? jim_module_call_bulk_recording(e, state) : 0u;
+    if (album_load.pending) {
+        if (growing) {
+            album_load.pending = 0; /* recording before the storage was ready: the old recording is being replaced */
+        } else {
+            if (!album_read_back(e, state)) {
+                album_load.pending = 0;
+            }
+            return;
+        }
+    }
     if (growing) { /* recording: out of the ring as it comes */
         album_load.written = 0;
         album_load.length = 0; /* the old recording is being replaced */
@@ -421,9 +516,8 @@ JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, ui
     if (!used || album_load.written) {
         if (!album_load.ending) {
             const int fed = album_feed(e, state, bulk, ring_frames);
-            if (album_load.stream < 0) { /* E362: a name told after the save: the state and the WAV rewritten with it */
-                album_state_follow(e, state);
-                album_rename_step(fed);
+            if (album_load.stream < 0) { /* E362: a name told after the save: the WAV rewritten with it */
+                album_rename_step(e, state, fed);
             }
         }
         if (!used) {
@@ -432,19 +526,19 @@ JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, ui
         return;
     }
     const uint32_t stored = album_load.stream >= 0 && album_load.full ? album_load.kept : used;
-    if (album_load.stream >= 0 && !album_load.ending) { /* E362: the audio all sent: the recorder's name after it */
-        static uint8_t name_chunk[ALBUM_TAIL_MAX] MAIN_LOOP_DATA;
+    if (album_load.stream >= 0 && !album_load.ending) { /* the audio all sent: the name (E362) and the state after it */
         if (!album_load.tail_set) {
             const char *told = jim_services_album_told();
             jim_str_copy(album_load.saving_name, sizeof album_load.saving_name, told && !album_load.full ? told : "");
-            album_load.tail_bytes = album_tail(name_chunk, album_load.saving_name);
+            /* storage full: the audio alone (the recording is shorter than the state the recorder would save) */
+            album_load.tail_bytes = album_load.full ? 0u : album_tail(album_load.saving_name, e, state);
             album_load.tail_at = 0;
             album_load.tail_set = 1;
         }
         if (album_load.tail_at < album_load.tail_bytes) {
-            const int32_t took = jim_hal_store_stream(album_load.stream, name_chunk + album_load.tail_at,
+            const int32_t took = jim_hal_store_stream(album_load.stream, album_chunks + album_load.tail_at,
                                                       album_load.tail_bytes - album_load.tail_at);
-            if (took < 0) { /* no room for it: the recording without its name (past the RIFF's end what was taken) */
+            if (took < 0) { /* no room for them: the audio alone (past the RIFF's end what was taken) */
                 album_load.tail_bytes = 0;
                 album_load.saving_name[0] = 0;
             } else {
@@ -471,7 +565,7 @@ JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, ui
         if (r == 0 && album_load.saving_name[0]) {
             album_rename_log(JIM_LOG_INFO, "recording saved as ", album_load.saving_name);
         }
-    } else { /* no streaming here: the recording whole, without a name (the rename streams too) */
+    } else { /* no streaming here: the audio whole, no chunk after it (the rename streams too) */
         album_load.written = 1;
         char path[JIM_STORE_PATH_MAX + 1u];
         jim_str_copy(path, sizeof path, JIM_ALBUM_DIR "/" JIM_ALBUM_FILE);
@@ -481,21 +575,9 @@ JIM_COLD void jim_album_step(const jim_module *e, void *state, uint8_t *bulk, ui
         album_load.wav_name[0] = 0;
     }
     album_rename.failed_set = 0; /* a new recording: a name that failed before may be tried again */
-    _Alignas(8) uint8_t saved[ALBUM_STATE_MAX]; /* the recorder's state beside it: its length, overview, name */
-    const uint32_t n = e->save ? jim_module_call_save(e, state, saved, sizeof saved) : 0u;
-    if (n >= 4u && stored < used) { /* storage filled: the recording is what it holds */
-        for (unsigned k = 0; k < 4u; k++) {
-            saved[k] = (uint8_t)((stored / 4u) >> (8u * k));
-        }
-        jim_module_call_load(e, state, saved, n, e->state_version);
-    }
-    if (n) {
-        (void)jim_store_write(JIM_ALBUM_DIR, ALBUM_STATE, saved, n);
-    }
-    { /* E362: the name the state holds now: the one told (the recorder unnames a new recording before it ends) */
-        const char *told = jim_services_album_told();
-        jim_str_copy(album_load.state_name, sizeof album_load.state_name, told ? told : "");
-        album_load.state_known = told != 0;
+    album_window.frames = stored / 4u;
+    if (stored < used) { /* storage filled: the recording is what it holds, and the recorder is told its length */
+        album_window.given++;
     }
     album_load.length = stored / 4u;
     album_window.first = album_window.end = 0; /* a recording that filled storage overran its ring: refilled */

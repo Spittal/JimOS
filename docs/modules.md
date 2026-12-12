@@ -544,7 +544,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 | `config->expression` | `expression` | `serial`, `channel`, `count`, `setting[]`: your channel's expression | `jim_expression_set(style, setting, value)` |
 | `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer; `stereo`: the linked pairs | the multitrack's: `link` (its stereo pairs) and the song's |
-| `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory; `name`, `named`: a name typed in the core's entry (E360, E362) | `jim_album_name`: the core's entry, lent; `jim_album_tell`: your name, for the WAV |
+| `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory; `name`, `named`: a name typed in the core's entry, or a recording read back's (E360, E362); `frames`, `given`: the length of the recording in storage, when the core gives it | `jim_album_name`: the core's entry, lent; `jim_album_tell`: your name, for the WAV |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
 | `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
@@ -812,16 +812,28 @@ E362).
   playback; outside them, play silence and hold the playhead until the core brings them.
 - The core learns what you do from the contract: `bulk_recording`, `bulk_used`, `bulk_wanted`.
 - Null: no ring; the recording is what fits.
-- The recording's name is yours (E362): keep it in your state (and in what `save()` gives) and draw it yourself. The
+- **A recording is its WAV** (the owner, 2026-12-12): one file, `album/recording.wav`, and nothing beside it. The
+  core writes the audio, your name (a LIST/INFO chunk with INAM) and what your `save()` gives when the recording
+  ends, in a chunk of its own (`jims`, behind your id and `state_version`) that it never reads. So `save()` holds
+  only what the file can't say for itself (JimOS's recorder: the overview's columns and their zoom), never the
+  length or the name.
+- Read back at start: `load()` is given what `save()` wrote, if the file holds it for your id and version; then
+  `state->frames` is the recording's length (from the WAV's audio) and `state->given` counts one more: unless you
+  are recording, take `frames` as your length from `idle()` or `background()` (note `given` at `init()`). A WAV with
+  no saved state in it, one copied in over USB, is read back the same way, without `load()`: show what you can
+  (JimOS's recorder: the length, an empty overview). The core gives a length the same way when a recording ends
+  shorter than you made it (the storage full).
+- The recording's name is yours (E362): keep it in your state and draw it yourself. A recording read back gives you
+  its name as a typed one comes (`name`, `named`, below). The
   core lends you its text entry, so you needn't take the arrow keys: `jim_album_name(album)` from `idle()` or
   `background()` opens it over your page with the name you told last in it ("ALBUM" while none), and it takes the
   keys until an orange click gives the name typed back or a blue click leaves it. Given back, `state->name` is it
   and `state->named` counts one more: take it as yours from `idle()` or `background()` (note `named` at `init()`, so
   a name typed before you were put isn't taken).
 - `jim_album_tell(album, name)` from `idle()` or `background()` tells the core your name ("" none) whenever it
-  changes, after `load()` too (0 told, -1 not: try again). The core writes it into the WAV as a LIST/INFO chunk with
-  INAM after the audio, when the recording is saved; a name told after that rewrites the WAV in the background (a
-  copy, a piece a pass; the old file plays until the new one is whole), and the core saves your state beside it again.
+  changes (0 told, -1 not: try again). The core writes it into the WAV as a LIST/INFO chunk with INAM after the
+  audio, when the recording is saved; a name told after that rewrites the WAV in the background (a copy, a piece a
+  pass; the old file plays until the new one is whole), your saved state copied into it again.
   A new recording starts unnamed: the recorder clears its name on T1. The recorder asks for the entry on T4.
 
 A tape's and a recorder's big memory is their role's share (docs/memory.md). Isolated, it is lent to them in whole

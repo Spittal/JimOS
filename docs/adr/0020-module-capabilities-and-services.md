@@ -158,7 +158,8 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   numbered chunks and a table in a folder of the core's; the state says what was asked and done; the requests are
   `fetch`, `keep`, `commit` and `table`, each naming a place in the module's lent memory by its offset.
 - **`album`** (E285): `config->album`, a state alone: `saved`, `first`, `end`, written by the core in the main
-  loop. The ring is the recorder's bulk; the core knows the recorder through the contract (`bulk_recording`,
+  loop (since then `name`, `named` and, with the recording kept as one WAV and no file beside it, `frames`, `given`:
+  docs/modules.md, "The services"). The ring is the recorder's bulk; the core knows the recorder through the contract (`bulk_recording`,
   `bulk_used`, `bulk_wanted`).
 - **`samples`, waited for** (E289): the library's page, the one module that listed and read the library at once,
   asks a pass and takes the answer the next (the count; the rows two a pass; the sample two 8 KB reads a pass,

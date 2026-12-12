@@ -209,36 +209,7 @@ static void test_block_size_invariance(void)
     CHECK_EQ_I(h, 0xac60aaf1u); /* the golden: 3000 frames recorded, played back over the master (test_records_and_plays_back checks the same sample for sample) */
 }
 
-static void test_save_and_load(void)
-{
-    static uint8_t saved[400];
-    start(sizeof memory);
-    rec_len = 2500;
-    key(JIM_MKEY_T1);
-    run(2500, 1, BLOCK, 0, 0);
-    CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), 0); /* recording: nothing */
-    key(JIM_MKEY_T3);
-    CHECK_EQ_I(jim_engine_recorder.save(state, saved, 16u), 0); /* no room for it whole: nothing */
-    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
-    CHECK_EQ_I(n, 4u + 256u + JIM_ALBUM_NAME_MAX + 1u + 4u);
-    /* as the host does at start: bulk filled from the file, then load() */
-    const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory };
-    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
-        state[i] = 0;
-    }
-    jim_engine_recorder.init(state, &config);
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE - 1u), -1); /* only its own number */
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n - 1u, JIM_RECORDER_STATE_SAVE), -1); /* and whole */
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
-    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 2500u * 4u);
-    key(JIM_MKEY_T2);
-    frame = 0;
-    CHECK_EQ_I(run(2500, 0, BLOCK, recorded, 0), 0);
-}
-
-/* E360: T4 asks the album service to name the album, once, from background() (the main loop), never from the event
- * itself; without the service T4 does nothing. */
+/* The album service as the core gives it: T4's ask counted, the name told kept. */
 static unsigned asked;
 static int ask_name(const jim_album_service *a)
 {
@@ -247,31 +218,6 @@ static int ask_name(const jim_album_service *a)
     return 0;
 }
 
-static void test_t4_asks_for_the_name(void)
-{
-    static jim_album_status album;
-    static const jim_album_service service = { &album, ask_name, 0 };
-    start(sizeof memory);
-    key(JIM_MKEY_T4); /* no album service: nothing */
-    jim_engine_recorder.background(state);
-    CHECK_EQ_I(asked, 0);
-    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
-        state[i] = 0;
-    }
-    const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory,
-                                       .album = &service };
-    jim_engine_recorder.init(state, &config);
-    key(JIM_MKEY_T4);
-    CHECK_EQ_I(asked, 0); /* not from the event */
-    jim_engine_recorder.background(state);
-    CHECK_EQ_I(asked, 1);
-    jim_engine_recorder.background(state);
-    CHECK_EQ_I(asked, 1); /* once a press */
-}
-
-/* E362: the name is the recorder's. A name typed in the core's entry (the album service's `name`, `named` counted) is
- * taken from background(), shown, told to the core for the WAV (until the core takes it), kept in the saved state
- * and read back; another version's state isn't loaded; a new recording starts unnamed. */
 static char told[JIM_ALBUM_NAME_MAX + 8u];
 static unsigned tells;
 static int tell_works;
@@ -286,17 +232,155 @@ static int tell_name(const jim_album_service *a, const char *name)
     return 0;
 }
 
-static void named_start(jim_album_status *album, const jim_album_service *service)
+/* The recorder put again with the album service, as at a start: a fresh state. */
+static void named_start(const jim_album_service *service)
 {
     for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    (void)album;
     const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory,
                                        .album = service };
     jim_engine_recorder.init(state, &config);
+    frame = 0;
 }
 
+#define SAVED 260u /* what save() writes: the overview's 256 columns, then its zoom */
+
+static uint32_t zoom_of(const uint8_t *saved)
+{
+    return (uint32_t)saved[256] | (uint32_t)saved[257] << 8 | (uint32_t)saved[258] << 16 | (uint32_t)saved[259] << 24;
+}
+
+/* A recording is its WAV: save() gives the overview and its zoom alone (the host keeps them in the file); read back,
+ * load() takes them, and the length comes through the album service (frames, given), taken in background(). Only its
+ * own version, whole; nothing while recording. */
+static void test_save_and_load(void)
+{
+    static jim_album_status album;
+    static const jim_album_service service = { &album, ask_name, tell_name };
+    static uint8_t saved[400], again[400];
+    album.saved = 0xFFFFFFFFu; /* the core keeps up: nothing unsaved */
+    album.given = 7;           /* a length given before this recorder was put: not its */
+    album.frames = 123;
+    named_start(&service);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 0);
+    rec_len = 2500;
+    key(JIM_MKEY_T1);
+    run(2500, 1, BLOCK, 0, 0);
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), 0); /* recording: nothing */
+    key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, 16u), 0); /* no room for it whole: nothing */
+    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
+    CHECK_EQ_I(n, SAVED);
+    CHECK_EQ_I(zoom_of(saved), 10u * 44100u / 256u);
+    CHECK(saved[0] != 0u && saved[1] != 0u && saved[2] == 0u); /* 2500 frames: a column whole, the second begun */
+    /* as the host does at start: the ring filled from the file, load() with what the file held, then the length */
+    named_start(&service);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE - 1u), -1); /* only its own number */
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n - 1u, JIM_RECORDER_STATE_SAVE), -1); /* and whole */
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 0); /* the length isn't the state's */
+    album.frames = 2500;
+    album.given++;
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 2500u * 4u);
+    CHECK(jim_str_equal(note("recorder.length"), "0:00.0"));
+    CHECK_EQ_I(jim_engine_recorder.save(state, again, sizeof again), n); /* as it was saved */
+    int differ = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        differ += saved[i] != again[i];
+    }
+    CHECK_EQ_I(differ, 0);
+    album.first = 0;
+    album.end = 2500; /* the core has brought it into the ring */
+    key(JIM_MKEY_T2);
+    frame = 0;
+    CHECK_EQ_I(run(2500, 0, BLOCK, recorded, 0), 0);
+    /* a state with no zoom isn't one; a new recording isn't loaded over, nor given another's length */
+    saved[256] = saved[257] = saved[258] = saved[259] = 0;
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), -1);
+    key(JIM_MKEY_T1);
+    run(500, 1, BLOCK, 0, 0);
+    CHECK_EQ_I(jim_engine_recorder.load(state, again, n, JIM_RECORDER_STATE_SAVE), -1);
+    album.frames = 2500;
+    album.given++;
+    jim_engine_recorder.background(state);
+    key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 500u * 4u);
+}
+
+/* A WAV with no saved state in it (one copied in): load() is never called, the length alone is given. The overview is
+ * empty and its columns span the recording (the head stays inside the frame); a recording the storage cut short is
+ * given its length the same way, its overview kept. */
+static void test_length_without_a_state(void)
+{
+    static jim_album_status album;
+    static const jim_album_service service = { &album, ask_name, tell_name };
+    static uint8_t saved[400];
+    album.saved = 0xFFFFFFFFu;
+    named_start(&service);
+    album.frames = 60u * 44100u; /* a minute: past the 10 s the columns start at */
+    album.given++;
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 60u * 44100u * 4u);
+    CHECK(jim_str_equal(note("recorder.length"), "1:00.0"));
+    CHECK(jim_str_equal(note("recorder.state"), "stop"));
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), SAVED);
+    CHECK_EQ_I(zoom_of(saved), 8u * (10u * 44100u / 256u)); /* 80 s across: the first span that holds a minute */
+    int filled = 0;
+    for (uint32_t c = 0; c < 256u; c++) {
+        filled += saved[c] != 0u;
+    }
+    CHECK_EQ_I(filled, 0);
+    album.frames = 0xFFFFFFFFu; /* longer than a side: a side */
+    album.given++;
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), JIM_RECORDER_MAX_FRAMES * 4u);
+
+    /* cut short: 25 s recorded, 12 s of it in storage */
+    named_start(&service);
+    key(JIM_MKEY_T1);
+    run(25u * 44100u, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), SAVED);
+    album.frames = 12u * 44100u;
+    album.given++;
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 12u * 44100u * 4u);
+    static uint8_t again[400];
+    CHECK_EQ_I(jim_engine_recorder.save(state, again, sizeof again), SAVED);
+    int differ = 0;
+    for (uint32_t i = 0; i < SAVED; i++) {
+        differ += saved[i] != again[i];
+    }
+    CHECK_EQ_I(differ, 0); /* the overview and its zoom as they were */
+}
+
+/* E360: T4 asks the album service to name the album, once, from background() (the main loop), never from the event
+ * itself; without the service T4 does nothing. */
+static void test_t4_asks_for_the_name(void)
+{
+    static jim_album_status album;
+    static const jim_album_service service = { &album, ask_name, 0 };
+    asked = 0;
+    start(sizeof memory);
+    key(JIM_MKEY_T4); /* no album service: nothing */
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 0);
+    named_start(&service);
+    key(JIM_MKEY_T4);
+    CHECK_EQ_I(asked, 0); /* not from the event */
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 1);
+    jim_engine_recorder.background(state);
+    CHECK_EQ_I(asked, 1); /* once a press */
+}
+
+/* E362: the name is the recorder's. A name typed in the core's entry (the album service's `name`, `named` counted) is
+ * taken from background(), shown, and told to the core for the WAV (until the core takes it). It isn't in the saved
+ * state: read back, the core gives the WAV's name the same way. A new recording starts unnamed. */
 static void test_the_name_is_the_recorders(void)
 {
     static jim_album_status album;
@@ -304,9 +388,10 @@ static void test_the_name_is_the_recorders(void)
     static uint8_t saved[400];
     jim_str_copy(album.name, (int)sizeof album.name, "BEFORE");
     album.named = 3; /* typed before this recorder was put: not its */
+    album.saved = 0xFFFFFFFFu;
     tell_works = 1;
     tells = 0;
-    named_start(&album, &service);
+    named_start(&service);
     jim_engine_recorder.background(state);
     CHECK_EQ_I(tells, 0); /* nothing to tell yet */
     CHECK(note("recorder.name")[0] == 0);
@@ -332,19 +417,22 @@ static void test_the_name_is_the_recorders(void)
     jim_engine_recorder.background(state);
     CHECK_EQ_I(tells, 2); /* once */
 
-    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved); /* the name in it; E364: the zoom */
-    CHECK_EQ_I(n, 4u + 256u + JIM_ALBUM_NAME_MAX + 1u + 4u);
-    CHECK(jim_str_equal((const char *)saved + 260, "LIVE 1"));
-    named_start(&album, &service);
+    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
+    CHECK_EQ_I(n, SAVED);
+    /* read back: the saved state has no name; the WAV's comes as a typed one does, and is told back */
+    named_start(&service);
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    jim_engine_recorder.background(state);
+    CHECK(note("recorder.name")[0] == 0);
+    CHECK_EQ_I(tells, 2);
+    album.frames = 3000;
+    album.given++;
+    album.named = 5; /* the core read "LIVE 1" from the WAV */
+    jim_engine_recorder.background(state);
     CHECK(jim_str_equal(note("recorder.name"), "LIVE 1"));
     CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 3000u * 4u);
-    jim_engine_recorder.background(state);
-    CHECK_EQ_I(tells, 3); /* read back: told */
+    CHECK_EQ_I(tells, 3);
     CHECK(jim_str_equal(told, "LIVE 1"));
-
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, 0u), -1);
 
     /* a new recording starts unnamed */
     key(JIM_MKEY_T1);
@@ -353,39 +441,38 @@ static void test_the_name_is_the_recorders(void)
     jim_engine_recorder.background(state);
     CHECK(note("recorder.name")[0] == 0);
     CHECK(jim_str_equal(told, ""));
-    const uint32_t m = jim_engine_recorder.save(state, saved, sizeof saved);
-    CHECK_EQ_I(m, n);
-    CHECK_EQ_I(saved[260], 0);
 }
 
 /* E364: the overview zooms to fit. With the album's ring (a side, 6 minutes, over 20,000 frames of memory) a 25 s
  * recording starts at 10 s across the 256 columns, merges at 10 s and 20 s: 40 s across, 6,888 frames a column, the
- * columns past 25 s empty. Saved and read back; a state with no zoom kept (0) loads on the side's scale. */
+ * columns past 25 s empty. Saved and read back the same. */
 static void test_overview_zooms_to_fit(void)
 {
     static jim_album_status album;
     static const jim_album_service service = { &album, ask_name, tell_name };
     static uint8_t saved[400];
     album.saved = 0xFFFFFFFFu; /* the core keeps up: nothing unsaved */
-    named_start(&album, &service);
+    named_start(&service);
     key(JIM_MKEY_T1);
     run(25u * 44100u, 1, BLOCK, 0, 0);
     key(JIM_MKEY_T3);
     const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
-    CHECK_EQ_I(n, 281u);
-    const uint32_t zoom = (uint32_t)saved[277] | (uint32_t)saved[278] << 8 | (uint32_t)saved[279] << 16 |
-                          (uint32_t)saved[280] << 24;
+    CHECK_EQ_I(n, SAVED);
+    const uint32_t zoom = zoom_of(saved);
     CHECK_EQ_I(zoom, 4u * (10u * 44100u / 256u));
     const uint32_t full = 25u * 44100u / zoom; /* 160 columns whole, the 161st begun */
     int empty_inside = 0, filled_after = 0;
     for (uint32_t c = 0; c < 256u; c++) {
-        empty_inside += c <= full && saved[4u + c] == 0u;
-        filled_after += c > full && saved[4u + c] != 0u;
+        empty_inside += c <= full && saved[c] == 0u;
+        filled_after += c > full && saved[c] != 0u;
     }
     CHECK_EQ_I(empty_inside, 0);
     CHECK_EQ_I(filled_after, 0);
-    named_start(&album, &service); /* read back: the same */
+    named_start(&service); /* read back: the same */
     CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    album.frames = 25u * 44100u;
+    album.given++;
+    jim_engine_recorder.background(state);
     static uint8_t again[400];
     CHECK_EQ_I(jim_engine_recorder.save(state, again, sizeof again), n);
     int differ = 0;
@@ -393,13 +480,6 @@ static void test_overview_zooms_to_fit(void)
         differ += saved[i] != again[i];
     }
     CHECK_EQ_I(differ, 0);
-    named_start(&album, &service); /* no zoom kept: the columns span the side */
-    saved[277] = saved[278] = saved[279] = saved[280] = 0;
-    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
-    CHECK_EQ_I(jim_engine_recorder.save(state, again, sizeof again), n);
-    const uint32_t none = (uint32_t)again[277] | (uint32_t)again[278] << 8 | (uint32_t)again[279] << 16 |
-                          (uint32_t)again[280] << 24;
-    CHECK_EQ_I(none, JIM_RECORDER_MAX_FRAMES / 256u + 1u);
 }
 
 int main(void)
@@ -411,6 +491,7 @@ int main(void)
     RUN(test_trim_and_level);
     RUN(test_block_size_invariance);
     RUN(test_save_and_load);
+    RUN(test_length_without_a_state);
     RUN(test_t4_asks_for_the_name);
     RUN(test_the_name_is_the_recorders);
     RUN(test_overview_zooms_to_fit);

@@ -400,7 +400,10 @@ static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
 
 /* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album
  * sides), the core moving the audio between it and storage. The ring is the recorder's big memory (config.bulk): frame
- * f lives at bulk frame f % (bulk_bytes / 4). Read only (the name is asked for, below).
+ * f lives at bulk frame f % (bulk_bytes / 4). Read only (the name is asked for, below). The recording in storage is
+ * one WAV and nothing beside it: its audio, its name, and what the recorder's save() gives when the recording ends,
+ * kept in the file and given back to load() when the recording is read back (a WAV without it is read back too:
+ * load() isn't called).
  *   saved       frames the core has taken to storage so far while recording: the recorder never records more than
  *                a ring past it (it stops instead: nothing unsaved is overwritten)
  *   first, end   the frames the ring holds now for playback, the core's to move (frames outside: silence, the
@@ -413,16 +416,22 @@ static inline int jim_tracks_link(const jim_tracks_service *t, uint32_t stereo)
  *   name()       asks for the core's text entry (the UI kit's): it opens over the album's page with the name last told
  *                in it; an orange click gives the name typed back (below), a blue click leaves it. Ask from idle() or
  *                background() while the album's page shows: 0 asked, -1 not.
- *   name, named  the name typed in the entry, ended, and how many names it has given back: when `named` changes, the
- *                recorder takes `name` (from idle() or background()) as its own, and tells it. Written by the main loop
+ *   name, named  the name typed in the entry, or the name of a recording read back, ended, and how many names the
+ *                core has given: when `named` changes, the recorder takes `name` (from idle() or background()) as
+ *                its own, and tells it. Written by the main loop
  *   tell()       the recorder's name now ("" none: a new recording is unnamed), for the WAV: called from idle() or
- *                background() whenever it changes (and after load()). The core writes it into the recording when it
- *                is saved, and a name told after that rewrites the WAV in the background. 0 told, -1 not (try again) */
+ *                background() whenever it changes. The core writes it into the recording when it is saved, and a
+ *                name told after that rewrites the WAV in the background. 0 told, -1 not (try again)
+ *   frames, given  the length in frames of the recording the storage holds, and how many lengths the core has given:
+ *                when `given` changes, the recorder, unless it is recording, takes `frames` as its recording's length
+ *                (from idle() or background()). Given when a recording is read back (after load(), if the file held
+ *                a saved state), and when one ends shorter than the recorder made it (the storage full). Written by
+ *                the main loop */
 #define JIM_ALBUM_NAME_MAX 16u
 typedef struct jim_album_status {
     volatile uint32_t saved, first, end;
     char name[JIM_ALBUM_NAME_MAX + 1u];
-    volatile uint32_t named;
+    volatile uint32_t named, frames, given;
 } jim_album_status;
 typedef struct jim_album_service {
     const jim_album_status *state;

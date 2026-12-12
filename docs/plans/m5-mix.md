@@ -50,9 +50,10 @@ ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
 - **Writing the file:**
   - `bulk_used()` is 0 while recording. Otherwise it is the recording's bytes at `bulk`'s start:
     interleaved stereo 16-bit frames, little-endian.
-  - When it turns nonzero, write them as a stereo 16-bit 44.1 kHz WAV, `recording.wav`, and keep
-    `save()`'s 4 bytes (the length) with it.
-- **At start:** fill `bulk` from `recording.wav`, then `load()` the saved state.
+  - When it turns nonzero, write them as a stereo 16-bit 44.1 kHz WAV, `recording.wav`, with what `save()` gives
+    in a chunk inside it (since 2026-12-12 a recording is its WAV: no file beside it; `core/os/src/album.c`).
+- **At start:** fill `bulk` from `recording.wav`, `load()` the saved state if the file holds one, and give the
+  length and the name from the file through the album service.
 - It never calls storage, and needs no `background()`.
 
 Scope:
