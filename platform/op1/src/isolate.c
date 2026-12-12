@@ -4,7 +4,8 @@
 
 #include <stddef.h>
 
-_Static_assert(JIM_OP1_PAGES == 6u && offsetof(jim_op1_domain, next) == 16 && offsetof(jim_op1_domain, page) == 20 &&
+_Static_assert(JIM_OP1_PAGES == 6u && JIM_OP1_WINDOWS == 4u && offsetof(jim_op1_domain, data) == 16 &&
+                   offsetof(jim_op1_domain, next) == 32 && offsetof(jim_op1_domain, page) == 36 &&
                    sizeof(jim_op1_page) == 16,
                "crash_entry.S reads a domain by these offsets (.Lmiss_page, JIM_OP1_PAGES_ASM)");
 
@@ -46,11 +47,15 @@ _Static_assert(JIM_OP1_PAGES == 6u && offsetof(jim_op1_domain, next) == 16 && of
 #define AUDIO_CTX 1u
 #define GUARD_MAIN 255u
 #define MB (1u << 20)
+/* The data CPLB entries (op1_isolate.h): the rotation's end at VIEW. crash_entry.S writes the same numbers. */
+#define VIEW 10u    /* the core's own 1 KB page of the arena */
+#define CONTEXT 11u /* the call's context */
+#define WINDOWS 12u /* the first of the module's JIM_OP1_WINDOWS */
 /* The 1 MB pages a module may have (E235): the first page's MB 2-3, the second's MB 0-3. MB 1 of the first is the main
  * loop's context: its stack, its exchange and the draw window (E331). */
 #define BIGS 6u
 /* Small pages in a row as one piece of a module's memory (E254, E267): a window holds one of them at a time, so a
- * call that touches a third page of its memory takes a miss (crash_entry.S, about 180 cycles: E267). At most RUN_MAX; a
+ * call that touches a fifth page of its memory takes a miss (crash_entry.S, about 180 cycles: E267). At most RUN_MAX; a
  * need of RUN_PREFER pages or fewer takes them rather than a 1 MB page. */
 #define RUN_MAX 16u
 #ifndef RUN_PREFER
@@ -74,7 +79,7 @@ void jim_op1_resume15(void);
 static uint32_t arena, arena2;
 static uint32_t small_used[SMALLS / 32u];
 static uint8_t big_used[BIGS];
-/* Whose windows entries 14-15 hold. crash_entry.S reads it (L1 bank A: never itself a miss; the domain it points at is
+/* Whose windows entries 12-15 hold. crash_entry.S reads it (L1 bank A: never itself a miss; the domain it points at is
  * in the core's write-back page, locked in entry 1): a user-mode miss inside one of its pages puts that page in. */
 jim_op1_domain *jim_op1_domain_now;
 #define current jim_op1_domain_now
@@ -82,7 +87,7 @@ jim_op1_domain *jim_op1_domain_now;
  * them carry CPLB_USER_WR, and only they. crash_entry.S reads it (L1 bank A) when it maps one of the rotation's
  * pages. */
 uint32_t jim_op1_lent[2];
-static uint32_t current_ctx;          /* the context entry 13 holds (0: none) */
+static uint32_t current_ctx;          /* the context entry 11 holds (0: none) */
 
 
 /* A call in progress, one a level: a level never makes two at once (an isolated module calls no other), so its frame
@@ -132,9 +137,9 @@ static uint32_t context_now(void)
     return from_handler() ? audio_ctx() : main_ctx();
 }
 
-/* Entries 12-15 for `d` (or none) and the context `ctx`: 12, the arena's supervisor page, dropped first since it may lie
- * in a window now. Entries 14-15 are the two pages of `d` its calls last used (E252: crash_entry.S puts another of its
- * pages in when a call touches it, and writes d->addr, d->data). Entry 13 is the context: the audio path's page (4 KB),
+/* Entries 10-15 for `d` (or none) and the context `ctx`: 10, the arena's supervisor page, dropped first since it may lie
+ * in a window now. Entries 12-15 are the four pages of `d` its calls last used (E252, E379: crash_entry.S puts another
+ * of its pages in when a call touches it, and writes d->addr, d->data). Entry 11 is the context: the audio path's page (4 KB),
  * or the main loop's whole MB (E331: its stack, its exchange and the draw window; E234, E236: one entry for all of it).
  * Written as the miss handler writes an entry (E156: invalid while its address changes). Interrupts off meanwhile, so
  * a call from the audio path never sees half a set. */
@@ -144,23 +149,23 @@ static void install(jim_op1_domain *d, uint32_t ctx)
     __asm__ volatile("CLI %0;" : "=d"(mask));
     current = d;
     current_ctx = ctx;
-    DCPLB_DATA(12) = 0;
-    DCPLB_DATA(13) = 0;
+    DCPLB_DATA(VIEW) = 0;
+    DCPLB_DATA(CONTEXT) = 0;
     if (ctx) {
-        DCPLB_ADDR(13) = ctx;
-        DCPLB_DATA(13) = (ctx == main_ctx() ? PAGE_1MB : PAGE_4KB) | WINDOW;
+        DCPLB_ADDR(CONTEXT) = ctx;
+        DCPLB_DATA(CONTEXT) = (ctx == main_ctx() ? PAGE_1MB : PAGE_4KB) | WINDOW;
     }
-    for (uint32_t k = 0; k < 2u; k++) {
-        DCPLB_DATA(14u + k) = 0;
+    for (uint32_t k = 0; k < JIM_OP1_WINDOWS; k++) {
+        DCPLB_DATA(WINDOWS + k) = 0;
         if (d && d->data[k]) {
-            DCPLB_ADDR(14u + k) = d->addr[k];
-            DCPLB_DATA(14u + k) = d->data[k];
+            DCPLB_ADDR(WINDOWS + k) = d->addr[k];
+            DCPLB_DATA(WINDOWS + k) = d->data[k];
         }
     }
     __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
 }
 
-/* E286: the rotation's entries (2-11, 4 MB pages: cache.c) user-writable for [lo, hi) and no other page. Only the
+/* E286: the rotation's entries (2-9, 4 MB pages: cache.c) user-writable for [lo, hi) and no other page. Only the
  * permission bit of a valid entry changes, its address never (no two entries can come to overlap: PRM rev 2.2 p6-54);
  * written with interrupts off and synchronised as install() does (E156). The supervisor's own accesses don't depend
  * on the bit (CPLB_SUPV_WR stays), and the stack and this code are in L1 (entry 0, the instruction CPLBs). A call
@@ -175,7 +180,7 @@ __attribute__((noinline, optimize("Os"))) static void lend_set(uint32_t lo, uint
     __asm__ volatile("CLI %0;" : "=d"(mask));
     jim_op1_lent[0] = lo;
     jim_op1_lent[1] = hi;
-    for (uint32_t n = 2; n < 12u; n++) {
+    for (uint32_t n = 2; n < VIEW; n++) {
         const uint32_t data = DCPLB_DATA(n);
         if (!(data & CPLB_VALID)) {
             continue;
@@ -203,13 +208,13 @@ COLD void jim_op1_isolate_init(uint32_t page, uint32_t page2)
     }
     uint32_t mask;
     __asm__ volatile("CLI %0;" : "=d"(mask));
-    for (uint32_t n = 12; n < 16u; n++) {
+    for (uint32_t n = VIEW; n < 16u; n++) {
         DCPLB_DATA(n) = 0; /* the rotation filled them (cache.c): its pages come back on their next miss */
     }
-    jim_op1_dcplb_end = 12u;
+    jim_op1_dcplb_end = VIEW;
     jim_op1_dcplb_arena = page;
     jim_op1_dcplb_arena2 = page2 ? page2 : 0xFFFFFFFFu;
-    for (uint32_t n = 2; n < 12u; n++) { /* E235: a 4 MB page of the rotation's over the second page's goes */
+    for (uint32_t n = 2; n < VIEW; n++) { /* E235: a 4 MB page of the rotation's over the second page's goes */
         if ((DCPLB_DATA(n) & CPLB_VALID) && DCPLB_ADDR(n) == page2) {
             DCPLB_DATA(n) = 0;
         }
@@ -231,7 +236,7 @@ COLD void jim_op1_isolate_init(uint32_t page, uint32_t page2)
     for (uint32_t b = 0; b < BIGS; b++) {
         big_used[b] = b >= 2u && !arena2; /* no second page: the first's two only */
     }
-    clear(audio_ctx(), SMALL); /* through entry 12's pages (supervisor writes) */
+    clear(audio_ctx(), SMALL); /* through entry 10's pages (supervisor writes) */
     clear(main_ctx() + JIM_OP1_STACK_MAIN, JIM_OP1_EXCHANGE_MAIN);
 }
 
@@ -385,7 +390,7 @@ COLD void jim_op1_isolate_give(jim_op1_domain *d, uint32_t page)
         const uint32_t data = p->data, bytes = p->end - p->start;
         p->start = p->end = 0;
         int was = 0;
-        for (uint32_t k = 0; k < 2u; k++) {
+        for (uint32_t k = 0; k < JIM_OP1_WINDOWS; k++) {
             if (d->data[k] && d->addr[k] - page < bytes) {
                 d->addr[k] = d->data[k] = 0;
                 was = 1;
@@ -446,7 +451,7 @@ COLD void jim_op1_isolate_close(jim_op1_domain *d)
     }
 }
 
-/* [p, p + bytes) of one of its pages cleared through its own window (write-back, one entry), not through entry 12's
+/* [p, p + bytes) of one of its pages cleared through its own window (write-back, one entry), not through entry 10's
  * 1 KB write-through pages: a 1 MB bulk in milliseconds. The windows as they were after. */
 COLD void jim_op1_isolate_wipe(jim_op1_domain *d, uint32_t p, uint32_t bytes)
 {
@@ -456,15 +461,20 @@ COLD void jim_op1_isolate_wipe(jim_op1_domain *d, uint32_t p, uint32_t bytes)
             continue;
         }
         if (from_handler() || main_level.busy || bytes < 4096u || (~g->mask + 1u) != g->end - g->start) {
-            clear(p, bytes); /* through entry 12 */
+            clear(p, bytes); /* through entry 10 */
             return;
         }
         uint32_t mask;
         __asm__ volatile("CLI %0;" : "=d"(mask));
-        const uint32_t k = d->addr[0] == g->start && d->data[0] ? 0u : d->addr[1] == g->start && d->data[1] ? 1u : d->next;
+        uint32_t k = d->next;
+        for (uint32_t w = 0; w < JIM_OP1_WINDOWS; w++) {
+            if (d->data[w] && d->addr[w] == g->start) {
+                k = w;
+            }
+        }
         d->addr[k] = g->start;
         d->data[k] = g->data;
-        d->next = k ^ 1u;
+        d->next = (k + 1u) & (JIM_OP1_WINDOWS - 1u);
         __asm__ volatile("STI %0;" : : "d"(mask));
         jim_op1_domain *was = current;
         const uint32_t was_ctx = current_ctx;
@@ -486,8 +496,8 @@ void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes)
     }
     const uint32_t ctx = audio ? audio_ctx() : main_ctx();
     /* E236: the call's windows put in now, so the core's writes to the exchange (the queue, the buffers) go through
-     * them, not through entry 12's 1 KB pages (a miss each, and one of the rotation's lines). Not over a main-loop call
-     * the audio path preempted (its windows stay; the exchange is then reached through entry 12 as before). */
+     * them, not through entry 10's 1 KB pages (a miss each, and one of the rotation's lines). Not over a main-loop call
+     * the audio path preempted (its windows stay; the exchange is then reached through entry 10 as before). */
     if (!(audio && main_level.busy) && (current != d || current_ctx != ctx)) {
         install(d, ctx);
     }
@@ -501,7 +511,7 @@ void *jim_op1_isolate_draw_window(uint32_t *bytes)
     if (!arena) {
         return 0;
     }
-    /* E236: the core writes and reads the window around the call through one entry, its whole MB (entry 12's 1 KB
+    /* E236: the core writes and reads the window around the call through one entry, its whole MB (entry 10's 1 KB
      * pages thrashed between the list's head and its words: 1800 misses a call). E331: user-writable, as in every
      * main-loop call; no user code runs outside one. */
     if (!from_handler() && current_ctx != main_ctx()) {
@@ -545,7 +555,7 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
     /* E222: the windows stay as they are after a call (the next call of the same module, the audio path's next
      * block, puts in none), unless the audio path preempted a main-loop call still open: its windows back. A drawing
      * call's window is taken back at once (E234: writable only while it draws). Outside a call the core reaches the
-     * arena through entry 12 whatever the windows hold. */
+     * arena through entry 10 whatever the windows hold. */
     if (l == &audio_level && main_level.busy) {
         if (current != main_level.d || current_ctx != main_level.ctx) {
             install(main_level.d, main_level.ctx);

@@ -30,6 +30,9 @@
  *   bytes, the main loop's 256 KB) and return right; bad_deep_audio and bad_deep_main recurse without end, run past
  *   their stacks' bottoms into the guard pages below them (small pages 0 and 255), and must be stopped there, a
  *   fault at an address in the guard, the guards' words unchanged.
+ * - E379, the four windows: walk writes a word in each of four, then six small pages of a run of its own in turn
+ *   (four: no miss once they are in; six: a miss an access, each its own page put in) and its sums must be right;
+ *   bad_neighbour, called next, reads one of walk's pages: a fault there (the windows are the domain's own).
  * Each bad one must be stopped, named in the log, and never entered again; the audio plays on.
  */
 #include "jim/hal.h"
@@ -107,6 +110,26 @@ static uint32_t stack_work(uint32_t turns)
         }
     }
     return sum;
+}
+
+/* E379: a word in each of `pages` 4 KB pages from `base`, in turn, `turns` times; their sum. */
+static uint32_t walk(volatile uint32_t *base, uint32_t pages, uint32_t turns)
+{
+    uint32_t sum = 0;
+    for (uint32_t t = 0; t < turns; t++) {
+        for (uint32_t p = 0; p < pages; p++) {
+            base[p * 1024u] += p + 1u;
+        }
+    }
+    for (uint32_t p = 0; p < pages; p++) {
+        sum += base[p * 1024u];
+    }
+    return sum;
+}
+
+static uint32_t peek(const volatile uint32_t *at)
+{
+    return *at;
 }
 
 static uint32_t bad_bus(const volatile uint32_t *nowhere, uint32_t turns, volatile uint32_t *mine)
@@ -194,10 +217,11 @@ static void bad_image_mmr(const void *state, const jim_canvas *c)
 
 /* The core's side. */
 enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, BUS_AUDIO, BUS_MAIN, DEEP_AUDIO,
-       BAD_DEEP_AUDIO, DEEP_MAIN, BAD_DEEP_MAIN, DONE, MODS };
+       BAD_DEEP_AUDIO, DEEP_MAIN, BAD_DEEP_MAIN, WALK, BAD_NEIGHBOUR, DONE, MODS };
 static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
                                          "bad_clock", "draws", "stack_main", "bad_bus", "bad_bus_main",
-                                         "deep_audio", "bad_deep_audio", "deep_main", "bad_deep_main", "done" };
+                                         "deep_audio", "bad_deep_audio", "deep_main", "bad_deep_main", "walk",
+                                         "bad_neighbour", "done" };
 /* E331: deep()'s levels that fit each stack with room to spare (about 276 bytes a level), and the guards' addresses */
 #define DEEP_AUDIO_LEVELS 3u
 #define DEEP_MAIN_LEVELS 900u
@@ -301,12 +325,12 @@ void jim_op1_isolate_test_init(void)
             return;
         }
     }
-    for (uint32_t k = 0; k < 4096u; k += 4u) { /* E331: the guards, written by the core (entry 12: supervisor writes) */
+    for (uint32_t k = 0; k < 4096u; k += 4u) { /* E331: the guards, written by the core (entry 10: supervisor writes) */
         *(volatile uint32_t *)(GUARD_AUDIO_AT + k) = GUARD_WORD;
         *(volatile uint32_t *)(GUARD_MAIN_AT + k) = GUARD_WORD;
     }
     ready = 1;
-    jim_hal_log(JIM_LOG_INFO, "isolate", "test on: arena 0x03C00000 and 0x01C00000, DCPLB 13-15 the windows, IVTMR the "
+    jim_hal_log(JIM_LOG_INFO, "isolate", "test on: arena 0x03C00000 and 0x01C00000, DCPLB 11-15 the windows, IVTMR the "
                                          "budget");
 }
 
@@ -721,6 +745,36 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         uint32_t ret = 0;
         say("main loop: good's calls go on after them (0 ok) ",
             (uint32_t)run(EMPTY, (const void *)empty, 0, 0, 40000000u, &ret));
+        stage = BAD_DEEP_MAIN;
+    } else if (t >= 24000u && stage == BAD_DEEP_MAIN) { /* E379 */
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: walk goes round four, then six pages of its own");
+        uint32_t got = 0, core = 0, m0 = 0, m1 = 0, m2 = 0, r = 0;
+        const uint32_t pages = jim_op1_isolate_take(&domains[WALK], 6u * 4096u, JIM_OP1_TAKE_RUN, &got);
+        say("main loop: walk's run, bytes (24576) ", got);
+        if (pages && got == 6u * 4096u) {
+            jim_op1_isolate_wipe(&domains[WALK], pages, got);
+            uint32_t a[3] = { pages, 4u, 1000u };
+            jim_op1_dcache_miss_kinds(&core, &m0);
+            int ok = run(WALK, (const void *)walk, a, 3, 40000000u, &r);
+            jim_op1_dcache_miss_kinds(&core, &m1);
+            say("main loop: walk over four pages right (1 yes) ", ok == 0 && r == 1000u * 10u);
+            say("main loop: walk over four pages, its misses (4: each page put in once) ", m1 - m0);
+            a[1] = 6u;
+            ok = run(WALK, (const void *)walk, a, 3, 40000000u, &r);
+            jim_op1_dcache_miss_kinds(&core, &m2);
+            say("main loop: walk over six pages right (1 yes) ", ok == 0 && r == 1000u * 10u + 1000u * 21u);
+            /* the compiler does two turns a pass over the pages: 3000 visits to a page that is out */
+            say("main loop: walk over six pages, its misses (about 3000: one each visit to a page) ", m2 - m1);
+            jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_neighbour reads one of walk's pages");
+            uint32_t b[1] = { pages + 4096u };
+            const int bad = run(BAD_NEIGHBOUR, (const void *)peek, b, 1, 40000000u, &r);
+            say("main loop: bad_neighbour stopped (1 yes) ",
+                bad != 0 && ends[BAD_NEIGHBOUR].status == JIM_OP1_UCALL_FAULT);
+            say("main loop: bad_neighbour's fault at walk's page (1 yes) ", ends[BAD_NEIGHBOUR].addr == pages + 4096u);
+            a[1] = 4u;
+            ok = run(WALK, (const void *)walk, a, 3, 40000000u, &r);
+            say("main loop: walk again after it right (1 yes) ", ok == 0 && r == 3000u * 10u);
+        }
         stage = DONE;
     }
     report();

@@ -15352,6 +15352,51 @@ before this start (the free blocks a power-on finds) is read page by page before
 proposal covers those: the check read by the controller's page mode (E136's, which this file already uses for
 reads: 0.3 ms a page, not 3.5). That is a change to how the driver reads, so it is the owner's to approve.
 
-## E379: reserved (perf lane)
+## E379: An isolated module has four windows, not two: a module's page misses 98.8 % fewer (2026-12-11, perf lane)
+
+E376's counters on the owner's set: about 327,000 data CPLB misses a second, nearly all "windows" (a module's access
+to a page of its own memory that isn't in a window), about 14 % of the processor at E267's 170 cycles a miss.
+
+**The cause.** A module's memory is pages of the arena, and a need of 4 to 16 KB is a run of 4 KB pages (E267;
+PRM rev 2.2 p6-54: a page is 1 KB, 4 KB, 1 MB or 4 MB). A domain had two windows (data CPLB entries 14 and 15), put
+in by the miss handler in turn. FWFFT's working memory is 12.6 KB, four small pages, beside its state's page: its
+loops go between three or more of them, so nearly every access put a page in and another out. E267 measured the eq
+(559 misses a second) and called a run of up to four pages free; that holds for a ring read in order, not for a
+transform. A limit of the core's isolation, not a fault of the module.
+
+**The change** (platform/op1/src/isolate.c, crash_entry.S, op1_isolate.h): four windows a domain, entries 12 to 15
+(`JIM_OP1_WINDOWS`). The call's context moves to entry 11 and the core's own 1 KB view of the arena to entry 10; the
+rotation of 4 MB pages is entries 2 to 9, eight where it had ten. The domain's record is `addr[4]`, `data[4]`,
+`next` (0 to 3, in turn); the handler reads it at the new offsets (asserted in isolate.c). Nothing else of the
+mechanism changes: a window is still one of the domain's own pages, put in only by the handler from the domain's
+table, and every call puts in its own domain's set (PRM rev 2.2 p6-63 for the descriptor's bits, as before).
+
+**On the unit** (jimos-os-load from RAM with FWFFT in the synth's fourth place for the reverb, a local change not
+committed; a chord held, 45 s of report lines; `jimos perf diff`):
+
+| | two windows | four windows |
+|---|---|---|
+| a module's page misses a second | 286,000 | 4,150 |
+| FWFFT, per mille of the audio | 346 | 190 |
+| the audio's load, mean / worst per mille | 823 / 1010 | 758 / 840 |
+| late blocks in the run | 35 | 0 |
+| the rotation's misses (all less the arena's and the windows') | 0 | 0 |
+| the longest drawing pass, us | 106,000 | 57,000 |
+
+FWFFT costs 45 % less with not a line of it changed. The 12 misses a block left are its fifth page. The rotation
+with eight entries took no miss in this image (no storage, no tape in use): to be read again on the installed image
+with the owner's set.
+
+**The boundary, on the unit** (jimos-os-isolatetest from RAM): every case as before (bad_mmr, bad_write, both spins,
+bad_clock, the four drawing ones, both bus errors, the stacks and their guards: each stopped, the sentinel whole, the
+audio's good module never failed), and two new ones:
+- `walk` goes round four pages of a run of its own, 1000 times: right, 4 misses (each page put in once); then round
+  six: right, 3008 misses (the compiler does two turns a pass: one miss each visit to a page that is out);
+- `bad_neighbour`, called next, reads one of walk's pages: stopped, a miss at that address (EXCAUSE 0x26), outside its
+  own pages; walk's next call right.
+
+**Left:** a module with five or more hot small pages still takes misses (FWFFT's 12 a block; a state and a bulk in
+one run would make it four); the core's own accesses into the arena, about 2,700 a second through 1 KB pages
+(entry 10).
 
 ## E380: reserved (perf lane)

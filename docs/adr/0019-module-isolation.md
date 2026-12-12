@@ -93,7 +93,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    a miss outside the module's own pages (crash_entry.S), its fault. Nothing is overwritten. The audio path's is
    what its 4 KB page holds beyond the exchange the multitrack needs (eight tracks, two calls a block); the main
    loop's a quarter of MB 1, which leaves the draw window 764 KB (it needs about 100). The main loop's context is
-   entry 13 as one 1 MB page in every main-loop call, so the draw window is writable in any of them, not only in a
+   entry 11 as one 1 MB page in every main-loop call, so the draw window is writable in any of them, not only in a
    drawing call: it holds nothing between calls (each drawing call sets up its canvas, list and working state anew,
    `jim_ui_work_use`, `jim_path_work_use`) and the core checks what a drawing call leaves there after it, as before.
 
@@ -106,11 +106,12 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    - a 1 MB page above that; the second arena page's 4 MB whole for more than 1.5 MB;
    - less, when none such is free, as ADR 0013 allows a bulk: up to 64 KB in a run, else 4 KB.
 
-   Up to 48 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 13 is the call's context page;
-   entries 14 and 15 are two of the module's pages, the two its calls last touched. A call that touches another of its
+   Up to 48 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 11 is the call's context page;
+   entries 12 to 15 are four of the module's pages, the four its calls last touched (E379: two until then). A call that touches another of its
    pages takes a miss, and the miss handler (crash_entry.S) puts that page in, in turn; the module's table of pages is
    in the core's write-back page (entry 1, locked), so the handler never misses itself. A miss costs about 170 cycles
-   (E267): two windows cover a state and a bulk; a run costs a miss for each further page a call touches (the reverb's
+   (E267): four windows cover a state and a bulk of three small pages, or a state, static data and two; a run costs a
+   miss for each further page a call touches (the reverb's
    59 KB in a run: 23 % more; so a run is chosen only up to 16 KB). An address in none of its pages is its fault.
    Entry 12 is the core's own 1 KB view of the arena. The windows stay after a call: the next call of the same module
    puts in none (E222); the core's exchange is reached through them, put in before it writes there (E236).
@@ -164,7 +165,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
      gone. An isolated multitrack's track buffers are lent in its call's exchange (after the two sound buffers; a
      block of up to 69 frames is one call) and copied to the core's after it; the mixer reads the core's.
    - **A role's big memory is lent** (E286): the multitrack's share and the album's ring are too big for the arena,
-     and are already mapped by the rotation (entries 2-11, 4 MB pages, user-readable). The whole 4 MB pages inside
+     and are already mapped by the rotation (entries 2-9, 4 MB pages, user-readable). The whole 4 MB pages inside
      what a module is lent get CPLB_USER_WR (PRM rev 2.2 Figure 6-24, p6-63) while a call of that module is the one
      being made: `lend_set` at the call's start rewrites the bit of the rotation's valid entries when the range
      differs from the last call's, and the miss handler sets it on a page it maps inside the range. No entry is
@@ -252,5 +253,5 @@ and, for drawing, the list's check and copy (about 20 % on a heavy page). For ch
 - **Six 1 MB pages** for everything over 16 KB (DCPLB page sizes jump from 4 KB to 1 MB), so six such bulks at
   once; the next gets up to 64 KB in small pages, at a miss a page (E267). The second arena page is the tape's 6 s
   (E255: the owner's trade). More small pages (a 1 MB page cut into 4 KB ones) need only the allocator changed.
-- **Misses left** (E236): an audio-path call that preempts a main-loop call reaches its exchange through entry 12
+- **Misses left** (E236): an audio-path call that preempts a main-loop call reaches its exchange through entry 10
   (about 26 a second with the FM page on screen; none privileged).

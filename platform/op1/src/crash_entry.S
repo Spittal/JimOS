@@ -158,12 +158,12 @@ _jim_crash_entry_exception:
     CC = R1 == 0;
     IF CC JUMP .Lmiss_page;
     P1.H = 0xFFE0;          /* the core's own access (the loader, a copy): its 1 KB page, supervisor writes only, */
-    P1.L = 0x000C;          /* in entry 12. A 1 KB page lies wholly inside or outside a window (windows are whole */
+    P1.L = 0x000C;          /* in entry 10. A 1 KB page lies wholly inside or outside a window (windows are whole */
     R0 = [P1];              /* pages of 1 KB or more): outside, as it missed, so it never overlaps one. */
     R1 = 0x3FF;
     R1 = ~R1;
     R0 = R0 & R1;
-    R1 = 12;
+    R1 = 10;
     P1.H = _jim_op1_dcplb_arena_flags;
     P1.L = _jim_op1_dcplb_arena_flags;
     R2 = [P1];
@@ -173,9 +173,9 @@ _jim_crash_entry_exception:
     R3 += 1;
     [P1] = R3;
     JUMP .Lmiss_write;
-.Lmiss_page:                /* E252: a module's access in the arena, outside the two windows it has now: one of its */
-    P1.H = 0xFFE0;          /* own pages (isolate.c's jim_op1_domain: addr[2] 0, data[2] 8, next 16, then its pages, */
-    P1.L = 0x000C;          /* 16 bytes each: start, end, mask, data) goes into entry 14 or 15 in turn; anything else */
+.Lmiss_page:                /* E252: a module's access in the arena, outside the four windows it has now (E379): one of */
+    P1.H = 0xFFE0;          /* its own pages (isolate.c's jim_op1_domain: addr[4] 0, data[4] 16, next 32, then its pages, */
+    P1.L = 0x000C;          /* 16 bytes each: start, end, mask, data) goes into entries 12-15 in turn; anything else */
     R0 = [P1];              /* is its fault. The domain is in the core's write-back page (entry 1, locked): no miss. */
     P1.H = _jim_op1_domain_now;
     P1.L = _jim_op1_domain_now;
@@ -183,7 +183,7 @@ _jim_crash_entry_exception:
     CC = P1 == 0;
     IF CC JUMP .Lmiss_user;
     R3 = JIM_OP1_PAGES_ASM;
-    P1 += 20;
+    P1 += 36;
 .Lpage:
     R1 = [P1];
     CC = R0 < R1 (IU);
@@ -204,25 +204,26 @@ _jim_crash_entry_exception:
     P1.H = _jim_op1_domain_now;
     P1.L = _jim_op1_domain_now;
     P1 = [P1];
-    R1 = [P1 + 16];         /* which window: 0 or 1 */
-    R3 = 1;
-    R3 = R3 ^ R1;
-    [P1 + 16] = R3;
+    R1 = [P1 + 32];         /* which window: 0 to 3 */
+    R3 = R1;
+    R3 += 1;
+    BITCLR (R3, 2);
+    [P1 + 32] = R3;
     R1 <<= 2;
     R3 = P1;
     R3 = R3 + R1;
     P1 = R3;
     [P1] = R0;              /* the domain's windows as they now are: isolate.c puts them in at its next call */
-    [P1 + 8] = R2;
+    [P1 + 16] = R2;
     R1 >>= 2;
-    R1 += 14;
+    R1 += 12;
     P1.H = _jim_op1_dcplb_misses_module; /* E376: counted apart */
     P1.L = _jim_op1_dcplb_misses_module;
     R3 = [P1];
     R3 += 1;
     [P1] = R3;
-    P1.H = 0xFFE0;          /* entry 12 (the core's 1 KB view) may lie in this page: out, so no two entries overlap */
-    P1.L = 0x0230;
+    P1.H = 0xFFE0;          /* entry 10 (the core's 1 KB view) may lie in this page: out, so no two entries overlap */
+    P1.L = 0x0228;
     R3 = 0;
     [P1] = R3;
     JUMP .Lmiss_write;

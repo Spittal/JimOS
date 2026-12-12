@@ -85,7 +85,7 @@ lent it where it is (`jim_isolate_lend`, the platform's `lend`):
 - Only whole 4 MB pages, and only pages with nothing of the core's in them: between 4 MB and the arena's second
   page, or between 0x03400000 and the arena. The core's write-back page, `.persist`, the code and the arena are
   never lent.
-- The pages are the rotation's (data CPLB entries 2-11), which every call already reads through. While a call of
+- The pages are the rotation's (data CPLB entries 2-9), which every call already reads through. While a call of
   that module is the one being made they are user-writable (CPLB_USER_WR, PRM rev 2.2 Figure 6-24 p6-63); for any
   other module's call they are not. No entry is added.
 - A call's data CPLBs: its context page (13), two of its own pages (14, 15), and the rotation for what it is lent.

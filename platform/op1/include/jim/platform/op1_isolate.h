@@ -14,15 +14,17 @@
  * A module's memory (E252) is pages of the arena, each one data CPLB's size (PRM rev 2.2 p6-54, "Memory Pages": 1 KB,
  * 4 KB, 1 MB or 4 MB, aligned to its size), taken when a state or a bulk needs one and given back when nothing of it is
  * in use: a module that is loaded but placed nowhere holds none.
- * A call's windows, DCPLB entries 13-15 (p6-63; entries never overlap, EXCAUSE 0x27):
- *   13 the context of the call: the audio path's, a 4 KB page (its user stack at the bottom, the core's exchange above
+ * A call's windows, DCPLB entries 11-15 (p6-63; entries never overlap, EXCAUSE 0x27):
+ *   11 the context of the call: the audio path's, a 4 KB page (its user stack at the bottom, the core's exchange above
  *      it); the main loop's, the whole MB 1 (its stack at the bottom, the exchange, the draw window: E331), user-writable
  *      while one of the main loop's calls is made. A stack run past its bottom reaches a guard page, its fault;
- *   14, 15 two of the module's pages: the two its calls last touched. A call that touches another of its pages takes a
- *      miss (crash_entry.S), which puts that page in, in turn; a page that isn't its own is its fault.
- * Entry 12 is the core's own view of the arena (1 KB pages the miss handler maps, crash_entry.S).
+ *   12-15 four of the module's pages: the four its calls last touched (E379: two until then, and a module with a
+ *      state and a bulk of three or four small pages took a miss at almost every access). A call that touches another
+ *      of its pages takes a miss (crash_entry.S), which puts that page in, in turn; a page that isn't its own is its
+ *      fault.
+ * Entry 10 is the core's own view of the arena (1 KB pages the miss handler maps, crash_entry.S).
  * Lent memory (E286): the core's own big memory a module holds for its role (the multitrack's tracks, the album's
- * ring) is outside the arena, in the rotation's 4 MB pages (entries 2-11: user-readable, never user-writable). The
+ * ring) is outside the arena, in the rotation's 4 MB pages (entries 2-9: user-readable, never user-writable). The
  * whole 4 MB pages inside it are lent to the module's domain: while a call of that domain is the one being made the
  * rotation's entries for those pages carry CPLB_USER_WR (p6-63), and no other time. A user-mode write to any other
  * page of the rotation is a protection violation (EXCAUSE 0x23, Table 4-13 p4-43), the module's fault as before.
@@ -45,14 +47,15 @@
 /* An isolated module's memory: the platform's; the core keeps it whole and never reads inside. crash_entry.S reads it
  * (offsets written there), so it lives where a read never misses: the core's write-back page (.sdram) or L1. */
 #define JIM_OP1_PAGES 6u /* pages a module may hold at once */
+#define JIM_OP1_WINDOWS 4u /* of them (a run's small pages each count), in the data CPLBs at once: E379 */
 typedef struct jim_op1_page {
     uint32_t start, end; /* [start, end): 0, 0 when free */
     uint32_t mask;       /* an address in it & mask: its page's (a run of small pages: the 4 KB page's) */
     uint32_t data;       /* its DCPLB descriptor */
 } jim_op1_page;
 typedef struct jim_op1_domain {
-    uint32_t addr[2], data[2]; /* entries 14 and 15 as its calls last left them (data 0: none) */
-    uint32_t next;             /* which of the two the next miss replaces */
+    uint32_t addr[JIM_OP1_WINDOWS], data[JIM_OP1_WINDOWS]; /* entries 12-15 as its calls last left them (data 0: none) */
+    uint32_t next;             /* which of them the next miss replaces */
     jim_op1_page page[JIM_OP1_PAGES];
     uint32_t lent_lo, lent_hi; /* E286: [lo, hi), whole 4 MB pages of the core's memory lent to it (0, 0: none) */
 } jim_op1_domain;
@@ -85,7 +88,7 @@ typedef struct jim_op1_ucall_result {
 } jim_op1_ucall_result;
 
 /* Isolation on: `arena` and `arena2` (0: none), each 4 MB of SDRAM (4 MB aligned) nothing else uses, below 64 MB. The
- * miss handler's rotation then ends at entry 12 and never maps either; the vectors EVT6 (the budget), EVT14 and EVT15
+ * miss handler's rotation then ends at entry 10 and never maps either; the vectors EVT6 (the budget), EVT14 and EVT15
  * (the way back) are set. From the main loop, once. */
 void jim_op1_isolate_init(uint32_t arena, uint32_t arena2);
 int jim_op1_isolate_on(void);

@@ -30,7 +30,7 @@ void jim_op1_dcache_on(void);
 /* DMEM_CONTROL now; the data CPLB misses handled since start. */
 uint32_t jim_op1_cache_dmem(void);
 uint32_t jim_op1_dcache_misses(void);
-/* E376: of them, the core's into the module arena and a module's beyond its two windows. */
+/* E376: of them, the core's into the module arena and a module's beyond its four windows. */
 void jim_op1_dcache_miss_kinds(uint32_t *core, uint32_t *module);
 /* After DMA wrote SDRAM: the cache's copies of [p, p + bytes) invalidated (a line at a time, or the whole cache when
  * that's quicker), so the core reads what the DMA wrote. No-op with the cache off. */

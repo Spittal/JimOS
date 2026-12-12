@@ -980,7 +980,7 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
     jim_str_append(line, sizeof line, " dmiss ");
     jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
     jim_str_append(line, sizeof line, n);
-    { /* E376: of them, the core's into the module arena and the modules' beyond their two windows */
+    { /* E376: of them, the core's into the module arena and the modules' beyond their four windows */
         uint32_t core_misses, module_misses;
         jim_op1_dcache_miss_kinds(&core_misses, &module_misses);
         jim_str_append(line, sizeof line, " (arena ");
