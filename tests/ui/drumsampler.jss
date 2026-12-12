@@ -1,8 +1,7 @@
 # The drum sampler (M5, docs/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
 # cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
-# orange the sensitivity, an orange click applies, a blue click leaves as it was). Recording waits for the
-# host's input delivery (the capability "input"): modules/drumsampler/tests/test_drumsampler.c covers it. Run: jimos test.
-# Goldens: golden/drumsampler-*.png, looked at before committing.
+# orange the sensitivity, an orange click applies, a blue click leaves as it was); then sampling itself.
+# Run: jimos test. Goldens: golden/drumsampler-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two hits, at 0 and 0.3 s
 press drum
@@ -89,3 +88,28 @@ down help
 expect ui help == drum / drumsampler
 expect screen golden/drumsampler-help.png
 up help
+
+# Sampling into the drum sampler (M5; the owner, 2026-12-03: does it work?): a fresh drum sampler, the mic key's
+# sampling page, a key held while the input plays two hits, then the recording cut into 24 parts, one per key, each
+# playing its own.
+instrument drum drumsampler
+press drum
+press mic                                        # the drum sampler's own: its sampling page
+expect ui bar.crumbs == drum / drumsampler
+input wav two_hits.wav                           # 0.6 s from now
+down c4                                          # held: sampling
+wait 1s
+up c4
+wait 300ms
+expect ui drumsampler.length == 1.00 s
+expect ui drumsampler.page == kit
+expect screen golden/drumsampler-recorded.png
+down f3                                          # the first key: the recording's first part
+wait 100ms
+expect audio active
+up f3
+wait 500ms
+down e5                                          # the last key: its last part, the second hit's tail
+wait 100ms
+expect ui drumsampler.key == 24
+up e5

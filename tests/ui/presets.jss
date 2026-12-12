@@ -150,3 +150,17 @@ expect no ui columns.active
 expect ui bar.crumbs == synth / bricks: e.piano
 press t3
 expect ui bar.crumbs == synth / 1/1 drive   # still there
+
+# The left column lists every instrument of the channel, however many (E402: it held eight, and the ninth synth of
+# the default set, hottub, could not be reached)
+down shift
+press s1
+up shift
+press enc1                                  # blue: to the engines
+expect ui columns.active == left
+expect ui left.rows == 9
+expect ui left.selected == bricks
+turn enc4 7                                 # orange scrolls the column
+expect ui left.selected == hottub
+turn enc4 -8
+expect ui left.selected == gears

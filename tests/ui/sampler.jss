@@ -1,6 +1,6 @@
 # The sampler (M5, docs/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
 # host fills its memory and loads it, ADR 0009), played and edited; the sampling page from the mic key, and help on
-# both pages. Recording itself waits for the host's input delivery (the capability "input"): modules/sampler/tests/test_sampler.c covers it.
+# both pages; then sampling itself (the capability "input": the platform's input, monitored or not).
 # Run: jimos test. Goldens: golden/sampler-*.png, looked at before committing.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
@@ -82,3 +82,24 @@ expect screen golden/sampler-sampling.png
 expect visible
 press mic                                        # back
 expect ui sampler.page == sound
+
+# Sampling into the sampler (M5, ADR 0009: an instrument declaring "input" hears the platform's input, monitored or
+# not): a fresh sampler, the mic key's sampling page, a key held while the input plays two tones, then the recording
+# played.
+down synth
+up synth
+instrument synth sampler
+press mic                                        # the sampler's own: its sampling page
+expect ui bar.crumbs == synth / sampler
+input wav two_hits.wav                           # 0.6 s from now: two decaying tones
+down c4                                          # held: sampling
+wait 1s
+up c4
+wait 300ms
+expect ui sampler.page == sound
+expect ui sampler.length == 1.00 s
+expect screen golden/sampler-recorded.png
+down c4
+wait 100ms
+expect audio active                              # the recording played
+up c4

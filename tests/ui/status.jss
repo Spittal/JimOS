@@ -1,7 +1,8 @@
 # The power, time, input and output services (ADR 0020, E244-E247), and the transport, screen and system services
-# (E257-E259) on its second page, through the status utility (modules/status: the services'
-# example, not in the default set; pushed here, isolated as every module that doesn't declare otherwise: E288). Each row is one service's state: the page reads, the core keeps the states current, and a change
-# is on screen at the next frame with nothing asked.
+# (E257-E259) on its second page, through the status utility (modules/status: the services' example, not in the
+# default set; pushed here, isolated as every module that doesn't declare otherwise: E288). Each row is one service's
+# state: the page reads, the core keeps the states current, and a change is on screen at the next frame with nothing
+# asked. Then the power service's USB cable (E277).
 # The simulator's battery is the "battery" command's; its clock counts from 2010-01-01, never set, until "clock".
 
 wait 700ms
@@ -105,3 +106,55 @@ expect screen golden/status-system.png
 turn enc4 -1                                                   # and back
 wait 100ms
 expect ui status.time == no clock
+
+# The power service's USB cable (E277): `usb` is power on the cable, read by the platform (on the OP-1 the USB
+# controller's reading of the cable's power wire), whatever is at its other end; `computer` is a computer talking on
+# it. The simulator's cable is the "usb" command's: power, computer, off, or none (the platform can't tell, as at
+# start: the core then goes by the battery's charging alone, as before E277).
+
+# a platform that can't read the cable: charging is all that says so
+battery 100
+wait 1100ms
+expect ui status.battery == 100 %
+battery 62 charging
+wait 1100ms
+expect ui status.battery == 62 %  charging  usb: power
+
+# one that reads it: no cable
+usb off
+battery 62
+wait 1100ms
+expect ui status.battery == 62 %
+
+# a wall charger, the battery full: nothing charges and nothing talks, the cable still carries power
+battery 100
+usb power
+wait 1100ms
+expect ui status.battery == 100 %  usb: power
+
+# a charger, charging
+battery 62 charging
+wait 1100ms
+expect ui status.battery == 62 %  charging  usb: power
+
+# a computer talking on the cable, charging and then full
+usb computer
+wait 1100ms
+expect ui status.battery == 62 %  charging  usb: computer
+battery 100
+wait 1100ms
+expect ui status.battery == 100 %  usb: computer
+
+# the computer asleep (no traffic): power still
+usb power
+wait 1100ms
+expect ui status.battery == 100 %  usb: power
+
+# the cable out while the gauge still says it charges (it is read every few seconds): charging is cable power
+battery 62 charging
+usb off
+wait 1100ms
+expect ui status.battery == 62 %  charging  usb: power
+battery 62
+wait 1100ms
+expect ui status.battery == 62 %

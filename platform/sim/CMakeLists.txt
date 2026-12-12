@@ -80,12 +80,12 @@ function(jim_sim_test_jmod m version)
     DEPENDS jim_sim_${m} ${manifest} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
   set(jim_sim_test_${m}_${version} ${out} PARENT_SCOPE)
 endfunction()
-# And, for the services' sessions (ADR 0020), other versions of files to push over the default set's: input_radio
-# 1.0.1 (tests/ui/radio_isolated.jss); metronome 1.0.1 (tests/ui/services_isolated.jss: the transport) and drive
-# 3.0.0, whose manifest there declares "screen-set". For tests/ui/privileges.jss (E276, E288): the status utility and
-# the drive, each under a manifest that declares privileges without needing to.
+# And, for the services' sessions (ADR 0020), other versions of files to push over the default set's: metronome
+# 1.0.1 (tests/ui/services_isolated.jss: the transport) and drive 3.0.0, whose manifest there declares "screen-set".
+# For tests/ui/privileges.jss (E276, E288): the status utility and the drive, each under a manifest that declares
+# privileges without needing to.
 foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0
-        input_radio:1.0.1 metronome:1.0.1)
+        metronome:1.0.1)
   string(REPLACE ":" ";" mv ${v})
   list(GET mv 0 m)
   list(GET mv 1 version)

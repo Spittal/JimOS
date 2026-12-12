@@ -79,3 +79,12 @@ down help
 expect ui help == input / fm radio
 expect screen golden/radio-help.png
 up help
+
+# white: the input's gain, asked of the input service (E246)
+turn enc3 3
+wait 200ms
+expect ui input.gain == +3 dB
+
+# all of it isolated (ADR 0020, E243): the default set's file declares "radio" and "input", and its tune, seek and
+# gain left its calls as requests the core took after each call
+expect log module: loaded org.jimos.input.radio (disk), isolated
