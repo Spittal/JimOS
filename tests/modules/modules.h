@@ -2,7 +2,7 @@
  * The core's test modules (docs/plans/modules-equal.md, phase 4; the owner, 2026-12-12: "Test modules for core is
  * fine. As long as they are small and efficient."): one for each kind the core's tests need a module of, each as small
  * as its use allows, so the core is tested without any module a person would install, and no such module's sound or
- * page can fail a core test. Never bundled, never in the SDK, never on a unit: built for the simulator (the seed
+ * page can fail a core test. Never bundled, never on a unit: built for the simulator (the seed
  * "tests": platform/sim) and, where a Blackfin test loads one, as a module file there (tests/CMakeLists.txt).
  *
  * Each is one source, <name>.c, and a module.json. Its id and name are TEST_ID and TEST_NAME, so the build can make a

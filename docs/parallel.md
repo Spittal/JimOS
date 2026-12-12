@@ -127,7 +127,7 @@ always yours to add.
 | **Core / ABI** | `core/engine` (`module.h`: the module ABI), `core/os`, `core/hal/include` (with Platform for the device side) | no: the simulator |
 | **UI kit** | `core/ui`, `core/gfx` | no |
 | **Tooling** | `tools/jimos.py`'s simulator verbs, `platform/sim`, `platform/host`, module files and `jimos push` on the host side, `jimos new/dev` | no |
-| **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/` with its tests, its sessions (`tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
+| **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/` with its tests, its sessions (`modules/<name>/tests/ui/`) and its plan | no: hands device checks to Platform |
 
 Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
 target), `docs/experiments/README.md` (your own entries), and `docs/plans/` (your lane's plan).

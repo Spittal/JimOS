@@ -782,7 +782,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
         draw_list(s, c, bar - scroll);
     }
     jim_fill(c, 0, bar, c->width, c->height, JIM_BLACK); /* under the bottom bar: nothing slides there */
-    /* for sessions (tests/ui) */
+    /* for its sessions (tests/ui) */
     char n[12];
     jim_decimal(n, s->step);
     jim_ui_note("stack.step", n, 0, 0, 0, 0);

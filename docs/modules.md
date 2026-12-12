@@ -77,11 +77,11 @@ JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
 - The log says `loaded com.example.hum (sim), isolated`, then your line: `com.example.hum: hello from hum`.
 - `./jimos sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it runs: push
   again and the new build replaces the old at once. From the SDK alone, `jimos-module push hum` puts it there too.
-- `instrument synth NAME` (or `drum`) is the simulator's shortcut for an instrument. Any other type is chosen as its
-  owner chooses it, with the keys in the table: an effect with
+- `instrument synth NAME` (or `drum`; a name or an id) is the simulator's shortcut for an instrument. Any other
+  type is chosen as its owner chooses it, with the keys in the table: an effect with
   `--do "press synth; down shift; press t3; up shift; press enc4; turn enc4 40; press enc4"`.
-- `./jimos test` (the sessions in `tests/ui/`) doesn't see what you pushed, on purpose: a session loads what it
-  needs itself, with `module load PATH`.
+- `./jimos test` (the core's sessions, `tests/ui/`) and a module's own sessions don't see what you pushed, on
+  purpose: a session says itself what is installed.
 - To try it as an installed module, read at the simulator's start as the unit reads its own:
   `./jimos module install ~/hum --target sim --store DIR`, then `./jimos sim --store DIR`.
 
@@ -1603,6 +1603,8 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
 - The test modules are the SDK's (`host/sim/jmod/test/`, the set `seed-tests.bin`; in a tree, `tests/modules/`).
   They are the simulator's files only: never bundled, never on a unit. No other author's module is in the session,
   so a change to someone else's module can't fail yours.
+- `module load self` in a session loads your module's file again, as a push does: after `boot seed none` and other
+  `module load` lines it puts yours behind them.
 - A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules with
   yours after them (the test modules fill the places); `boot seed bundled` JimOS's bundled set, as on a unit your
   module was installed on.
@@ -1617,8 +1619,8 @@ with your module and runs it before a module file is written. A module whose sta
 
 `jimos sdk check` proves the whole of this on one of the tree's modules: `modules/metronome` copied out beside a
 freshly exported SDK, built there, its C tests and its session passed with the SDK alone (about 3 s).
-`jimos sdk check --all` does it for every folder of `modules/` and prints which pass (about 20 s; not in
-`scripts/check.sh`).
+`jimos sdk check --all` does it for every folder of `modules/`, C tests and sessions, and prints which pass (about
+half a minute; not in `scripts/check.sh`).
 
 ## JimOS's own modules: the tree's `modules/`
 

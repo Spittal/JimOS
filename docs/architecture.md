@@ -119,7 +119,7 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
 | Tier | Runs | Proves | Speed |
 |---|---|---|---|
 | Host | native tests, WAV renders | logic, sound, golden output | instant |
-| Simulator | `jimos-sim` sessions (`tests/ui/*.jss`): the whole OS, headless | UI, input handling, golden screens, the log | instant |
+| Simulator | `jimos-sim` sessions (the core's in `tests/ui/`, a module's in its folder): the whole OS, headless | UI, input handling, golden screens, the log | instant |
 | Blackfin simulator | the same tests via `bfin-elf-run` | bit-exactness on the real ISA; cycle estimates (see below) | seconds |
 | Hardware | the device | the truth: cache and SDRAM timing, analogue audio | rare, gated by SAFETY.md |
 

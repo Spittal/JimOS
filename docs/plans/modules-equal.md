@@ -1,6 +1,7 @@
 # Plan: every module equal, on a solid core
 
-**Status:** in progress, 2026-12-12. Phases 0 to 3 are done (E406); 4 and 5 are at work.
+**Status:** done, 2026-12-12. Phases 0 to 3 are E406; 4 and 5 followed it. The done-when at the end holds; what is
+left is under "Where things stand".
 
 The owner, 2026-12-12: *there should be nothing that separates these default modules from any module anyone else
 installs, basically at all.* JimOS's own modules are modules like anyone's. The firmware package installs a set of
@@ -31,19 +32,41 @@ itself, and names no module.
 - **The core tests the core with test modules** kept with the tests: small, quick, never bundled.
 - **One version:** `JIM_OS_VERSION`. A package is `JIMOS-<version>.OP1`; no second number in the build files.
 
-## Where things stand (after E406)
+## Where things stand (2026-12-12, all six phases done)
 
-**On the unit, already equal** (ADR 0018, `core/os/src/modules.c`): a bundled module is a `.jmod` file the package
-seeds into `modules/` on a new version's first start, loaded exactly as an installed one; none of the repository's
-modules is privileged; one you remove is never written back, one you replace never overwritten. One left untouched
-is updated by a newer firmware's copy: an update channel, not a privilege. The core never names a module.
+**On the unit, equal** (ADR 0018, `core/os/src/modules.c`): a bundled module is a `.jmod` file the package seeds into
+`modules/` on a new version's first start, loaded exactly as an installed one; none of the repository's modules is
+privileged; one you remove is never written back, one you replace never overwritten. One left untouched is updated
+by a newer firmware's copy: an update channel, not a privilege. The core never names a module.
 
-**In the repository, not equal:**
-1. **Module tests outside their folder:** `tests/test_time_screens.c` (metronome, endless, arp), `test_drum_env.c`
-   (drumsampler, drumsynth), `test_inputs.c` (the four inputs); and all but one session are in `tests/ui/`.
-2. **Module tests reaching past the SDK:** the tape's test links the core (`jim_os`).
-3. **Core tests leaning on real modules:** `test_graph.c` (eq, drive), `test_sound_format.c` (gears, bricks,
-   drumsynth), `test_modfile.c` (chef), and nearly every session.
+**In the repository, equal:**
+1. **A module's tests are in its folder.** Its C tests in `modules/<name>/tests/`, its sessions in
+   `modules/<name>/tests/ui/` with their goldens and their data. `./jimos module test DIR` and the ctest
+   `ui_module_<name>` run the sessions; `./jimos test` runs the core's alone (`tests/ui/`).
+2. **A module's tests need the SDK alone.** `jimos sdk check --all` copies every folder of `modules/` out beside a
+   freshly exported SDK, builds it and runs its C tests and its sessions there: all 44 pass, in about half a minute.
+   Every module has a test.
+3. **A module's session runs among the test modules,** not the bundled set: the module under test is installed
+   first, so it fills its kind's place, and `tests/modules/`' set fills the rest (docs/modules.md, "Sessions"). The
+   SDK carries the test modules' simulator files and their sets. A change to one module's sound or page fails that
+   module's tests and no other's: shown with gears' cutoff (its C test and its session, nothing else) and the tape's
+   page (its session, nothing else).
+4. **The core's tests use the test modules alone.** No core C test links a real module; no session in `tests/ui/`
+   loads one. The simulator (`platform/sim/main.c`) names no module: an instrument is chosen by name or id, a file
+   by its path.
+
+**The ties that are left,** each a session about two modules working together, saying so at its top and loading the
+other with `module load`:
+- `modules/sampler/tests/ui/sampler_input.jss` and `modules/drumsampler/tests/ui/drumsampler_input.jss` load the
+  library: it is the only input that hands an instrument a sample.
+- `modules/library/tests/ui/library_sampler.jss` loads the sampler: the library's side of the same hand-over needs
+  an instrument that takes a sample.
+- `modules/mixer/tests/ui/mixer_stereo.jss` loads the tape: the mixer's linked strips need a multitrack that links
+  pairs.
+
+A test module that takes a sample, one that hands one over and one whose tracks link in pairs would end them. A
+test module that takes a sample would also let `modules/drumsampler/tests/ui/restore_quiet.jss` (the core's restore
+with a sample that loads over many passes) be the core's.
 
 ## The phases
 
@@ -81,7 +104,8 @@ is updated by a newer firmware's copy: an update channel, not a privilege. The c
 ### 4. The core tests the core
 
 - `tests/modules/`: a few test modules, one for each kind the core's tests need, each as small as its test allows.
-  Never bundled, never in the SDK's examples.
+  Never bundled, never in the SDK's examples (the SDK carries their simulator files: phase 5's sessions run among
+  them).
 - `test_graph`, `test_sound_format`, `test_modfile` and the core's sessions move onto them; their goldens are made
   again, each PNG looked at.
 - `scripts/check.sh --device` runs the core's Blackfin tests; a module's run only if its folder asks.
@@ -90,6 +114,8 @@ is updated by a newer firmware's copy: an update channel, not a privilege. The c
 
 - One module at a time: its C tests and its sessions into `modules/<name>/tests/` (`tests/ui/*.jss`, goldens beside
   them), built with the SDK alone.
+- A module's session runs with the module under test and the test modules, not the bundled set; a session about one
+  particular other module loads it and says why.
 - `scripts/check.sh` checks a module here as any author's CI would: its manifest, its build, its own tests.
 
 ## Order

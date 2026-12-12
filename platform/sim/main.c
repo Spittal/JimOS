@@ -58,9 +58,9 @@
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
  *   cpu PERMILLE|none        the audio's load reads PERMILLE (of its time) from now, as if measured: the bottom bar's
  *                            meter, the guard's refusals (jim_os_cpu_pretend); "none": not measured, as at start
- *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
- *                            its instruments (gears, sampler; drumsynth, drumsampler), with a sample if given (its path: samples/x.wav)
- *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
+ *   instrument synth|drum NAME|ID [SAMPLE]  a channel's source at run time (jim_os_set_source): one of the
+ *                            instruments installed for it, by its name or its id, with a sample if given (its path
+ *                            in the store: samples/x.wav)
  *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
  *   store put FILE PATH      a file (relative to the script; build:FILE beside jimos-sim) into the store at PATH (the
  *                            rest of the line; ADR 0009)
@@ -92,8 +92,8 @@
  *                            for its second encoder: unused, ADR 0020 section 4; ID: an installed synth's id), the
  *                            shell restarted
  *
- * Sound (E48): the core plays the gears engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
- * frames a ms); --wav writes the whole session as a 16-bit stereo WAV.
+ * Sound (E48): what the installed modules play, rendered on the virtual clock (44.1 frames a ms); --wav writes the
+ * whole session as a 16-bit stereo WAV.
  *
  * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right 3 columns and the bottom
  * 13 rows, which its bezel covers (measured with the safe-area finder, E42). --safe sets another; --size alone makes it the whole screen.
@@ -447,7 +447,7 @@ static void wav_header(FILE *f, uint32_t frames)
     fseek(f, 0, SEEK_END);
 }
 
-/* Sampler hook: --input WAV, the platform's input (mic or line) for the whole session, from its first frame (16-bit
+/* --input WAV: the platform's input (mic or line) for the whole session, from its first frame (16-bit
  * PCM, mono or stereo, 44.1 kHz); silence after its end. */
 static int16_t *input_frames; /* interleaved stereo */
 static int32_t input_half_db; /* M7: the input gain (jim_hal_input_gain), applied digitally here */
@@ -523,7 +523,7 @@ static void render_audio(void)
     static q31 left[JIM_OS_AUDIO_MAX], right[JIM_OS_AUDIO_MAX];
     while (audio_frames < due) {
         const uint32_t n = due - audio_frames < JIM_OS_AUDIO_MAX ? (uint32_t)(due - audio_frames) : JIM_OS_AUDIO_MAX;
-        if (input_frames) { /* Sampler hook: --input */
+        if (input_frames) { /* --input */
             static q31 in_left[JIM_OS_AUDIO_MAX], in_right[JIM_OS_AUDIO_MAX];
             for (uint32_t i = 0; i < n; i++) {
                 const uint64_t at = audio_frames + i - input_start;
@@ -1301,7 +1301,7 @@ static void run_line(char *line)
             jim_os_set_engine(installed, engine_state, sizeof engine_state);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
-    } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */
+    } else if (!strcmp(command, "instrument") && a) { /* a channel's source at run time, by name or id */
         char *what = strtok(0, " \t\r\n");
         char *sample = strtok(0, "\r\n");
         const jim_unit unit = !strcmp(a, "drum") ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
@@ -1320,29 +1320,17 @@ static void run_line(char *line)
         if (jim_os_set_source(unit, chosen, 0, 0, 0, 0, sample) != 0) {
             bad_command("instrument: %s refused", what);
         }
-    } else if (!strcmp(command, "input") && a) { /* Sampler hook: the input channel's source */
-        static uint64_t library_state[256];
-        static void *library_memory;
-        if (!strcmp(a, "wav")) { /* the platform's input from now on: a WAV (relative to the script), as --input */
-            char path[1024];
-            const char *file = strtok(0, "\r\n");
-            snprintf(path, sizeof path, "%s%s", file && file[0] == '/' ? "" : script_dir, file ? file : "");
-            if (!file || load_input(path) != 0) {
-                bad_command("input wav FILE: a 16-bit 44.1 kHz WAV, not '%s'", file ? file : "");
-            }
-            input_start = audio_frames;
-            return;
+    } else if (!strcmp(command, "input") && a) { /* the platform's input from now on: a WAV, as --input */
+        char path[1024];
+        const char *file = strtok(0, "\r\n");
+        if (strcmp(a, "wav")) {
+            bad_command("input wav FILE, not '%s'", a);
         }
-        if (strcmp(a, "library")) {
-            bad_command("input library|wav FILE, not '%s'", a);
+        snprintf(path, sizeof path, "%s%s", file && file[0] == '/' ? "" : script_dir, file ? file : "");
+        if (!file || load_input(path) != 0) {
+            bad_command("input wav FILE: a 16-bit 44.1 kHz WAV, not '%s'", file ? file : "");
         }
-        const jim_module *library = jim_os_module_find("org.jimos.library");
-        if (!library) {
-            bad_command("input library: the library isn't installed%s", "");
-        }
-        library_memory = library_memory ? library_memory : calloc(1, library->bulk_size);
-        jim_os_set_module(JIM_SLOT_INPUT, library, library_state, sizeof library_state, library_memory,
-                          library_memory ? library->bulk_size : 0u);
+        input_start = audio_frames;
     } else if (!strcmp(command, "switch") && a) {
         if (strcmp(a, "off") && strcmp(a, "on")) {
             bad_command("switch off|on, not '%s'", a);
@@ -1662,7 +1650,7 @@ int main(int argc, char **argv)
                 return 2;
             }
             wav_header(wav, 0);
-        } else if (!strcmp(argv[i], "--input") && i + 1 < argc) { /* Sampler hook */
+        } else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             if (load_input(argv[++i]) != 0) {
                 fprintf(stderr, "jimos-sim: --input needs a 16-bit 44.1 kHz WAV: %s\n", argv[i]);
                 return 2;

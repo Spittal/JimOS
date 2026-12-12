@@ -10,11 +10,11 @@ usage:
                            unit and its file read back (scripts/check.sh; tests/test_module_scaffold.py does the
                            simulator's half, a ctest a type); and one of this tree's modules (modules/metronome)
                            copied out beside it, built and tested there with the SDK alone: its C tests (the module
-                           host among them) and its session against its goldens
+                           host among them) and its session against its goldens, among the test modules
   jimos sdk check --all    the measure of "a module copied out of this repository builds and passes its tests with
                            the SDK alone" (docs/plans/modules-equal.md): EVERY folder of modules/ copied out beside a
-                           freshly exported SDK, built and tested there with it alone; a table of which pass, and why
-                           each of the others doesn't. About a minute; not in scripts/check.sh. 1 if any fails
+                           freshly exported SDK, built and tested there with it alone (its C tests, then its sessions among the test
+                           modules); a table of which pass, and why each of the others doesn't. About half a minute; not in scripts/check.sh. 1 if any fails
 
 What DIR holds:
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
@@ -363,8 +363,8 @@ def check_all() -> int:
             return name, False, f"test: {len(ran)} of its {c_tests + sessions} tests and sessions ran", text
         if not ran:
             return name, True, "built; it has no tests in its folder", ""
-        return name, True, f"built; {c_tests} C test{'s' if c_tests != 1 else ''}" + \
-            (f", {sessions} session{'s' if sessions != 1 else ''}" if sessions else ""), ""
+        counts = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in ((c_tests, "C test"), (sessions, "session")) if n]
+        return name, True, "built; " + ", ".join(counts), ""
 
     with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-all-") as tmp:
         work = Path(tmp).resolve()

@@ -49,7 +49,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 ## Commands
 
 ```sh
-./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
+./jimos test                # the core's simulator sessions (tests/ui/*.jss): the whole OS, headless, on the test modules, against goldens
 ./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR (--device: in the Blackfin simulator too), check DIR, build DIR; install|remove|push --target device|sim (ADR 0018)
 ./jimos module bench gears [--out run.json]   # what a module costs as the unit runs it: its .jmod in the core in the Blackfin simulator, every setting at each end, its screen (E404); DIR, ID or FILE.jmod
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
@@ -71,7 +71,7 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos module new hum [--kind KIND] [DIR]   # a working module of any type but tape, mixer, recorder, in its own folder (docs/modules.md, "Your first module"); build, test, push DIR
 ./jimos module push DIR --target sim   # into the folder jimos sim, ui, screenshot and record watch (remove ID --target sim); jimos test never sees it
 ./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
-./jimos sdk check --all         # every module copied out, built and tested with the SDK alone: which pass (~20 s)
+./jimos sdk check --all         # every module copied out, built and tested (C tests, sessions) with the SDK alone: which pass (~30 s)
 ./jimos perf capture run.json   # the unit's 10 s report lines as a run (reads the log only); perf sim: the cycle benchmark's; perf diff A B (E373)
 python3 -I tools/synths_report.py LOG   # a jimos-os-synths run's log as a table: each synth at rest, one note, eight (E398; reads a file)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
@@ -227,14 +227,15 @@ no flags (ADR 0020, section 3; docs/modules.md, "The manifest by type").
   which key does what, how a list scrolls. Read the OP-1 guide v2.2 (`local/datasheets/`) first; the JimOS way
   only where the owner chose it (docs/plans/ui-kit.md).
 - Build and check in the simulator first (ADR 0006): write or extend a
-  session in `tests/ui/`, run `./jimos test`, look at the screenshots.
+  session, run it, look at the screenshots. The core's sessions are in `tests/ui/` (`./jimos test`); a module's
+  are in its folder, `modules/<name>/tests/ui/`, run among the test modules (`./jimos module test DIR`).
 - **The core's tests use the core's test modules** (`tests/modules/`: small ones, a kind each, ids `test.<name>`;
   never bundled, never on a unit), never a real module (the owner, 2026-12-12): a core session starts with
   `boot seed tests` (or another of their sets, tests/modules/CMakeLists.txt), a core C test links `jim_test_<name>`.
   A real module's sound or page must be free to change without failing a core test. A session about one module is
   that module's own.
-- New goldens: `./jimos test --update-goldens NAME`, then look at every
-  changed PNG before committing; a golden is a claim that the screen is right.
+- New goldens: `./jimos test --update-goldens NAME` (a module's: `./jimos module test DIR --update-goldens`), then
+  look at every changed PNG before committing; a golden is a claim that the screen is right.
 - Draw with the UI kit (`jim/ui.h`) so what is drawn is recorded (`expect ui`).
 - The core reaches hardware only through `jim/hal.h`; device code stays in
   `platform/op1`.
