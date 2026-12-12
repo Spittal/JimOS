@@ -3,6 +3,7 @@
 # simulator has no USB: the computer never comes, so the page waits for one, and a mode key leaves at once (with a
 # computer that hasn't ejected, a mode key asks first; on the unit, E159).
 
+boot seed tests                             # the core's test modules (tests/modules)
 store put two_hits.wav samples/two hits.wav
 
 down shift

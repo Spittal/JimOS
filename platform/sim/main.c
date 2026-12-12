@@ -86,8 +86,9 @@
  *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
  *   store slow MS            the storage takes a read or a write only every MS ms (E303); store fail: none;
  *                            store well: as it was
- *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed names no parameter
- *                            for its second encoder: unused, ADR 0020 section 4), the shell restarted
+ *   module probe|unnamed|ID  the synth slot's module (M4.2: probe exercises the controls; unnamed names no parameter
+ *                            for its second encoder: unused, ADR 0020 section 4; ID: an installed synth's id), the
+ *                            shell restarted
  *
  * Sound (E48): the core plays the gears engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
  * frames a ms); --wav writes the whole session as a 16-bit stereo WAV.
@@ -137,7 +138,7 @@ static uint32_t wav_frames;
 static int32_t recent[PEAK_WINDOW]; /* |sample| peaks of the last 100 ms, a ring */
 static int32_t recent_sum[PEAK_WINDOW]; /* and left + right, as they were (expect audio pitch) */
 static uint32_t recent_at;
-static uint64_t gears_state[4096 / 8];
+static uint64_t engine_state[4096 / 8];
 static int json;
 static char *log_lines[LOG_KEEP];
 static int log_count;
@@ -1276,14 +1277,12 @@ static void run_line(char *line)
             jim_os_set_engine(&jim_module_probe, probe_state, sizeof probe_state);
         } else if (!strcmp(a, "unnamed")) {
             jim_os_set_engine(&jim_module_unnamed, probe_state, sizeof probe_state);
-        } else if (!strcmp(a, "gears")) {
-            const jim_module *gears = jim_os_module_find("org.jimos.gears");
-            if (!gears) {
-                bad_command("module gears: gears isn't installed%s", "");
+        } else { /* an installed module, by its id */
+            const jim_module *installed = jim_os_module_find(a);
+            if (!installed) {
+                bad_command("module probe|unnamed|ID: '%s' isn't installed", a);
             }
-            jim_os_set_engine(gears, gears_state, sizeof gears_state);
-        } else {
-            bad_command("module probe|gears, not '%s'", a);
+            jim_os_set_engine(installed, engine_state, sizeof engine_state);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
     } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */

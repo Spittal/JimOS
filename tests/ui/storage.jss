@@ -3,9 +3,10 @@
 # blocks, the total. No actions yet. The simulator's numbers are made up (marked "simulated"): a unit's drive, the
 # session's files plus 350 MB as a unit's content. Being read for the first 600 ms, as the unit mounts.
 
+boot seed tests                             # the core's test modules (tests/modules)
 store put two_hits.wav samples/two hits.wav                 # 52,964 bytes each
 store put two_hits.wav samples/another.wav
-store put data/gears-warm.jsnd sounds/synth/org.jimos.gears/warm.jsnd
+store put data/warm.jsnd sounds/synth/test.tone/warm.jsnd
 store put two_hits.wav album/recording.wav
 
 down shift

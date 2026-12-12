@@ -1,5 +1,6 @@
 # The battery running low (E83): a page for 10 s, then standby (black, notes released, keys ignored).
 
+boot seed tests                             # the core's test modules (tests/modules)
 down c4
 wait 200ms
 battery 3 low

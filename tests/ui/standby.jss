@@ -1,6 +1,7 @@
 # The power switch off while USB powers the unit (E73, E74): standby. Held notes are released, the screen goes
 # black, keys do nothing, no screensaver; switched on again, the OS carries on where it was.
 
+boot seed tests                             # the core's test modules (tests/modules)
 press drum
 down c4
 wait 200ms

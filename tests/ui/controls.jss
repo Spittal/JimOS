@@ -1,5 +1,6 @@
 # The module ABI's controls (M4.2): a shift layer of parameters and encoder taps, through the probe module.
 
+boot seed tests                             # the core's test modules (tests/modules)
 module probe
 down shift                       # the probe draws its own screen: force the standard one (settings)
 press help
@@ -49,15 +50,9 @@ turn enc1 2
 expect ui encoder.enc1 == 9
 up enc1
 up shift
-module gears
-# Gears draws its own screen (E157); the rest reads the synth page's encoder bars: the simple view (settings)
-down shift
-press help
-up shift
-turn enc4 1                                 # force simple synth view
-turn enc3 1                                 # on
+module test.tone                 # an installed synth again: its own layers
 press synth
-expect ui label.enc1 == shape
-down shift                       # gears' shift layer: the sub on blue (the probe's layer is above)
-expect ui label.enc1 == sub
+expect ui label.enc1 == level
+down shift                       # the tone's shift layer: the width on blue (the probe's layer is above)
+expect ui label.enc1 == width
 up shift

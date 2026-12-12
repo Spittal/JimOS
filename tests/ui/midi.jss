@@ -1,6 +1,7 @@
 # USB MIDI (M7, docs/plans/m7-full-hardware.md): notes from outside play what the keyboard plays, at their velocity;
 # a note on with velocity 0 is a note off; the keyboard's own notes go out as MIDI (channel 1).
 
+boot seed tests                             # the core's test modules (tests/modules)
 press synth
 wait 300ms
 expect audio silent

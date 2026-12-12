@@ -1,5 +1,6 @@
 # The settings page (the owner, 2026-12-01): shift + help opens it; a list, orange (enc4) scrolls as every list, white (enc3) edits (the owner, 2026-12-02); a mode key leaves it (the owner, 2026-12-02: no blue back at the top), an orange click is the next page (none yet).
 
+boot seed tests                             # the core's test modules (tests/modules)
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 down shift
@@ -7,7 +8,7 @@ press help
 up shift
 expect ui bar.mode == settings
 expect no ui bar.back                # the top: nothing to go back to (a mode key leaves)
-expect ui list.rows == 6                # its own five, then the loaded modules with settings (the tape)
+expect ui list.rows == 6                # its own five, then the loaded modules with settings (the reel)
 expect ui list.selected == screen timeout
 expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
 expect visible
@@ -35,22 +36,22 @@ turn enc4 2
 expect ui list.selected == utilities   # the utilities (ABI 7 amendment, the owner, 2026-12-07)
 expect ui list.value == >             # it opens something: the orange arrow
 turn enc4 1                     # a module's row: its settings in a column beside the rows (the owner, 2026-12-04)
-expect ui left.selected == tape
+expect ui left.selected == reel
 expect ui columns.active == left
-expect ui right.0 == stop inertia: 0.75 s
-expect ui right.1 == loop's end: stops rec
-expect screen golden/settings-tape.png
+expect ui right.0 == speed: slow
+expect ui right.1 == at the end: stops
+expect screen golden/settings-module.png
 press enc4                      # an orange click: into its settings
 expect ui columns.active == right
 turn enc3 1                     # white changes the one highlighted
-expect ui right.0 == stop inertia: 1.5 s
+expect ui right.0 == speed: fast
 turn enc4 1
 turn enc3 1
-expect ui right.1 == loop's end: overdubs
+expect ui right.1 == at the end: loops
 press enc1                      # a blue click: back to the rows
 expect ui columns.active == left
 press tape
-expect ui tape.loop_rec == overdub   # the tape has it
+expect ui reel.end == loops          # the module has it
 down shift
 press help
 up shift

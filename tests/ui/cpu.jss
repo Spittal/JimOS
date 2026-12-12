@@ -3,6 +3,7 @@
 # yellow from 60%, red from 80% (where the core refuses to add an effect). Where nothing measures it (the simulator,
 # but for its "cpu" command) there is no meter. Run: jimos test. Goldens: golden/cpu-*.png.
 
+boot seed tests                             # the core's test modules (tests/modules)
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 battery 94
@@ -26,7 +27,7 @@ press t3
 up shift
 press enc4
 press enc4
-expect ui bar.status == can't add drive
+expect ui bar.status == can't add gain
 expect log refused: over budget
 cpu none
 wait 1100ms

@@ -2,6 +2,7 @@
 # black but for the JimOS logo bouncing around the safe area, changing colour at each bounce; the first input only
 # wakes the screen.
 
+boot seed tests                             # the core's test modules (tests/modules)
 down shift
 press help
 up shift

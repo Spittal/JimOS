@@ -5,7 +5,9 @@
 # list splits into two columns, the list and the effects that can be added (the owner, 2026-12-03): an orange click
 # enters them, orange scrolls them, an orange click adds one, a blue click goes back to the list; shift + orange click
 # deletes after a pop-up; help explains the row. The modulators (T4) work the same (m5_pages.jss). Run: jimos test.
-# Goldens: golden/effects-*.png.
+# Goldens: golden/effects-*.png. On the core's test modules (tests/modules): two effects, gain and gain 2, each listing
+# its mix on white.
+boot seed tests
 
 # Synth: no effects yet
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
@@ -19,7 +21,7 @@ expect visible
 down help
 expect ui help == synth / no effects
 expect ui hint.0 == 1: sound | shift: list                # E104: keys as icons, never "shift + T3"; nothing added from here
-expect ui hint.1 == 2: voice | shift: list
+expect ui hint.1 == 2: style | shift: list
 expect ui hint.2 == 3: effects | shift: list
 expect ui hint.3 == 4: mods | shift: list
 up help
@@ -33,7 +35,7 @@ expect ui bar.back == blue
 expect ui left.rows == 1                     # on "add new effect": two columns, what can be added beside the list
 expect ui left.0 == add new effect
 expect ui columns.active == left
-expect ui right.0 == drive
+expect ui right.0 == gain
 expect screen golden/effects-add-hover.png
 down help
 expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
@@ -44,63 +46,63 @@ up help
 press enc4                                  # orange click: into the effects to add
 expect ui bar.crumbs == synth / add effect
 expect ui columns.active == right
-expect ui right.0 == drive
-expect ui right.1 == eq
-expect ui right.selected == drive
-press enc4                                  # orange click: add the drive, straight to its page
-expect ui bar.crumbs == synth / 1/1 drive
-expect log added drive
-expect ui label.enc1 == drive
-expect ui encoder.enc1 == 40
-turn enc1 10
+expect ui right.0 == gain
+expect ui right.1 == gain 2
+expect ui right.selected == gain
+press enc4                                  # orange click: add the gain, straight to its page
+expect ui bar.crumbs == synth / 1/1 gain
+expect log added gain
+expect ui label.enc1 == gain
 expect ui encoder.enc1 == 50
+turn enc1 10
+expect ui encoder.enc1 == 60
 down c4
 wait 200
 expect audio active
 up c4
 
-# Back to the list, and add the EQ after it
+# Back to the list, and add the second after it
 down shift
 press t3
 up shift
 expect ui list.rows == 2
-expect ui row.0 == drive
-expect ui list.selected == drive            # the list opens on the effect shown
+expect ui row.0 == gain
+expect ui list.selected == gain            # the list opens on the effect shown
 turn enc4 1
 expect ui left.selected == add new effect
 press enc4
 turn enc4 1
-expect ui right.selected == eq
+expect ui right.selected == gain 2
 press enc1                                  # blue click: back to the list
 expect ui bar.crumbs == synth / effects
 expect ui columns.active == left
-expect ui right.selected == eq              # where it was
+expect ui right.selected == gain 2              # where it was
 press enc4
 press enc4
-expect ui bar.crumbs == synth / 2/2 eq
+expect ui bar.crumbs == synth / 2/2 gain 2
 
 # T3 shows the effect last shown; T1 the sound
 press t1
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 press t3
-expect ui bar.crumbs == synth / 2/2 eq
+expect ui bar.crumbs == synth / 2/2 gain 2
 
-# The list's rows show each effect's listed control as a bar; the drive and the EQ list their mix on orange
+# The list's rows show each effect's listed control as a bar; these two list their mix on white
 down shift
 press t3
 up shift
-expect ui list.selected == eq
+expect ui list.selected == gain 2
 expect ui list.white == 100
-turn enc3 -30                               # white: the EQ's dry/wet
+turn enc3 -30                               # white: its mix
 expect ui list.white == 70
-turn enc2 5                                 # green: the EQ lists nothing there
+turn enc2 5                                 # green: it lists nothing there
 expect ui list.white == 70
 turn enc4 -1
-expect ui list.selected == drive
-turn enc3 -50                               # the drive's mix
+expect ui list.selected == gain
+turn enc3 -50                               # the first's mix
 expect ui list.white == 50
 down help
-expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
+expect ui help == effects / gain           # the row: blue, then the bars' encoders, then orange's clicks
 expect ui hint.0 == blue click: back
 expect ui hint.1 == white turn: mix
 expect ui hint.2 == white click: on, off   # the owner: white's click turns it off or on
@@ -109,59 +111,59 @@ expect ui hint.4 == orange click: open it | shift: delete it
 expect visible
 up help
 expect screen golden/effects-list.png
-press enc4                                  # orange click: open the drive
-expect ui bar.crumbs == synth / 1/2 drive
+press enc4                                  # orange click: open the gain
+expect ui bar.crumbs == synth / 1/2 gain
 expect ui encoder.enc3 == 50                # its mix, as turned on the list
-expect ui encoder.enc1 == 50                # its drive, as left
+expect ui encoder.enc1 == 60                # its gain, as left
 
-# Shift + blue moves the drive after the EQ
+# Shift + orange moves the first after the second
 down shift
 press t3
 turn enc4 1
 up shift
-expect ui row.0 == eq
-expect ui row.1 == drive
-expect ui list.selected == drive
+expect ui row.0 == gain 2
+expect ui row.1 == gain
+expect ui list.selected == gain
 turn enc4 1
 down shift
 turn enc4 1                                 # not the "add" row: nothing moves
 up shift
-expect ui left.1 == drive
+expect ui left.1 == gain
 
 # White's click (the owner, 2026-12-03): the row's effect off, and on again; on its page too
 turn enc4 -1
-expect ui list.selected == drive
+expect ui list.selected == gain
 press enc3
-expect log off: drive
+expect log off: gain
 expect ui list.value == off
 expect screen golden/effects-off.png
 press enc3
-expect log on: drive
+expect log on: gain
 expect ui list.value == >
 press enc4                                  # its page
-expect ui bar.crumbs == synth / 2/2 drive
+expect ui bar.crumbs == synth / 2/2 gain
 down help
-expect ui hint.3 == white click: on, off
+expect ui hint.2 == white click: on, off
 up help
 press enc3
-expect ui bar.crumbs == synth / 2/2 drive off
+expect ui bar.crumbs == synth / 2/2 gain off
 down c4
 wait 200
 expect audio active                         # off: its sound passes through
 up c4
 press enc3
-expect ui bar.crumbs == synth / 2/2 drive
+expect ui bar.crumbs == synth / 2/2 gain
 down shift
 press t3
 up shift
 
 # Shift + orange click: the pop-up; any other key keeps it, orange click deletes
 turn enc4 -2
-expect ui list.selected == eq
+expect ui list.selected == gain 2
 down shift
 press enc4
 up shift
-expect ui confirm == delete eq?
+expect ui confirm == delete gain 2?
 expect ui hint.0 == blue click: keep it
 expect ui hint.1 == orange click: delete it
 expect screen golden/effects-confirm.png
@@ -173,7 +175,7 @@ press enc4
 up shift
 press enc4                                  # orange click: delete
 expect ui list.rows == 2
-expect ui row.0 == drive
+expect ui row.0 == gain
 down c4
 wait 200
 expect audio active
@@ -185,7 +187,7 @@ press t3
 expect ui bar.crumbs == drum / no effects
 press mixer
 expect ui bar.mode == master
-expect ui bar.crumbs == master / mixer
+expect ui bar.crumbs == master / desk
 press t3
 expect ui bar.crumbs == master / no effects
 down shift
@@ -194,11 +196,11 @@ up shift
 press enc4
 turn enc4 1
 press enc4
-expect ui bar.crumbs == master / 1/1 eq
+expect ui bar.crumbs == master / 1/1 gain 2
 press synth
 down c4
 wait 200
-expect audio active                         # synth through the master's EQ
+expect audio active                         # synth through the master's effect
 up c4
 expect visible
 
@@ -210,7 +212,7 @@ press t3
 up shift
 expect ui bar.crumbs == synth / effects
 press enc1
-expect ui bar.crumbs == synth / 1/1 drive
+expect ui bar.crumbs == synth / 1/1 gain
 press drum
 press t3
 expect ui bar.crumbs == drum / no effects
@@ -224,14 +226,14 @@ press t3
 up shift
 turn enc4 1                                 # "add new effect"
 press enc4
-turn enc4 1                                 # the EQ
+turn enc4 1                                 # the second
 press enc4
-expect ui bar.crumbs == synth / 2/2 eq
+expect ui bar.crumbs == synth / 2/2 gain 2
 press drum
-expect ui bar.crumbs == drum / drumsynth    # the drum's main page
+expect ui bar.crumbs == drum / hit    # the drum's main page
 press synth
-expect ui bar.crumbs == synth / gears         # the synth's main page, not the EQ
+expect ui bar.crumbs == synth / tone         # the synth's main page, not the effect
 press t3
-expect ui bar.crumbs == synth / 1/2 drive   # T3 starts again at the first effect
+expect ui bar.crumbs == synth / 1/2 gain   # T3 starts again at the first effect
 press synth                                 # the mode's own key, pressed again: its main page
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone

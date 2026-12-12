@@ -2,6 +2,7 @@
 # takes longer than a frame (on the unit, heavy art or a heavy audio load preempting it), the frame clock slows to
 # what it took, at most to 10 a second; when drawing is cheap again, it runs at 30 again.
 
+boot seed tests                             # the core's test modules (tests/modules)
 press tape
 press play                  # the tape rolls: its screen animates, a frame every 33 ms
 wait 200ms
