@@ -454,16 +454,21 @@ __attribute__((noinline)) static void levels_of_tracks(uint32_t n)
 }
 
 /* E246: a level for a service's state: this chunk's peak (the larger channel's), held and falling by 1/128 a 64-frame
- * chunk (to a third in 0.2 s). Q31; `l` null: silence. */
+ * chunk (to a third in 0.2 s). Q31; `l` null: silence. E388: the peak as peak_of takes it, the largest and the
+ * smallest of both channels (four compares a frame; a magnitude a sample and two compares were eight), the same
+ * number: the largest magnitude is the largest sample's or the smallest's complement. */
 __attribute__((noinline)) static uint32_t level_of(uint32_t held, const q31 *l, const q31 *r, uint32_t n)
 {
-    uint32_t peak = 0;
+    q31 hi = 0, lo = 0;
     for (uint32_t i = 0; l && i < n; i++) {
         const q31 a = l[i], b = r[i];
-        const uint32_t x = (uint32_t)(a < 0 ? ~a : a), y = (uint32_t)(b < 0 ? ~b : b);
-        peak = x > peak ? x : peak;
-        peak = y > peak ? y : peak;
+        hi = a > hi ? a : hi;
+        lo = a < lo ? a : lo;
+        hi = b > hi ? b : hi;
+        lo = b < lo ? b : lo;
     }
+    lo = ~lo;
+    const uint32_t peak = (uint32_t)(hi > lo ? hi : lo);
     held -= ((held >> 10) * n) >> 3;
     return peak > held ? peak : held;
 }

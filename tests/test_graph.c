@@ -1227,6 +1227,32 @@ static void test_input_level_module(void)
         }
         CHECK_EQ_I(seen_input->state->peak, 0);
     }
+    /* E388: the largest magnitude wherever it is: one sample, on either side, of either sign (a negative one's is
+     * its complement: -2^31 reads full scale, -1 reads 0) */
+    static const struct {
+        q31 l, r, rest;
+        uint32_t peak;
+    } one[] = {
+        { INT32_MIN, 0, 0, 0x7FFF },          { 0, INT32_MIN, 0, 0x7FFF },   { -0x30000000, 0x10000000, 0, 0x2FFF },
+        { 0x10000000, -0x30000000, 0, 0x2FFF }, { 0x30000000, -0x10000000, 0, 0x3000 }, { -1, -1, -1, 0 },
+        { -0x00010001, -0x00010000, -0x00010000, 1 }, { 0x40000000, 0x40000000, -0x40000000, 0x4000 },
+    };
+    for (unsigned k = 0; k < sizeof one / sizeof one[0]; k++) {
+        for (int i = 0; i < 256; i++) {
+            tone_l[i] = tone_r[i] = one[k].rest;
+        }
+        tone_l[200] = one[k].l; /* in the second block's second chunk: nothing has fallen when it is read */
+        tone_r[200] = one[k].r;
+        jim_os_audio_in(tone_l, tone_r, 256);
+        block();
+        block();
+        CHECK_EQ_I(seen_input->state->peak, one[k].peak);
+        jim_os_audio_in(0, 0, 0);
+        for (int i = 0; i < 440; i++) {
+            block();
+        }
+        CHECK_EQ_I(seen_input->state->peak, 0);
+    }
     /* the module's output is what is measured: it silent, the level is 0 whatever the platform hands over */
     for (int i = 0; i < 256; i++) {
         tone_l[i] = tone_r[i] = 0x20000000;

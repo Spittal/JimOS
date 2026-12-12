@@ -15139,7 +15139,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
 | 15 | Tables polled whole every pass (48 isolation records, the log's, 152 places twice); calls made with nothing to do | isolate.c:1253, log.c:218, audio.c:1075 | 10-70 K cycles a pass | open |
 | 16 | Free space recounted after every page programmed | modules.c:1239, song.c:356 | 0.56 ms on 50 passes a second while recording | open |
-| 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | open |
+| 17 | Meters always on once read; the input's peak taken twice | audio.c:427 | 3-5 K cycles a block | done in part, E388 (a meter 506 cycles a block less; staying on, and the platform's own peak, left) |
 | 18 | The frame lock falls to 21 a second on one late frame and needs every frame under 20.3 ms to come back | os.c:1790 | smoothness | open |
 | 19 | Disk mode at full speed's ceiling, 0.7 MB/s; the RAM run's upload 56 bytes a pass | usb.c:1485, jimos.py:410 | 3-5 MB/s; an upload in 1-3 s | open |
 | 20 | Divisions through libgcc on hot paths (a thin stroke a strip) | list.c:424 | 0.15 ms a frame | open |
@@ -15759,6 +15759,47 @@ read before the call, the interrupt's frame grew 16 to 24 bytes, so it has three
 - *Not verified:* the unit's image itself. No simulator test runs audio_op1.c (its interrupt, its DMA), and nothing
   was run on the unit. **To be measured there:** `audio: render mean per mille` before and after (about 4 per mille
   expected), and the sound by ear and by `jim_op1_audio_peak`'s report line with the knob at rest and turning.
+
+### 17. The core's meters (`core/os/src/audio.c`)
+
+**What was found.** `level_of` (E246: the input service's level, every chunk; the output service's, once a module
+holding "output" has been given its config) took a magnitude a sample and compared twice: 10 instructions a frame in
+its loop. `peak_of` (E356, the levels service's) already took the largest and the smallest and complemented once.
+
+**Changed:** `level_of` the same way, both channels in one loop: two loads, two `MAX`, two `MIN` a frame (6
+instructions), the same number (the largest magnitude is the largest sample's, or the complement of the smallest's).
+`tests/test_graph.c` has eight new cases through the real core (one sample of either sign on either side, -2^31,
+-1, a block all negative); they pass before the change and after it, and every audio hash and golden is unchanged.
+
+| `bench_os_audio`, simulator cycles a 128-frame block | before | after |
+|---|---|---|
+| one channel heard (the output's level) | 6015 | 5509 |
+| two channels heard | 7742 | 7236 |
+| two, and the platform's input (its level too) | 9117 | 8105 |
+| the same, an effect on the silent input channel | 11,297 | 10,285 |
+| the same, a master module with a process() | 12,211 | 11,199 |
+| the same, a tape of 8 tracks and a mixer | 18,844 | 17,832 |
+
+**506 cycles a block a meter** (4 instructions a frame). `bench_os_audio_isolated`: 5495 and 9186 unchanged in its
+first two cases (no module there holds "output" and no input is handed over: no meter runs), 506 less in the others
+(10,561 to 10,055; 25,300 to 24,794). On the unit the platform hands its input over every block, so the input's level
+is always taken: 506 cycles a block there, to be measured with the rest. L1 code: `level_of` +4 bytes, taken up by
+the alignment (576 free, as before it).
+
+**Left as they are, and why:**
+
+- *"Always on once read."* The output's level is taken from the first module given the output service, the levels
+  service's from the first given that, and neither stops. In the default set no module declares "output" (`status`
+  does, and is not in the set), so the output's is off on a unit as shipped; "levels" is declared by `follower` alone.
+  To stop a meter the core would have to count the places that hold the service and learn of each one emptied; it
+  hears only of a module's file unloaded (`jim_services_forget`). A count that is wrong is a meter stuck at 0 on
+  someone's page, for 506 cycles a block (the output's) or about 770 (the live sound's two `peak_of`) in a setup that
+  uses the module: not worth that.
+- *"The input's peak taken twice."* It is two numbers for two readers: the platform's (`in_peak`: the loudest raw
+  sample since the last report line, before any module) and the core's (after the input's module, held and falling,
+  for the input service). The platform's loop with no digital trim is 11 instructions a frame in the image, eight
+  of them its peak, which the same form would make four: about 500 cycles a block, counted from the disassembly and
+  not measured (no benchmark reaches that loop). Not changed here.
 
 ## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
 
