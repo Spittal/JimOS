@@ -1,12 +1,9 @@
-# The setup kept across restarts (the owner, 2026-12-04), part 1 of 2 (tests/live/run.sh): sound 3 with an lfo, and
-# endless with two steps; saved once it has settled.
+# The setup kept across restarts (the owner, 2026-12-04), part 1 of 2 (tests/live/run.sh), on the core's test
+# modules: sound 3 with a modulator, and the sequencer on with a setting changed; saved once it has settled.
 press seq
-expect ui bar.crumbs == sequencer / endless
-down shift
-press c4
-press d4
-up shift
-expect ui endless.steps == 2/128
+expect ui bar.crumbs == sequencer / octave
+turn enc1 -5
+expect ui block.enc1 == 11 st
 press synth
 press s3
 down shift
@@ -14,22 +11,21 @@ press t4
 up shift
 press enc4
 press enc4
-expect ui bar.crumbs == synth / 1/1 lfo
-# sound 2 from a preset: bricks' tower (gears has none while prototyped) (the browser keeps where it came from)
+expect ui bar.crumbs == synth / 1/1 ramp
+# sound 2 from another preset (the browser keeps where it came from)
 press s2
 down shift
-press t1
+press s2
 up shift
-press enc4
 turn enc4 1
 press enc4
-expect ui bar.crumbs == synth / 2 bricks: tower
+expect ui bar.crumbs == synth / 2 tone: sharp
 press s3
-# the tape: three semitones up
+# the multitrack: a setting of its own
 press tape
-turn enc3 3
-expect ui tape.speed == +3 st
-# the master: an eq
+turn enc1 3
+expect ui encoder.enc1 == 53
+# the master: an effect
 press mixer
 press t3
 down shift
@@ -38,11 +34,11 @@ up shift
 press enc4
 turn enc4 1
 press enc4
-expect ui bar.crumbs == master / 1/1 eq
-# the mixer: track 1 down
+expect ui bar.crumbs == master / 1/1 gain 2
+# the mixer: its level down
 press t1
-expect ui bar.crumbs == master / mixer
-turn enc4 -20                # orange: its level (E350)
-expect ui mixer.level.1 == 79
+expect ui bar.crumbs == master / desk
+turn enc1 -20
+expect ui encoder.enc1 == 80
 wait 10s
 expect log setup saved

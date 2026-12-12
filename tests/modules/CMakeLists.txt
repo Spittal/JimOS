@@ -22,10 +22,14 @@ set(JIM_TEST_MODULES
     "drumstyle2|style|drum-expression|expression|test.drumstyle2|drum style 2|TEST_DRUM=1"
     "gain|gain|effect||test.gain|gain|"
     "gain2|gain|effect||test.gain2|gain 2|"
+    "gain3|gain|effect||test.gain3|gain 3|"
+    "gain4|gain|effect||test.gain4|gain 4|"
+    "gain5|gain|effect||test.gain5|gain 5|"
     "octave|octave|note||test.octave|octave|"
     "ramp|ramp|modulator||test.ramp|ramp|"
     "feed|feed|input|input|test.feed|feed|"
     "feed2|feed|input|input|test.feed2|feed 2|TEST_ROUTE=JIM_ROUTE_LINE"
+    "feed3|feed|input|input|test.feed3|feed 3|"
     "reel|reel|tape|transport,tracks|test.reel|reel|"
     "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
     "disc|disc|recorder||test.disc|disc|"
@@ -49,6 +53,27 @@ set(JIM_TEST_SEED_tests-two reel reel2 desk desk2 disc disc2 tick tick2 style st
 set(JIM_TEST_SEED_tests-many tone tone2 tone3 tone4 tone5 tone6 tone7 tone8 tone9 hit style drumstyle reel desk tick disc
     feed)
 
+# A manifest, as a module.json says it: `more` is further members (a line each, ending in a comma).
+function(jim_test_manifest out id kind shown capabilities more)
+    set(listed "")
+    if(capabilities)
+        string(REPLACE "," "\", \"" listed "\"${capabilities}\"")
+    endif()
+    file(CONFIGURE OUTPUT ${out} CONTENT "{
+  \"schema\": 1,
+  \"id\": \"${id}\",
+  \"version\": \"1.0.0\",
+  \"kind\": \"${kind}\",
+  \"abi\": 1,
+  \"name\": \"${shown}\",
+  \"description\": \"A test module of the core's (tests/modules).\",
+  \"license\": \"MIT\",
+  \"authors\": [\"JimOS contributors\"],
+  ${more}\"capabilities\": [${listed}]
+}
+" @ONLY)
+endfunction()
+
 set(jim_test_jmods)
 foreach(row IN LISTS JIM_TEST_MODULES)
     string(REPLACE "|" ";" f "${row}|")
@@ -61,25 +86,8 @@ foreach(row IN LISTS JIM_TEST_MODULES)
     list(GET f 6 definitions)
     string(REPLACE "," ";" definitions "${definitions}")
     set(definitions "TEST_ID=\"${id}\"" "TEST_NAME=\"${shown}\"" ${definitions})
-    set(listed "")
-    if(capabilities)
-        string(REPLACE "," "\", \"" listed "\"${capabilities}\"")
-    endif()
-    # its manifest, as a module.json says it
     set(manifest ${CMAKE_CURRENT_BINARY_DIR}/manifest/${name}.json)
-    file(CONFIGURE OUTPUT ${manifest} CONTENT "{
-  \"schema\": 1,
-  \"id\": \"${id}\",
-  \"version\": \"1.0.0\",
-  \"kind\": \"${kind}\",
-  \"abi\": 1,
-  \"name\": \"${shown}\",
-  \"description\": \"A test module of the core's (tests/modules).\",
-  \"license\": \"MIT\",
-  \"authors\": [\"JimOS contributors\"],
-  \"capabilities\": [${listed}]
-}
-" @ONLY)
+    jim_test_manifest(${manifest} "${id}" "${kind}" "${shown}" "${capabilities}" "")
     set(JIM_TEST_MANIFEST_${name} ${manifest} CACHE INTERNAL "the manifest of the test module ${name}")
     # linked into a test or a benchmark of the core (both targets)
     add_library(jim_test_${name} STATIC ${source}.c)
@@ -119,13 +127,49 @@ const jim_module *jim_module_entry(void)
                 --manifest ${manifest} --out ${out}
         DEPENDS jim_test_sim_${name} ${manifest} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
     set(jim_test_jmod_${name} ${out})
+    set(jim_test_id_${name} ${id})
+    set(jim_test_kind_${name} ${kind})
+    set(jim_test_shown_${name} ${shown})
     set(JIM_TEST_SIM_JMOD_${name} ${out} CACHE INTERNAL "the simulator's module file of the test module ${name}")
     list(APPEND jim_test_jmods ${out})
 endforeach()
 
 if(JIM_TARGET STREQUAL "host")
+    # Other files of the same modules, for the sessions about module files: jmod/test/<id>-<version>.jmod, the same
+    # code at another version, and where a row says so under a manifest declaring other capabilities or privileges.
+    # A row: NAME|VERSION|CAPABILITIES|MORE.
+    #   seed_rules.jss: gain, gain 2 and gain 3 at 1.0.1, and a gain 3 of the owner's at 2.0.0
+    #   module_file.jss: gain at 1.1.0, pushed over the folder's
+    #   services_isolated.jss: tick at 1.0.1 (the transport), gain at 3.0.0 declaring "screen-set"
+    #   privileges.jss: card at 9.0.0 and gain at 4.0.0, each declaring privileges it doesn't need
+    foreach(row "gain|1.0.1||" "gain2|1.0.1||" "gain3|1.0.1||" "gain3|2.0.0||" "gain|1.1.0||" "tick|1.0.1|transport|"
+            "gain|3.0.0|screen,screen-set|" "card|9.0.0|power,time,input,output,transport,screen,system|privileged"
+            "gain|4.0.0||privileged")
+        string(REPLACE "|" ";" f "${row}|")
+        list(GET f 0 name)
+        list(GET f 1 version)
+        list(GET f 2 capabilities)
+        list(GET f 3 more)
+        if(more STREQUAL "privileged")
+            set(more "\"privileged\": true,\n  ")
+        endif()
+        set(manifest ${CMAKE_CURRENT_BINARY_DIR}/manifest/${name}-${version}.json)
+        jim_test_manifest(${manifest} "${jim_test_id_${name}}" "${jim_test_kind_${name}}" "${jim_test_shown_${name}}"
+                          "${capabilities}" "${more}")
+        set(out ${PROJECT_BINARY_DIR}/platform/sim/jmod/test/${jim_test_id_${name}}-${version}.jmod)
+        add_custom_command(OUTPUT ${out}
+            COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py host $<TARGET_FILE:jim_test_sim_${name}>
+                    --manifest ${manifest} --version ${version} --out ${out}
+            DEPENDS jim_test_sim_${name} ${manifest} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
+        set(jim_test_jmod_${name}_${version} ${out})
+        list(APPEND jim_test_jmods ${out})
+    endforeach()
+    # The seed rules' two sets: "tests-old" has four effects at 1.0.0; "tests-new" has three of them at 1.0.1, the
+    # fourth as before, and a fifth that "tests-old" never had.
+    set(JIM_TEST_SEED_tests-old gain gain2 gain3 gain4)
+    set(JIM_TEST_SEED_tests-new gain_1.0.1 gain2_1.0.1 gain3_1.0.1 gain4 gain5)
     set(seeds)
-    foreach(seed tests tests-two tests-many)
+    foreach(seed tests tests-two tests-many tests-old tests-new)
         set(files)
         foreach(name IN LISTS JIM_TEST_SEED_${seed})
             list(APPEND files ${jim_test_jmod_${name}})

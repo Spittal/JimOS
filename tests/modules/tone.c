@@ -1,7 +1,8 @@
 /*
  * tone: the core's test synth (modules.h). Eight voices by the channel's expression (jim/dsp/voice.h), each a square
  * or a saw. Blue the level, green the shape (a choice), white the octave (in words), orange a drift (endless: its
- * detents counted); shift + blue the width. Three factory presets. Its page is the kit's blocks under a picture.
+ * detents counted); shift + blue the width. A note's own bend and pressure go to the shared voices. Three factory
+ * presets. Its page is the kit's blocks under a picture.
  */
 #include "modules.h"
 
@@ -19,6 +20,7 @@ enum { LEVEL, SHAPE, OCTAVE, DRIFT, WIDTH };
 
 typedef struct tone_state {
     jim_voices voices;
+    jim_voices_expression expression; /* the notes' own bend and pressure (per-note expression) */
     jim_expression_reader style;
     uint32_t phase[JIM_VOICES];
     q31 amp[JIM_VOICES];
@@ -31,6 +33,7 @@ static void init(void *state, const jim_module_config *config)
 {
     tone_state *s = state;
     jim_voices_init(&s->voices);
+    jim_voices_expressive(&s->voices, &s->expression);
     jim_expression_open(&s->style, config ? config->expression : 0);
     for (unsigned p = 0; p < 5u; p++) {
         s->values[p] = jim_test_tone.params[p == WIDTH ? JIM_PARAM_SHIFT : p].initial;
@@ -47,6 +50,7 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_EVENT_NOTE_ON: (void)jim_voices_note_on_id(&s->voices, e->note, e->velocity, JIM_NOTE_ID(e)); break;
     case JIM_EVENT_NOTE_OFF: (void)jim_voices_note_off_id(&s->voices, e->note, JIM_NOTE_ID(e)); break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->voices, e->value); break;
+    case JIM_EVENT_EXPRESSION: jim_voices_express(&s->voices, e->velocity, e->note, e->param, e->value); break;
     case JIM_EVENT_STOP: (void)jim_voices_stop(&s->voices); break;
     case JIM_EVENT_PARAM:
         if (e->param < 3u || e->param == JIM_PARAM_SHIFT) {

@@ -64,10 +64,10 @@ press enc1
 
 # A synth copied in (as in disk mode): it plays at once, in the synth's place
 press synth
-store put build:jmod/org.jimos.gears.jmod modules/org.jimos.gears.jmod
+store put build:jmod/test/test.tone.jmod modules/test.tone.jmod
 wait 1500ms
-expect log loaded org.jimos.gears (disk)
-expect ui bar.crumbs == synth / gears
+expect log loaded test.tone (disk)
+expect ui bar.crumbs == synth / tone
 down c4
 wait 300ms
 expect audio active
@@ -117,7 +117,7 @@ turn enc2 4
 press enc2
 press mic
 press synth
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 press seq
 expect ui bar.crumbs == sequencer / none
 expect ui empty == no sequencers installed
@@ -166,16 +166,16 @@ expect ui empty == no utilities installed
 press enc4
 turn enc4 1
 press synth
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 down c4
 wait 300ms
 expect audio active
 up c4
 
 # Removed again: back to none, silent
-store rm modules/org.jimos.gears.jmod
+store rm modules/test.tone.jmod
 wait 1500ms
-expect log unloaded org.jimos.gears: its file is gone
+expect log unloaded test.tone: its file is gone
 expect ui empty == no modules installed
 down c4
 wait 300ms
