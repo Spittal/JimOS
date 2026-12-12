@@ -1,28 +1,24 @@
 /*
  * The drive effect (M4.3): golden output, block-size invariance and what each control does.
  *
- * Its input is the gears engine playing the chords scenario, so the golden hash is a synth through its effect slot.
- * Nothing in the effect knows which slot it is in, so the same render stands for the master rack. The golden hash
- * is the same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render it and listen
- * first, then update GOLDEN_GEARS_CHORDS and say why in the commit message.
+ * Its input is the test signal (tests/support/signal.h). Nothing in the effect knows which slot it is in, so the
+ * same render stands for a synth's effect slot and for the master rack. The golden hash is the same on the Mac and
+ * in the Blackfin simulator. If you change the sound on purpose, render it and listen
+ * first, then update GOLDEN_SIGNAL and say why in the commit message.
  */
 #include "jim/engines/drive.h"
-#include "jim/engines/gears.h"
 #include "jim/dsp/osc_sine.h"
-#include "jim/runtime/runner.h"
-#include "jim/scenarios.h"
 #include "support/module_checks.h"
+#include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0xee0c8f19u
+#define GOLDEN_SIGNAL 0x1ee4a849u
 
 #define MAX_BLOCK 64u
-#define STATE_WORDS 2048u
 
-static uint64_t synth_memory[STATE_WORDS];
 static uint64_t drive_memory[64];
 
-/* The drive's own timeline over the chords: each control moved at least once, at frames no block size aligns to. */
+/* The drive's own timeline over the signal: each control moved at least once, at frames no block size aligns to. */
 static const jim_event drive_events[] = {
     { .frame = 20000, .type = JIM_EVENT_PARAM, .param = JIM_DRIVE_PARAM_DRIVE, .value = 30000 },
     { .frame = 45001, .type = JIM_EVENT_PARAM, .param = JIM_DRIVE_PARAM_TONE, .value = 2000 },
@@ -49,24 +45,18 @@ static void drive_param(uint8_t param, q15 value)
 }
 
 /*
- * Gears' chords through the drive, in place (the synth's buffers are the effect's input and output), in
- * host blocks of `block` frames. The drive's events land on their exact frames: a block is split at each, as the
- * runner does for a synth.
+ * The test signal through the drive, in place (the input's buffers are the output's), in host blocks of `block`
+ * frames. The drive's events land on their exact frames: a block is split at each.
  */
 static uint32_t render_hash(uint32_t block)
 {
-    const jim_scenario *scenario = &jim_scenario_chords;
-    jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
-                               scenario->events, scenario->event_count),
-               JIM_RUNNER_OK);
     drive_init();
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
     uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
-    for (uint32_t done = 0; done < scenario->frames;) {
-        uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
-        jim_runner_render(&runner, left, right, frames);
+    for (uint32_t done = 0; done < JIM_TEST_SIGNAL_FRAMES;) {
+        uint32_t frames = JIM_TEST_SIGNAL_FRAMES - done < block ? JIM_TEST_SIGNAL_FRAMES - done : block;
+        jim_test_signal(done, left, right, frames);
         for (uint32_t at = 0; at < frames;) {
             while (next < DRIVE_EVENTS && drive_events[next].frame <= done + at) {
                 jim_engine_drive.handle_event(drive_memory, &drive_events[next++]);
@@ -155,22 +145,22 @@ static void test_descriptor(void)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32);
-    if (reference != GOLDEN_GEARS_CHORDS) {
-        test_print("     gears chords through the drive: hash ");
+    if (reference != GOLDEN_SIGNAL) {
+        test_print("     the test signal through the drive: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_GEARS_CHORDS);
+    CHECK(reference == GOLDEN_SIGNAL);
 }
 
 /* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
  * Blackfin simulator, so the golden and this run side by side). */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(7) == GOLDEN_SIGNAL);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(64) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(64) == GOLDEN_SIGNAL);
+    CHECK(render_hash(1) == GOLDEN_SIGNAL);
 #endif
 }
 

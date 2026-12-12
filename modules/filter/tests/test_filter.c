@@ -2,26 +2,22 @@
  * Filter, the multimode filter (E192): golden output, block-size invariance and what each control does:
  * each mode's pass and stop bands, the resonance's peak and its bound, the envelope, the drive, the mix.
  *
- * The golden is Gears' chords through it. If you change the sound on purpose, render it and listen first, then update
- * GOLDEN_GEARS_CHORDS and say why in the commit message.
+ * The golden is the test signal (tests/support/signal.h) through it. If you change the sound on purpose, render it
+ * and listen first, then update GOLDEN_SIGNAL and say why in the commit message.
  */
 #include "jim/engines/filter.h"
-#include "jim/engines/gears.h"
 #include "jim/dsp/osc_sine.h"
-#include "jim/runtime/runner.h"
-#include "jim/scenarios.h"
 #include "support/module_checks.h"
+#include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0xb813ff25u
+#define GOLDEN_SIGNAL 0x9c62eb6au
 
 #define MAX_BLOCK 64u
-#define STATE_WORDS 2048u
 
-static uint64_t synth_memory[STATE_WORDS];
 static uint64_t filter_memory[64];
 
-/* Its own timeline over the chords: each control moved, at frames no block size aligns to. */
+/* Its own timeline over the signal: each control moved, at frames no block size aligns to. */
 static const jim_event filter_events[] = {
     { .frame = 15000, .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_ENVELOPE, .value = 20000 },
     { .frame = 20000, .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_CUTOFF, .value = 12000 },
@@ -48,21 +44,16 @@ static void filter_param(uint8_t param, q15 value)
     jim_engine_filter.handle_event(filter_memory, &e);
 }
 
-/* Gears' chords through it in place, in host blocks of `block` frames, its events on their exact frames. */
+/* The test signal through it in place, in host blocks of `block` frames, its events on their exact frames. */
 static uint32_t render_hash(uint32_t block)
 {
-    const jim_scenario *scenario = &jim_scenario_chords;
-    jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
-                               scenario->events, scenario->event_count),
-               JIM_RUNNER_OK);
     filter_init();
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
     uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
-    for (uint32_t done = 0; done < scenario->frames;) {
-        uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
-        jim_runner_render(&runner, left, right, frames);
+    for (uint32_t done = 0; done < JIM_TEST_SIGNAL_FRAMES;) {
+        uint32_t frames = JIM_TEST_SIGNAL_FRAMES - done < block ? JIM_TEST_SIGNAL_FRAMES - done : block;
+        jim_test_signal(done, left, right, frames);
         for (uint32_t at = 0; at < frames;) {
             while (next < FILTER_EVENTS && filter_events[next].frame <= done + at) {
                 jim_engine_filter.handle_event(filter_memory, &filter_events[next++]);
@@ -155,20 +146,20 @@ static void test_descriptor(void)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32);
-    if (reference != GOLDEN_GEARS_CHORDS) {
-        test_print("     gears chords through the filter: hash ");
+    if (reference != GOLDEN_SIGNAL) {
+        test_print("     the test signal through the filter: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_GEARS_CHORDS);
+    CHECK(reference == GOLDEN_SIGNAL);
 }
 
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(7) == GOLDEN_SIGNAL);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(64) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(64) == GOLDEN_SIGNAL);
+    CHECK(render_hash(1) == GOLDEN_SIGNAL);
 #endif
 }
 

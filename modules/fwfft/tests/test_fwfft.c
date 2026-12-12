@@ -3,26 +3,23 @@
  * rounding), the dry exactly delayed, freeze holding a sound after it stops, shift moving a tone by whole bins, no
  * bulk passing the input through, the scratch's two places, a golden hash and block-size invariance.
  *
- * The golden's input is the gears engine playing the first 2 s of the chords scenario, with half a second of tail.
+ * The golden's input is the first 2 s of the test signal (tests/support/signal.h), with half a second of tail.
  * The hash is the same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render it and
- * listen first, then update GOLDEN_GEARS_CHORDS and say why in the commit message.
+ * listen first, then update GOLDEN_SIGNAL and say why in the commit message.
  */
 #include "jim/engines/fwfft.h"
-#include "jim/engines/gears.h"
 #include "jim/dsp/fft.h"
 #include "jim/dsp/osc_sine.h"
-#include "jim/runtime/runner.h"
-#include "jim/scenarios.h"
 #include "support/module_checks.h"
+#include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0x2253e539u
+#define GOLDEN_SIGNAL 0xdfaca951u
 
 #define MAX_BLOCK 512u
 #define RATE 44100u
 #define LATENCY 320u
 
-static uint64_t synth_memory[2048];
 static uint64_t fx_memory[32];
 static uint64_t bulk[13000u / 8u];
 static int32_t fast_scratch[256];
@@ -357,25 +354,20 @@ static const jim_event fx_events[] = {
 
 static q31 block_l[MAX_BLOCK], block_r[MAX_BLOCK];
 
-/* Gears' chords (the first 2 s) through FWFFT, in place, in host blocks of `block` frames, events on their exact
+/* The test signal (its first 2 s) through FWFFT, in place, in host blocks of `block` frames, events on their exact
  * frames, and half a second of tail. */
 static uint32_t render_hash(uint32_t block, int with_scratch)
 {
-    const jim_scenario *scenario = &jim_scenario_chords;
-    jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
-                               scenario->events, scenario->event_count),
-               JIM_RUNNER_OK);
     start(sizeof bulk, with_scratch);
     uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
-    const uint32_t played = scenario->frames < 2u * RATE ? scenario->frames : 2u * RATE;
+    const uint32_t played = 2u * RATE;
     const uint32_t total = played + RATE / 2u;
     for (uint32_t done = 0; done < total;) {
         uint32_t frames = total - done < block ? total - done : block;
         if (done < played) {
             frames = played - done < frames ? played - done : frames;
-            jim_runner_render(&runner, block_l, block_r, frames);
+            jim_test_signal(done, block_l, block_r, frames);
         } else {
             for (uint32_t n = 0; n < frames; n++) {
                 block_l[n] = block_r[n] = 0;
@@ -401,23 +393,23 @@ static uint32_t render_hash(uint32_t block, int with_scratch)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32, 1);
-    if (reference != GOLDEN_GEARS_CHORDS) {
-        test_print("     gears chords through FWFFT: hash ");
+    if (reference != GOLDEN_SIGNAL) {
+        test_print("     the test signal through FWFFT: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_GEARS_CHORDS);
+    CHECK(reference == GOLDEN_SIGNAL);
 }
 
 /* Any block size gives the golden's bits: every frame's work starts at a fixed frame count. */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(7, 1) == GOLDEN_SIGNAL);
 #ifdef JIM_TEST_HOST /* the Blackfin simulator's time allows one render a run */
-    CHECK(render_hash(32, 0) == GOLDEN_GEARS_CHORDS); /* the scratch at bulk's end: the same bits */
-    CHECK(render_hash(1, 1) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(16, 1) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(512, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(32, 0) == GOLDEN_SIGNAL); /* the scratch at bulk's end: the same bits */
+    CHECK(render_hash(1, 1) == GOLDEN_SIGNAL);
+    CHECK(render_hash(16, 1) == GOLDEN_SIGNAL);
+    CHECK(render_hash(512, 1) == GOLDEN_SIGNAL);
 #endif
 }
 

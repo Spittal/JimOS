@@ -14,4 +14,4 @@ if(JIM_TARGET STREQUAL "host")
 endif()
 
 # Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
-jim_module_test(test_eq tests/test_eq.c LIBS jim_engine_eq jim_engine_gears jim_runtime jim_scenarios jim_ui SHARDS_BFIN 2)
+jim_module_test(test_eq tests/test_eq.c LIBS jim_engine_eq jim_ui SHARDS_BFIN 2)

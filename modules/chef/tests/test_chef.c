@@ -2,26 +2,23 @@
  * Chef, the four-band saturator: golden output, block-size invariance, and what its controls do (clean when every
  * band is off, the level matched when driven, lopsided with warmth, no DC, the mix, silence).
  *
- * The golden's input is the gears engine playing the chords scenario. The hash is the same on the Mac and in the
- * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_GEARS_CHORDS
+ * The golden's input is the test signal (tests/support/signal.h). The hash is the same on the Mac and in the
+ * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_SIGNAL
  * and say why in the commit message.
  */
 #include "jim/engines/chef.h"
-#include "jim/engines/gears.h"
 #include "jim/dsp/osc_sine.h"
-#include "jim/runtime/runner.h"
-#include "jim/scenarios.h"
 #include "support/module_checks.h"
+#include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0xa1ceae79u
+#define GOLDEN_SIGNAL 0x606dfec1u
 
 #define MAX_BLOCK 64u
 
-static uint64_t synth_memory[2048];
 static uint64_t chef_memory[128];
 
-/* Its own timeline over the chords: each control moved at least once, at frames no block size aligns to. */
+/* Its own timeline over the signal: each control moved at least once, at frames no block size aligns to. */
 static const jim_event chef_events[] = {
     { .frame = 15001, .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_LOW, .value = 30000 },
     { .frame = 30011, .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_MID, .value = 26000 },
@@ -51,21 +48,16 @@ static void chef_param(uint8_t param, q15 value)
     jim_engine_chef.handle_event(chef_memory, &e);
 }
 
-/* Gears' chords through Chef, in place, in host blocks of `block` frames, its events on their exact frames. */
+/* The test signal through Chef, in place, in host blocks of `block` frames, its events on their exact frames. */
 static uint32_t render_hash(uint32_t block)
 {
-    const jim_scenario *scenario = &jim_scenario_chords;
-    jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
-                               scenario->events, scenario->event_count),
-               JIM_RUNNER_OK);
     chef_init();
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
     uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
-    for (uint32_t done = 0; done < scenario->frames;) {
-        uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
-        jim_runner_render(&runner, left, right, frames);
+    for (uint32_t done = 0; done < JIM_TEST_SIGNAL_FRAMES;) {
+        uint32_t frames = JIM_TEST_SIGNAL_FRAMES - done < block ? JIM_TEST_SIGNAL_FRAMES - done : block;
+        jim_test_signal(done, left, right, frames);
         for (uint32_t at = 0; at < frames;) {
             while (next < CHEF_EVENTS && chef_events[next].frame <= done + at) {
                 jim_engine_chef.handle_event(chef_memory, &chef_events[next++]);
@@ -144,22 +136,22 @@ static void test_descriptor(void)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32);
-    if (reference != GOLDEN_GEARS_CHORDS) {
-        test_print("     gears chords through chef: hash ");
+    if (reference != GOLDEN_SIGNAL) {
+        test_print("     the test signal through chef: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_GEARS_CHORDS);
+    CHECK(reference == GOLDEN_SIGNAL);
 }
 
 /* Events and blocks: any block size gives the golden's bits (the control ticks are counted from the start). */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(7) == GOLDEN_SIGNAL);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(64) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(1) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(16) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(64) == GOLDEN_SIGNAL);
+    CHECK(render_hash(1) == GOLDEN_SIGNAL);
+    CHECK(render_hash(16) == GOLDEN_SIGNAL);
 #endif
 }
 

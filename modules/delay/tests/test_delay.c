@@ -2,25 +2,22 @@
  * The delay (M5, docs/plans/m5-effects.md): echoes where and as loud as set, hold, a loop that never grows, glides
  * without clicks, short or no bulk, the scratch's two places, a golden hash and block-size invariance.
  *
- * The golden's input is the gears engine playing the chords scenario. The hash is the same on the Mac and in the
- * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_GEARS_CHORDS
+ * The golden's input is the test signal (tests/support/signal.h). The hash is the same on the Mac and in the
+ * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_SIGNAL
  * and say why in the commit message.
  */
 #include "jim/engines/delay.h"
-#include "jim/engines/gears.h"
 #include "jim/dsp/osc_sine.h"
-#include "jim/runtime/runner.h"
-#include "jim/scenarios.h"
 #include "support/module_checks.h"
+#include "support/signal.h"
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
-#define GOLDEN_GEARS_CHORDS 0xe5b9b495u
+#define GOLDEN_SIGNAL 0x43ae0b3du
 
 #define MAX_BLOCK 512u
 #define RATE 44100u
 
-static uint64_t synth_memory[2048];
 static uint64_t delay_memory[64];
 static uint64_t bulk[360000u / 8u];
 static int32_t fast_scratch[256];
@@ -311,29 +308,17 @@ static const jim_event delay_events[] = {
 
 static q31 block_l[MAX_BLOCK], block_r[MAX_BLOCK];
 
-/* Gears' chords through the delay, in place, in host blocks of `block` frames, events on their exact frames, and a
- * second of tail after the scenario. */
+/* The test signal through the delay, in place, in host blocks of `block` frames, events on their exact frames, and
+ * a second of tail after it. */
 static uint32_t render_hash(uint32_t block, int with_scratch)
 {
-    const jim_scenario *scenario = &jim_scenario_chords;
-    jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
-                               scenario->events, scenario->event_count),
-               JIM_RUNNER_OK);
     start(sizeof bulk, with_scratch, 0);
     uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
-    const uint32_t total = scenario->frames + RATE;
+    const uint32_t total = JIM_TEST_SIGNAL_FRAMES + RATE;
     for (uint32_t done = 0; done < total;) {
         uint32_t frames = total - done < block ? total - done : block;
-        if (done < scenario->frames) {
-            frames = scenario->frames - done < frames ? scenario->frames - done : frames;
-            jim_runner_render(&runner, block_l, block_r, frames);
-        } else {
-            for (uint32_t n = 0; n < frames; n++) {
-                block_l[n] = block_r[n] = 0;
-            }
-        }
+        jim_test_signal(done, block_l, block_r, frames); /* silence after its last frame */
         for (uint32_t at = 0; at < frames;) {
             while (next < DELAY_EVENTS && delay_events[next].frame <= done + at) {
                 jim_engine_delay.handle_event(delay_memory, &delay_events[next++]);
@@ -354,24 +339,24 @@ static uint32_t render_hash(uint32_t block, int with_scratch)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32, 1);
-    if (reference != GOLDEN_GEARS_CHORDS) {
-        test_print("     gears chords through the delay: hash ");
+    if (reference != GOLDEN_SIGNAL) {
+        test_print("     the test signal through the delay: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_GEARS_CHORDS);
+    CHECK(reference == GOLDEN_SIGNAL);
 }
 
 /* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
  * Blackfin simulator, so the golden and this run side by side). */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(7, 1) == GOLDEN_SIGNAL);
 #ifdef JIM_TEST_HOST /* the Blackfin simulator's 300 s allow two renders */
-    CHECK(render_hash(32, 0) == GOLDEN_GEARS_CHORDS); /* the scratch at bulk's end: the same bits */
-    CHECK(render_hash(1, 1) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(16, 1) == GOLDEN_GEARS_CHORDS);
-    CHECK(render_hash(512, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(32, 0) == GOLDEN_SIGNAL); /* the scratch at bulk's end: the same bits */
+    CHECK(render_hash(1, 1) == GOLDEN_SIGNAL);
+    CHECK(render_hash(16, 1) == GOLDEN_SIGNAL);
+    CHECK(render_hash(512, 1) == GOLDEN_SIGNAL);
 #endif
 }
 
