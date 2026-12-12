@@ -15133,7 +15133,7 @@ reader's: counted from the disassembly or measured in the simulator, none on the
 | 8 | The core's own file writes set off the module folder's scan and the library's walk | modules.c:1254, store.c:514 | a 20-32 ms pass a file written | open |
 | 9 | The store's NAND step in the pass that drew a frame | os_main.c:1714 | 4 ms off the longest pass while recording | open |
 | 10 | The platform's output loop: 57 cycles a frame for the volume and two meters | audio_op1.c:144 | 5 K cycles a block, every block | done, E388 (8648 cycles a block to 4032 in the simulator; not yet on the unit) |
-| 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | open |
+| 11 | In-place effects copied in and out of the exchange, one effect at a time | isolate.c:397 | 1.2 K cycles a block an effect | left, E388 (the copy in is what keeps an effect in place, as in the simulator; the copy back is isolation's) |
 | 12 | The present: a DMA transfer a changed block, each waited for | hal_op1.c:363 | 0.3-0.8 ms a frame | done, E387 (a present 8-9 % shorter on the unit) |
 | 13 | Text: 2000 cycles a glyph (a search of the font, a fill a pixel) | gfx.c:109 | 0.55 ms a hundred glyphs | open |
 | 14 | USB's start of frame interrupts 8000 times a second with nothing streaming | usb.c:750 | 0.6-1 % of the processor | open |
@@ -15800,6 +15800,45 @@ the alignment (576 free, as before it).
   for the input service). The platform's loop with no digital trim is 11 instructions a frame in the image, eight
   of them its peak, which the same form would make four: about 500 cycles a block, counted from the disassembly and
   not measured (no benchmark reaches that loop). Not changed here.
+
+### 11. An in-place effect's sound copied in and out of the exchange (`core/os/src/isolate.c`): measured, left
+
+**What it is.** An isolated module may write only its call's exchange (ADR 0019, section 4), so `process()`'s two
+outputs are written there and the core copies them back: two copies a call that isolation needs. An effect is called
+in place (its input is its output: docs/modules.md, "read each frame before you write it"), and then the core copies
+the input into the exchange too, so the module is handed one buffer as it is when not isolated. Each copy is two
+instructions a word in the image (a hardware loop): 4 x 64 words a call, about 1.1 K cycles a 128-frame block an
+effect, as the audit counted.
+
+**The two ways to copy less, and why neither was taken:**
+
+- *Hand the module the core's buffer as its input* (it may read it; only writes are confined) and copy nothing in.
+  Tried in a scratch copy, `bench_os_audio_isolated`:
+
+  | Case, simulator cycles a 128-frame block | now | the input not copied in |
+  |---|---|---|
+  | an effect on the silent input channel | 15,827 | 14,125 |
+  | the same, a master module with a process() | 20,310 | 16,934 |
+  | the same, a tape of 8 tracks and a mixer | 24,794 | 19,744 |
+
+  About 1700 cycles a block an effect: three times the copies' own count (256 instructions a call, 512 a block). The
+  rest is the benchmark's pass-through module itself running differently once its input is not its output (not taken
+  apart further), and that is the objection: the module then sees two buffers on the unit and one in the simulator
+  and in every test, where the manual tells an effect's author it is one. A module that reads a frame after writing
+  it would sound different on the unit only, and no golden would show it. Not bit-exact by construction; left.
+- *Leave the sound in the exchange between one effect and the next* and skip the next one's copy in. The copy back
+  must stay (a module that dies mid-call has scribbled on the exchange; the core's buffer is what is passed on), so
+  this too saves only the copy in, 512 instructions a block an effect, and only if the core's buffer has not been
+  written since: the core sums channels, adds the click and returns the sends between calls, and isolate.c sees none
+  of it. It would hold only as long as every such write remembered to say so, and fail as wrong sound. Left.
+
+**So the copies stay as they are**: what is left of the glue around an isolated call is in E374's table.
+
+### Owed on the unit
+
+`audio: render mean per mille` with the same setup before and after 08a91489 and 36fe8de2 (expected: about 4.4 per
+mille less with the input handed over, 5122 cycles a block), late blocks 0, and the sound at rest and through a turn
+of the volume knob.
 
 ## E389: reserved (perf lane, drawing: the audit's 6, 13, 20)
 
