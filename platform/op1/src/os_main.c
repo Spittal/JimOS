@@ -812,6 +812,64 @@ static void unmark_step(uint32_t now_ms)
 }
 #endif
 
+#if defined(JIM_DIAG_SYNTHS)
+/* jimos-os-synths (E398): every synth engine in turn as the simulator's bench_instruments has it: the module's initial
+ * values, the channel's expression as it starts (no storage: nothing restored), 22 s at rest, 22 s with one note
+ * (C4), 22 s with the bench's chord of eight (C3 to C5, velocity 100), each phase said in the log so the 10 s reports
+ * inside it can be read out (tools/synths_report.py). The notes come as MIDI's do. Run from RAM only. */
+static void diag_synths_step(uint32_t now_ms)
+{
+#if defined(JIM_DIAG_SYNTHS_ONLY) /* one engine, for a quick run: cmake -DJIM_SYNTHS_ONLY=org.jimos.collage */
+    static const char *const ids[] = { JIM_DIAG_SYNTHS_ONLY };
+#else
+    static const char *const ids[] = { "org.jimos.gears",   "org.jimos.bricks", "org.jimos.sampler",
+                                       "org.jimos.belt",    "org.jimos.toad",   "org.jimos.collage",
+                                       "org.jimos.fabric",  "org.jimos.sink",   "org.jimos.hottub" };
+#endif
+    static const uint8_t chord[8] = { 48, 52, 55, 60, 64, 67, 71, 72 };
+    static unsigned engine, phase;
+    static uint32_t next = 8000u;
+    const unsigned n = sizeof ids / sizeof ids[0];
+    if (engine >= n || (int32_t)(now_ms - next) < 0 || jim_os_pending() || !jim_os_module_find(ids[n - 1u])) {
+        return;
+    }
+    char line[48];
+    jim_str_copy(line, sizeof line, ids[engine] + 10); /* the name after "org.jimos." */
+    next = now_ms + 22000u;
+    if (phase == 0) {
+        if (jim_os_set_source(JIM_UNIT_SYNTH, jim_os_module_find(ids[engine]), 0, 0, 0, 0, 0) != 0) {
+            jim_str_append(line, sizeof line, ": not loaded");
+            jim_hal_log(JIM_LOG_WARN, "synths", line);
+            engine++;
+            next = now_ms;
+            return;
+        }
+        jim_str_append(line, sizeof line, ": at rest");
+    } else if (phase == 1) {
+        jim_os_midi(0x90, 60, 100);
+        jim_str_append(line, sizeof line, ": one note");
+    } else if (phase == 2) {
+        jim_os_midi(0x80, 60, 0);
+        for (unsigned k = 0; k < 8u; k++) {
+            jim_os_midi(0x90, chord[k], 100);
+        }
+        jim_str_append(line, sizeof line, ": eight notes");
+    } else {
+        for (unsigned k = 0; k < 8u; k++) {
+            jim_os_midi(0x80, chord[k], 0);
+        }
+        jim_str_append(line, sizeof line, engine + 1u == n ? ": done, all done" : ": done");
+        next = now_ms + 2000u;
+    }
+    jim_hal_log(JIM_LOG_INFO, "synths", line);
+    phase++;
+    if (phase == 4) {
+        phase = 0;
+        engine++;
+    }
+}
+#endif
+
 #if defined(JIM_DIAG_LOAD)
 /* jimos-os-load: the heaviest setup there is, the audio's worst case (docs/memory.md), put a module a main-loop pass
  * once the graph has taken the one before (a put waits for the audio path). */
@@ -1853,6 +1911,9 @@ static void __attribute__((noinline, noreturn)) run(void)
         store_waited = store_waits;
 #if defined(JIM_DIAG_LOAD)
         diag_load_step();
+#endif
+#if defined(JIM_DIAG_SYNTHS)
+        diag_synths_step(now_ms);
 #endif
 #ifdef JIM_NAND_UNMARK_SET
         unmark_step(now_ms);
