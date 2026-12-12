@@ -54,7 +54,7 @@ BIN = Path(SDK["toolchain"]) / "bin" if SDK else ROOT / ".cache" / "toolchain" /
 EXPORTS = ROOT / "lib" / "exports.def" if SDK else ROOT / "core" / "os" / "exports.def"
 STACKS = ROOT / "lib" / "stacks.json"  # the SDK's: each export's deepest stack in the image it was made from
 
-MAGIC, VERSION, HEADER = 0x444F4D4A, 1, 128
+MAGIC, VERSION, HEADER = 0x444F4D4A, 2, 128  # jim/modfile.h's JIM_MODFILE_VERSION: up with every layout change
 MACHINE_BLACKFIN, MACHINE_HOST = 0, 1  # bytes 46-47 (jim/modfile.h's JIM_MODFILE_MACHINE_*)
 HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
@@ -67,12 +67,10 @@ KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulato
          9: "clock", 10: "utility", 11: "drum", 12: "synth-expression", 13: "drum-expression",
          14: "master"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
-# ADR 0020, section 3: a type's settings in the requests word, each `key: (bit, the value that sets it)`. None today:
-# bits 2 and 3 were an effect's "master-bus" and "effect-list" (E280), removed by E300 (the owner, 2026-12-09: an
-# effect is an effect and is offered in the effects lists); they are written 0 and not read. A setting a type gains
-# takes a bit here and a key in TYPES.
+# ADR 0020, section 3: a type's settings in the requests word, each `key: (bit, the value that sets it)`. No type has
+# one: a setting a type gains takes a bit here (bits 2-7 are free) and a key in TYPES.
 SETTING_BITS: dict[str, tuple[int, bool]] = {}
-PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
+PRIVILEGED = 0x1  # the requests word (offset 40), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
 # What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): no kind and no flag (E285: the tape, the
 # mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
 # isolated; one that declares "privileged" is warned about.
@@ -867,7 +865,7 @@ def capability_problems(manifest: dict) -> list[str]:
 
 
 def requests_word(manifest: dict | None) -> int:
-    """The header's requests (offset 120): privileged or not (ADR 0019), the capabilities declared (ADR 0020)."""
+    """The header's requests (offset 40): privileged or not (ADR 0019), the capabilities declared (ADR 0020)."""
     manifest = manifest or {}
     problems = capability_problems(manifest) + (type_problems(manifest) if "kind" in manifest else [])
     if problems:
@@ -935,12 +933,12 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
     blob[image_at:] = image
     kind = kinds[manifest["kind"]]
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
-    struct.pack_into("<IIIIIIIHHI", blob, 16, int(manifest.get("abi", 0)), kind, 0, 0, 0, 0, 0, 0, MACHINE_HOST,
-                     version_number(manifest.get("version", "0.0.0")))
+    # the requests: ADR 0019, privileged or not; ADR 0020's capabilities
+    struct.pack_into("<IIIIIIIHHI", blob, 16, int(manifest.get("abi", 0)), kind, 0, 0, 0, 0, requests_word(manifest), 0,
+                     MACHINE_HOST, version_number(manifest.get("version", "0.0.0")))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), len(image), 1, 0)
     struct.pack_into("<IIIIII", blob, 72, 0, 0, 0, 0, strings_at, len(strings))
     struct.pack_into("<II", blob, 96, 0, len(manifest["id"]) + 1)
-    struct.pack_into("<I", blob, 120, requests_word(manifest))  # ADR 0019: privileged or not; ADR 0020's capabilities
     if privileged_warning(manifest, manifest["kind"]):
         print(f"mkjmod: warning: {manifest['id']}: {privileged_warning(manifest, manifest['kind'])}", file=sys.stderr)
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
@@ -1054,14 +1052,14 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     if privileged_warning(manifest, KINDS.get(kind, "")):
         print(f"mkjmod: warning: {mid}: {privileged_warning(manifest, KINDS.get(kind, ''))}", file=sys.stderr)
     requests |= DATA_APART  # E254: laid out and checked for it (layout, link)
-    struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, 0,
+    struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, requests,
                      state_version, MACHINE_BLACKFIN, version_number(version))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)
     struct.pack_into("<IIIIII", blob, 72, relocs_at, len(relocs), imports_at, len(imports), strings_at, len(strings))
     struct.pack_into("<II", blob, 96, id_at, name_at)
     struct.pack_into("<IIII", blob, 104, places[".text"][2], places[".rodata"][1], places[".data"][1],
                      places[".bss"][1])
-    struct.pack_into("<II", blob, 120, requests, stacks_at)
+    struct.pack_into("<I", blob, 120, stacks_at)
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
     out = out or ROOT / "build" / "modules" / f"{mid}-{version}.jmod"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1076,8 +1074,10 @@ def read_info(path: Path) -> dict:
     blob = path.read_bytes()
     if len(blob) < HEADER or struct.unpack_from("<I", blob)[0] != MAGIC:
         raise Refused("not a module file")
-    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, _, state_version, machine,
-     version) = struct.unpack_from("<IHHIIIIIIIIIHHI", blob, 0)
+    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, requests, state_version,
+     machine, version) = struct.unpack_from("<IHHIIIIIIIIIHHI", blob, 0)
+    if hv != VERSION or hb != HEADER:
+        raise Refused(f"a module file of another format version ({hv}; this JimOS's is {VERSION}): rebuild it")
     image_at, image_bytes, block, _, dat, relocs_at, nrel, imports_at, nimp, strings_at, nstr, id_at, name_at = \
         struct.unpack_from("<13I", blob, 52)
 
@@ -1085,7 +1085,6 @@ def read_info(path: Path) -> dict:
         end = blob.index(b"\0", strings_at + at)
         return blob[strings_at + at:end].decode()
     ok = zlib.crc32(blob[16:]) == crc and size == len(blob)
-    requests = struct.unpack_from("<I", blob, 120)[0]  # ADR 0019: bit 0, privileged
     if machine == MACHINE_HOST:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
@@ -1097,7 +1096,7 @@ def read_info(path: Path) -> dict:
                 bulk_size=bulk_size, bulk_min=bulk_min, state_version=state_version,
                 stack={f: v for f, v in zip(check_stack().module_file_stacks(),  # JIM_MODFILE_FIELDS of them
                                             struct.unpack_from(f"<{len(check_stack().module_file_stacks())}H", blob,
-                                                               struct.unpack_from("<I", blob, 124)[0]))
+                                                               struct.unpack_from("<I", blob, 120)[0]))
                        if v},
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],

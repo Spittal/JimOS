@@ -5,27 +5,35 @@
  *   header (JIM_MODFILE_HEADER bytes, little-endian; ADR 0016 section 2)
  *     0  "JMOD"                    32  bulk_size               72  relocations (file offset)   104 code bytes
  *     4  header version, 16 bits   36  bulk_min                76  their count                 108 rodata (block offset)
- *     6  header bytes, 16 bits     40  0 (was flags)            80  imports (file offset)       112 data (block offset)
+ *     6  header bytes, 16 bits     40  requests (below)        80  imports (file offset)       112 data (block offset)
  *     8  file bytes                44  state_version, 16 bits  84  their count                 116 bss (block offset)
- *    12  CRC-32 of bytes 16..end   46  machine, 16 bits       88  strings (file offset)       120 requests (ADR 0019)
+ *    12  CRC-32 of bytes 16..end   46  machine, 16 bits       88  strings (file offset)       120 stacks (file offset)
  *    16  abi                       48  version (major.minor.patch, a byte each, from bit 16)
  *    20  kind                      52  image (file offset)     92  their bytes
  *    24  state_size                56  image bytes             96  id (strings offset)
  *    28  state_align               60  block bytes (image and the zeroed bss after it)
  *                                  64  block alignment         100 name (strings offset)
- *                                  68  the descriptor (block offset)                       124 stacks (file offset)
+ *                                  68  the descriptor (block offset)                       124 padding (0)
  *   the image: code, read-only data, data (the block's first `image bytes`)
  *   relocations: 12 bytes each: where (block offset), type (JIM_RELOC_*), 0, target (an import's index, or
  *                JIM_RELOC_BASE: the block's own address), addend (signed)
  *   imports: a 32-bit strings offset each: the name, which must be in the core's export table (core/os/exports.def)
  *   strings: the id, the name and the imports' names, each ending in 0
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
- *   requests (ADR 0019): what the manifest declares; bit 0 (JIM_MODFILE_PRIVILEGED): privileges ("privileged":
- *   true): the module runs as built-in code does; without it, isolated.
- *   Bits 2 and 3: written 0, not read (E280's effect settings "master-bus" and "effect-list", removed by E300: no
- *   type has a setting of its own today; a type's settings would be bits here again, tools/mkjmod.py's TYPES).
- *   Bits 8-31 (ADR 0020): the capabilities its manifest declares ("capabilities": [...]), a bit each
- *   (JIM_MODFILE_CAP_*): the services the core gives it. Declared is given; none is given undeclared (E276).
+ *   requests (ADR 0019, ADR 0020): what the manifest declares, and how the file is laid out:
+ *     bit 0 (JIM_MODFILE_PRIVILEGED): privileges ("privileged": true): the module runs as the core's own code does;
+ *       without it, isolated.
+ *     bit 1 (JIM_MODFILE_DATA_APART): its data and bss may be placed apart from its code (below).
+ *     bits 2-7: 0 (a type's manifest settings would be bits here: tools/mkjmod.py's TYPES; no type has one).
+ *     bits 8-31: the capabilities its manifest declares ("capabilities": [...]), a bit each (JIM_MODFILE_CAP_*): the
+ *       services the core gives it. Declared is given; none is given undeclared (E276).
+ *
+ * The format's version (bytes 4-5, JIM_MODFILE_VERSION) says how the header is laid out AND how the structs the module
+ * was compiled against are (jim/module.h's: the descriptor, the config, the services' states). Until JimOS 1.0.0 the
+ * ABI number stays 1 while those may change (ADR 0007), so this is what tells a file built before a change from one
+ * built after: it goes up with every such change, and a file of another version is refused ("a module file of another
+ * format version"), never loaded as if it fitted. 2: the layout before 1.0.0's freeze (the requests at 40; the events,
+ * the storage's codes and the states' fields as jim/module.h has them now).
  *
  * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
  * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
@@ -46,7 +54,7 @@
 #include "jim/module.h"
 
 #define JIM_MODFILE_MAGIC 0x444F4D4Au /* "JMOD" as bytes */
-#define JIM_MODFILE_VERSION 1u
+#define JIM_MODFILE_VERSION 2u /* above: up with every change a module built before it can't fit */
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
 #define JIM_MODFILE_DESCRIPTOR 272u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
@@ -88,7 +96,7 @@ enum {
     JIM_RELOC_PCREL24 = 4 /* CALL or JUMP.L at `where` (the instruction's start): 24 bits of halfwords, +-16 MB */
 };
 #define JIM_RELOC_BASE 0xFFFFu
-#define JIM_MODFILE_PRIVILEGED 0x1u /* the header's requests (offset 120): it runs privileged, not isolated */
+#define JIM_MODFILE_PRIVILEGED 0x1u /* the header's requests (offset 40): it runs privileged, not isolated */
 /* E254: its data and bss (the block from data_at on) may be placed apart from its code and constants: mkjmod laid it
  * out so (the data 32-aligned, a gap before it, every reference on its symbol's side of data_at), so an offset of
  * data_at or more is the data's. jim_modfile_link_apart does it. */
@@ -123,7 +131,7 @@ enum {
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, version;
     uint16_t state_version, machine;
-    uint32_t requests; /* JIM_MODFILE_ASKS_* (ADR 0019): bytes 120-123 */
+    uint32_t requests; /* JIM_MODFILE_PRIVILEGED, _DATA_APART and the JIM_MODFILE_CAP_* (bytes 40-43) */
     uint32_t stacks; /* file offset of the JIM_MODFILE_FIELDS stack counts */
     uint32_t image, image_bytes, block_bytes, block_align, descriptor;
     uint32_t relocs, reloc_count, imports, import_count, strings, strings_bytes;

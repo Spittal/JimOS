@@ -62,7 +62,7 @@ static uint32_t minimal(void)
     put32(file + 100, 4);
     put32(file + 112, image_bytes); /* no code, no data: the descriptor is the read-only data */
     put32(file + 116, image_bytes);
-    put32(file + 124, stacks);
+    put32(file + 120, stacks);
     file[strings + 0] = 'a';
     file[strings + 1] = '.';
     file[strings + 2] = 'b';
@@ -111,7 +111,7 @@ static void checks_and_refusals(void)
         seal(n);
         CHECK(jim_modfile_check(file, n, &f) == 0); /* isolated: within its own */
         CHECK(!jim_modfile_stack_fits(file, &f, 1)); /* on the core's stack (no isolation) it wouldn't be */
-        put32(file + 120, JIM_MODFILE_PRIVILEGED); /* privileged: on the core's stack */
+        put32(file + 40, JIM_MODFILE_PRIVILEGED); /* privileged: on the core's stack */
         seal(n);
         CHECK(jim_modfile_check(file, n, &f) != 0);
         n = minimal();
@@ -170,7 +170,7 @@ static uint32_t coded(const uint16_t *words, uint32_t count, const test_reloc *r
     put32(file + 108, rodata);
     put32(file + 112, image_bytes);
     put32(file + 116, image_bytes);
-    put32(file + 124, stacks);
+    put32(file + 120, stacks);
     for (uint32_t i = 0; i < count; i++) {
         file[image + 2u * i] = (uint8_t)words[i];
         file[image + 2u * i + 1u] = (uint8_t)(words[i] >> 8);

@@ -326,7 +326,7 @@ What each flag became:
 | `JIM_FLAG_TAIL` | gone: a channel's effects always run (E282: the measured cost) |
 | `JIM_FLAG_WHOLE_SCREEN` | gone: a utility with its own `draw()` has the whole screen; one drawn with the kit's blocks gets the bar |
 | `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (E285) |
-| the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 are 0; the system service's copies give a module's type instead |
+| the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 hold the requests word now; the system service's copies give a module's type instead |
 
 **The expression is the core's state behind a service, exactly as the transport is.** How a channel's notes are
 played (the synth's envelope, play mode, glide, unison and bend range; the drum's dynamic envelope) was a bank the

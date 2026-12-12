@@ -42,7 +42,7 @@ totally fine. For the user to read that in a description of the module before th
 request privilege access if you absolutely need to, I think it should be treated just like grants and just be
 privileged: true. But [as] in Docker, it should be highly advised against if you don't need it."
 
-- `module.json` may carry `"privileged": true` (ADR 0016's table; the `.jmod` header's requests word, bytes 120-123,
+- `module.json` may carry `"privileged": true` (ADR 0016's table; the `.jmod` header's requests word, bytes 40-43,
   bit 0). **A file that says so loads privileged, however it arrives** (install, push, a file dropped in `modules/`);
   any other loads isolated. Nothing is asked on the unit and nothing is kept: `system/privileged` is no longer read
   or written (one left on a unit from before stays where it is).

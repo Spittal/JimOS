@@ -9,7 +9,7 @@ version the OS writes its files into the storage's modules folder through the st
 modules.c, the seeder). The simulator reads the one its build makes (build/host/platform/sim/seed.bin) the same way.
 
   0   "JSED"
-  4   format version (1)
+  4   format version (1: the payload's own; a module file's is in its header, jim/modfile.h)
   8   the files' count
   12  the payload's bytes
   16  the set's key: a CRC-32 of each file's CRC, version and size, in order (the seed record keeps it: an unchanged
