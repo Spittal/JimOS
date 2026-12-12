@@ -369,6 +369,55 @@ int jim_nand_mark_bad(uint32_t block)
     return r0 && r1 ? -1 : 0;
 }
 
+#ifdef JIM_NAND_UNMARK_SET
+/* ---- E383: the marks JimOS put on good blocks taken off (SAFETY.md S3's one exception; the owner, 2026-12-11) ----
+ *
+ * E380: this driver's waits gave up when the audio preempted them, and the filesystem retired 41 blocks the chip had
+ * not failed (E382's survey: each filled in order by JimOS, the next page blank, the mark on pages 0 and 1 as
+ * jim_nand_mark_bad writes it; the 268 marks from before JimOS are on page 0 alone). Only a test image defines
+ * JIM_NAND_UNMARK_SET: 1, the unit's 41 blocks (jimos-os-unmark, run from RAM once); 2, the emulator suite's. No block
+ * number comes from outside this list. */
+static const uint16_t unmark_blocks[] = {
+#if JIM_NAND_UNMARK_SET == 1
+    148, 149, 150, 151, 152, 153, 154, 156, 158, 160, 161, 164, 169, 193, 194, 196, 197, 199, 204, 208,
+    214, 215, 216, 220, 221, 225, 226, 231, 234, 238, 239, 240, 257, 267, 268, 272, 276, 278, 280, 304,
+    307,
+#else
+    4000, 4007, 4008, /* jimos-emu-nandwrite: 4000 marked on page 0 alone by the script, 4007 by this driver, 4008 not */
+#endif
+};
+
+int jim_nand_unmark(uint32_t block)
+{
+    int listed = 0;
+    for (unsigned i = 0; i < sizeof unmark_blocks / sizeof unmark_blocks[0]; i++) {
+        listed |= unmark_blocks[i] == block;
+    }
+    if (!listed || !in_area(block)) {
+        return -2; /* before any command */
+    }
+    uint8_t s0 = 0xFFu, s1 = 0xFFu;
+    if (jim_nand_read(block, 0, JIM_NAND_PAGE, &s0, 1) || jim_nand_read(block, 1, JIM_NAND_PAGE, &s1, 1) || s0 != 0x00u ||
+        s1 != 0x00u) {
+        return 1; /* not as the survey found it (unreadable, unmarked, or another's mark): left */
+    }
+    kept_drop(block);
+    const uint32_t row = block * JIM_NAND_PAGES;
+    MMR16(NFC_IRQSTAT) = NBUSYIRQ;
+    int failed = command(0x60) || address((uint8_t)row) || address((uint8_t)(row >> 8)) ||
+                 address((uint8_t)(row >> 16)) || command(0xD0) || finish(ERASE_US);
+    static uint8_t now[JIM_NAND_PAGE + JIM_NAND_SPARE] IN_SDRAM;
+    for (uint32_t p = 0; p < JIM_NAND_PAGES && !failed; p++) { /* blank, every byte of it */
+        failed = jim_nand_read(block, p, 0, now, sizeof now) || !all_ff(now, sizeof now);
+    }
+    if (failed) {
+        (void)jim_nand_mark_bad(block); /* the chip's word this time: marked as any failed erase is */
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 /* ---- page reads by the controller's page mode (E136) ----
  *
  * HRM rev 1.2 ch. 20, "Page Read" (p. 20-8) and its procedure (p. 20-14): the read command and address and R/B's

@@ -10,7 +10,10 @@
  *   WRITE    block 4002's 64 pages programmed well-formed and read back the same; page 5 again: refused
  *   UNKNOWN  block 4003, erased but not by this run: its page 0 programs (the driver reads it first), then again refused
  *   MARK     block 4004 marked bad: spare byte 0 of pages 0 and 1 00h; then its erase is refused
- * The script then compares the NAND before and after: only blocks 4002-4004 may differ.
+ *   UNMARK   E383 (S3's exception): a block not listed (4003, 100): refused; 4000, marked on page 0 alone (not this
+ *            driver's mark), and 4008, not marked: left; 4007, erased, three pages written, marked bad by this
+ *            driver: its erase refused, then unmarked, blank, a page programs and reads back; unmarked again: left
+ * The script then compares the NAND before and after: only blocks 4002-4007 and 4024 may differ.
  */
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
@@ -151,6 +154,22 @@ int main(void)
     const int mark = jim_nand_mark_bad(4004) == 0 && !jim_nand_read(4004, 0, JIM_NAND_PAGE, &s0, 1) &&
                      !jim_nand_read(4004, 1, JIM_NAND_PAGE, &s1, 1) && s0 == 0 && s1 == 0 && jim_nand_erase(4004) < 0;
     line(&c, 82, "MARK", mark);
+
+    int un = jim_nand_unmark(4003) == -2 && jim_nand_unmark(100) == -2 && jim_nand_unmark(4000) == 1 &&
+             jim_nand_erase(4000) < 0 && jim_nand_unmark(4008) == 1;
+    un &= jim_nand_erase(4007) == 0;
+    for (uint32_t p = 0; p < 3u; p++) {
+        page(0x5007, 0x507, p + 1u, 30u + p);
+        un &= jim_nand_program(4007, p, data, spare) == 0;
+    }
+    un &= jim_nand_mark_bad(4007) == 0 && jim_nand_erase(4007) < 0 && jim_nand_program(4007, 3, data, spare) < 0;
+    un &= jim_nand_unmark(4007) == 0;
+    s0 = s1 = 0;
+    un &= !jim_nand_read(4007, 0, JIM_NAND_PAGE, &s0, 1) && !jim_nand_read(4007, 1, JIM_NAND_PAGE, &s1, 1) &&
+          s0 == 0xFFu && s1 == 0xFFu;
+    page(0x5008, 0x508, 1, 40);
+    un &= jim_nand_program(4007, 0, data, spare) == 0 && same(4007, 0) && jim_nand_unmark(4007) == 1;
+    line(&c, 114, "UNMARK", un);
 
     jim_op1_display_show(frame, c.screen);
     jim_op1_usb_start();

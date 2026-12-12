@@ -55,12 +55,12 @@ def block(f, b):
     f.seek(PAGE * PAGES * BLOCKS + b * PAGES * SPARE); return d + f.read(PAGES * SPARE)
 changed = [b for b in range(BLOCKS) if block(before, b) != block(after, b)]
 print("blocks changed:", changed)
-ok &= changed == [4002, 4003, 4004, 4005, 4006, 4024]
+ok &= changed == [4002, 4003, 4004, 4005, 4006, 4007, 4024]
 after.seek(PAGE * PAGES * BLOCKS + 4004 * PAGES * SPARE); s = after.read(2 * SPARE)
 ok &= s[0] == 0 and s[SPARE] == 0
 sys.exit(0 if ok else 1)
 EOF
-echo "the suite: every check green, only blocks 4002-4006 and 4024 changed"
+echo "the suite: every check green, only blocks 4002-4007 and 4024 changed"
 # Then TE-BOOT's own installer on the NAND JimOS's driver wrote: it must install a package and the gate's NAND check
 # must hold (blocks 0-3 identical, the image from block 4, the rest to 131 erased).
 PKG="${JIM_NAND_PKG:-$(ls -t "$ROOT"/build/release/SOUND*.OP1 | head -1)}"

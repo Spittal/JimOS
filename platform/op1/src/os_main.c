@@ -771,6 +771,47 @@ static __attribute__((unused)) void nand_stat_line(const char *what)
     jim_hal_log(JIM_LOG_INFO, "store", line);
 }
 
+#ifdef JIM_NAND_UNMARK_SET
+/* jimos-os-unmark (E383; SAFETY.md S3's exception, the owner's, 2026-12-11): from RAM, once, never installed. The
+ * storage is never mounted. From 8 s, a pass a block: each of the blocks listed in nand_write.c whose marks are as
+ * E382's survey found them is erased and read back blank (jim_nand_unmark); every other block number is refused there
+ * before any command. */
+static void unmark_step(uint32_t now_ms)
+{
+    static uint32_t block = JIM_NAND_STORAGE_FIRST, erased, left, failed;
+    static int begun;
+    if (now_ms < 8000u || block > JIM_NAND_STORAGE_LAST + 1u) {
+        return;
+    }
+    if (!begun) {
+        begun = 1;
+        nand_stat_line("unmark: the controller's status ");
+        if (jim_nand_reset()) {
+            jim_hal_log(JIM_LOG_ERROR, "store", "unmark: the NAND didn't answer its reset: nothing done");
+            block = JIM_NAND_STORAGE_LAST + 2u;
+            return;
+        }
+    }
+    while (block <= JIM_NAND_STORAGE_LAST) {
+        const uint32_t b = block++;
+        const int r = jim_nand_unmark(b);
+        if (r == -2) {
+            continue; /* not listed: no command was sent */
+        }
+        erased += r == 0;
+        left += r == 1;
+        failed += r == -1;
+        store_line(r == 0 ? "unmark: erased and blank, block " : r == 1 ? "unmark: left as it is, block "
+                                                                        : "unmark: FAILED, marked again, block ",
+                   b, ", result ", (uint32_t)(r < 0 ? 1 : 0));
+        return;
+    }
+    store_line("unmark: done: erased ", erased, ", left ", left);
+    store_line("unmark: failed and marked again ", failed, ", blocks listed ", erased + left + failed);
+    block = JIM_NAND_STORAGE_LAST + 2u;
+}
+#endif
+
 #if defined(JIM_DIAG_LOAD)
 /* jimos-os-load: the heaviest setup there is, the audio's worst case (docs/memory.md), put a module a main-loop pass
  * once the graph has taken the one before (a put waits for the audio path). */
@@ -1789,6 +1830,9 @@ static void __attribute__((noinline, noreturn)) run(void)
         jim_os_tick(now_ms);
 #if defined(JIM_DIAG_LOAD)
         diag_load_step();
+#endif
+#ifdef JIM_NAND_UNMARK_SET
+        unmark_step(now_ms);
 #endif
 #if defined(JIM_DIAG_NO_STORE)
         (void)store_service; /* jimos-os-nostore: never started, never stepped */

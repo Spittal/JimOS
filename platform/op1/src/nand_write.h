@@ -23,6 +23,13 @@ int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const u
  * 0, or -1. */
 int jim_nand_mark_bad(uint32_t block);
 
+#ifdef JIM_NAND_UNMARK_SET
+/* E383 (SAFETY.md S3's exception): erases a block JimOS marked through E380's fault, if it is one of the blocks listed
+ * in nand_write.c and both its marks are still 00h: 0 erased and read back blank; 1 left (not marked as the survey
+ * found); -1 the erase failed or left a byte, the block marked again; -2 not a listed block, nothing sent. */
+int jim_nand_unmark(uint32_t block);
+#endif
+
 /* Page reads by the controller's page mode (E136; HRM rev 1.2 p. 20-8, 20-14): `count` 256-byte parts of page `page`
  * of `block` from part `first` into `out` by DMA channel 2, and the Hamming ECC the controller computed over each
  * (ecc[2k] ECC0, P1..P1024; ecc[2k + 1] ECC1, P1'..P1024'; as the spare stores them, E119); then, when the parts reach
