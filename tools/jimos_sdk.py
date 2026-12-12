@@ -19,7 +19,8 @@ usage:
 What DIR holds:
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
   include/jim/...           the published headers: the contract (module.h) and the libraries a module may call
-                            (jim/dsp/*.h, jim/gfx.h, jim/path.h, jim/ui.h and the jim/input.h it needs); no core header
+                            (jim/dsp/*.h, jim/gfx.h, jim/path.h, jim/iso.h, jim/spline.h, jim/ui.h and the jim/input.h it
+                            needs); no core header
   lib/exports.def           the core's export table: what a module file may import (core/os/exports.def)
   lib/exports.list          the same, reviewed and grouped by header with what each gives (core/os/exports.list)
   lib/stacks.json           each export's deepest stack in this JimOS's image, the stack each callback may take
@@ -63,7 +64,7 @@ TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
 HEADERS = {  # published: the contract and the libraries (tools/check_layers.py: what a module may include)
     "core/engine/include": ["jim/module.h", "jim/expression_host.h"],  # the second: for a module's tests (E283)
     "core/dsp/include": None,  # every jim/dsp/*.h
-    "core/gfx/include": ["jim/gfx.h", "jim/path.h"],
+    "core/gfx/include": ["jim/gfx.h", "jim/path.h", "jim/iso.h", "jim/spline.h"],  # the last two: inline, over gfx
     "core/ui/include": ["jim/ui.h"],
     "core/hal/include": ["jim/input.h"],  # the keys and encoders jim/ui.h names; no jim/hal.h
 }

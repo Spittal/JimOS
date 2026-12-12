@@ -463,6 +463,14 @@
     "tell": [
       "core/os/src/services.c:album_tell",
       "core/os/src/services.c:iso_album_tell"
+    ],
+    "link": [
+      "core/os/src/services.c:tracks_link",
+      "core/os/src/services.c:iso_tracks_link"
+    ],
+    "send": [
+      "core/os/src/services.c:midi_send",
+      "core/os/src/services.c:iso_midi_send"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

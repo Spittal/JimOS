@@ -1603,6 +1603,8 @@ with your module and runs it before a module file is written. A module whose sta
 
 `jimos sdk check` proves the whole of this on one of the tree's modules: `modules/metronome` copied out beside a
 freshly exported SDK, built there, its C tests and its session passed with the SDK alone (about 3 s).
+`jimos sdk check --all` does it for every folder of `modules/` and prints which pass (about 20 s; not in
+`scripts/check.sh`).
 
 ## JimOS's own modules: the tree's `modules/`
 

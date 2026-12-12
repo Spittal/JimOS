@@ -71,6 +71,7 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos module new hum [--kind KIND] [DIR]   # a working module of any type but tape, mixer, recorder, in its own folder (docs/modules.md, "Your first module"); build, test, push DIR
 ./jimos module push DIR --target sim   # into the folder jimos sim, ui, screenshot and record watch (remove ID --target sim); jimos test never sees it
 ./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
+./jimos sdk check --all         # every module copied out, built and tested with the SDK alone: which pass (~20 s)
 ./jimos perf capture run.json   # the unit's 10 s report lines as a run (reads the log only); perf sim: the cycle benchmark's; perf diff A B (E373)
 python3 -I tools/synths_report.py LOG   # a jimos-os-synths run's log as a table: each synth at rest, one note, eight (E398; reads a file)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
