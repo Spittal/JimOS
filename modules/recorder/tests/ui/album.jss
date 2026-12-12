@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # Album (M5, docs/plans/m5-mix.md; ADR 0009): COM shows the recorder; T1 records the master, T3 stops; the host writes
 # the recording to storage as a WAV once it ends (album/recording.wav).
 

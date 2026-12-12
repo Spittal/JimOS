@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # A recording is its WAV (the owner, 2026-12-12): album/recording.wav and no file beside it. Read back at start from
 # the WAV alone: the length from its audio's size, the name from its LIST/INFO chunk, and the recorder's saved state
 # (its overview) from the "jims" chunk the core wrote after the audio. A WAV copied in over USB, with neither chunk or
@@ -29,7 +28,7 @@ expect no store album/recording.wav holds jims
 
 # ---- a WAV with a chunk JimOS doesn't know and a LIST/INFO name, no saved state (data/named.wav) ----
 store put data/named.wav album/recording.wav
-module load build:jmod/org.jimos.recorder.jmod    # the recorder put again, as at a start
+module load self    # the recorder put again, as at a start
 wait 300ms
 press synth
 press usb
@@ -61,7 +60,7 @@ expect no ui recorder.name                  # a new recording: unnamed
 expect ui recorder.length == 0:01.5
 press t3                                    # stopped: the head to the start, as a recording read back has it
 expect screen golden/album-wav-back.png      # the overview as recorded
-module load build:jmod/org.jimos.recorder.jmod
+module load self
 wait 300ms
 press synth
 press usb

@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The album past its memory (M7, ADR 0010; the owner: full-length sides): the recorder's memory is a ring, the
 # recording streamed to storage as it grows. Two minutes recorded (the simulator gives the recorder 95 s of memory),
 # a note at the very start; once stopped, played from the start: the note comes back from storage, not memory (the

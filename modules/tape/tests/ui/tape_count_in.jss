@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The tape's count-in (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none): a green click
 # turns it on; record + play then counts a bar of the master tempo's beats, the tape still, the metronome clicking
 # them from the clock's beat 1 (the clock put there at the press), and recording starts on the next bar's first beat.

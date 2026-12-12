@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The drum sampler's cut page (E162; the owner, 2026-12-06): shift + orange click opens it; orange alone turns, the
 # sensitivity (1-9; 5 the rule before E162, +6 dB in under 12 ms over -18 dB of the loudest), and the lines show where
 # the slices it finds would start; a key plays the slice it would get; an orange click applies, a blue click leaves the

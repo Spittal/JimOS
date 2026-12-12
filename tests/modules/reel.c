@@ -3,6 +3,8 @@
  * tracks, all silent; the live sound passed on. It takes rec, play and stop (the core asks the transport for them
  * after each), and its picture says what the transport does and moves while it runs. Blue a value. Two settings
  * for the settings page (its speed, what its end does), kept in its state and said on its page.
+ * Built with TEST_HUM ("reel hum", test.reel.hum): track 1 carries a 220 Hz square at -18 dBFS while the transport
+ * runs, and nothing at rest: for a session that must hear a track (a mute scene, a send, a meter).
  */
 #include "modules.h"
 
@@ -18,6 +20,7 @@ typedef struct reel_state {
     const jim_transport_service *transport;
     const jim_tracks_service *tracks;
     uint32_t keys; /* rec, play and stop presses, counted */
+    uint32_t hum; /* TEST_HUM: the square's phase */
     uint8_t setting[2];
 } reel_state;
 
@@ -48,13 +51,23 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
-    const reel_state *s = state;
+    reel_state *s = state;
     const jim_tracks_status *tracks = s->tracks ? s->tracks->state : 0;
     for (uint32_t t = 0; tracks && t < tracks->lent; t++) {
         for (uint32_t n = 0; n < frames; n++) {
             tracks->track[t][n] = 0;
         }
     }
+#ifdef TEST_HUM
+    if (tracks && tracks->lent && s->transport && s->transport->state->clock.running) {
+        for (uint32_t n = 0; n < frames; n++) {
+            s->hum += 21426275u; /* 220 Hz at 44.1 kHz */
+            tracks->track[0][n] = (s->hum >> 31) ? (q31)0x10000000 : -(q31)0x10000000;
+        }
+    }
+#else
+    (void)s->hum;
+#endif
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = in_left[n];
         right[n] = in_right[n];

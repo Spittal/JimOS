@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The tape kept on the storage (E303; tape.md, "The six-minute tape: the design"): what is recorded goes to the
 # storage chunk by chunk, then the table; the tape started again (its module replaced: as after a power-off) reads
 # it back; far along the tape, at 5:31, a take is recorded, wound away from and back to, and is there.
@@ -24,7 +23,7 @@ expect no store tape/00/0003
 expect store tape/table
 
 # Started again: the tape as it was
-module load build:jmod/org.jimos.tape.jmod
+module load self
 wait 1s
 expect ui tape.say == none
 down stop
@@ -72,7 +71,7 @@ press stop
 press stop
 
 # Started again once more: both takes, and the far one plays
-module load build:jmod/org.jimos.tape.jmod
+module load self
 wait 1s
 down stop
 press right                       # stop + right: the end of the last take

@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The tape and a storage in trouble (E303): the sound never waits for it. A storage that refuses every write: the
 # recording goes on in the memory, the screen says so, and once the storage is well again what was recorded is kept.
 # A slow storage (a write every 400 ms): the recording goes on and is kept.
@@ -48,7 +47,7 @@ wait 5s
 expect ui tape.say == none
 
 # Started again: both tracks as they were
-module load build:jmod/org.jimos.tape.jmod
+module load self
 wait 1s
 expect ui tape.takes == 1
 press t1

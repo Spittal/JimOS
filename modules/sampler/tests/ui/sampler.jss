@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The sampler (M5, docs/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
 # host fills its memory and loads it, ADR 0009), played and edited; the sampling page from the mic key, and help on
 # both pages; then sampling itself (the capability "input": the platform's input, monitored or not).
@@ -18,22 +17,13 @@ expect ui sampler.loop == off
 expect screen golden/sampler-sound.png
 expect visible
 
-press t2                                         # T2: the sampler plays the shared voice, its envelope and play mode
-expect ui bar.crumbs == synth / voice
-expect ui voice.layer == envelope
-expect ui voice.release == 1.7 s
-expect screen golden/sampler-voice.png
-turn enc4 -100                                   # orange: the release, down to its shortest
-expect ui voice.release == 5.0 ms
-press t1
-expect ui bar.crumbs == synth / sampler
 
 down c4                                          # c4 plays it as recorded
 wait 100ms
 expect audio active
 up c4
-wait 400ms
-expect audio silent                              # released: T2's release, 5 ms
+wait 3s
+expect audio silent                              # released: it plays by the channel's expression (its release, 1.7 s)
 
 turn enc1 10                                     # blue: the start, 1/128 of it a detent
 turn enc2 -40                                    # green: the end

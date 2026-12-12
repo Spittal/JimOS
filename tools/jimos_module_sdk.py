@@ -294,7 +294,8 @@ def run_sessions(folder: Path, sim: Path, jmod: Path, module_id: str, update: bo
             (Path(seed) / "among.bin").write_bytes(among)
             done = subprocess.run([str(sim), "--store", store, "--seed", str(Path(seed) / "among.bin"), "--script",
                                    str(session.relative_to(folder))]
-                                  + (["--update-goldens"] if update else []), cwd=folder, capture_output=True, text=True)
+                                  + (["--update-goldens"] if update else []), cwd=folder, capture_output=True, text=True,
+                                  env={**os.environ, "JIMOS_MODULE_FILE": str(jmod)})  # `module load self`
         ok = done.returncode == 0
         failed += not ok
         say(f"{session.relative_to(folder)}: {'passed' if ok else 'FAILED'}" + (" (goldens written)" if update and ok else ""))

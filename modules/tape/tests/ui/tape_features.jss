@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The tape's features through the shell's keys (tape.md T3-T8): every key reaches the tape as on the OP-1.
 
 press tape
@@ -102,11 +101,11 @@ press stop
 
 # Input and erase (T8)
 press mic                         # the external input on: heard, and so recorded; its page (E212)
-expect ui bar.crumbs == input / mic
-expect ui bar.status == mic
+expect ui bar.crumbs == input / feed
+expect ui bar.status == feed
 expect log input on
 press mic                         # on its page: off, the page stays
-expect ui input.monitor == off
+expect log input off
 press tape                        # back to the tape
 expect no ui bar.status
 press enc4                        # an orange click: bounce (out to in)
@@ -123,7 +122,7 @@ expect ui tape.say == none
 # on after both are let go, until stop.
 down synth
 up synth
-expect ui bar.crumbs == synth / gears
+expect ui bar.crumbs == synth / tone
 down rec
 down c4                             # the synth plays it; the tape records from here
 up rec

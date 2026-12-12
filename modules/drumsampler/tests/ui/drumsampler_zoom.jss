@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The drum sampler's waveform zooms while an in or out point is turned (E162; the owner, 2026-12-06): a coarse turn
 # shows the key's part filling 70% of the width, a fine one (shift) max(part / 16, 10 ms) around the point, drawn from the
 # samples where a column is under 256 frames; 1.5 s without such a turn (or another control, another key) and it eases

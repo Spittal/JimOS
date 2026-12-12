@@ -64,17 +64,8 @@ add_custom_command(OUTPUT ${seed}
   COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${seed} ${jim_sim_seed_files}
   DEPENDS ${jim_sim_seed_files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
 
-# One more file of a module here, for the stack utility's own session (tests/ui/stack_runs.jss): the drive under a
-# manifest that declares privileges without needing to. The files the core's sessions push, and their sets, are the
-# test modules' (tests/modules/CMakeLists.txt).
-set(jim_sim_test_drive ${CMAKE_CURRENT_BINARY_DIR}/jmod/test/drive-4.0.0.jmod)
-add_custom_command(OUTPUT ${jim_sim_test_drive}
-  COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py host $<TARGET_FILE:jim_sim_drive>
-          --manifest ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_privileged.json --version 4.0.0 --out ${jim_sim_test_drive}
-  DEPENDS jim_sim_drive ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_privileged.json ${PROJECT_SOURCE_DIR}/tools/mkjmod.py
-  VERBATIM)
-
-add_custom_target(jim_sim_seed ALL DEPENDS ${seed} ${jim_sim_jmods} ${jim_sim_test_drive})
+# The files the core's sessions push, and their sets, are the test modules' (tests/modules/CMakeLists.txt).
+add_custom_target(jim_sim_seed ALL DEPENDS ${seed} ${jim_sim_jmods})
 add_dependencies(jimos-sim jim_sim_seed jim_test_seeds) # and the test modules' sets (tests/modules)
 
 # The core's calls a library makes are found in jimos-sim: all of the DSP, the UI kit and drawing linked in (a module

@@ -1,19 +1,13 @@
-boot seed bundled   # TODO: among the bundled set still
-# The FM radio as an input (E212; the owner, 2026-12-08): chosen on shift + mic's list, heard, its page. Blue tunes
+# The FM radio as an input (E212; the owner, 2026-12-08): the input in use, heard, its page. Blue tunes
 # anywhere in 64.00-108.00 MHz, 100 kHz a detent, shift + blue 10 kHz; green seeks the next station (right up, left
 # down); white the input's gain. The receiver is the core's (ADR 0012): the module asks, and the page shows what the
 # receiver reports (the frequency, the signal, "seeking"). The simulator's pretend band: stations at 88.1, 90.3, 93.7,
-# 97.7, 101.6 and 106.8 MHz; a tune lands at once, a seek takes 300 ms. Goldens: golden/radio-*.png, looked at.
+# 97.7, 101.6 and 106.8 MHz; a tune lands at once, a seek takes 300 ms. Run: jimos module test input_radio. Goldens: golden/radio-*.png, looked at.
 
 wait 700ms
-down shift
-press mic
-up shift
-turn enc4 3
-expect ui list.selected == fm radio
-press enc4
+expect log os: input: fm radio               # the radio is the input here (installed first)
+press mic                                      # heard, its page
 wait 200ms
-expect log os: input: fm radio
 expect ui bar.crumbs == input / fm radio
 expect ui input.monitor == on
 expect ui block.enc1.label == tuning
@@ -89,6 +83,6 @@ turn enc3 3
 wait 200ms
 expect ui input.gain == +3 dB
 
-# all of it isolated (ADR 0020, E243): the bundled set's file declares "radio" and "input", and its tune, seek and
+# all of it isolated (ADR 0020, E243): its file declares "radio" and "input", and its tune, seek and
 # gain left its calls as requests the core took after each call
 expect log module: loaded org.jimos.input.radio (disk), isolated

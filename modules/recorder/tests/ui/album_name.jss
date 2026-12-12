@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # Naming the album (E360; the owner, 2026-12-10). On the album's page (COM) T4 asks the album service to name it: the
 # core's text entry (the UI kit's, E355) opens over the page with the name in it ("ALBUM" while it has none). An orange
 # click gives the name typed back to the recorder, a blue click leaves it as it was, a key that leaves the page leaves
@@ -116,7 +115,7 @@ expect ui recorder.name == LIVE 1
 expect no ui text
 
 # ---- read back: the recorder put again (as at start), the name from the WAV, the WAV left as it is ----
-module load build:jmod/org.jimos.recorder.jmod
+module load self
 wait 300ms
 press synth
 press usb
@@ -190,7 +189,7 @@ expect log album: recording saved as AL
 expect ui recorder.name == AL
 expect store album/recording.wav riff
 expect store album/recording.wav holds AL
-module load build:jmod/org.jimos.recorder.jmod
+module load self
 wait 300ms
 press synth
 press usb

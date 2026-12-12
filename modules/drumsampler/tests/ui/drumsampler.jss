@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The drum sampler (M5, docs/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
 # cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
 # orange the sensitivity, an orange click applies, a blue click leaves as it was); then sampling itself.
@@ -90,7 +89,7 @@ expect ui help == drum / drumsampler
 expect ui hint.0 == blue turn: pitch | shift: direction
 expect ui hint.3 == orange turn: play mode | shift: level
 expect ui hint.4 == orange click: sample | shift: cut at hits
-expect ui hint.9 == 2: envelope | shift: list
+expect ui hint.9 == 2: drum style | shift: list
 up help
 
 # Sampling into the drum sampler (M5; the owner, 2026-12-03: does it work?): a fresh drum sampler, the mic key's

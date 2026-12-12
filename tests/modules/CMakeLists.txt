@@ -32,6 +32,7 @@ set(JIM_TEST_MODULES
     "feed3|feed|input|input|test.feed3|feed 3|"
     "reel|reel|tape|transport,tracks|test.reel|reel|"
     "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
+    "reel_hum|reel|tape|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
     "disc|disc|recorder||test.disc|disc|"
     "disc2|disc|recorder||test.disc2|disc 2|"
     "count|count|utility||test.count|count|"

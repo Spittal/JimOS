@@ -1,4 +1,3 @@
-boot seed bundled   # TODO: among the bundled set still
 # The tape (tape.md T2): record what is heard on a track, go back, play it.
 
 press tape
