@@ -3,6 +3,11 @@
 # share one layout (kick, kick 2, snare...), so a sequence still makes sense after a kit change. Run: jimos module test drumsynth.
 # Goldens: golden/presets-drum-*.png, looked at before committing.
 
+# A module's session has no other module of its kind (docs/modules.md, "Sessions"): the engines' column wants more, so the test
+# drums (hit, hit 2) are loaded beside the drum synth, which keeps the channel.
+module load build:jmod/test/test.hit.jmod
+module load build:jmod/test/test.hit2.jmod
+wait 5s                                     # the bar's "loaded" notice gone
 press drum
 press f3                                    # the kick, as the default kit has it
 expect ui drumsynth.key == kick
@@ -13,7 +18,7 @@ down shift
 press s1
 up shift
 expect ui bar.crumbs == drum / sound 1 / drumsynth
-expect ui left.rows == 3                    # drumsynth, and the test drums (hit, hit 2)
+expect ui left.rows == 3                    # by name: drumsynth, then the test drums (hit, hit 2)
 expect ui left.selected == drumsynth
 expect ui right.rows == 6                   # init, four kits, save new preset
 expect ui right.1 == standard

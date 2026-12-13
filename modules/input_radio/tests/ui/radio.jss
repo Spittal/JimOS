@@ -5,7 +5,7 @@
 # 97.7, 101.6 and 106.8 MHz; a tune lands at once, a seek takes 300 ms. Run: jimos module test input_radio. Goldens: golden/radio-*.png, looked at.
 
 wait 700ms
-expect log os: input: fm radio               # the radio is the input here (installed first)
+expect log os: input: fm radio               # the radio is the input here (the only input here)
 press mic                                      # heard, its page
 wait 200ms
 expect ui bar.crumbs == input / fm radio

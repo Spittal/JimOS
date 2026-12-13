@@ -249,7 +249,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | An instrument for the synth channel: it plays the notes it is sent. |
-| Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the engines, one chosen swapping the engine alone (the expression, effects and modulators kept); shift + 1-8: a sound, loaded whole, in the sound browser. The first installed fills the place until another is chosen. |
+| Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the engines, one chosen swapping the engine alone (the expression, effects and modulators kept); shift + 1-8: a sound, loaded whole, in the sound browser. The first in that list (by name) fills the place on a fresh start, until another is chosen. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression`, `input`, `samples`, `transport`, `motion` |
 | What the core calls | `init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; `save`, `load`, `presets`. |
@@ -259,7 +259,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59. |
-| Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the engines; shift + 1-8: a sound, in the sound browser. The first installed fills the place. |
+| Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the engines; shift + 1-8: a sound, in the sound browser. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression`, `input`, `samples`, `transport` |
 | What the core calls | As a synth. |
@@ -279,7 +279,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | It gives the input channel its sound: one of the platform's inputs, passed through, or its own. |
-| Its place and keys | The input channel's source: the mic key (its page, monitoring on); shift + mic: the inputs to choose from. The first installed fills the place. |
+| Its place and keys | The input channel's source: the mic key (its page, monitoring on); shift + mic: the inputs to choose from. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `input`, `radio`, `samples` |
 | What the core calls | `init` (it asks for its route), `handle_event`, `process`; `draw` or the kit's blocks. |
@@ -309,7 +309,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The multitrack: it records what is heard and plays its tracks into the mix. |
-| Its place and keys | The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place. |
+| Its place and keys | The tape key. Shift + tape: the multitracks to choose from. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `transport`, `tracks` |
 | What the core calls | `init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`. |
@@ -319,7 +319,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | It mixes the multitrack's tracks and the live sound into the master. |
-| Its place and keys | Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place. |
+| Its place and keys | Mixer mode's T1. Shift + T1: the mixers to choose from. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `tracks` |
 | What the core calls | `init`, `handle_event`, `process`; `draw`; `save`, `load`. |
@@ -329,7 +329,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | It records the master after its effects (the album) and plays it back. |
-| Its place and keys | The COM key. Shift + COM: the recorders to choose from. The first installed fills the place. |
+| Its place and keys | The COM key. Shift + COM: the recorders to choose from. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `album`, `transport` |
 | What the core calls | `init`, `handle_event`, `process`, `background`; `draw`. |
@@ -359,7 +359,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The page of the synth channel's expression: it shows the settings the core keeps (play mode, glide, velocity, the voice count and the rest), asks for changes through the expression service, and supplies the envelope's curve and the tuning ("The envelope's curve", below). No audio. |
-| Its place and keys | Synth mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place; with none the notes play with the settings as they are. |
+| Its place and keys | Synth mode's T2. Shift + T2: the expressions to choose from. The first in that list (by name) fills the place on a fresh start; with none the notes play with the settings as they are. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `background` (where it asks for a curve), `draw` or the kit's blocks; never `process`. |
@@ -369,7 +369,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The page of the drum channel's expression: the dynamic envelope over each hit. |
-| Its place and keys | Drum mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place. |
+| Its place and keys | Drum mode's T2. Shift + T2: the expressions to choose from. The first in that list (by name) fills the place on a fresh start. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression` |
 | What the core calls | As a synth expression. |
@@ -379,7 +379,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The master's own page and stage (E300, E332), open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the master's sound. None ships with JimOS. |
-| Its place and keys | Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the mixer and before the master's effects rack (T3), which the master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then the recorder, the click (never recorded), the output. |
+| Its place and keys | Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The first in that list (by name) fills the place on a fresh start; `none`, once chosen, is kept. With none installed T2 says so. In the signal path its `process` comes after the mixer and before the master's effects rack (T3), which the master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then the recorder, the click (never recorded), the output. |
 | Settings of its own | none |
 | Capabilities it typically declares | `output`, `transport`, `midi`, `log` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
@@ -1595,21 +1595,24 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
 
 **Sessions** are in the folder too: `tests/ui/*.jss`, their goldens beside them in `tests/ui/golden/`.
 `jimos-module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
-- Your module is installed first, among **the test modules**: a small module of each kind, made for tests (tone
-  and tone 2 the synths, hit and hit 2 the drums, reel the tape, desk the mixer, disc the recorder, tick the clock,
-  gain and gain 2 the effects, octave the note effect, ramp the modulator, feed and feed 2 the inputs, style and drum
-  style the expression pages, count and card the utilities). The first installed of a kind fills its place, so your
-  synth is the synth channel's source, your tape the tape; an effect, a note effect or a modulator is the first row
-  of its list, for the session to put in a place. The places your module doesn't fill hold a test module: a tape's
-  session has a mixer (desk), an effect's has a sound to change (tone).
+- Your module is installed among **the test modules** of every kind but its own: a small module of each kind, made
+  for tests (tone and tone 2 the synths, hit and hit 2 the drums, reel the tape, desk the mixer, disc the recorder,
+  tick the clock, gain and gain 2 the effects, octave the note effect, ramp the modulator, feed and feed 2 the
+  inputs, style and drum style the expression pages, count and card the utilities). A list of modules is by name,
+  and the first of a list fills its place on a fresh start (ADR 0018), so the session has no other module of your
+  module's kind: whatever its name, your synth is the synth channel's source, your tape the tape, and an effect, a
+  note effect or a modulator is the only row of its list, for the session to put in a place. The places your module
+  doesn't fill hold a test module: a tape's session has a mixer (desk), an effect's has a sound to change (tone).
+- A session that wants a second module of your kind (a list with two rows, an engines column to scroll) loads a
+  test module of it: `module load build:jmod/test/test.octave.jmod`. Yours keeps its place; the list then shows both,
+  by name.
 - The test modules are the SDK's (`host/sim/jmod/test/`, the set `seed-tests.bin`; in a tree, `tests/modules/`).
   They are the simulator's files only: never bundled, never on a unit. No other author's module is in the session,
   so a change to someone else's module can't fail yours.
-- `module load self` in a session loads your module's file again, as a push does: after `boot seed none` and other
-  `module load` lines it puts yours behind them.
-- A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules with
-  yours after them (the test modules fill the places); `boot seed bundled` JimOS's bundled set, as on a unit your
-  module was installed on.
+- `module load self` in a session loads your module's file again, as a push does.
+- A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules and
+  yours (each place takes its list's first by name, yours or a test module's); `boot seed bundled` JimOS's bundled
+  set, as on a unit your module was installed on.
 - Three more test modules are in no set, for a session about two modules working together to load:
   `module load build:jmod/test/test.take.jmod`. **take** (`test.take`) is an instrument that takes a sample (big
   memory the core fills, `load` and `bulk_used`: its page says `take.length`); **hand** (`test.hand`) is an input

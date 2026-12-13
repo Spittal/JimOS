@@ -1739,8 +1739,8 @@ int main(int argc, char **argv)
         return 2;
     }
     /* ADR 0018: no module is linked in: the build's bundled set, seeded into the store's modules folder and read from
-     * there; the core fills each fixed place with the module the saved setup names, else the first installed of its
-     * kind (no module named: ADR 0018) */
+     * there; the core fills each fixed place with the module the saved setup names, else the first of its kind's
+     * list, by name (no module named: ADR 0018) */
     jim_os_module_host(open_library);
     if (use_seed(seed_name) != 0) {
         fprintf(stderr, "jimos-sim: no bundled set seed%s%s.bin beside jimos-sim (--seed none: no modules)\n",

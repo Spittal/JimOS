@@ -33,8 +33,8 @@
 #define QUEUE 128u
 #endif
 #define PLACES JIM_PLACES
-#define CATALOGUE 48u /* every installed module but the instruments (E344: the bundled set and two loaded filled 32) */
-#define INSTALLED 64u /* config.installed: every module given, each once */
+#define LISTED JIM_AUDIO_LISTED /* every installed module the lists show (audio.h) */
+#define INSTALLED (LISTED + JIM_UNITS) /* config.installed: every module given, each once */
 #define PENDING 8u /* removals waiting for the audio path to let go */
 
 #include "sdram.h"
@@ -95,10 +95,16 @@ static struct {
 } staged MAIN_LOOP_DATA;
 static uint8_t staged_on;
 
-/* The instruments a channel may hold (the Presets lane's browser). */
-#define INSTRUMENTS 16u
-static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
-static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
+/* The installed modules the lists show, in the one order every list of modules has (the owner, 2026-12-12: "should
+ * just be alphanumeric and first one in the list loads if it's a fresh load. This rule should apply across the board
+ * for module types"): by kind, each kind's by the name its lists show (list_order), a tie by the id. A kind's
+ * modules are one run of it (run_of): a channel's instruments (the browser's), the effects, the clocks... are read
+ * from here in place, with no cap of their own, and the first of a run fills its kind's place on a fresh load
+ * (modules.c's apply_defaults). Put in order when the set changes (an add, a replacement, a removal: main loop only),
+ * never while drawing and never on the audio path. listed_count (L1, zeroed at start) guards it. */
+static const jim_module *listed[LISTED] MAIN_LOOP_DATA;
+static unsigned listed_count;
+static uint32_t listed_generation MAIN_LOOP_DATA;
 
 enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD, CMD_MOVE, CMD_RETARGET };
 /* Loads into a live state (a multitrack's, a mixer's: live_loadable): the bytes wait here until the audio path has used
@@ -226,8 +232,6 @@ static uint8_t held_for_on;
 static jim_motion motion; /* M7: the unit's motion, for modules given it (E272: "motion"; follow_motion) */
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;
-static const jim_module *catalogue[CATALOGUE] MAIN_LOOP_DATA; /* main loop only; catalogue_count guards it */
-static unsigned catalogue_count;
 static struct {
     void *state, *bulk;
     uint32_t mark;
@@ -898,6 +902,120 @@ JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
     idle_scratch_bytes = p ? bytes : 0u;
 }
 
+/* ---- the lists' order ---- */
+
+/* Two names as a list orders them: letters without their case, a run of digits as the number it writes ("tone 2"
+ * before "tone 10"; zeros in front don't count), anything else by its byte. Below 0: `a` first; 0: no difference. */
+JIM_COLD static int name_order(const char *a, const char *b)
+{
+    const uint8_t *p = (const uint8_t *)(a ? a : ""), *q = (const uint8_t *)(b ? b : "");
+    while (*p && *q) {
+        if (*p >= '0' && *p <= '9' && *q >= '0' && *q <= '9') {
+            for (; *p == '0'; p++) {
+            }
+            for (; *q == '0'; q++) {
+            }
+            unsigned n = 0, m = 0;
+            for (; p[n] >= '0' && p[n] <= '9'; n++) {
+            }
+            for (; q[m] >= '0' && q[m] <= '9'; m++) {
+            }
+            if (n != m) { /* more digits: the larger number */
+                return n < m ? -1 : 1;
+            }
+            for (; n && *p == *q; n--, p++, q++) {
+            }
+            if (n) {
+                return *p < *q ? -1 : 1;
+            }
+            continue;
+        }
+        const unsigned x = *p >= 'A' && *p <= 'Z' ? *p + 32u : *p, y = *q >= 'A' && *q <= 'Z' ? *q + 32u : *q;
+        if (x != y) {
+            return x < y ? -1 : 1;
+        }
+        p++;
+        q++;
+    }
+    return *p ? 1 : *q ? -1 : 0;
+}
+
+/* Whether `a` comes before `b` in the lists: by kind (so a kind's modules are one run), then by the name the lists
+ * show, then by the id as bytes. */
+JIM_COLD static int list_before(const jim_module *a, const jim_module *b)
+{
+    if (a->kind != b->kind) {
+        return a->kind < b->kind;
+    }
+    int d = name_order(a->name, b->name);
+    if (!d) {
+        const uint8_t *p = (const uint8_t *)(a->id ? a->id : ""), *q = (const uint8_t *)(b->id ? b->id : "");
+        for (; *p && *p == *q; p++, q++) {
+        }
+        d = (int)*p - (int)*q;
+    }
+    return d < 0;
+}
+
+/* The run of `kind` in the lists: how many, and where it starts. */
+JIM_COLD static unsigned run_of(uint32_t kind, unsigned *first)
+{
+    unsigned at = 0, n = 0;
+    while (at < listed_count && listed[at]->kind != kind) {
+        at++;
+    }
+    while (at + n < listed_count && listed[at + n]->kind == kind) {
+        n++;
+    }
+    *first = at;
+    return n;
+}
+
+/* `e` into the lists at its place in their order. 0, or -1: full. */
+JIM_COLD static int listed_add(const jim_module *e)
+{
+    if (!e || listed_count >= LISTED) {
+        return -1;
+    }
+    unsigned at = listed_count++;
+    for (; at > 0 && list_before(e, listed[at - 1u]); at--) {
+        listed[at] = listed[at - 1u];
+    }
+    listed[at] = e;
+    listed_generation++;
+    return 0;
+}
+
+/* `old` out of the lists and `now` (if any) in, where its own name puts it. */
+JIM_COLD static void listed_replace(const jim_module *old, const jim_module *now)
+{
+    unsigned kept = 0, was = 0;
+    for (unsigned i = 0; i < listed_count; i++) {
+        was += listed[i] == old;
+        if (listed[i] != old) {
+            listed[kept++] = listed[i];
+        }
+    }
+    listed_count = kept;
+    listed_generation += was != 0;
+    if (was && now) {
+        (void)listed_add(now); /* room: the old one's */
+    }
+}
+
+/* The channels' instruments forgotten (jim_os_memory: a platform or a test starting again adds them again). */
+JIM_COLD static void listed_forget_instruments(void)
+{
+    unsigned kept = 0;
+    for (unsigned i = 0; i < listed_count; i++) {
+        if (listed[i]->kind != JIM_MODULE_SYNTH && listed[i]->kind != JIM_MODULE_DRUM) {
+            listed[kept++] = listed[i];
+        }
+    }
+    listed_generation += kept != listed_count;
+    listed_count = kept;
+}
+
 JIM_COLD void jim_os_memory_fast_more(void *fast, uint32_t bytes)
 {
     jim_mem_add_fast(fast, bytes);
@@ -920,8 +1038,8 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
         unmovable[r] = 0;
     }
     staged_on = 0; /* E139: a source still loading belonged to the old memory */
+    listed_forget_instruments();
     for (unsigned u = 0; u < JIM_UNITS; u++) {
-        instrument_count[u] = 0;
         for (unsigned p = 0; p < PLACES; p++) {
             records[u][p].bulk_bytes = records[u][p].sample_sum = 0;
             records[u][p].sample[0] = 0;
@@ -944,37 +1062,26 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
 
 JIM_COLD int jim_os_catalogue_add(const jim_module *module)
 {
-    if (catalogue_count >= CATALOGUE || refusal(module)) {
-        return -1;
-    }
-    catalogue[catalogue_count++] = module;
-    return 0;
+    return refusal(module) ? -1 : listed_add(module);
 }
 
 JIM_COLD unsigned jim_audio_catalogue(const jim_module *const **list)
 {
-    static const jim_module *effects[CATALOGUE] MAIN_LOOP_DATA; /* the effects list's "add"; filled before read */
-    *list = effects;
-    return jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, CATALOGUE);
+    return jim_audio_catalogue_of(JIM_MODULE_EFFECT, list);
 }
 
-/* What is installed (config.installed): the instruments, the catalogue, the modules in the fixed
- * places, each once. Filled at each call; main loop. */
+/* What is installed (config.installed): the listed modules in their order, then the modules in the fixed places
+ * that no list holds (a test's), each once. Filled at each call; main loop. */
 JIM_COLD unsigned jim_audio_installed(const jim_module *const **list)
 {
     static const jim_module *all[INSTALLED] MAIN_LOOP_DATA;
     unsigned n = 0;
     *list = all;
-    for (unsigned u = 0; u < (unsigned)JIM_UNITS * (INSTRUMENTS + 1u) + catalogue_count; u++) {
-        const jim_module *m = 0;
-        if (u < (unsigned)JIM_UNITS * INSTRUMENTS) { /* the channels' instruments first */
-            const unsigned unit = u / INSTRUMENTS, i = u % INSTRUMENTS;
-            m = i < instrument_count[unit] ? instruments[unit][i] : 0;
-        } else if (u < (unsigned)JIM_UNITS * (INSTRUMENTS + 1u)) { /* each unit's place 0: the tape, the mixer... */
-            m = view[u - (unsigned)JIM_UNITS * INSTRUMENTS][0].module;
-        } else if (u - (unsigned)JIM_UNITS * (INSTRUMENTS + 1u) < catalogue_count) {
-            m = catalogue[u - (unsigned)JIM_UNITS * (INSTRUMENTS + 1u)];
-        }
+    for (unsigned i = 0; i < listed_count; i++) {
+        all[n++] = listed[i];
+    }
+    for (unsigned u = 0; u < JIM_UNITS; u++) { /* each unit's place 0: the tape, the mixer... */
+        const jim_module *m = view[u][0].module;
         unsigned k = 0;
         while (m && k < n && all[k] != m) {
             k++;
@@ -994,15 +1101,17 @@ JIM_COLD void jim_audio_utility_config(jim_module_config *config)
     *config = c;
 }
 
-JIM_COLD unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, unsigned max)
+JIM_COLD unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module *const **list)
 {
-    unsigned n = 0;
-    for (unsigned i = 0; i < catalogue_count && n < max; i++) {
-        if (catalogue[i]->kind == kind) {
-            out[n++] = catalogue[i];
-        }
-    }
+    unsigned first = 0;
+    const unsigned n = run_of(kind, &first);
+    *list = listed + first;
     return n;
+}
+
+JIM_COLD uint32_t jim_audio_listed_generation(void)
+{
+    return listed_generation;
 }
 
 /* E204: room for `n` more events in the queue. The audio path drains it a block at a time (2.9 ms on the unit), so a
@@ -2049,21 +2158,18 @@ JIM_COLD void jim_os_set_values(jim_unit unit, unsigned place, const int16_t val
 
 JIM_COLD int jim_os_instrument_add(jim_unit channel, const jim_module *e)
 {
-    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || refusal(e) || e->kind != want_kind(channel, 0) ||
-        instrument_count[channel] >= INSTRUMENTS) {
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || refusal(e) || e->kind != want_kind(channel, 0)) {
         return -1;
     }
-    instruments[channel][instrument_count[channel]++] = e;
-    return 0;
+    return listed_add(e);
 }
 
 JIM_COLD unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list)
 {
-    if ((unsigned)channel >= JIM_UNITS) {
+    if (channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
         return 0;
     }
-    *list = instruments[channel];
-    return instrument_count[channel];
+    return jim_audio_catalogue_of(want_kind(channel, 0), list);
 }
 
 JIM_COLD const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes)
@@ -2194,20 +2300,15 @@ JIM_COLD const char *jim_audio_refusal(const jim_module *e)
     return refusal(e);
 }
 
-/* The module of that id in the lists the user picks from (the catalogue, the channels' instruments) or at a place. */
+/* The module of that id in the lists the user picks from or at a place. */
 JIM_COLD const jim_module *jim_audio_find(const char *id)
 {
-    for (unsigned i = 0; i < catalogue_count; i++) {
-        if (catalogue[i]->id && jim_str_equal(catalogue[i]->id, id)) {
-            return catalogue[i];
+    for (unsigned i = 0; i < listed_count; i++) {
+        if (listed[i]->id && jim_str_equal(listed[i]->id, id)) {
+            return listed[i];
         }
     }
     for (unsigned u = 0; u < JIM_UNITS; u++) {
-        for (unsigned i = 0; i < instrument_count[u]; i++) {
-            if (instruments[u][i]->id && jim_str_equal(instruments[u][i]->id, id)) {
-                return instruments[u][i];
-            }
-        }
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *m = view[u][p].module;
             if (m && m->id && jim_str_equal(m->id, id)) {
@@ -2218,14 +2319,10 @@ JIM_COLD const jim_module *jim_audio_find(const char *id)
     return 0;
 }
 
-/* A new module in the lists it belongs to by kind: a synth the synth channel's instrument, a drum the drum channel's,
- * the rest the catalogue (effects, note effects, modulators, inputs, utilities...). 0, or -1 (full). */
+/* A new module in the lists, where its kind and its name put it (listed_add). 0, or -1 (full). */
 JIM_COLD int jim_audio_add(const jim_module *e)
 {
-    if (e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) {
-        return jim_os_instrument_add(e->kind == JIM_MODULE_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, e);
-    }
-    return jim_os_catalogue_add(e);
+    return listed_add(e);
 }
 
 /* Whether the core still holds `e` somewhere it can't swap it from this pass (a source loading its sample, a module
@@ -2297,23 +2394,7 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
     if (!room_for(places + 1u)) {
         return -1;
     }
-    /* the lists */
-    unsigned kept = 0;
-    for (unsigned i = 0; i < catalogue_count; i++) {
-        if (catalogue[i] != old || now) {
-            catalogue[kept++] = catalogue[i] == old ? now : catalogue[i];
-        }
-    }
-    catalogue_count = kept;
-    for (unsigned u = 0; u < JIM_UNITS; u++) {
-        kept = 0;
-        for (unsigned i = 0; i < instrument_count[u]; i++) {
-            if (instruments[u][i] != old || now) {
-                instruments[u][kept++] = instruments[u][i] == old ? now : instruments[u][i];
-            }
-        }
-        instrument_count[u] = kept;
-    }
+    listed_replace(old, now); /* the lists: `now` where its own name puts it */
     for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
         unmovable[r] = unmovable[r] == old ? now : unmovable[r];
     }
@@ -2324,6 +2405,7 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
                      now->bulk_size == old->bulk_size && now->tracks == old->tracks &&
                      !jim_isolate_is(now) && !jim_isolate_is(old); /* ADR 0019: an isolated one's state is its own */
     int result = 0;
+    unsigned first = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         for (unsigned p = PLACES; p-- > 0;) {
             if (view[u][p].module != old) {
@@ -2336,8 +2418,8 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
                 result |= put_again(u, p, old, now);
             } else if (p >= 1u && p <= JIM_CHAIN_MAX) {
                 result |= jim_os_remove((jim_unit)u, p);
-            } else if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM) && instrument_count[u]) {
-                result |= jim_os_set_source((jim_unit)u, instruments[u][0], 0, 0, 0, 0, 0); /* the list's first */
+            } else if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM) && run_of(want_kind(u, 0), &first)) {
+                result |= jim_os_set_source((jim_unit)u, listed[first], 0, 0, 0, 0, 0); /* the list's first */
             } else { /* nothing else of its kind: the place emptied, a source or the tape too (ADR 0018) */
                 emptying = 1;
                 result |= jim_os_put((jim_unit)u, p, 0);

@@ -67,7 +67,10 @@ typedef struct jim_isolation_ops {
     void *(*lend)(void *domain, void *base, uint32_t bytes, uint32_t *got);
 } jim_isolation_ops;
 
-#define JIM_ISOLATED_MAX 48 /* modules isolated at once (E252: one that is placed nowhere holds no memory; 39 ship) */
+/* Modules isolated at once (the owner, 2026-12-12: "48 limit should be 128"; E252: one that is placed nowhere holds
+ * no memory of its own; 44 ship). The core's record of each is main-loop data (SDRAM on the unit), and the audio
+ * path's lookup doesn't grow with it (isolate.c's find). */
+#define JIM_ISOLATED_MAX 128
 #define JIM_ISOLATE_TAKE_RUN 1u /* take's flag: several small pages in a row will do (a module's static data, E254) */
 #define JIM_ISOLATE_PAGES 6 /* pages of its own memory a module may hold at once (the platform's too) */
 /* Cycles a callback may take: from the audio path (a chunk's call; a block is 1.16 M cycles on the unit) and from the

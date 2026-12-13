@@ -11,7 +11,7 @@ up shift
 turn enc4 4
 press enc4
 expect ui bar.crumbs == settings / utilities
-expect ui list.selected == clock           # the first row: installed first
+expect ui list.selected == clock           # the only utility here
 press enc4
 wait 400ms
 expect ui bar.crumbs == utilities / clock

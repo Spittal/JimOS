@@ -320,6 +320,45 @@ static void test_set_source(void)
     CHECK(list[0] == &source_7);
 }
 
+/* ---- one order for modules (the owner, 2026-12-12; ADR 0018): a kind's list is by the name it shows ---- */
+
+MODULE(named_plain, JIM_MODULE_DRUM, "test.order.b", "tone", dc, 1);
+MODULE(named_plain_too, JIM_MODULE_DRUM, "test.order.a", "tone", dc, 1); /* the same name: the ids decide */
+MODULE(named_cased, JIM_MODULE_DRUM, "test.order.c", "Tone 1b", dc, 1);  /* a letter's case decides nothing */
+MODULE(named_2, JIM_MODULE_DRUM, "test.order.d", "tone 2", dc, 1);
+MODULE(named_02, JIM_MODULE_DRUM, "test.order.e", "tone 02", dc, 1); /* the same number: the ids decide */
+MODULE(named_10, JIM_MODULE_DRUM, "test.order.f", "tone 10", dc, 1); /* a number as a number: after "tone 2" */
+MODULE(named_other, JIM_MODULE_DRUM, "test.order.g", "tone b", dc, 1); /* a digit before a letter */
+MODULE(named_first, JIM_MODULE_DRUM, "test.order.h", "ant", dc, 1);
+
+static void test_list_order(void)
+{
+    static const jim_module *const want[] = { &named_first, &named_plain_too, &named_plain, &named_cased,
+                                              &named_2,     &named_02,        &named_10,    &named_other };
+    static const jim_module *const one_way[] = { &named_10,    &named_plain, &named_other, &named_2,
+                                                 &named_first, &named_cased, &named_02,    &named_plain_too };
+    const unsigned n = sizeof want / sizeof want[0];
+    const jim_module *const *list;
+    for (int pass = 0; pass < 2; pass++) { /* installed in one order, then in the opposite one: the same list */
+        fresh(); /* forgets the instruments */
+        CHECK_EQ_I(jim_os_instruments(JIM_UNIT_DRUM, &list), 0);
+        for (unsigned i = 0; i < n; i++) {
+            CHECK_EQ_I(jim_os_instrument_add(JIM_UNIT_DRUM, one_way[pass ? n - 1u - i : i]), 0);
+        }
+        CHECK_EQ_I(jim_os_instruments(JIM_UNIT_DRUM, &list), (int)n);
+        for (unsigned i = 0; i < n; i++) {
+            CHECK(list[i] == want[i]);
+        }
+    }
+    /* another kind's modules are another list: a synth added changes nothing here, and is its own list's first */
+    CHECK_EQ_I(jim_os_instrument_add(JIM_UNIT_SYNTH, &source_7), 0);
+    CHECK_EQ_I(jim_os_instruments(JIM_UNIT_DRUM, &list), (int)n);
+    CHECK(list[0] == &named_first && list[n - 1u] == &named_other);
+    CHECK_EQ_I(jim_os_instruments(JIM_UNIT_SYNTH, &list), 1);
+    CHECK(list[0] == &source_7);
+    fresh();
+}
+
 /* ---- ADR 0009 (M5): the note place, input to a source, tails, the mixer, the recorder, the clock ---- */
 
 /* A source whose level is the last note's number x 1000 (a note-off: 1). */
@@ -1474,6 +1513,7 @@ int main(void)
     RUN(test_cpu);
     RUN(test_guard);
     RUN(test_set_source);
+    RUN(test_list_order);
     RUN(test_note_place);
     RUN(test_master_place);
     RUN(test_input_and_tails);

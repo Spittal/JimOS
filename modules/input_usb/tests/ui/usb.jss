@@ -1,4 +1,4 @@
-# The usb in as a module (E212; the owner, 2026-12-08): the input in use here (installed first). The mic key: heard,
+# The usb in as a module (E212; the owner, 2026-12-08): the input in use here (the only input here). The mic key: heard,
 # its page, its gain on white. Run: jimos module test input_usb. Golden: golden/usb.png, looked at before committing.
 
 wait 700ms

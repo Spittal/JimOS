@@ -233,6 +233,14 @@ if(JIM_TARGET STREQUAL "host")
     # put back between them
     add_test(NAME ui_live_places COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/places/run.sh $<TARGET_FILE:jimos-sim>)
     set_tests_properties(ui_live_places PROPERTIES LABELS ui TIMEOUT 120)
+    # A place the owner emptied (a list's "none") stays empty across restarts; a module chosen after it stays: three
+    # sessions on one store
+    add_test(NAME ui_live_empty COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/empty/run.sh $<TARGET_FILE:jimos-sim>)
+    set_tests_properties(ui_live_empty PROPERTIES LABELS ui TIMEOUT 120)
+    # One order for modules: the same modules installed in three orders (two payloads, the folder) give the same
+    # lists and the same filled places
+    add_test(NAME ui_order COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/order/run.sh $<TARGET_FILE:jimos-sim>)
+    set_tests_properties(ui_order PROPERTIES LABELS ui TIMEOUT 120)
 endif()
 
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the

@@ -26,7 +26,7 @@ expect ui bar.crumbs == input / feed 2
 down shift
 press mic
 up shift
-turn enc4 1
+turn enc4 -1                               # the list is by name: feed, then feed 2 (in use)
 expect ui list.selected == feed
 press enc4
 wait 200ms

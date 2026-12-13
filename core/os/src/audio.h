@@ -2,6 +2,7 @@
 #ifndef JIM_OS_AUDIO_H
 #define JIM_OS_AUDIO_H
 
+#include "jim/isolate.h"
 #include "jim/os.h"
 
 #include "state.h"
@@ -29,10 +30,19 @@ const void *jim_audio_slot_state(jim_unit unit, unsigned place);
 void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 /* The values (0..JIM_OS_VALUE_MAX) the screen shows for a place's eight parameters; null if the place is empty. */
 uint16_t *jim_audio_values(jim_unit unit, unsigned place);
+/* How many modules the lists hold at most: every isolated module file (JIM_ISOLATED_MAX, jim/isolate.h), 16
+ * privileged ones (modules.c's LOADED) and 16 a platform or a test adds itself. No kind has a smaller cap of its
+ * own: a list holds what is installed, and scrolls. */
+#define JIM_AUDIO_LISTED (JIM_ISOLATED_MAX + 32u)
 /* The effects the user may add (jim_os_catalogue_add). */
 unsigned jim_audio_catalogue(const jim_module *const **list);
-/* The catalogue's modules of one kind (the note effects, the modulators), up to `max`; how many. */
-unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, unsigned max);
+/* The installed modules of one kind (the note effects, the modulators, the clocks...), all of them, in the order
+ * every list of modules has (audio.c's `listed`: by the name shown, a run of digits as a number, a tie by the id);
+ * how many. `*list` is the core's own, read in place: good until the set of installed modules changes (main loop). */
+unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module *const **list);
+/* Counts the changes to the set of installed modules (one added, replaced, removed): a row kept as a number is
+ * looked up again when it moves. */
+uint32_t jim_audio_listed_generation(void);
 /* A shown value (0..JIM_OS_VALUE_MAX) as sent: a choice's i * Q15_MAX / (n - 1) (ADR 0009), else scaled. */
 q15 jim_audio_value_q15(const char *const *choices, int value);
 /* ADR 0008 stage 1, the guard: when the audio path has been over budget, bypasses the newest effect still running

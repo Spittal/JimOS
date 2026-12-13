@@ -8,9 +8,8 @@ press help
 up shift
 turn enc4 4
 press enc4                       # the utilities
-expect ui list.rows == 3            # the stack (installed first), then the test utilities: count, card
+expect ui list.rows == 1            # the stack: a module's session has no other module of its kind
 expect ui list.selected == stack
-expect ui row.2 == card
 press enc4
 expect log utilities: open stack
 expect ui bar.crumbs == utilities / stack
@@ -31,15 +30,15 @@ wait 2s
 expect ui stack.towers == 4
 expect screen golden/stack-synths.png
 
-turn enc1 17                     # every one (19 installed: the stack and the 18 test modules), then 2 detents of
-wait 3s                          # spin past the end
-expect ui stack.towers == 19
-expect ui stack.newest == card
+turn enc1 15                     # every one (17 installed: the stack and the 16 test modules of other kinds), then
+wait 3s                          # 2 detents of spin past the end
+expect ui stack.towers == 17
+expect ui stack.newest == stack
 expect ui stack.spin == 2
 expect screen golden/stack-all.png
 turn enc1 -1                     # back: the last tower comes off at once, however far it spun
-expect ui stack.towers == 18
-expect ui stack.newest == count
+expect ui stack.towers == 16
+expect ui stack.newest == tick
 expect ui stack.spin == 2
 
 down help                        # help: blue's click back, its turn, its notes

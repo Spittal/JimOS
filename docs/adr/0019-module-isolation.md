@@ -106,7 +106,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    - a 1 MB page above that; the second arena page's 4 MB whole for more than 1.5 MB;
    - less, when none such is free, as ADR 0013 allows a bulk: up to 64 KB in a run, else 4 KB.
 
-   Up to 48 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 11 is the call's context page;
+   Up to 128 modules isolated at once (`JIM_ISOLATED_MAX`; 48 until 2026-12-12). **The windows:** entry 11 is the call's context page;
    entries 12 to 15 are four of the module's pages, the four its calls last touched (E379: two until then). A call that touches another of its
    pages takes a miss, and the miss handler (crash_entry.S) puts that page in, in turn; the module's table of pages is
    in the core's write-back page (entry 1, locked), so the handler never misses itself. A miss costs about 170 cycles

@@ -89,6 +89,32 @@ The owner's decisions (2026-12-08):
      it; the first installed of its kind only when the setup names none or names one that is gone, and the setup is
      then saved with that choice (`core/os/src/live.c`'s `jim_live_names`; the input and each channel's
      expression page are fixed places too).
+     Amended again 2026-12-12 (the owner: "I don't like setting like an order for the modules, should just be
+     alphanumeric and first one in the list loads if it's a fresh load. This rule should apply across the board for
+     module types"): **one order for modules, everywhere.** The order the modules were read in (the folder's, the
+     payload's, `JIM_BUNDLED_MODULES`') decides nothing any more.
+     - **The order.** The modules of a kind are ordered by the name their lists show: letters without their case; a
+       run of digits as the number it writes, so "tone 2" comes before "tone 10"; any other character by its byte;
+       two modules of one name by their ids, as bytes. Every list of modules of every kind is in it: the sound
+       browser's instruments column, the engines, the effects and modulators a chain may add, the sequencers, the
+       inputs, the multitracks, mixers, recorders, clocks, master modules, expressions and utilities, the system
+       service's list of what is installed (kind after kind), and `jimos module list`.
+     - **A fresh load.** A place the setup names nothing for, or names a module that is gone for, takes the first of
+       its list: its first row. That is every place with a kind of its own: the synth's and the drum's source, the
+       tape, the mixer, the recorder, the clock, the input, each channel's expression page and the master module's
+       place (which until now started empty whatever was installed; none ships, so a fresh unit's is empty still).
+       The chains still start empty.
+     - **Where.** The core keeps one array of the installed modules in that order (`core/os/src/audio.c`'s `listed`:
+       by kind, then name, then id), put in order when a module is added, replaced or removed, never while drawing
+       and never on the audio path. A kind's list is a run of it, read in place: no kind has a cap of its own, and
+       the lists scroll. The core names no module.
+     - **A place the owner emptied stays empty.** Choosing "none" in a place's list (the clock's, the master
+       module's) is kept in the setup: the place's record, empty, with a mark (`live.c`'s `P_EMPTIED`; the format's
+       number is still 1). Such a place is left empty at the next start and when a module arrives; a place never
+       filled is a fresh load. Choosing a module again clears it.
+     - **What a fresh unit gets** from the bundled set changed with it: the synth is belt (it was gears, the bundled
+       list's first), the drum the drum sampler (it was the drum synth), the input the FM radio (it was the mic).
+       The tape, the mixer, the recorder, the clock and the expression pages have one module each.
    - **The OS starts on the tape** (the owner, 2026-12-09: "I'd just want to land on tape every time at start up"):
      the tape's page, or "no tape installed".
 6. **Zero modules.** The OS boots, the screen and keys work, and disk mode and the developer commands work.
@@ -115,8 +141,12 @@ The owner's decisions (2026-12-08):
      values and saved state.
    - `jim_os_module_unload(id, why)` puts back what was replaced, or empties the place.
    - A module that a setup or a sound names and isn't installed is left out, with its id shown.
-   - The scan reads the payload's files first, in the payload's order, then the folders, within 30 ms a pass before
-     the setup is restored and 8 ms after.
+   - The scan reads the payload's files first, then the folder's other files, within 30 ms a pass before the setup
+     is restored and 8 ms after. The order they are read in decides nothing (section 5, "one order for modules").
+   - **How many** (amended 2026-12-12, the owner: "48 limit should be 128"): 128 modules isolated at once
+     (`JIM_ISOLATED_MAX`), 16 more privileged ones loaded beside them, 128 files in a payload and in the seed record.
+     The 129th isolated module is refused ("too many isolated modules", in the log and on screen). On the unit the
+     memory may say no first: the module code region and the isolation arena are what they were (ADR 0019).
 
 ## Seams for isolation (ADR 0019, proposed)
 

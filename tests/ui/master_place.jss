@@ -1,6 +1,7 @@
 # The master module (ADR 0020, section 3 as amended 2026-12-09; E300): mixer mode's T2 is the place of a module of
 # the type master, shift + T2 the list of those installed with "none" first. Nothing ships in it: the place
-# is empty until the owner installs one (`jimos module new NAME --kind master` writes a working one). T3 is the
+# is empty until one is installed (`jimos module new NAME --kind master` writes a working one); the first of the
+# list then fills it, as any place, and "none", once chosen, is kept (tests/live/empty). T3 is the
 # master's effects rack and T4 its modulators, as before; the EQ is an effect as any other, in no place by default.
 # Run: jimos test.
 

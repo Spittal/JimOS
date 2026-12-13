@@ -26,10 +26,13 @@ LIST = """down shift
 press {key}
 up shift
 """
-# Each type: the module's name, the simulator's bundled set ("none": the OS with no modules, where the first module
-# installed of a type fills its place), and the session after the module has loaded. {id} is the module's id.
+# Each type: the module's name, the set the simulator starts with ("tests": the core's test modules, tests/modules;
+# "none": the OS with no modules, where a module pushed fills its type's empty place), and the session after the
+# module has loaded. {id} is the module's id. A list of modules is in the order of their names whatever was installed
+# first (ADR 0018), so each name here comes after the test modules' of its type: its row is its list's last, where a
+# long turn stops.
 KINDS = {
-    "synth": ("hum", "default", """instrument synth hum
+    "synth": ("hum", "tests", """instrument synth hum
 wait 100ms
 expect log {id}: hello from hum
 down synth
@@ -43,7 +46,7 @@ up c4
 wait 3s
 expect audio silent
 """),
-    "drum": ("thud", "default", """instrument drum thud
+    "drum": ("thud", "tests", """instrument drum thud
 wait 100ms
 expect log {id}: hello from thud
 press drum
@@ -55,16 +58,16 @@ up c4
 wait 3s
 expect audio silent
 """),
-    "effect": ("fx", "default", """press synth
+    "effect": ("wash", "tests", """press synth
 down shift
 press t3
 up shift
 press enc4
 turn enc4 40
-expect ui right.selected == fx
+expect ui right.selected == wash
 press enc4
 wait 100ms
-expect log {id}: hello from fx
+expect log {id}: hello from wash
 expect ui block.enc1.label == tone
 expect ui block.enc3 == x1.0
 down c4
@@ -72,7 +75,7 @@ wait 500ms
 expect audio active
 up c4
 """),
-    "input": ("wire", "default", LIST.format(key="mic") + """turn enc4 40
+    "input": ("wire", "tests", LIST.format(key="mic") + """turn enc4 40
 expect ui list.selected == wire
 press enc4
 wait 100ms
@@ -82,7 +85,7 @@ expect ui bar.crumbs == input / wire
 expect ui block.enc3 == x1.0
 """),
     # on the master after its effects: at its level's bottom the synth is no longer heard
-    "master": ("last", "default", "press mixer\n" + LIST.format(key="t2") + """turn enc4 5
+    "master": ("last", "tests", "press mixer\n" + LIST.format(key="t2") + """turn enc4 5
 expect ui list.selected == last
 press enc4
 wait 100ms
@@ -102,12 +105,12 @@ expect audio silent
 up c4
 """),
     # the keys reach the note effect, and the synth plays what it gives: the note, and its note-off
-    "note": ("fifth", "default", "press synth\n" + LIST.format(key="seq") + """turn enc4 5
-expect ui list.selected == fifth
+    "note": ("quint", "tests", "press synth\n" + LIST.format(key="seq") + """turn enc4 5
+expect ui list.selected == quint
 press enc4
 wait 100ms
-expect log {id}: hello from fifth
-expect ui bar.crumbs == sequencer / fifth
+expect log {id}: hello from quint
+expect ui bar.crumbs == sequencer / quint
 expect ui block.enc1 == 7 st
 down c4
 wait 500ms
@@ -116,7 +119,7 @@ up c4
 wait 4s
 expect audio silent
 """),
-    "modulator": ("wobble", "default", "press synth\n" + LIST.format(key="t4") + """press enc4
+    "modulator": ("wobble", "tests", "press synth\n" + LIST.format(key="t4") + """press enc4
 turn enc4 5
 expect ui right.selected == wobble
 press enc4
@@ -145,15 +148,15 @@ wait 1s
 expect audio silent
 """),
     # a utility's page is a page like any module's: its blocks are recorded, its help built from what it declares
-    "utility": ("count", "default", LIST.format(key="help") + """turn enc4 4
+    "utility": ("tally", "tests", LIST.format(key="help") + """turn enc4 4
 press enc4
 expect ui bar.crumbs == settings / utilities
 turn enc4 20
-expect ui list.selected == count
+expect ui list.selected == tally
 press enc4
 wait 400ms
-expect ui bar.crumbs == utilities / count
-expect log {id}: hello from count
+expect ui bar.crumbs == utilities / tally
+expect log {id}: hello from tally
 expect visible
 expect ui block.enc1.label == turns
 expect ui block.enc1 == 0
@@ -161,7 +164,7 @@ turn enc1 3
 wait 100ms
 expect ui block.enc1 == 3
 down help
-expect ui help == utilities / count
+expect ui help == utilities / tally
 expect ui hint.0 == blue turn: turns
 expect ui hint.1 == blue click: back
 up help
@@ -169,19 +172,19 @@ press enc1
 expect ui bar.crumbs == settings / utilities
 """),
     # the page shows the core's setting and asks for its change: the state follows, and the page shows the state
-    "synth-expression": ("style", "default", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
-expect ui list.selected == style
+    "synth-expression": ("sway", "tests", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
+expect ui list.selected == sway
 press enc4
 wait 100ms
-expect log {id}: hello from style
-expect ui bar.crumbs == synth / style
+expect log {id}: hello from sway
+expect ui bar.crumbs == synth / sway
 expect ui block.enc2.label == glide
 expect ui block.enc2 == 0
 turn enc2 10
 wait 100ms
 expect ui block.enc2 == 10
 """),
-    "drum-expression": ("hits", "default", "press drum\n" + LIST.format(key="t2") + """turn enc4 5
+    "drum-expression": ("hits", "tests", "press drum\n" + LIST.format(key="t2") + """turn enc4 5
 expect ui list.selected == hits
 press enc4
 wait 100ms
@@ -217,7 +220,7 @@ def one(host: Path, kind: str) -> int:
                 return 1
         script = work / "scaffold.jss"
         script.write_text(f"# the scaffold's {kind}, pushed (tests/test_module_scaffold.py)\n"
-                          + ("boot seed none\n" if seed == "none" else "") + "wait 100ms\n"
+                          + f"boot seed {seed}\nwait 100ms\n"
                           + f"expect log loaded {module_id} (sim), isolated\n" + session.format(id=module_id))
         sim = host / "platform" / "sim" / "jimos-sim"
         done = subprocess.run([str(sim), "--modules", str(watch), "--script", str(script)], capture_output=True,

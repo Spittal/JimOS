@@ -70,6 +70,10 @@ typedef struct {
 static const jim_isolation_ops *ops;
 static rec_t recs[JIM_ISOLATED_MAX] MAIN_LOOP_DATA;
 static const jim_module *volatile by_module[JIM_ISOLATED_MAX]; /* recs[i].m while open: the audio path's lookup */
+static volatile unsigned by_top; /* one past the highest slot of by_module in use: a search goes no further. Slots are
+                                  * taken lowest first, so it is the number of modules isolated when none has gone */
+static unsigned recs_top; /* one past the highest record open (one closing, its memory not yet back, is still open):
+                           * the main loop's passes over the records go no further */
 volatile uint32_t jim_isolated_count;
 static post_queue *volatile queue_now; /* the queue of the call being made (jim_isolate_request's, in the module's
                                          * user mode) */
@@ -98,17 +102,22 @@ int jim_isolate_active(void)
 /* E374: where a module was last found, by its descriptor's address: every isolated call looks its module up (twice:
  * JIM_MODULE_ISOLATED, then the call), and the search through by_module cost about 16 cycles a place passed. A guess
  * only: by_module says whether it is right, so a stale or shared entry costs the search and nothing else, and the
- * audio path's write between the main loop's read and its check is harmless (a byte, checked before it is used). */
-static volatile uint8_t found_at[64];
+ * audio path's write between the main loop's read and its check is harmless (a byte, checked before it is used).
+ * With room for 128 modules: a guess for each of 256 addresses' hashes (two modules in play seldom share one), and
+ * the search, when a guess is wrong or the module isn't isolated, stops at by_top: it passes the slots in use, as
+ * many as there are modules isolated, never the limit's 128. */
+static volatile uint8_t found_at[256];
+_Static_assert(JIM_ISOLATED_MAX <= 256, "found_at holds a slot in a byte");
 
 static rec_t *find(const jim_module *m)
 {
-    const unsigned h = (unsigned)(((uintptr_t)m >> 5) ^ ((uintptr_t)m >> 11)) & 63u;
+    const unsigned h = (unsigned)(((uintptr_t)m >> 5) ^ ((uintptr_t)m >> 11)) & 255u;
     const unsigned guess = found_at[h];
     if (guess < JIM_ISOLATED_MAX && by_module[guess] == m && m) {
         return &recs[guess];
     }
-    for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
+    const unsigned top = by_top;
+    for (unsigned i = 0; i < top; i++) {
         if (by_module[i] == m && m) {
             found_at[h] = (uint8_t)i;
             return &recs[i];
@@ -987,6 +996,12 @@ JIM_COLD int jim_isolate_open(const jim_module *m, const void *block, uint32_t b
         return -1;
     }
     r->open = 1;
+    if (recs_top <= slot) {
+        recs_top = slot + 1u;
+    }
+    if (by_top <= slot) { /* before the slot: a search that sees the module there reaches it */
+        by_top = slot + 1u;
+    }
     by_module[slot] = m;
     jim_isolated_count++;
     return 0;
@@ -1027,6 +1042,11 @@ JIM_COLD void jim_isolate_close(const jim_module *m)
                 by_module[i] = 0; /* never found again (its code may be another's soon): its memory waits for its states */
             }
         }
+        unsigned top = by_top;
+        while (top && !by_module[top - 1u]) {
+            top--;
+        }
+        by_top = top; /* after the slot: lowered only past slots already empty */
         jim_isolated_count--;
         if (r->statics) { /* E254: nothing runs its code any more */
             (void)disown(r, r->statics);
@@ -1122,7 +1142,7 @@ JIM_COLD static int disown(rec_t *r, void *p)
 
 JIM_COLD int jim_isolate_free(void *p)
 {
-    for (unsigned i = 0; p && i < JIM_ISOLATED_MAX; i++) {
+    for (unsigned i = 0; p && i < recs_top; i++) {
         if (disown(&recs[i], p)) {
             release(&recs[i]);
             return 1;
@@ -1155,7 +1175,7 @@ JIM_COLD void *jim_isolate_lend(const jim_module *m, void *base, uint32_t bytes,
 
 JIM_COLD void *jim_isolate_unlend(void *p)
 {
-    for (unsigned i = 0; p && i < JIM_ISOLATED_MAX; i++) {
+    for (unsigned i = 0; p && i < recs_top; i++) {
         rec_t *r = &recs[i];
         if (r->open && r->lent == (uint8_t *)p) {
             void *base = r->lent_base;
@@ -1248,7 +1268,10 @@ static struct {
 
 JIM_COLD const char *jim_isolate_service(void)
 {
-    for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
+    while (recs_top && !recs[recs_top - 1u].open) {
+        recs_top--;
+    }
+    for (unsigned i = 0; i < recs_top; i++) {
         rec_t *r = &recs[i];
         if (!r->open || r->closing) {
             release(r);

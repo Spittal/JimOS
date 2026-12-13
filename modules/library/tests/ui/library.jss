@@ -13,7 +13,7 @@ store put data/chord.wav content/audio/drum/chord.wav
 store put data/placeholder.raw content/audio/drum/empty.raw
 store put data/blip.raw user/audio/drum/blip 2.raw
 store put data/warm.jsnd content/notes/warm.jsnd                   # not audio: no folder for it
-press mic                                   # the library is the input here (installed first): its page, heard
+press mic                                   # the library is the input here (the only input here): its page, heard
 expect ui empty == reading the drive        # mounting (the simulator's 600 ms), then walked a step a pass
 wait 1800ms
 expect ui list.rows == 4

@@ -939,7 +939,7 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 /* E271, E288: the system service's list of what is installed, for a utility that lists it (the stack): copies the
  * core makes each time a utility is given the table (its page opens: one utility is open at a time), so the utility
  * holds no pointer into another module's file and reads the list isolated as it does privileged. */
-#define SYSTEM_INSTALLED 64u
+#define SYSTEM_INSTALLED (JIM_AUDIO_LISTED + JIM_UNITS) /* every module installed (audio.c's INSTALLED) */
 static jim_system_installed system_installed[SYSTEM_INSTALLED] MAIN_LOOP_DATA;
 
 JIM_COLD static uint32_t system_installed_fill(void)

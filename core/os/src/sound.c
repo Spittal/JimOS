@@ -644,8 +644,8 @@ JIM_COLD void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsig
             }
         }
     }
-    const jim_module *mods[16];
-    const unsigned mod_kinds = jim_audio_catalogue_of(JIM_MODULE_MODULATOR, mods, 16u);
+    const jim_module *const *mods;
+    const unsigned mod_kinds = jim_audio_catalogue_of(JIM_MODULE_MODULATOR, &mods);
     uint8_t order[JIM_MODS_MAX];
     unsigned placed = 0;
     for (unsigned i = 0; i < sound->mod_count && i < JIM_MODS_MAX; i++) {
@@ -693,10 +693,10 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
         return -1;
     }
     if (sound->expression[0]) { /* E335: the expression module it was made with, if installed (else the channel's) */
-        const jim_module *styles[16];
+        const jim_module *const *styles;
         const unsigned k = jim_audio_catalogue_of(channel == JIM_UNIT_DRUM ? JIM_MODULE_DRUM_EXPRESSION
                                                                            : JIM_MODULE_SYNTH_EXPRESSION,
-                                                  styles, 16u);
+                                                  &styles);
         const jim_module *style = find(styles, k, sound->expression);
         if (!style) {
             jim_modules_missing("its expression", sound->expression);

@@ -19,8 +19,7 @@ down shift
 press help
 up shift
 turn enc4 4
-press enc4                       # the utilities
-turn enc4 1
+press enc4                       # the utilities, by name: card first
 expect ui list.selected == card
 press enc4
 expect ui card == shown

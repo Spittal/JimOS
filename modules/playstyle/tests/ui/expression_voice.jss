@@ -2,6 +2,10 @@
 # whose core part runs on the core's test modules now): a turn asks the expression service and the page shows the
 # core's state; the test synth's notes follow at once; shift holds the play mode layer.
 # Run: jimos module test playstyle. Golden: golden/expression-mode.png.
+# A module's session has no other module of its kind (docs/modules.md, "Sessions"): the list of expressions wants a second, so the
+# test expression page (style) is loaded beside the voice page, which keeps its place.
+module load build:jmod/test/test.style.jmod
+wait 5s                                     # the bar's "loaded" notice gone
 press synth
 expect ui bar.crumbs == synth / tone
 press t2                                         # the synth's expression: the voice page, a module (modules/playstyle)
@@ -31,7 +35,7 @@ expect screen golden/expression-mode.png
 press t2                                         # shift + T2: the expressions installed, the one in use marked
 up shift
 expect ui bar.crumbs == synth / expressions
-expect ui list.rows == 2                         # voice, and the test expression page (style)
+expect ui list.rows == 2                         # by name: the test expression page (style), then voice
 expect ui list.selected == voice
 expect ui list.value == in use
 press enc4                                       # chosen: its page, as it was (the settings are the core's, not the page's)

@@ -1,4 +1,4 @@
-# The line in as a module (E212; the owner, 2026-12-08): the input in use here (installed first). The mic key: heard,
+# The line in as a module (E212; the owner, 2026-12-08): the input in use here (the only input here). The mic key: heard,
 # its page: a scrolling waveform of what it hears, whether it is monitored and its gain in the top row; gain on white,
 # 1 dB a detent (the input's, the core's state). Run: jimos module test input_line. No golden: its page is the mic's
 # with another name and route, and what it shows is measured.

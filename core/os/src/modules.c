@@ -6,7 +6,7 @@
  *  - the bundled set: the image's payload of module files, written into the modules folder on the first start of a
  *    new version by the seed rules (seed_run), and with no storage the payload loaded into RAM instead (no_storage);
  *  - the fixed places filled once the folder is read, each with the module the saved setup names for it, else the
- *    first of its kind (apply_defaults).
+ *    first of its kind in the lists' order (apply_defaults).
  * Main loop only.
  *
  * A module file's code and data are one block from the platform's code memory (jim_os_module_setup): on the unit,
@@ -29,18 +29,18 @@
 #include "jim/os.h"
 #include "jim/store.h"
 
-#define LOADED 64u
+#define LOADED (JIM_ISOLATED_MAX + 16u) /* module files loaded at once: every isolated one, and 16 privileged */
 #define DYING 16u
 #define FOLDER "modules"
 #define CHUNK 8192u      /* bytes of a file read a pass (on the unit about 12 ms: E120's 1.5 us a byte) */
 #define REFUSED 16u      /* files refused, remembered so the next scan doesn't say it again */
 #define FRAMES_AFTER 3u  /* frames drawn before a replaced block is freed */
 #define HEAD 48u         /* the header's bytes a scan reads first: magic, size, CRC, machine */
-#define SEED_MAX 64u     /* modules in a payload, and entries in the seed record, at most */
+#define SEED_MAX JIM_ISOLATED_MAX /* modules in a payload, and entries in the seed record, at most */
 #define SEED_MAGIC 0x4445534Au /* "JSED": tools/mkseed.py */
 #define SEED_HEAD 32u
 #define RECORD_PATH "system/seeded"
-#define RECORD_MAX 4096u
+#define RECORD_MAX (320u + SEED_MAX * (JIM_MODFILE_ID_MAX + 24u)) /* the record's text: a line an entry */
 
 typedef struct {
     const jim_module *m;
@@ -874,72 +874,62 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
 /* The fixed places filled once the modules folder has been read, before the saved setup comes back. The OS names no
  * module (the owner, 2026-12-09; ADR 0018, "The fixed places"), and the saved setup decides which module fills a
  * place (the owner, 2026-12-12): each takes the module the setup names for it (live.h's jim_live_names), if that one
- * is installed and of the place's kind. Only when the setup names none, or names one that is gone, does it take the
- * first installed module of its kind, in the order the modules were read (the folder's, or the image's payload); a
- * channel's source the first instrument of that channel (a synth the synth channel's, a drum the drum channel's).
- * The setup is then saved with what was taken (live.c), so the order decides once. The chains (effects, modulators,
- * note effects) start empty, the master's too, and so does the master module's place (the master's place 0, E300:
- * the owner chooses one, or none). The multitrack first, so the mixer finds its tracks. After each later reading,
- * and after a module pushed into RAM, an empty place is filled with the first of its kind (a synth installed into
- * an empty JimOS plays at once); a place that has a module is never touched, so a choice the owner made stays. The
- * input (E265) is a row of the inputs list (os.c's use_source): on the unit the OS starts before the folder is read,
- * so its own first choice finds none. */
-JIM_COLD static const jim_module *choose(jim_unit unit, unsigned place, const jim_module *const *list, unsigned n,
-                                         unsigned *row)
+ * is installed and of the place's kind. A place the setup names nothing for, or names a module that is gone for, is
+ * a fresh load: it takes the first installed module of its kind in the one order every list of modules has (the
+ * owner, 2026-12-12: "should just be alphanumeric and first one in the list loads if it's a fresh load. This rule
+ * should apply across the board for module types"; audio.c's `listed`): the place's own list's first row. Neither
+ * the folder's order, the payload's nor the bundled list's has a say. A place the owner emptied (a list's "none":
+ * jim_live_emptied) is not a fresh load: it stays empty, at this start and when a module arrives. The setup is then
+ * saved with what was taken (live.c). The chains (effects, modulators, note effects) start empty, the master's too.
+ * The multitrack first, so the mixer finds its tracks. After each later reading, and after a module pushed into RAM,
+ * a place still empty is filled the same way (a synth installed into an empty JimOS plays at once); a place that has
+ * a module is never touched, so a choice the owner made stays. The input (E265) is a row of the inputs list (os.c's
+ * use_source): on the unit the OS starts before the folder is read, so its own first choice finds none. */
+JIM_COLD static const jim_module *choose(jim_unit unit, unsigned place, const jim_module *const *list, unsigned n)
 {
     const char *id = n ? jim_live_names(unit, place) : 0;
-    *row = 0;
+    unsigned row = 0;
     for (unsigned i = 0; id && i < n; i++) {
         if (list[i]->id && jim_str_equal(list[i]->id, id)) {
-            *row = i;
+            row = i;
         }
     }
-    return n ? list[*row] : 0;
+    return n ? list[row] : 0;
 }
 
 JIM_COLD static void apply_defaults(int first)
 {
     static const struct {
-        jim_unit unit;
-        uint32_t kind;
+        uint8_t unit, place, kind;
         const char *name;
     } places[] = {
-        { JIM_UNIT_TAPE, JIM_MODULE_TAPE, "the tape" },       { JIM_UNIT_MIXER, JIM_MODULE_MIXER, "the mixer" },
-        { JIM_UNIT_SYNTH, JIM_MODULE_SYNTH, "the synth" },    { JIM_UNIT_DRUM, JIM_MODULE_DRUM, "the drum" },
-        { JIM_UNIT_CLOCK, JIM_MODULE_CLOCK, "the clock" },    { JIM_UNIT_RECORDER, JIM_MODULE_RECORDER, "the album" },
-        { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },
+        { JIM_UNIT_SYNTH, JIM_STYLE_PLACE, JIM_MODULE_SYNTH_EXPRESSION, 0 }, /* E283: each channel's expression */
+        { JIM_UNIT_DRUM, JIM_STYLE_PLACE, JIM_MODULE_DRUM_EXPRESSION, 0 },   /* page (T2) */
+        { JIM_UNIT_TAPE, 0, JIM_MODULE_TAPE, "the tape" },
+        { JIM_UNIT_MIXER, 0, JIM_MODULE_MIXER, "the mixer" },
+        { JIM_UNIT_SYNTH, 0, JIM_MODULE_SYNTH, "the synth" },
+        { JIM_UNIT_DRUM, 0, JIM_MODULE_DRUM, "the drum" },
+        { JIM_UNIT_CLOCK, 0, JIM_MODULE_CLOCK, "the clock" },
+        { JIM_UNIT_RECORDER, 0, JIM_MODULE_RECORDER, "the album" },
+        { JIM_UNIT_INPUT, 0, JIM_MODULE_INPUT, "the input" },
+        { JIM_UNIT_MASTER, 0, JIM_MODULE_MASTER, 0 }, /* E300: the master module (mixer mode's T2) */
     };
-    const jim_module *of_kind[16];
-    unsigned row = 0;
     mods.arrived = 0;
-    for (unsigned c = 0; c < 2u; c++) { /* E283: each channel's expression page (T2) */
-        const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
-        if (jim_os_slot_module(unit, JIM_STYLE_PLACE)) {
-            continue;
-        }
-        const unsigned n =
-            jim_audio_catalogue_of(c ? JIM_MODULE_DRUM_EXPRESSION : JIM_MODULE_SYNTH_EXPRESSION, of_kind, 16u);
-        const jim_module *m = choose(unit, JIM_STYLE_PLACE, of_kind, n, &row);
-        if (m && jim_os_put(unit, JIM_STYLE_PLACE, m)) {
-            say(JIM_LOG_WARN, m->id, " refused at its place", "");
-        }
-    }
     for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
-        const jim_unit unit = places[i].unit;
-        if (jim_os_slot_module(unit, 0)) {
+        const jim_unit unit = (jim_unit)places[i].unit;
+        const unsigned place = places[i].place;
+        const jim_module *const *list;
+        const unsigned n = jim_audio_catalogue_of(places[i].kind, &list);
+        if (jim_os_slot_module(unit, place)) {
             continue;
         }
-        const int source = unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM;
-        const jim_module *m = 0;
-        if (source) {
-            const jim_module *const *list;
-            const unsigned n = jim_os_instruments(unit, &list);
-            m = choose(unit, 0, list, n, &row);
-        } else {
-            m = choose(unit, 0, of_kind, jim_audio_catalogue_of(places[i].kind, of_kind, 16u), &row);
+        if (jim_live_emptied(unit, place)) {
+            continue; /* the owner chose none */
         }
+        const int source = place == 0 && (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM);
+        const jim_module *m = choose(unit, place, list, n);
         if (!m) {
-            if (first) {
+            if (first && places[i].name) {
                 say(JIM_LOG_INFO, "none installed for ", places[i].name, ": left empty");
             }
         } else if (unit == JIM_UNIT_INPUT) {
@@ -947,13 +937,17 @@ JIM_COLD static void apply_defaults(int first)
             if (jim_os_put(unit, 0, m)) {
                 say(JIM_LOG_WARN, m->id, " refused at its place", "");
             } else {
-                jim_audio_request(JIM_ACTION_HOST_INPUT_SOURCE, (int32_t)row); /* its row of the inputs list */
+                for (unsigned row = 0; row < n; row++) { /* its row of the inputs list */
+                    if (list[row] == m) {
+                        jim_audio_request(JIM_ACTION_HOST_INPUT_SOURCE, (int32_t)row);
+                    }
+                }
                 char line[48]; /* not say(): `last` stays what the load said, for the developer's tools */
                 jim_str_copy(line, (int)sizeof line, "input: ");
                 jim_str_append(line, (int)sizeof line, m->name);
                 jim_hal_log(JIM_LOG_INFO, "module", line);
             }
-        } else if (source ? jim_os_set_source(unit, m, 0, 0, 0, 0, 0) : jim_os_put(unit, 0, m)) {
+        } else if (source ? jim_os_set_source(unit, m, 0, 0, 0, 0, 0) : jim_os_put(unit, place, m)) {
             say(JIM_LOG_WARN, m->id, " refused at its place", "");
         }
     }
@@ -1058,8 +1052,8 @@ JIM_COLD static int claimed(const char *path)
 }
 
 /* The next .jmod of the scan: its path in mods.path, its size; 0 when the scan is through. Phase 0 takes the image's
- * modules first, in the payload's order (the order the lists show them in, whatever the folder's order); phase 1 the
- * kinds' folders, every other file. */
+ * modules first (found by name, linked from the image's copy: no reading); phase 1 the folder, every other file. The
+ * order they are read in decides nothing: the lists have their own (audio.c's `listed`). */
 JIM_COLD static uint32_t next_file(void)
 {
     while (mods.phase == 0 && mods.next_payload < pay.count) {

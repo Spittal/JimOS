@@ -4,9 +4,10 @@
 # isolated what it declares that keeps or changes something on the unit ("storage", "screen-set", "time-set"), or "isolated" when it declares neither. Nothing is granted, on the unit or
 # from a computer: the page shows what each module's manifest says. The stack itself runs isolated (E288): what is
 # installed comes to it as the system service's copies, not as the modules' descriptors.
-# The modules here: the stack and the test modules (tests/modules), none of which declares anything; so two of the
-# test modules' other files are pushed: card under a manifest that declares itself privileged, and gain under one that
-# declares screen-set. Run: jimos module test stack.
+# The modules here: the stack and the test modules of the other kinds (tests/modules), none of which declares
+# anything; so two of the test modules' other files are pushed: card (a utility, so not here until then) under a
+# manifest that declares itself privileged, and gain under one that declares screen-set. The rows are the field's
+# kinds one after another, each kind's modules by name. Run: jimos module test stack.
 
 wait 700ms
 module load build:jmod/test/test.card-9.0.0.jmod
@@ -18,7 +19,8 @@ down shift
 press help
 up shift
 turn enc4 4
-press enc4                       # the utilities
+press enc4                       # the utilities, by name: card, stack
+turn enc4 1
 expect ui list.selected == stack
 press enc4
 expect ui bar.crumbs == utilities / stack
@@ -26,7 +28,7 @@ expect ui stack.step == 0
 
 turn enc4 1                      # orange: the second page, its first row
 expect ui stack.page == runs
-expect ui list.rows == 19
+expect ui list.rows == 18
 expect ui list.selected == tone
 expect ui list.value == isolated
 turn enc4 6
@@ -36,10 +38,10 @@ turn enc4 4                      # orange scrolls it: to the gain, whose pushed 
 expect ui list.selected == gain
 expect ui list.value == screen-set
 expect screen golden/stack-runs.png
-turn enc4 60                     # the end: the card, declared privileged
+turn enc4 6                      # the utilities, by name: the card, declared privileged, then the stack
 expect ui list.selected == card
 expect ui list.value == privileged
-turn enc4 -18
+turn enc4 -16
 expect ui list.selected == tone
 turn enc4 -1                     # back past the first row: the field
 expect no ui stack.page

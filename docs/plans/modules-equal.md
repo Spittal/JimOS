@@ -21,8 +21,16 @@ itself, and names no module.
 - **`bench/` is the core's.** A module's cost is `jimos module bench`; the unit's meters decide (E404).
 - **The bundled set is a list** of the `.jmod` files the package carries. A removed module is never written back;
   removing the only tape is allowed, and its place stays empty.
-- **The saved setup decides which module fills a fixed place.** The list's order matters on the very first start
-  only.
+- **The saved setup decides which module fills a fixed place.** ~~The list's order matters on the very first start
+  only.~~ Replaced the same day:
+- **One order for modules, everywhere.** "I don't like setting like an order for the modules, should just be
+  alphanumeric and first one in the list loads if it's a fresh load. This rule should apply across the board for
+  module types." Every list of modules of a kind is by the name it shows (letters without their case, a number in a
+  name as a number, a tie by the id), and a place the setup names nothing for, or names a module that is gone for,
+  takes its list's first. The order of `JIM_BUNDLED_MODULES`, of the payload and of the folder decides nothing.
+- **A place the owner emptied stays empty.** A list's "none" (the clock's, the master module's) is kept in the
+  setup and survives a restart; a place never filled is a fresh load.
+- **Room for 128 modules.** "48 limit should be 128": `JIM_ISOLATED_MAX`, and every list holds what is installed.
 - **Utilities are not second class:** a utility's page goes through the page code every module's page does.
 - **No format history.** This is beta software: every file format's number is 1, another number is refused, nothing
   old is read. A sound file with a chunk the reader doesn't know is refused.
@@ -83,8 +91,8 @@ the same. It needs a multitrack that records and sums its own tracks; no test mo
   `JIM_COLD`, `core/dsp`) stays, as advice.
 - docs/modules.md: "Testing" says what each tool is for, not which are required.
 - `JIM_DEFAULT_MODULES` becomes `JIM_BUNDLED_MODULES`; nothing reads it as a status.
-- The setup records which module fills each fixed place; the first found of a kind fills it only when the setup
-  names none (or names one that is gone).
+- The setup records which module fills each fixed place; the first of a kind (by name, since the decision above)
+  fills it only when the setup names none (or names one that is gone).
 
 ### 2. The SDK carries what a module's tests need
 

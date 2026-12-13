@@ -4,7 +4,9 @@
  * The file, live/setup: "JLIV", u8 version (LIVE_VERSION), then records in this order, then u32 CRC-32 of everything
  * before it.
  *   'C' u8 channel (0 synth, 1 drum), u32 length, the channel's eight sounds (jim_sounds_export)
- *   'P' u8 unit, u8 place, u8 on (a note effect), u32 length, a one-module sound file of what the place holds (0: empty)
+ *   'P' u8 unit, u8 place, u8 marks, u32 length, a one-module sound file of what the place holds (0: empty). The
+ *       marks: bit 0, a note effect is on; bit 1 (P_EMPTIED), with length 0: the owner emptied the place (a list's
+ *       "none"), which a start leaves empty. Length 0 without it: never filled, a fresh load (the first of its kind)
  *   'F' u8 unit, u8 place, u8 id length, the id of the module that fills a fixed place the setup keeps no settings
  *       of (the recorder, the input); none when the place is empty
  *   'M' u32 length, the master's chain as a sound file: a placeholder module "master" first, then its effects and its
@@ -18,7 +20,7 @@
  *       switch's.
  * Which module fills each fixed place is the setup's to say (the owner, 2026-12-12: "the saved setup decides which
  * module fills a fixed place; the list's order matters on the very first start only"): jim_live_names, read by
- * modules.c before it fills them. A channel's source is its sound in play's first module ('C'); the tape, the mixer,
+ * modules.c before it fills them, and jim_live_emptied, which places the owner chose to leave empty. A channel's source is its sound in play's first module ('C'); the tape, the mixer,
  * the clock and each channel's expression page are 'P' records; the recorder and the input are 'F' records.
  * One version: a file of any other is not read (the unit starts fresh), and a record this version doesn't have ends
  * the reading. The number is 1 and nothing older is read (the owner, 2026-12-12: no format history in beta software).
@@ -40,6 +42,8 @@
 #define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
+#define P_ON 1u         /* a 'P' record's marks: a note effect is on */
+#define P_EMPTIED 2u    /* and: the place is empty because the owner chose none */
 
 static uint8_t file[LIVE_MAX] MAIN_LOOP_DATA;
 static uint8_t scratch[JIM_STATE_MAX] MAIN_LOOP_DATA;
@@ -79,6 +83,7 @@ static struct {
                          * a pass later) */
     uint8_t held;  /* the file is in `file`, read and checked (held_file); a save makes another there */
     uint8_t saved; /* saved since the start: the file names what fills each fixed place */
+    uint16_t emptied; /* the kept places (a bit each, in `places`' order) the owner emptied: a list's "none" */
     uint32_t bytes; /* the held file's */
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
@@ -101,7 +106,7 @@ static const struct {
     uint8_t unit, place;
 } fixed[] = { { JIM_UNIT_TAPE, 0 },  { JIM_UNIT_MIXER, 0 },    { JIM_UNIT_SYNTH, 0 }, { JIM_UNIT_DRUM, 0 },
               { JIM_UNIT_CLOCK, 0 }, { JIM_UNIT_RECORDER, 0 }, { JIM_UNIT_INPUT, 0 },
-              { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE } };
+              { JIM_UNIT_SYNTH, JIM_STYLE_PLACE }, { JIM_UNIT_DRUM, JIM_STYLE_PLACE }, { JIM_UNIT_MASTER, 0 } };
 #define FIXED_COUNT (sizeof fixed / sizeof fixed[0])
 
 JIM_COLD static uint32_t mix(uint32_t h, const void *p, uint32_t n)
@@ -219,6 +224,12 @@ JIM_COLD static uint32_t signature(void)
         const jim_module *m = jim_os_slot_module((jim_unit)named_only[i], 0);
         h = mix(h, &m, sizeof m);
     }
+    for (unsigned i = 0; i < PLACE_COUNT; i++) { /* a place filled since is no longer one the owner emptied */
+        if (jim_os_slot_module((jim_unit)places[i].unit, places[i].place)) {
+            live.emptied &= (uint16_t)~(1u << i);
+        }
+    }
+    h = mix(h, &live.emptied, sizeof live.emptied);
     h = mix(h, &live.master_now, 1u); /* E359: the master snapshot in use, and the other */
     h = mix(h, other_master, other_bytes);
     part[PART_ORIGINS] = h;
@@ -269,9 +280,10 @@ JIM_COLD static int32_t make(void)
         file[at] = 'P';
         file[at + 1u] = (uint8_t)unit;
         file[at + 2u] = (uint8_t)place;
-        file[at + 3u] = (uint8_t)(place == JIM_NOTE_PLACE && jim_os_note_is_on(unit));
-        int32_t n = 0;
         const jim_module *m = jim_os_slot_module(unit, place);
+        file[at + 3u] = (uint8_t)((place == JIM_NOTE_PLACE && jim_os_note_is_on(unit) ? P_ON : 0u) |
+                                  (!m && (live.emptied & 1u << i) ? P_EMPTIED : 0u));
+        int32_t n = 0;
         if (m) {
             jim_str_copy(one.name, (int)sizeof one.name, m->name && m->name[0] ? m->name : "module");
             one.channel = 0;
@@ -396,11 +408,11 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
     if (now && now->id && jim_str_equal(now->id, id)) {
         return now;
     }
-    const jim_module *list[16];
+    const jim_module *const *list;
     const uint32_t kinds[6] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER,
                                 JIM_MODULE_SYNTH_EXPRESSION, JIM_MODULE_DRUM_EXPRESSION, JIM_MODULE_EFFECT };
     for (unsigned k = 0; k < 6u; k++) { /* E357: an effect, a send's */
-        const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);
+        const unsigned n = jim_audio_catalogue_of(kinds[k], &list);
         for (unsigned i = 0; i < n; i++) {
             if (list[i]->id && jim_str_equal(list[i]->id, id)) {
                 return list[i];
@@ -529,6 +541,38 @@ JIM_COLD const char *jim_live_names(jim_unit unit, unsigned place)
     return named(unit, place);
 }
 
+JIM_COLD int jim_live_emptied(jim_unit unit, unsigned place)
+{
+    if (live.restored) { /* as the owner left it since */
+        for (unsigned i = 0; i < PLACE_COUNT; i++) {
+            if (places[i].unit == unit && places[i].place == place) {
+                return (live.emptied & 1u << i) && !jim_os_slot_module(unit, place);
+            }
+        }
+        return 0;
+    }
+    if (held_file() <= 0) {
+        return 0;
+    }
+    const uint32_t end = live.bytes - 4u; /* as the file says: its record of the place, empty and marked */
+    for (uint32_t at = 5u, n; at < end && (n = record_bytes(at, end)) != 0u; at += n) {
+        const uint8_t *r = file + at;
+        if (r[0] == 'P' && r[1] == unit && r[2] == place) {
+            return n == 8u && (r[3] & P_EMPTIED);
+        }
+    }
+    return 0;
+}
+
+JIM_COLD void jim_live_set_emptied(jim_unit unit, unsigned place)
+{
+    for (unsigned i = 0; i < PLACE_COUNT; i++) {
+        if (places[i].unit == unit && places[i].place == place) {
+            live.emptied |= (uint16_t)(1u << i);
+        }
+    }
+}
+
 /* Whether a fixed place holds another module than the file names, the file naming none included: the setup is then
  * saved again, so what fills each place now is what the next start finds named. With no storage there is nowhere to
  * keep it. */
@@ -587,22 +631,29 @@ JIM_COLD static void restore(uint32_t bytes)
         } else if (file[at] == 'P' && end - at >= 8u) {
             const jim_unit unit = (jim_unit)file[at + 1u];
             const unsigned place = file[at + 2u];
-            const int on = file[at + 3u];
+            const int on = file[at + 3u] & P_ON;
+            const int emptied = file[at + 3u] & P_EMPTIED;
             const uint32_t n = jim_get32(file + at + 4u);
             if (n > end - at - 8u || (unsigned)unit >= JIM_UNITS) {
                 break;
             }
             int kept = 0;
             for (unsigned i = 0; i < PLACE_COUNT; i++) {
-                kept |= places[i].unit == unit && places[i].place == place;
+                if (places[i].unit == unit && places[i].place == place) {
+                    kept = 1;
+                    if (!n && emptied) { /* the owner's "none": it stays empty from here on too */
+                        live.emptied |= (uint16_t)(1u << i);
+                    }
+                }
             }
             if (!kept) { /* not a place the setup keeps: not this version's record */
                 break;
             }
             if (!n) {
                 if (jim_os_slot_module(unit, place) &&
-                    (place == JIM_NOTE_PLACE || (unit == JIM_UNIT_MASTER && place == JIM_SEND_PLACE + 1u))) {
-                    /* emptied: a note effect; E357: a send (the first's place is the note effect's) */
+                    (emptied || place == JIM_NOTE_PLACE || (unit == JIM_UNIT_MASTER && place == JIM_SEND_PLACE + 1u))) {
+                    /* emptied: by the owner's "none"; a note effect; E357: a send (the first's place is the note
+                     * effect's) */
                     jim_os_put(unit, place, 0);
                 }
             } else if (jim_sound_decode(&one, file + at + 8u, n) == JIM_SOUND_OK) {

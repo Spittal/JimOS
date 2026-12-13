@@ -64,7 +64,6 @@ static const char saver_logo[] = "JimOS"; /* what the record says it shows: the 
 #define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
 #define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
-#define UTILITIES 8u /* utilities listed at most */
 #define UTILITY_STATE_MAX 4096u /* the open utility's state, at most (MAIN_LOOP_DATA: SDRAM on the unit) */
 #define STORAGE_POLL_MS 250u /* the storage page asks the platform again (the unit's area mounting at start) */
 
@@ -371,6 +370,12 @@ static struct page {
  * on a platform that isolates nothing) is the shell's, `utility_own` (SDRAM on the unit); an isolated one's is its
  * own memory, taken when its page opens and given back when it closes (E288, ADR 0019: it may write nothing else). */
 static _Alignas(32) uint8_t utility_own[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
+/* The rows of the core's lists of installed modules (a kind's, with "none" before them where a list has it), and the
+ * names of a second column: every module installed has its row, and the list scrolls. Drawing only: SDRAM on the
+ * unit, not the stack. */
+#define LIST_ROWS (JIM_AUDIO_LISTED + 2u)
+static jim_ui_row list_rows[LIST_ROWS] MAIN_LOOP_DATA;
+static const char *list_names[JIM_AUDIO_LISTED] MAIN_LOOP_DATA;
 static void *utility_state MAIN_LOOP_DATA;
 static uint16_t utility_values[JIM_PARAM_COUNT] MAIN_LOOP_DATA;
 
@@ -655,16 +660,16 @@ static jim_unit keyboard_channel(void)
 }
 
 /* The note effects the catalogue holds (the sequencer key's list). */
-static unsigned note_effects(const jim_module **list)
+static unsigned note_effects(const jim_module *const **list)
 {
-    return jim_audio_catalogue_of(JIM_MODULE_NOTE, list, 16u);
+    return jim_audio_catalogue_of(JIM_MODULE_NOTE, list);
 }
 
 /* Is a module of `kind` installed? (ADR 0018: the "none installed" pages) */
 static int kind_installed(uint32_t kind)
 {
-    const jim_module *one[1];
-    return jim_audio_catalogue_of(kind, one, 1u) != 0u;
+    const jim_module *const *list;
+    return jim_audio_catalogue_of(kind, &list) != 0u;
 }
 
 static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *hints, int n);
@@ -768,10 +773,10 @@ static void mod_target_turn(const jim_input *event)
     jim_os_route(u, k, (jim_unit)os.target[u][k].unit, os.target[u][k].place, os.target[u][k].param);
 }
 
-/* What a stack's list offers to add (the catalogue's effects, or its modulators), up to 16. */
-static unsigned stack_catalogue(int s, const jim_module **list)
+/* What a stack's list offers to add: every effect installed, or every modulator. */
+static unsigned stack_catalogue(int s, const jim_module *const **list)
 {
-    return jim_audio_catalogue_of(s == STACK_EFFECTS ? JIM_MODULE_EFFECT : JIM_MODULE_MODULATOR, list, 16u);
+    return jim_audio_catalogue_of(s == STACK_EFFECTS ? JIM_MODULE_EFFECT : JIM_MODULE_MODULATOR, list);
 }
 
 /* Adds `m` at the end of a unit's stack (a modulator in its first free place, last in the list). 0 or -1. */
@@ -847,8 +852,8 @@ static void draw_none_installed(const jim_canvas *c, const char *what)
 static void over_turn(const jim_input *event)
 {
     if (event->id == JIM_ENCODER_4) {
-        const jim_module *list[16];
-        const unsigned n = note_effects(list);
+        const jim_module *const *list;
+        const unsigned n = note_effects(&list);
         os.note_row = (unsigned)jim_ui_scroll((int)os.note_row, event->delta, (int)n);
     }
     os.dirty = 1;
@@ -928,11 +933,11 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
  * turns it on, a blue click goes back. */
 static void __attribute__((noinline)) draw_note_list(const jim_canvas *c)
 {
-    const jim_module *list[16];
-    const unsigned n = note_effects(list);
+    const jim_module *const *list;
+    const unsigned n = note_effects(&list);
     const jim_module *current = jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE);
     const int on = jim_os_note_is_on(mode_channel(os.mode));
-    jim_ui_row rows[16];
+    jim_ui_row *const rows = list_rows;
     for (unsigned i = 0; i < n; i++) {
         rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? (on ? "on" : "off") : "", { 0, 0, 0 } };
     }
@@ -999,18 +1004,14 @@ static int slot_list_of(int over)
     return over - OVER_TAPE_LIST;
 }
 
-/* The catalogue's modules a slot list offers; how many. The engines: the channel's instruments, as the browser's. */
-static unsigned slot_modules(int l, const jim_module **list)
+/* The installed modules a slot list offers, all of them; how many. The engines: the channel's instruments, as the
+ * browser's. */
+static unsigned slot_modules(int l, const jim_module *const **list)
 {
     if (l == LIST_ENGINES) {
-        const jim_module *const *all;
-        const unsigned n = jim_os_instruments(slot_unit(l), &all);
-        for (unsigned i = 0; i < n && i < 16u; i++) {
-            list[i] = all[i];
-        }
-        return n < 16u ? n : 16u;
+        return jim_os_instruments(slot_unit(l), list);
     }
-    return jim_audio_catalogue_of(slot_kind(l), list, 16u);
+    return jim_audio_catalogue_of(slot_kind(l), list);
 }
 
 /* The rows a slot list has before its `n` modules: the master modules' and the clocks' "none" (E300, E336); none while
@@ -1026,8 +1027,8 @@ static unsigned slot_in_use(int l)
     if (l == LIST_INPUTS) {
         return input_now().source;
     }
-    const jim_module *list[16];
-    const unsigned n = slot_modules(l, list);
+    const jim_module *const *list;
+    const unsigned n = slot_modules(l, &list);
     for (unsigned i = 0; i < n; i++) {
         if (list[i] == jim_os_slot_module(slot_unit(l), slot_place(l))) {
             return slot_fixed(l, n) + i;
@@ -1058,8 +1059,8 @@ static const jim_module *sampling_instrument(void)
  * state's source. 0, or -1 if there is no such row or the module was refused (no memory): the first, then. */
 static int use_source(int source)
 {
-    const jim_module *inputs[16];
-    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
+    const jim_module *const *inputs;
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, &inputs);
     if (!n) {
         return -1;
     }
@@ -1086,8 +1087,8 @@ static int use_source(int source)
  * input module, with the place empty. */
 static __attribute__((noinline)) int source_in_place(void)
 {
-    const jim_module *inputs[16];
-    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
+    const jim_module *const *inputs;
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, &inputs);
     const jim_module *now = jim_os_slot_module(JIM_UNIT_INPUT, 0);
     for (unsigned i = 0; now && i < n; i++) {
         if (inputs[i] == now) {
@@ -1175,8 +1176,8 @@ static void send_open(int k, int choose)
 static void slot_list_choose(void)
 {
     const int l = slot_list_of(os.over);
-    const jim_module *list[16];
-    const unsigned n = slot_modules(l, list), fixed = slot_fixed(l, n);
+    const jim_module *const *list;
+    const unsigned n = slot_modules(l, &list), fixed = slot_fixed(l, n);
     if (os.list_row >= fixed + n) {
         return;
     }
@@ -1184,6 +1185,7 @@ static void slot_list_choose(void)
         if (jim_os_slot_module(slot_unit(l), slot_place(l)) && jim_os_put(slot_unit(l), slot_place(l), 0) != 0) {
             return;
         }
+        jim_live_set_emptied(slot_unit(l), slot_place(l)); /* chosen: a start leaves it empty (live.h) */
         if (l >= LIST_SEND1) { /* E357: back to the master's effects list, on the send's row */
             send_row_back(l - LIST_SEND1);
             return;
@@ -1234,10 +1236,10 @@ static void slot_list_choose(void)
 static void __attribute__((noinline)) draw_slot_list(const jim_canvas *c)
 {
     const int l = slot_list_of(os.over);
-    const jim_module *list[16];
-    const unsigned n = slot_modules(l, list), fixed = slot_fixed(l, n), in_use = slot_in_use(l);
-    jim_ui_row rows[18];
-    for (unsigned i = 0; i < fixed + n && i < 18u; i++) {
+    const jim_module *const *list;
+    const unsigned n = slot_modules(l, &list), fixed = slot_fixed(l, n), in_use = slot_in_use(l);
+    jim_ui_row *const rows = list_rows;
+    for (unsigned i = 0; i < fixed + n && i < LIST_ROWS; i++) {
         rows[i] = (jim_ui_row){ i < fixed ? "none" : list[i - fixed]->name, i == in_use ? "in use" : "", { 0, 0, 0 } };
     }
     draw_over_list(c, slot_lists[l].title, rows, (int)(fixed + n), os.list_row, slot_lists[l].empty,
@@ -1276,8 +1278,8 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
 static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
 {
     const unsigned count = stack_count(s, unit);
-    const jim_module *add[16];
-    const unsigned adds = stack_catalogue(s, add);
+    const jim_module *const *add;
+    const unsigned adds = stack_catalogue(s, &add);
     jim_ui_row rows[(JIM_CHAIN_MAX > JIM_MODS_MAX ? JIM_CHAIN_MAX + 1u : JIM_MODS_MAX + 1u) + JIM_SENDS];
     for (unsigned i = 0; i < count; i++) {
         rows[i] = stack_row(s, unit, i);
@@ -1294,7 +1296,8 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
     } else if (os.row != count) {
         jim_ui_list(c, rows, (int)(count + 1u + sends), (int)os.row);
     } else { /* "add new": the list and, beside it, what can be added (as the browser's engines and presets) */
-        const char *left[sizeof rows / sizeof rows[0]], *right[16];
+        const char *left[sizeof rows / sizeof rows[0]];
+        const char **const right = list_names;
         for (unsigned i = 0; i <= count + sends; i++) {
             left[i] = rows[i].name;
         }
@@ -1514,9 +1517,9 @@ void jim_os_draw(const jim_canvas *c)
 static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
 {
     if (os.settings && os.utilities) { /* the utilities: a list; orange scrolls, an orange click opens one */
-        const jim_module *list[UTILITIES];
-        const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, list, UTILITIES);
-        jim_ui_row rows[UTILITIES];
+        const jim_module *const *list;
+        const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, &list);
+        jim_ui_row *const rows = list_rows;
         for (int i = 0; i < n; i++) {
             rows[i] = (jim_ui_row){ list[i]->name, "", { 0, 0, 0 } };
         }
@@ -2208,8 +2211,8 @@ JIM_COLD void jim_os_module_replaced(const jim_module *old, const jim_module *no
 /* The utilities list: orange scrolls it, an orange click opens one, a blue click goes back to settings' rows. */
 static int utilities_input(const jim_input *event)
 {
-    const jim_module *list[UTILITIES];
-    const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, list, UTILITIES);
+    const jim_module *const *list;
+    const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, &list);
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id == JIM_ENCODER_4 && n) {
             os.utility_row = jim_ui_scroll(os.utility_row, event->delta, n);
@@ -2395,6 +2398,16 @@ static jim_input_state input_now(void)
  * that one). */
 __attribute__((noinline)) JIM_COLD static void input_signals(void)
 {
+    /* The input in use is kept as its row of the inputs list (E212), and the list is by name: a module installed
+     * or removed may move the row of the input in its place. The state's row follows it. */
+    static uint32_t listed_seen MAIN_LOOP_DATA;
+    if (listed_seen != jim_audio_listed_generation()) {
+        listed_seen = jim_audio_listed_generation();
+        const int row = source_in_place();
+        if (jim_os_slot_module(JIM_UNIT_INPUT, 0) && row != (int)input_now().source) {
+            jim_audio_request(JIM_ACTION_HOST_INPUT_SOURCE, row);
+        }
+    }
     const jim_input_state in = input_now();
     jim_signal_set(JIM_SIGNAL_INPUT_SOURCE, in.source);
     jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, in.monitor);
@@ -2683,8 +2696,8 @@ static int stack_key(jim_key key, int down)
     const unsigned count = stack_count(s, unit);
     if (os.view == VIEW_ADD) {
         if (key == JIM_KEY_ENC4) {
-            const jim_module *list[16];
-            const unsigned n = stack_catalogue(s, list);
+            const jim_module *const *list;
+            const unsigned n = stack_catalogue(s, &list);
             if (os.browse < n && stack_add(s, unit, list[os.browse]) == 0) {
                 os.shown[s][unit] = (uint8_t)count; /* straight to its page */
                 show_stack(mode, s);
@@ -2737,8 +2750,8 @@ static int pages_key(jim_key key, int down)
     const jim_unit ch = mode_channel(os.mode);
     if (os.over == OVER_NOTE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
         if (down && key == JIM_KEY_ENC4) {
-            const jim_module *list[16];
-            const unsigned n = note_effects(list);
+            const jim_module *const *list;
+            const unsigned n = note_effects(&list);
             if (os.note_row < n && (jim_os_slot_module(ch, JIM_NOTE_PLACE) == list[os.note_row] ||
                                     jim_os_put(ch, JIM_NOTE_PLACE, list[os.note_row]) == 0)) {
                 jim_os_note_on(ch, 1);
@@ -2803,8 +2816,8 @@ static int pages_key(jim_key key, int down)
             const jim_unit c = mode_channel(os.mode);
             jim_browser_close();
             os.view = VIEW_PAGE;
-            const jim_module *list[16];
-            const unsigned n = note_effects(list);
+            const jim_module *const *list;
+            const unsigned n = note_effects(&list);
             if (os.shift) { /* shift + it: which sequencer (the list) */
                 os.note_row = 0;
                 for (unsigned i = 0; i < n; i++) {
@@ -2853,8 +2866,8 @@ static int stack_turn(const jim_input *event)
     const jim_unit unit = mode_unit(os.mode);
     const unsigned count = stack_count(s, unit);
     if (os.view == VIEW_ADD) {
-        const jim_module *list[16];
-        const unsigned n = stack_catalogue(s, list);
+        const jim_module *const *list;
+        const unsigned n = stack_catalogue(s, &list);
         if (event->id == JIM_ENCODER_4) {
             os.browse = (unsigned)jim_ui_scroll((int)os.browse, event->delta, (int)n);
         }
@@ -3070,8 +3083,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
         if (IS_SLOT_LIST(os.over)) {
             const int l = slot_list_of(os.over);
-            const jim_module *list[16];
-            const unsigned n = slot_modules(l, list), rows = slot_fixed(l, n) + n;
+            const jim_module *const *list;
+            const unsigned n = slot_modules(l, &list), rows = slot_fixed(l, n) + n;
             if (event->id == JIM_ENCODER_4) {
                 os.list_row = (uint8_t)jim_ui_scroll((int)os.list_row, event->delta, (int)rows);
             }

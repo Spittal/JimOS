@@ -31,9 +31,10 @@ usage:
         support ("support/test.h", "support/module_host.h"...; "jim/manifest.h": JIM_MANIFEST_<FOLDER>, what its
         module.json declares), and run. Then each session DIR/tests/ui/*.jss (all, or the SESSIONs named) in the
         SDK's simulator, against the goldens beside it (DIR/tests/ui/golden/; --update-goldens writes them: look at
-        each PNG). A session finds the module installed first, among the test modules (the SDK's host/sim/jmod/test:
-        a small module of each kind: tone the synth, hit the drum, reel the tape, desk the mixer, gain, feed...), so it
-        fills its kind's place and no other author's module can change what the session sees. A session whose first
+        each PNG). A session finds the module installed among the test modules of the other kinds (the SDK's
+        host/sim/jmod/test, a small module of each kind: tone the synth, hit the drum, reel the tape, desk the mixer,
+        gain, feed...): the only one of its kind, it fills its kind's place and is its list's only row, and no other
+        author's module can change what the session sees. A session whose first
         line is `boot seed none` has it alone; `boot seed bundled`: among JimOS's bundled set; any other module a
         session needs, it loads (`module load build:jmod/ID.jmod`).
   jimos-module push DIR [--modules WATCH]
@@ -265,8 +266,9 @@ def moved_check(folder: Path) -> bool:
 
 def run_sessions(folder: Path, sim: Path, jmod: Path, module_id: str, update: bool, names: list[str]) -> int:
     """Each session in folder/tests/ui (or the named ones) in the simulator `sim`, the module's simulator file `jmod`
-    installed first, then the test modules (the set "tests": seed-tests.bin beside the simulator), so the module
-    fills its kind's place and the test modules the others. The file is in the store's modules folder too, so a
+    installed with the test modules of every other kind (the set "tests": seed-tests.bin beside the simulator,
+    without those of the module's own kind): the only one of its kind, the module fills its kind's place and is its
+    list's only row, whatever its name (a list of modules is by name: ADR 0018), and the test modules fill the others. The file is in the store's modules folder too, so a
     session that names its own set (`boot seed tests|bundled|none`) finds the module installed, as a file put there
     in disk mode is, never overwritten by a set's copy of the same id. A fresh store a session. 0, or 1 if any
     failed."""
@@ -284,8 +286,10 @@ def run_sessions(folder: Path, sim: Path, jmod: Path, module_id: str, update: bo
     if not tests.exists():
         return fail(f"no test modules beside the simulator ({tests}): export the SDK again", 2)
     mkseed = tool("mkseed")
-    among = mkseed.pack([(str(jmod), jmod.read_bytes())]
-                        + [("the set tests", f) for f in mkseed.unpack(tests.read_bytes())])
+    mine = jmod.read_bytes()
+    kind = mine[20:24]  # the header's kind (jim/modfile.h)
+    among = mkseed.pack([(str(jmod), mine)]
+                        + [("the set tests", f) for f in mkseed.unpack(tests.read_bytes()) if f[20:24] != kind])
     for session in sessions:
         with tempfile.TemporaryDirectory(prefix="jimos-session-") as store, \
                 tempfile.TemporaryDirectory(prefix="jimos-session-seed-") as seed:

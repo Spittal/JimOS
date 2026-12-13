@@ -137,7 +137,9 @@ block-size test, the Blackfin simulator (`./jimos module test DIR --device`), `.
 A module kept here is laid out as any author's: `modules/<name>/` with `module.json`, its sources, its
 `CMakeLists.txt` and its tests in `tests/` (added with `jim_module_test`). `JIM_BUNDLED_MODULES` in the root
 CMakeLists.txt is only the list of `.jmod` files the package carries; being on it changes nothing a module must
-pass. The saved setup decides which module fills a fixed place (the tape, the mixer, a channel's source).
+pass, and its order never matters (the owner, 2026-12-12). The saved setup decides which module fills a fixed place
+(the tape, the mixer, a channel's source); a place it names nothing for takes the first of its list, and every list
+of modules is by the name it shows (`./jimos module list` prints that order).
 
 Good to know before you write one (docs/modules.md has the rest):
 

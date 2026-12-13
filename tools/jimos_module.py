@@ -12,9 +12,9 @@ usage:
                                            builds and runs exactly that module's tests on the host (ctest's label
                                            module:<dir>): its C tests, the moved-state check (ADR 0013) and its
                                            sessions (DIR/tests/ui/*.jss in the simulator, against the goldens in
-                                           DIR/tests/ui/golden/; the module is installed first, among the test
-                                           modules (tests/modules), when a session starts; `boot seed none` first in
-                                           a session: it alone); --device: the C tests in the Blackfin simulator too;
+                                           DIR/tests/ui/golden/; the module is installed among the test modules
+                                           of the other kinds (tests/modules) when a session starts, the only one of
+                                           its own kind; `boot seed none` first in a session: it alone); --device: the C tests in the Blackfin simulator too;
                                            --update-goldens: its sessions (all, or the SESSIONs named) run alone and
                                            their goldens written: look at each PNG
   jimos module check DIR [--device]        its module.json against the compiled descriptor, its layering, its tests
@@ -192,7 +192,23 @@ def rows() -> list[dict]:
         out.append({"dir": f"modules/{folder.name}", "id": m.get("id", d.get("id")), "version": m.get("version"),
                     "kind": m.get("kind", d.get("kind")), "abi": m.get("abi", d.get("abi")), "name": d.get("name"),
                     "bundled": folder.name in seeded, "declares": declares_of(m)})
-    return out
+    return sorted(out, key=list_order)
+
+
+def list_order(row: dict) -> tuple:
+    """Where a module comes in a list of modules, as the core orders them (ADR 0018; core/os/src/audio.c's `listed`):
+    by kind, then by the name the lists show (letters without their case, a run of digits as the number it writes:
+    "tone 2" before "tone 10"), a tie by the id as bytes. The first of a kind fills its place on a fresh load."""
+    kinds = {name: number for number, name in tool("mkjmod").KINDS.items()}
+    name = (row.get("name") or "").encode()
+    key = []
+    for part in re.findall(rb"\d+|\D", name):
+        if part.isdigit():
+            digits = part.lstrip(b"0")
+            key.append((0, 0x30, len(digits), digits))  # among other bytes where a digit is; then by its value
+        else:
+            key.append((0, part.lower()[0], 0, b""))
+    return (kinds.get(row.get("kind"), 99), key, (row.get("id") or "").encode())
 
 
 def declares_of(m: dict) -> list[str]:
@@ -213,12 +229,14 @@ def cmd_list(args: list[str]) -> int:
         print(json.dumps(table, indent=2))
         return 0
     width = max(len(r["id"] or "") for r in table)
-    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  bundled  declares")
+    print(f"{'kind':16} {'name':12}  {'id':{width}}  {'version':8} abi  bundled  declares")
     for r in table:
-        print(f"{r['id'] or '?':{width}}  {r['version'] or '?':8} {r['kind'] or '?':9} {r['abi']!s:4} "
-              f"{'yes' if r['bundled'] else 'no':7}  {' '.join(r['declares']) or '-'}")
-    print(f"{len(table)} modules. Each runs isolated unless it declares PRIVILEGED (it then runs outside isolation); "
-          f"storage and screen-set keep or change something on the unit. What a manifest declares is given.")
+        print(f"{r['kind'] or '?':16} {r['name'] or '?':12}  {r['id'] or '?':{width}}  {r['version'] or '?':8} "
+              f"{r['abi']!s:4} {'yes' if r['bundled'] else 'no':7}  {' '.join(r['declares']) or '-'}")
+    print(f"{len(table)} modules, in the order the unit's lists show them: a kind's by name, and the first of a kind "
+          f"fills its place on a fresh start (ADR 0018). Each runs isolated unless it declares PRIVILEGED (it then "
+          f"runs outside isolation); storage and screen-set keep or change something on the unit. What a manifest "
+          f"declares is given.")
     return 0
 
 

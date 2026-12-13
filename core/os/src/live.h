@@ -27,6 +27,12 @@ int jim_live_master_flip(void);
  * setup, or it has been restored already (from then on a place is filled as the owner chooses). The string is good
  * until the next call. Main loop. */
 const char *jim_live_names(jim_unit unit, unsigned place);
+/* Whether a place is empty because the owner chose so (a list's "none": the clock's, the master module's, a
+ * send's), by the saved setup before it is restored and as the owner left it since: such a place is left empty at
+ * a start and when a module arrives, where one never filled takes the first of its kind (modules.c's
+ * apply_defaults). jim_live_set_emptied: the owner just chose none there (kept until a module fills the place). */
+int jim_live_emptied(jim_unit unit, unsigned place);
+void jim_live_set_emptied(jim_unit unit, unsigned place);
 /* Whether the setup has been read back (or found missing) since the start: the start screen waits for it. */
 int jim_live_restored(void);
 

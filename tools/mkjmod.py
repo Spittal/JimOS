@@ -125,7 +125,7 @@ TYPES = {
         what="An instrument for the synth channel: it plays the notes it is sent.",
         place="The synth channel's source: synth mode's T1. Shift + T1: the engines, one chosen swapping the engine "
               "alone (the expression, effects and modulators kept); shift + 1-8: a sound, loaded whole, in the sound "
-              "browser. The first installed fills the place until another is chosen.",
+              "browser. The first in that list (by name) fills the place on a fresh start, until another is chosen.",
         keys={},
         capabilities=("expression", "input", "samples", "transport", "motion"),
         calls="`init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; "
@@ -133,7 +133,7 @@ TYPES = {
     "drum": dict(
         what="A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59.",
         place="The drum channel's source: drum mode's T1. Shift + T1: the engines; shift + 1-8: a sound, in the "
-              "sound browser. The first installed fills the place.",
+              "sound browser. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("expression", "input", "samples", "transport"),
         calls="As a synth."),
@@ -149,7 +149,7 @@ TYPES = {
     "input": dict(
         what="It gives the input channel its sound: one of the platform's inputs, passed through, or its own.",
         place="The input channel's source: the mic key (its page, monitoring on); shift + mic: the inputs to choose "
-              "from. The first installed fills the place.",
+              "from. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("input", "radio", "samples"),
         calls="`init` (it asks for its route), `handle_event`, `process`; `draw` or the kit's blocks."),
@@ -171,19 +171,19 @@ TYPES = {
         calls="`init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks."),
     "tape": dict(
         what="The multitrack: it records what is heard and plays its tracks into the mix.",
-        place="The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place.",
+        place="The tape key. Shift + tape: the multitracks to choose from. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("transport", "tracks"),
         calls="`init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`."),
     "mixer": dict(
         what="It mixes the multitrack's tracks and the live sound into the master.",
-        place="Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place.",
+        place="Mixer mode's T1. Shift + T1: the mixers to choose from. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("tracks",),
         calls="`init`, `handle_event`, `process`; `draw`; `save`, `load`."),
     "recorder": dict(
         what="It records the master after its effects (the album) and plays it back.",
-        place="The COM key. Shift + COM: the recorders to choose from. The first installed fills the place.",
+        place="The COM key. Shift + COM: the recorders to choose from. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("album", "transport"),
         calls="`init`, `handle_event`, `process`, `background`; `draw`."),
@@ -209,7 +209,7 @@ TYPES = {
         what="The page of the synth channel's expression: it shows the settings the core keeps (play mode, glide, "
              "velocity, the voice count and the rest), asks for changes through the expression service, and supplies "
              "the envelope's curve and the tuning (\"The envelope's curve\", below). No audio.",
-        place="Synth mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place; "
+        place="Synth mode's T2. Shift + T2: the expressions to choose from. The first in that list (by name) fills the place on a fresh start; "
               "with none the notes play with the settings as they are.",
         keys={},
         capabilities=("expression",),
@@ -217,7 +217,7 @@ TYPES = {
               "curve), `draw` or the kit's blocks; never `process`."),
     "drum-expression": dict(
         what="The page of the drum channel's expression: the dynamic envelope over each hit.",
-        place="Drum mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place.",
+        place="Drum mode's T2. Shift + T2: the expressions to choose from. The first in that list (by name) fills the place on a fresh start.",
         keys={},
         capabilities=("expression",),
         calls="As a synth expression."),
@@ -225,8 +225,9 @@ TYPES = {
         what="The master's own page and stage (E300, E332), open for whatever a module developer wants to do there "
              "(the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the "
              "master's sound. None ships with JimOS.",
-        place="Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place "
-              "starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the "
+        place="Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The first "
+              "in that list (by name) fills the place on a fresh start; `none`, once chosen, is kept. With none "
+              "installed T2 says so. In the "
               "signal path its `process` comes after the mixer and before the master's effects rack (T3), which the "
               "master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then "
               "the recorder, the click (never recorded), the output.",
