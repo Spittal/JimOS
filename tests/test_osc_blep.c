@@ -1,4 +1,5 @@
-/* polyBLEP sawtooth: exact away from the step, continuous across it, never overflows. */
+/* polyBLEP sawtooth and polyBLAMP triangle: exact away from the step or corner, continuous across it, never
+ * overflows. */
 #include "jim/dsp/osc_blep.h"
 #include "support/test.h"
 
@@ -131,6 +132,96 @@ static void test_norm_exact(void)
     }
 }
 
+/* The triangle's naive value: +1 at a quarter, -1 at three quarters, a straight line between. */
+static int64_t naive_tri(jim_phase phase)
+{
+    int64_t d = (int32_t)(phase - 0x40000000u);
+    int64_t distance = d < 0 ? -d : d;
+    return 0x7FFFFFFFLL - 2 * distance;
+}
+
+/* A corner's correction from 64-bit arithmetic: increment * 2/3 * (1 - |x|)^3, within one increment of it. */
+static int64_t reference_corner(int32_t d, uint32_t increment)
+{
+    int64_t distance = d < 0 ? -(int64_t)d : d;
+    if (distance >= increment) {
+        return 0;
+    }
+    int64_t y = ((int64_t)increment - distance) * 32768 / increment; /* Q15 */
+    return (int64_t)increment * 2 * (y * y * y >> 30) / 3 >> 15;
+}
+
+static int64_t reference_tri(jim_phase phase, uint32_t increment)
+{
+    return naive_tri(phase) - reference_corner((int32_t)(phase - 0x40000000u), increment) +
+           reference_corner((int32_t)(phase - 0xC0000000u), increment);
+}
+
+/* More than one increment from both corners, the triangle is the naive one exactly; at the quarters, the corners. */
+static void test_tri_naive_away_from_corners(void)
+{
+    uint32_t increment = jim_note_to_increment(69);
+    jim_blep_norm norm = jim_blep_norm_for(increment);
+    uint32_t seed = 3;
+    for (int i = 0; i < 5000; i++) {
+        jim_phase phase = lcg(&seed);
+        int32_t peak = (int32_t)(phase - 0x40000000u), trough = (int32_t)(phase - 0xC0000000u);
+        uint32_t to_peak = peak < 0 ? (uint32_t)-peak : (uint32_t)peak;
+        uint32_t to_trough = trough < 0 ? (uint32_t)-trough : (uint32_t)trough;
+        if (to_peak > increment && to_trough > increment && jim_blamp_tri(phase, increment, norm) != naive_tri(phase)) {
+            CHECK(0);
+            return;
+        }
+    }
+    CHECK(jim_blamp_tri(0, increment, norm) == -1);          /* the zero crossing, to a part in 2^31 */
+    CHECK(jim_blamp_tri(0x80000000u, increment, norm) == -1);
+    CHECK(jim_blamp_tri(0x40000000u, increment, norm) < 0x7FFFFFFF); /* the peak rounded down */
+    CHECK(jim_blamp_tri(0xC0000000u, increment, norm) > -0x7FFFFFFF); /* the trough rounded up */
+}
+
+/* Every pitch to 11 kHz, near the corners and anywhere: the 64-bit reference, to the Q15 precision of (1 - |x|). */
+static void test_tri_matches_reference(void)
+{
+    uint32_t seed = 4;
+    for (int i = 0; i < 40000; i++) {
+        uint32_t increment = (lcg(&seed) >> 2) | (1u << 14);
+        jim_blep_norm norm = jim_blep_norm_for(increment);
+        const jim_phase corner = (i & 1) ? 0x40000000u : 0xC0000000u;
+        jim_phase phase = (i & 2) ? lcg(&seed) : corner + (lcg(&seed) % (2u * increment)) - increment;
+        int64_t error = jim_blamp_tri(phase, increment, norm) - reference_tri(phase, increment);
+        if (error < -(1 << 18) || error > (1 << 18)) {
+            test_print("     increment ");
+            test_print_hex(increment);
+            test_print(" phase ");
+            test_print_hex(phase);
+            test_print("\n");
+            CHECK(0);
+            return;
+        }
+    }
+}
+
+/* Played through, at each octave: never wraps, and no sample moves further than the slope allows (2 increments). */
+static void test_tri_continuous(void)
+{
+    for (uint8_t note = 24; note <= 120; note += 12) {
+        uint32_t increment = jim_note_to_increment(note);
+        jim_blep_norm norm = jim_blep_norm_for(increment);
+        jim_phase phase = 12345u;
+        int64_t worst = 0;
+        q31 previous = jim_blamp_tri(phase, increment, norm);
+        for (uint32_t n = 0; n < 3u * (0xFFFFFFFFu / increment); n++) {
+            phase += increment;
+            q31 out = jim_blamp_tri(phase, increment, norm);
+            int64_t step = (int64_t)out - previous;
+            step = step < 0 ? -step : step;
+            worst = step > worst ? step : worst;
+            previous = out;
+        }
+        CHECK(worst <= 2 * (int64_t)increment + 0x10000);
+    }
+}
+
 int main(void)
 {
     test_print("test_osc_blep\n");
@@ -138,5 +229,8 @@ int main(void)
     RUN(test_naive_away_from_step);
     RUN(test_step_is_smoothed);
     RUN(test_matches_reference);
+    RUN(test_tri_naive_away_from_corners);
+    RUN(test_tri_matches_reference);
+    RUN(test_tri_continuous);
     return test_summary();
 }

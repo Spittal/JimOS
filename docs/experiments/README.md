@@ -16940,3 +16940,32 @@ was written; the tape, mixer, synth, drum, clock, album and input places were le
 with `jimos module install modules/NAME --target device`: each loaded at once, isolated, and its CRC is the payload's
 (so later starts take it as the image's own, untouched). The unit: 7 module files, late 0, cpu 103/135 per mille, the
 tape's page drawn. E418's instruction ("remove the other files first") corrected: the other files, never the set's.
+
+## E420: Gears prototyped on the unit, push by push; prototype first, test later becomes the default (2026-12-12, main)
+
+A session of rapid changes to gears, each pushed into the unit's RAM (`jimos module push gears --target device`,
+about a second) and judged by the owner's ear and eye; no tests, goldens or measurements between them, then one
+wrap-up. The owner: "this type of rapid development is rad": AGENTS.md and docs/modules.md now make that loop the
+default for every module, with tests and goldens once the sound settles.
+
+- **Sound.** The filter envelope and grind's place (before or after the filter) went; grind is now a tube's
+  saturation: a drive up to 16x (from grind squared), a bias and two soft clips (even harmonics), then backlash whose
+  slack opens only past half grind, an output trim, a DC high-pass; the note's level times the grind opens the cutoff
+  up to 36 semitones, and past half a random shake moves it. The cutoff's floor rose about 300 Hz (64 to 124 of the
+  note range). A triangle joins the shapes (sine, triangle, saw, square, pulse): `jim_blamp_tri` in `core/dsp`'s
+  osc_blep.h, polyBLAMP corners, its tests against a 64-bit reference (`tests/test_osc_blep.c`). The cutoff, the
+  detune, the sub and the grind glide a few ticks to a change: no click when an encoder turns. Simulator, a C major
+  chord: clean -25 dBFS RMS at the start, 0 clips; full grind -41 to -44 dBFS RMS (the slack chokes it, as wanted),
+  0 clips, DC under -60 dB.
+- **Screen.** A camera that eases its zoom and position to frame the train; walls more solid (lit 176, shade 104);
+  the detune, not the envelope, zig-zags the train; no ghost; resonance fills the green tops (blue always filled);
+  sparks 2 to 9 per contact with a white core. Meshing: the rule (b's phase minus a's) put tip on tip for a triangle,
+  which is its own mirror: half a tooth more in proportion to how triangular the teeth are; centres set from the two
+  depths (the teeth half in, plus half a pixel); every gear one height (12), all walls drawn before any top, so the
+  tops share a plane and the teeth interleave where the gears meet side by side (drawn whole, one covered the other).
+- **The core.** The OP-1 keyboard's notes are velocity 100 again, everywhere (os.c, arp, endless; E294 had 127): the
+  owner. The input is heard only through a module in the input's place: with none installed, the mic key does nothing
+  and monitoring hears nothing (it was always heard). `test_graph` and `ui_midi` say both.
+
+Gears' sound hashes, screen hash and six goldens updated (each golden looked at; the sound heard on the unit through the
+session). Not yet on an installed image: the core's changes ran from RAM only (`jimos run`).

@@ -1018,6 +1018,8 @@ static const jim_module hearing_gain = {
     .init = gain_init, .handle_event = one_event, .process = dc,
 };
 
+static const jim_module input_through; /* below */
+
 static void test_input_gain(void)
 {
     fresh();
@@ -1090,16 +1092,28 @@ static void test_input_gain(void)
     }
     CHECK_EQ_I(seen_input->state->peak, 0);
     /* E247: the master's level, measured since a module was given the output service (this one): the input, heard,
-     * reaches the master */
+     * reaches the master. Heard only through a module in the input's place: with none, monitoring hears nothing
+     * (the owner, 2026-12-12: the mic was heard on a set with no input module) */
     CHECK(seen_output != 0);
     if (seen_output) {
-        CHECK_EQ_I(seen_output->state->peak, 0);
-        CHECK_EQ_I(jim_input_monitor(seen_input, 1), 0);
+        const jim_input_service *const input = seen_input;
+        const jim_output_service *const output = seen_output;
+        CHECK_EQ_I(output->state->peak, 0);
+        CHECK_EQ_I(jim_input_monitor(input, 1), 0);
         block();
         jim_os_audio_in(loud, loud, 256);
         block();
         jim_os_audio_in(0, 0, 0);
+        CHECK_EQ_I(output->state->peak, 0); /* no input module: nothing heard */
+        CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, &input_through), 0);
+        block();
+        seen_input = input;
+        seen_output = output;
+        jim_os_audio_in(loud, loud, 256);
+        block();
+        jim_os_audio_in(0, 0, 0);
         CHECK(seen_output->state->peak <= 0x3FFFu && seen_output->state->peak > 0x3E00u);
+        CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, 0), 0);
         CHECK_EQ_I(jim_input_monitor(seen_input, 0), 0);
         for (int i = 0; i < 440; i++) {
             block();

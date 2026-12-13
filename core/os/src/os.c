@@ -2052,9 +2052,9 @@ static int style_post(unsigned ch)
 #define LOWEST_NOTE 53
 #define OCTAVES 3   /* the arrows move the keyboard -3..+3 octaves (the owner, 2026-12-03): f3 + 3 octaves' top is 112 */
 #define DRUM_NOTE 36 /* E98: the drum slot's key 0 (jim/engines/drumsynth.h's JIM_DRUMSYNTH_NOTE_BASE) */
-/* E294 (the owner, 2026-12-09): the unit's keys have no velocity, so each note is at full level, 127: to the
- * instrument and to USB MIDI. It was 100. */
-#define KEY_VELOCITY 127u
+/* The unit's keys have no velocity: each note is at 100, to the instrument and to USB MIDI (the owner, 2026-12-12; E294
+ * had made it 127 on 2026-12-09), leaving room above for a played velocity. */
+#define KEY_VELOCITY 100u
 
 static void send_param(jim_unit unit, unsigned place, int e)
 {
@@ -3263,7 +3263,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
          * another page, its page; on its page, monitoring off (the page stays, its top row says so). Monitored, the
          * input is heard and so recorded (tape.md T8). Which input: shift + mic */
         const int on = input_now().monitor;
-        if (on && os.over == OVER_INPUT) {
+        if (!jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
+            /* no input installed: nothing to monitor; the page says so */
+        } else if (on && os.over == OVER_INPUT) {
             jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* ADR 0012 */
             jim_hal_log(JIM_LOG_INFO, "os", "input off");
         } else if (!on) {

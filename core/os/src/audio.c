@@ -2678,8 +2678,9 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
 static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, uint32_t n)
 {
     int heard = 1;
-    if (unit == JIM_UNIT_INPUT) {
-        heard = work.input.monitor && il;
+    if (unit == JIM_UNIT_INPUT) { /* heard only through an input module: with none installed, nothing (the owner,
+                                   * 2026-12-12: the bare mic was heard with no input installed) */
+        heard = work.input.monitor && il && graph[JIM_UNIT_INPUT][0].module;
         for (uint32_t i = 0; heard && i < n; i++) {
             l[i] = il[i];
             r[i] = ir[i];

@@ -5,6 +5,20 @@ into one `.jmod` file. The unit loads that file from its storage's `modules/` fo
 ([ADR 0018](adr/0018-module-files.md)). This guide is for anyone writing one, inside the JimOS tree or in a folder of
 their own: the first section gets one running, the rest is reference.
 
+## How to work: prototype first, test later
+
+Find the sound and the page first, by ear and by eye; test once they settle (the owner, 2026-12-12). The loop is
+edit, push, play:
+
+```sh
+~/jimos-sdk/bin/jimos-module push hum --target device   # about a second: the unit swaps it in, still playing
+~/jimos-sdk/bin/jimos-module push hum                   # or the simulator, then screenshot, record, ui
+```
+
+`push` builds the module and runs no tests, so the loop never waits on them. Write no golden hash or golden screen
+while the sound is still moving: each would change with every edit. When it settles, run `jimos-module test`, make
+the goldens (listen and look first), and `jimos-module build` checks the rules ("Testing" and "The rules", below).
+
 ## Your first module
 
 Ten minutes: a module that works, tested, heard in the simulator, then running on a unit. Each command here is run
@@ -961,7 +975,7 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   - The notes the core plays from them carry the same numbers once more: `JIM_EVENT_NOTE_ON` with `note` and
     `velocity` (1-127), `JIM_EVENT_NOTE_OFF` with `note` and the release velocity in `velocity`, `JIM_EVENT_BEND`
     with `value` the bend times 4 (the 14 bits as Q15, nothing rounded away). The unit's own keys make the same
-    events at velocity 127.
+    events at velocity 100.
 - **MPE** (per-note expression, E314). A plain stream is played exactly as above. Once the controller declares an
   MPE lower zone (the MPE configuration message: registered parameter 6 on channel 1, `B0 65 00`, `B0 64 06`,
   `B0 06 mm`, with mm the number of member channels; 0 ends the zone), `state->mpe` is mm and each member channel

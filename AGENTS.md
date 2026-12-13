@@ -40,7 +40,7 @@ If a task seems to need anything else the rules cover, stop and ask.
 
 | You are | Work in | Read | Your gate |
 |---|---|---|---|
-| Writing or changing a module | its folder | docs/modules.md | `./jimos module test DIR`, `./jimos module build DIR` |
+| Writing or changing a module | its folder | docs/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
 | Changing the core | `core/`, `tests/` | docs/architecture.md | `scripts/check.sh --device` |
 | Drawing a screen, UI | the simulator | docs/drawing.md, docs/plans/ui-kit.md | sessions and their goldens |
 | Changing a driver | `platform/op1` | SAFETY.md, the chip's manual | the above, then the unit |
@@ -121,14 +121,27 @@ merged. Read [docs/parallel.md](docs/parallel.md) first: lanes own files, and th
 
 ## Writing a module
 
-[docs/modules.md](docs/modules.md) is the guide; its first section gets one running in ten minutes. The one path,
-for a module here or anywhere:
+[docs/modules.md](docs/modules.md) is the guide; its first section gets one running in ten minutes.
+
+**Prototype first, test later** (the owner, 2026-12-12: "this type of rapid development is rad"). While a module's
+sound or page is being found, the loop is edit, push, look and listen, nothing else: no tests, goldens, hashes or
+measurements per change, and no commits until the work settles. A push takes about a second:
+
+```sh
+./jimos module push DIR --target device             # into the unit's RAM, replacing the running one (no tests run)
+./jimos module push DIR --target sim                # or the simulator; then ./jimos screenshot, ui, record
+```
+
+Let the owner hear and see each change on the unit, and go by what they say. Tests and goldens go stale while
+prototyping; that is expected. When the owner says it is settled, wrap up: update the sound hashes and goldens (look
+at and listen to each), its sessions, the core's tests for any new `core/dsp` operation, then the gates and one
+commit. The path, for a module here or anywhere:
 
 1. `./jimos module new <name> [--kind KIND] [DIR]`: a working, tested module (any type but tape, mixer, recorder).
-2. `./jimos module test DIR`: its own tests and sessions, on this computer.
-3. `./jimos module push DIR --target sim`, then `./jimos ui`, `screenshot`, `record`: try it.
-4. `./jimos module build DIR`: the module file, and the requirements.
-5. `./jimos module push DIR --target device` (into RAM) or `install` (into the storage's `modules/`).
+2. `./jimos module push DIR --target sim` or `--target device`, change it, push again: the loop above.
+3. Once it settles: `./jimos module test DIR` (its own tests and sessions) and `./jimos module build DIR` (the module
+   file, and the requirements).
+4. `./jimos module install DIR --target device`: into the storage's `modules/`.
 
 Tools any author may use, never requirements (the owner, 2026-12-12): a golden hash of a rendered passage, a
 block-size test, the Blackfin simulator (`./jimos module test DIR --device`), `./jimos module bench DIR`, a session

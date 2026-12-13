@@ -1039,7 +1039,7 @@ typedef struct jim_sends_service {
  * with `note` the note (0-127) and `velocity` the velocity (1-127); a note off JIM_EVENT_NOTE_OFF with `note`, and
  * `velocity` the release velocity; a pitch bend JIM_EVENT_BEND with `value` the bend times 4 (-32768..32764: Q15 of
  * the expression's bend range, nothing rounded away); controller 123 (all notes off) ends every note MIDI started.
- * The unit's own keys make the same events, at velocity 127.
+ * The unit's own keys make the same events, at velocity 100.
  *
  * Per-note expression (MPE; E314). A plain stream is played exactly as above. Once the controller declares an MPE
  * lower zone (the MPE configuration message: registered parameter 6 on channel 1, Bn 65 00, Bn 64 06, Bn 06 mm with

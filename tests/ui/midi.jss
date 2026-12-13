@@ -24,7 +24,7 @@ midi b0 7b 00
 wait 3000ms
 expect audio silent
 
-down c4                        # the keyboard's notes go out, at full velocity (E294: 127; it was 100)
+down c4                        # the keyboard's notes go out at velocity 100 (the owner, 2026-12-12; E294 had 127)
 up c4
-expect midi out 90 3c 7f
+expect midi out 90 3c 64
 expect midi out 80 3c 00

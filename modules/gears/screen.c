@@ -5,11 +5,11 @@
  * nothing dims):
  *   blue    shape: the driver, every gear's teeth the oscillator's wave (sine, saw, square, pulse); shift: sub, a big
  *           ring under the movement
- *   green   cutoff: how many gears the driver turns (1-6); shift: resonance, rings round the last gear
- *   white   detune: the train pulled out of line, and a ghost of the driver slipped round and lifted off it; shift:
- *           the filter envelope
- *   orange  grind: a quiet ring round the driver's hub and a few sparks where teeth meet; shift: grind after the
- *           filter (a choice, named)
+ *   green   cutoff: how many gears the driver turns (1-6); shift: resonance, how filled the green gears' tops are
+ *           (empty at none; the owner, 2026-12-12). The blue driver is always filled
+ *   white   detune: the train pulled out of line, a zig-zag (no ghost: the owner, 2026-12-12)
+ *   orange  grind: a ring round the driver's hub, and sparks where teeth meet: more, longer and white-hot as it rises
+ *           (the owner, 2026-12-12)
  * The gears turn with the sound: process() turns the driver as loud as the voices are, the rest follow. Kept simple
  * (E175, E176, the owner: "the simplified look kinda looks better"): thick lines, three spokes, plain tinted walls,
  * two rings, a few sparks, so the picture draws in one refresh, 60 a second.
@@ -28,8 +28,10 @@
 
 #define PX(v) ((v) * JIM_SUB)
 #define ART_ROWS 136   /* the bottom bar's rule is row 136 */
-#define CENTRE_X PX(58) /* where the driver's axle is on screen */
-#define CENTRE_Y PX(72)
+#define CENTRE_X PX(160) /* the art's middle: the camera's point is drawn here */
+#define CENTRE_Y PX(68)
+#define MARGIN PX(10)    /* the camera keeps this much round the gears */
+#define ZOOM_MAX 512     /* 2x, Q8 */
 #define PER_TOOTH 6
 #define MAX_TEETH 14
 #define RING (MAX_TEETH * PER_TOOTH)
@@ -41,19 +43,16 @@
 #define WHITE JIM_RGB(0xee, 0xee, 0xee)
 #define ORANGE JIM_RGB(0xff, 0xa6, 0x00)
 
-/* Which encoder owns each part (the owner, 2026-12-06): blue the cutoff (the followers) and, with shift, the grind
- * (the hub's ring, the sparks); green the resonance (the rings); white the shape (the driver, whose teeth lead);
- * orange the sub (the ring underneath) and, with shift, the detune (the train out of line, the ghost). */
+/* Which encoder owns each part: blue the shape (the driver, whose teeth are the wave) and, with shift, the sub (the
+ * ring underneath); green the cutoff (the followers) and, with shift, the resonance (their tops' fill); white the
+ * detune (the train out of line); orange the grind (the hub's ring, the sparks). */
 #define PART_DRIVER GEARS_PART_BLUE
 #define PART_SUB GEARS_PART_BLUE
 #define PART_TRAIN GEARS_PART_GREEN
-#define PART_RINGS GEARS_PART_GREEN
-#define PART_DETUNE GEARS_PART_WHITE
 #define PART_GRIND GEARS_PART_ORANGE
 
 /* Widths, JIM_SUB units. */
 /* E176 (the owner): thicker across the board, about 1.4x */
-#define THIN 18  /* 1.1 px */
 #define EDGE 20  /* 1.25 px */
 #define ONE 22   /* 1.4 px */
 #define AXLE 26  /* 1.6 px */
@@ -62,6 +61,10 @@
  * walls facing left 5/8 of that, those facing right 3/8 (0.375 was the depth seen on the OP-1's screen, E176). */
 #define TOP_STILL 104
 #define TOP_MORE 72
+/* The walls (the owner, 2026-12-12: the depth was too faint to see): their own light, not the top's share of it, so
+ * the extrusion reads clearly as solid: the lit side brighter than the top, the shaded side about as bright. */
+#define WALL_LIT 176
+#define WALL_SHADE 104
 
 typedef struct gear {
     int x, y;          /* the axle on the plane */
@@ -84,10 +87,26 @@ static int cos_of(uint32_t turn)
     return sin_of(turn + 0x40000000u);
 }
 
-/* Isometric, the plane flat: x runs down-right, y down-left, z up. */
+/* The camera this picture is drawn with (main loop only, one picture at a time, as ring). */
+static gears_camera view = { 256, 0, 0 };
+
+/* A length on the plane as the camera shows it. */
+static int zoomed(int v)
+{
+    return (v * view.zoom) >> 8;
+}
+
+/* Isometric, the plane flat: x runs down-right, y down-left, z up; then the camera. */
 static jim_point project(int x, int y, int z)
 {
-    return (jim_point){ (int16_t)(CENTRE_X + x - y), (int16_t)(CENTRE_Y + ((x + y) >> 1) - z) };
+    const int sx = x - y - view.x, sy = ((x + y) >> 1) - z - view.y;
+    return (jim_point){ (int16_t)(CENTRE_X + zoomed(sx)), (int16_t)(CENTRE_Y + zoomed(sy)) };
+}
+
+/* A line's width as the camera shows it: half the zoom's change, so thin lines stay thin far out and grow in. */
+static int widened(int width)
+{
+    return (width * (256 + view.zoom)) >> 9;
 }
 
 static jim_rgb565 dimmed(jim_rgb565 colour, int dim)
@@ -101,12 +120,14 @@ static jim_rgb565 dimmed(jim_rgb565 colour, int dim)
 static int tooth(const gears_picture *p, uint32_t ph)
 {
     const int saw = (int)(ph >> 17);
+    const int tri = (int)((ph < 0x80000000u ? ph : ~ph) >> 16); /* up, then down */
     switch (p->span) {
     case 0: {
         const int sine = 16384 + (sin_of(ph) >> 1);
-        return sine + (((saw - sine) * p->morph) >> 15);
+        return sine + (((tri - sine) * p->morph) >> 15);
     }
-    case 1: return saw + ((((ph < 0x80000000u ? Q15_MAX : 0) - saw) * p->morph) >> 15);
+    case 1: return tri + (((saw - tri) * p->morph) >> 15);
+    case 2: return saw + ((((ph < 0x80000000u ? Q15_MAX : 0) - saw) * p->morph) >> 15);
     default: return ph < p->width ? Q15_MAX : 0;
     }
 }
@@ -120,7 +141,7 @@ static uint32_t step_of(int n)
  * pulse, at their edges, so a narrow tooth is never missed. */
 static void tooth_points(const gears_picture *p, uint32_t *at)
 {
-    if (p->span < 2) {
+    if (p->span < 3) {
         for (int j = 0; j < PER_TOOTH; j++) {
             at[j] = (uint32_t)j * step_of(PER_TOOTH);
         }
@@ -178,7 +199,7 @@ static void trace(const jim_canvas *c, const jim_point *pts, int n, int closed, 
         return;
     }
     jim_style style = JIM_STYLE(colour);
-    style.width = width;
+    style.width = widened(width);
     style.alpha = alpha;
     style.join = JIM_JOIN_MITER;
     jim_stroke(c, &path, &style);
@@ -190,7 +211,7 @@ static void trace(const jim_canvas *c, const jim_point *pts, int n, int closed, 
 static void circle(const jim_canvas *c, int x, int y, int r, int z, int n, int width, jim_rgb565 colour, int alpha)
 {
     const jim_point centre = project(x, y, z);
-    const int reach = ((r * 46341) >> 16) + width; /* the ellipse's half height: r / sqrt 2 */
+    const int reach = ((zoomed(r) * 46341) >> 16) + widened(width); /* the ellipse's half height: r / sqrt 2 */
     if (!jim_canvas_rows(c, (centre.y - reach) >> 4, ((centre.y + reach) >> 4) + 1)) {
         return;
     }
@@ -218,8 +239,8 @@ static void segment(const jim_canvas *c, jim_point a, jim_point b, int width, ji
 static int in_rows(const jim_canvas *c, const gear *g, int margin)
 {
     const jim_point centre = project(g->x, g->y, 0);
-    const int reach = (((g->radius + g->depth) * 46341) >> 16) + margin; /* the ellipse's half height: r / sqrt 2 */
-    return jim_canvas_rows(c, (centre.y - reach - g->height) >> 4, ((centre.y + reach) >> 4) + 2);
+    const int reach = ((zoomed(g->radius + g->depth + margin) * 46341) >> 16) + PX(2); /* the ellipse's half height */
+    return jim_canvas_rows(c, (centre.y - reach - zoomed(g->height)) >> 4, ((centre.y + reach) >> 4) + 2);
 }
 
 static jim_rgb565 colour_of(uint8_t part)
@@ -274,7 +295,9 @@ static void wall(const jim_canvas *c, jim_point a, jim_point b, int h, jim_rgb56
     }
 }
 
-static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g, jim_point *ring)
+/* A gear's walls. Every gear's walls go before any top (the owner, 2026-12-12: drawn whole, one gear covered the
+ * other's teeth where they meet): the gears are one height, so the tops share a plane nothing is above. */
+static void draw_walls(const jim_canvas *c, const gears_picture *p, const gear *g, jim_point *ring)
 {
     const int h = g->height, a = g->alpha;
     const jim_rgb565 col = colour_of(g->part);
@@ -282,13 +305,24 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
     /* The walls, faded tints of the gear's colour: a wall faces us where the outline runs left on screen, and is lit
      * where it faces left (its top edge falls to the right). The top, drawn after, hides the rest. No edge lines on
      * them (E175, E176). */
-    const int glow = ((TOP_STILL + ((p->heard * TOP_MORE) >> 15)) * a) >> 8;
-    const jim_rgb565 lit = dimmed(col, JIM_ISO_LEFT(glow)), shade = dimmed(col, JIM_ISO_RIGHT(glow));
+    const jim_rgb565 lit = dimmed(col, (WALL_LIT * a) >> 8), shade = dimmed(col, (WALL_SHADE * a) >> 8);
+    const int drop = zoomed(h); /* the wall's height on the screen */
     for (int k = 0; k < n; k++) {
         const int kn = k + 1 == n ? 0 : k + 1;
         if (ring[kn].x < ring[k].x) {
-            wall(c, ring[k], ring[kn], h, ring[kn].y < ring[k].y ? lit : shade);
+            wall(c, ring[k], ring[kn], drop, ring[kn].y < ring[k].y ? lit : shade);
         }
+    }
+}
+
+static void draw_top(const jim_canvas *c, const gears_picture *p, const gear *g, jim_point *ring)
+{
+    const int h = g->height, a = g->alpha;
+    const jim_rgb565 col = colour_of(g->part);
+    const int n = outline(p, g, g->angle, h, ring);
+    int glow = ((TOP_STILL + ((p->heard * TOP_MORE) >> 15)) * a) >> 8;
+    if (g->part == PART_TRAIN) { /* the resonance fills the green tops: none, black; full, brighter than the driver */
+        glow = (((glow * 3) >> 1) * p->resonance) >> 15;
     }
     const uint32_t turn = (uint32_t)g->angle << 16;
     /* The top: the brightest tint, its rim in the part's colour. Opaque, the rim covers the top's edge: a solid fill,
@@ -304,7 +338,7 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
         jim_fill_path_solid(c, &top, dimmed(col, glow));
     } else {
         trace(c, ring, n, 1, 0, JIM_BLACK, a); /* fading in: what is behind goes, then its own light comes */
-        trace(c, ring, n, 1, 0, dimmed(col, TOP_STILL), a);
+        trace(c, ring, n, 1, 0, dimmed(col, (glow << 8) / a), a);
     }
     trace(c, ring, n, 1, RIM, col, a);
     /* The face: a hub ring, three spokes, the axle. */
@@ -340,15 +374,16 @@ int gears_picture_count(const gears_picture *p)
 }
 
 /* The train: the driver, then a gear per step of the cutoff, each smaller, zig-zagging off the line with the
- * envelope's amount. The cutoff runs from one follower to six; the last one shown fades in over its step, 0 to full,
+ * detune. The cutoff runs from one follower to six; the last one shown fades in over its step, 0 to full,
  * then the next begins (E178, the owner). Returns how many. */
 static int place(const gears_picture *p, gear *train)
 {
     static const int8_t jitter[TRAIN] = { 3, -5, 7, -2, 4, -6, 1 }; /* sixteenths, -0.5..0.5 */
     const int32_t followers = 32768 + p->cutoff * 5; /* Q15: 1..6 */
     const int count = (int)((followers + 32767) >> 15), part = (int)(followers & 32767);
-    train[0] = (gear){ 0, 0, PX(30), PX(8), PX(9), 14, p->spin, PART_DRIVER, 256 };
+    train[0] = (gear){ 0, 0, PX(30), PX(8), PX(12), 14, p->spin, PART_DRIVER, 256 }; /* deeper (2026-12-12) */
     int across = 0;
+    const int tri_weight = p->span == 0 ? p->morph : p->span == 1 ? 32768 - p->morph : 0; /* how triangular the teeth */
     for (int k = 1; k <= count; k++) {
         const gear *a = &train[k - 1];
         gear *b = &train[k];
@@ -358,19 +393,22 @@ static int place(const gears_picture *p, gear *train)
         teeth = teeth < 7 ? 7 : teeth;
         int depth = (radius * 225) >> 10; /* 0.22 */
         depth = depth < 56 ? 56 : depth;  /* 3.5 px */
-        const int dist = a->radius + radius + PX(6);
-        /* The envelope's amount pulls each off the line, alternately, and a little at random: a zig-zag (E178). */
-        const int off = (((k & 1) ? 1 : -1) * p->env * PX(28) + jitter[k - 1] * p->env * 10) >> 15;
+        const int dist = a->radius + radius + ((a->depth + depth) >> 1) + PX(1) / 2; /* the teeth half in: interleaved */
+        /* The detune pulls each off the line, alternately, and a little at random: a zig-zag (E178; the owner,
+         * 2026-12-12: the detune's, not the envelope's). */
+        const int off = (((k & 1) ? 1 : -1) * p->detune * PX(28) + jitter[k - 1] * p->detune * 10) >> 15;
         int s = ((off - across) << 15) / dist;
         s = s > 27853 ? 27853 : s < -27853 ? -27853 : s; /* 0.85 */
         const uint32_t bend = arcsine(s);
         const uint32_t theta = bend - 0x20000000u; /* the train runs to the screen's right: -1/8 turn on the plane */
         across += (dist * sin_of(bend)) >> 15;
         const int32_t t16 = (int32_t)theta >> 16;
-        /* Meshed: at the contact, b's phase through its tooth is minus a's, so a tip meets a root. */
-        const int32_t angle = -((t16 + a->angle) * a->teeth) / teeth - t16 - 32768;
+        /* Meshed: at the contact, b's phase through its tooth is minus a's, so a tip meets a root, for a sine, a
+         * saw or a square; a triangle is its own mirror, so there it is half a tooth on (the owner, 2026-12-12:
+         * tip met tip and the driver sat on the first gear). */
+        const int32_t angle = -((t16 + a->angle) * a->teeth) / teeth - t16 - 32768 + ((tri_weight * (32768 / teeth)) >> 15);
         *b = (gear){ a->x + ((dist * cos_of(theta)) >> 15), a->y + ((dist * sin_of(theta)) >> 15), radius, depth,
-                     PX(6), teeth, angle, PART_TRAIN, k == count && part ? part >> 7 : 256 };
+                     PX(12), teeth, angle, PART_TRAIN, k == count && part ? part >> 7 : 256 };
     }
     return count + 1;
 }
@@ -384,6 +422,27 @@ static uint32_t hash(uint32_t x)
     return x;
 }
 
+gears_camera gears_picture_aim(const gears_picture *p)
+{
+    static gear train[TRAIN]; /* not on the stack (E170): main loop only */
+    const int count = place(p, train);
+    int left = 0x7FFFFFFF, right = -0x7FFFFFFF, top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
+    for (int i = 0; i < count; i++) { /* each gear's box on the screen, unzoomed: its ellipse, and its height above */
+        const gear *g = &train[i];
+        const int r = g->radius + g->depth, sx = g->x - g->y, sy = (g->x + g->y) >> 1;
+        const int half_w = (r * 46341) >> 15, half_h = (r * 46341) >> 16; /* r sqrt 2, r / sqrt 2 */
+        const int up = g->height;
+        left = sx - half_w < left ? sx - half_w : left;
+        right = sx + half_w > right ? sx + half_w : right;
+        top = sy - half_h - up < top ? sy - half_h - up : top;
+        bottom = sy + half_h > bottom ? sy + half_h : bottom;
+    }
+    const int32_t fit_w = ((int32_t)(PX(GEARS_ART_W) - 2 * MARGIN) << 8) / (right - left);
+    const int32_t fit_h = ((int32_t)(PX(GEARS_ART_ROWS) - 2 * MARGIN) << 8) / (bottom - top);
+    const int32_t zoom = fit_w < fit_h ? fit_w : fit_h;
+    return (gears_camera){ zoom > ZOOM_MAX ? ZOOM_MAX : zoom, (left + right) >> 1, (top + bottom) >> 1 };
+}
+
 void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
 {
     if (canvas->y0 >= ART_ROWS) {
@@ -394,6 +453,7 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
         art.height = ART_ROWS - art.y0;
     }
     const jim_canvas *c = &art;
+    view = p->camera.zoom ? p->camera : gears_picture_aim(p);
     static gear train[TRAIN]; /* not on the stack (E170, as ring) */
     const int count = place(p, train);
     static jim_point ring[RING]; /* not on the stack: draw() runs in the present, on the unit's 4 KB stack shared with
@@ -416,63 +476,54 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
     }
     for (int i = 0; i < count; i++) {
         const gear *g = &train[order[i]];
-        const int last = order[i] == count - 1 && count > 1;
-        const int rings = last && p->resonance > 1638 ? (((p->resonance * PX(15)) >> 15) + PX(2)) : 0;
-        if (g->alpha < 3 || !in_rows(c, g, rings)) {
+        if (g->alpha < 3 || !in_rows(c, g, 0)) {
             continue;
         }
-        draw_gear(c, p, g, ring);
-        if (rings) { /* resonance: the last gear rings */
-            const int alpha = (((p->resonance * 179) >> 15) * g->alpha) >> 8;
-            for (int e = 1; e <= 2; e++) {
-                circle(c, g->x, g->y, g->radius + g->depth + ((e * PX(6) * p->resonance) >> 15), 0, 28, THIN, colour_of(PART_RINGS),
-                       alpha / e);
-            }
-        }
+        draw_walls(c, p, g, ring);
     }
-    /* Detune: a white gear on top of the driver, slipped round and lifted off it; it fades in over the first quarter. */
-    if (p->detune > 300) {
-        gear ghost = train[0];
-        const int lift = ghost.height + PX(4) + ((p->detune * PX(10)) >> 15);
-        ghost.height = lift;
-        if (in_rows(c, &ghost, 0)) {
-            const int n = outline(p, &ghost, ghost.angle + ((p->detune * 10430) >> 15), lift, ring);
-            trace(c, ring, n, 1, EDGE, colour_of(PART_DETUNE), p->detune >= 8192 ? 218 : (p->detune * 218) >> 13);
+    for (int i = 0; i < count; i++) {
+        const gear *g = &train[order[i]];
+        if (g->alpha < 3 || !in_rows(c, g, 0)) {
+            continue;
         }
+        draw_top(c, p, g, ring);
     }
-    /* Grind: sparks where teeth meet, upward, while the sound is heard (E178: not when silent). */
+    /* Grind: sparks where teeth meet, flying up and out while the sound is heard (E178: not when silent), more and
+     * longer as it rises and as it sounds louder, each orange with a white-hot core (the owner, 2026-12-12: more
+     * pronounced). */
     if (p->grind > GEARS_SPARKS && p->heard > 160) {
-        const int sparks = (p->grind * 3 + 16384) >> 15; /* at most 3 (it was 7) */
+        const int heat = (p->grind * (16384 + (p->heard >> 1))) >> 15; /* the grind, louder when heard loud */
+        const int sparks = 2 + ((heat * 7) >> 15);                      /* 2..9 a contact */
         for (int k = 1; k < count; k++) {
             const gear *a = &train[k - 1], *b = &train[k];
             const int t = (a->radius << 8) / (a->radius + b->radius);
-            const jim_point m = project(a->x + (((b->x - a->x) * t) >> 8), a->y + (((b->y - a->y) * t) >> 8), PX(7));
-            if (!jim_canvas_rows(c, (m.y >> 4) - 14, (m.y >> 4) + 3)) {
+            const jim_point m = project(a->x + (((b->x - a->x) * t) >> 8), a->y + (((b->y - a->y) * t) >> 8),
+                                        b->height + PX(1));
+            const int reach = zoomed(PX(3) + ((PX(14) * heat) >> 15));
+            if (!jim_canvas_rows(c, ((m.y - reach) >> 4) - 2, (m.y >> 4) + 4)) {
                 continue;
             }
             for (int s = 0; s < sparks; s++) {
                 const uint32_t r = hash(p->frame * 977u + (uint32_t)k * 131u + (uint32_t)s * 7919u);
-                const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 25035u; /* up, +-0.19 turn */
-                const int length = PX(2) + (int)(((r >> 16) * (uint32_t)((PX(5) * p->grind) >> 15)) >> 16);
+                const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 45000u; /* up, +-0.34 turn */
+                const int length = (reach * (int)(8192 + ((r >> 17) & 0x5FFF))) >> 15; /* a quarter to all of it */
                 const int dx = cos_of(direction), dy = sin_of(direction);
-                const jim_point from = { (int16_t)(m.x + ((dx * PX(2)) >> 15)), (int16_t)(m.y + ((dy * PX(2)) >> 15)) };
+                const int from_at = zoomed(PX(1));
+                const jim_point from = { (int16_t)(m.x + ((dx * from_at) >> 15)), (int16_t)(m.y + ((dy * from_at) >> 15)) };
                 const jim_point to = { (int16_t)(m.x + ((dx * length) >> 15)), (int16_t)(m.y + ((dy * length) >> 15)) };
-                segment(c, from, to, EDGE, colour_of(PART_GRIND), b->alpha);
+                const jim_point core = { (int16_t)(m.x + ((dx * (length >> 1)) >> 15)),
+                                         (int16_t)(m.y + ((dy * (length >> 1)) >> 15)) };
+                segment(c, from, to, RIM, colour_of(PART_GRIND), b->alpha);
+                segment(c, from, core, ONE, JIM_RGB(0xff, 0xf0, 0xc0), b->alpha);
             }
         }
-    }
-    /* While a part with a name turns: the name, top left, in its colour. */
-    if (p->word && p->turning) {
-        const int width = jim_text_width(1, p->word);
-        jim_fill(c, 3, 2, 3 + width + 5, 13, JIM_BLACK);
-        jim_text(c, 6, 4, 1, p->word, colour_of(p->turning));
     }
 }
 
 uint32_t gears_picture_key(const gears_picture *p)
 {
     const uint32_t fields[] = { p->span, (uint32_t)p->morph, p->width, (uint32_t)p->cutoff, (uint32_t)p->detune,
-                                (uint32_t)p->grind, (uint32_t)p->sub, (uint32_t)p->resonance, p->turning, p->word ? (uint32_t)p->word[0] | (uint32_t)p->word[1] << 8 : 0u };
+                                (uint32_t)p->grind, (uint32_t)p->sub, (uint32_t)p->resonance, p->turning };
     uint32_t key = 2166136261u; /* FNV-1a over the words */
     for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; i++) {
         key = (key ^ fields[i]) * 16777619u;

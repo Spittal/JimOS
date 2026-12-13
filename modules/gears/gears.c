@@ -3,13 +3,16 @@
  * M1 reference voice, whose voice it grew from.
  *
  * Per voice:
- *   - two oscillators of one shape, morphing sine, saw, square, narrow pulse, all band-limited (polyBLEP saws, the
- *     sine table); the second detuned, and faded in with the detune (at none it isn't computed);
+ *   - two oscillators of one shape, morphing sine, triangle, saw, square, narrow pulse, all band-limited (polyBLEP
+ *     saws, a polyBLAMP triangle, the sine table); the second detuned, and faded in with the detune (at none it isn't computed);
  *   - a sub oscillator, a square an octave below the first;
  *   - the voice's level (the shared voice's amp envelope and velocity), applied here, before the grind, so the
  *     grind hears the note die away;
- *   - grind: drive, a soft clip, then backlash (below), then make-up gain; before the filter or after it;
- *   - a trapezoidal state-variable low-pass with its own ADSR and half keyboard tracking;
+ *   - grind (the owner, 2026-12-12: a tube amp's saturation that opens the filter, and breaks down near the top):
+ *     drive into a biased soft clip and a second clip (asymmetric: a tube's even harmonics), then backlash (below),
+ *     whose slack opens only past half grind (the sound chokes and sputters); the note's level times the grind opens
+ *     the cutoff, and past half the cutoff shakes; before the filter;
+ *   - a trapezoidal state-variable low-pass with half keyboard tracking;
  *   - every note in the centre of the stereo field (the owner, 2026-12-07; unison places its own).
  * Eight voices; the shared voice (jim/dsp/voice.h; the expression service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2), the same on every engine.
@@ -20,24 +23,24 @@
  *     y = x - gap  when x > y + gap,   y = x + gap  when x < y - gap,   y unchanged otherwise.
  * then a gentle high-pass takes out the offset that leaves (on a saw the output trails the long rise). A clipper
  * flattens a wave's peaks; backlash eats its turns. Loud, it lags the wave and adds odd harmonics; quiet,
- * the signal hardly leaves the slack and the sound chops and sputters. So it changes as a note dies away and as the
- * filter envelope moves, not a fixed fuzz.
+ * the signal hardly leaves the slack and the sound chops and sputters. So it changes as a note dies away, not a
+ * fixed fuzz.
  *
- * Parameters: cutoff, resonance, shape, sub; with shift: grind, whether the grind comes after the filter, the filter
- * envelope's amount, detune (the owner, 2026-12-06).
+ * Parameters: shape, cutoff, detune, grind; with shift: sub, resonance. No filter envelope (the owner, 2026-12-12:
+ * the modulators move the cutoff).
  *
  * Control rate. Envelopes, filter coefficients, gains and the grind's settings are computed once per TICK frames on
  * an absolute grid the engine tracks itself, and gains are interpolated linearly per sample. Because the grid is
  * absolute, output does not depend on how the host splits blocks (the block-size test proves it). Events act at
  * their exact frame: a note-on starts its oscillators there and ramps its gain to the next tick, a pitch change
  * (mono, legato) lands there; note-offs and parameter changes take effect at the next tick (at most 0.7 ms later).
+ * The cutoff, the detune, the sub and the grind glide there over a few ticks, so a turn never clicks (2026-12-12).
  */
 #include "jim/engines/gears.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "jim/dsp/env.h"
 #include "jim/dsp/osc_blep.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
@@ -54,24 +57,15 @@
 #define TURNING_TIME (JIM_SAMPLE_RATE * 4u / 5u) /* a turned part's name stays 0.8 s, in audio frames: time, not drawn
                                                 * frames (docs/drawing.md, speed 7) */
 
-/* The owner, 2026-12-06: the filter first. Blue cutoff, green resonance, white shape, orange sub; with shift, blue grind,
- * green grind after, white the filter envelope, orange detune. */
 /* The encoders (the owner, 2026-12-07, as the mockup): blue the shape, green the cutoff, white the detune, orange the
- * grind; with shift, blue the sub, green the resonance, white the envelope, orange grind after the filter (a choice). */
-enum { PARAM_SHAPE, PARAM_CUTOFF, PARAM_DETUNE, PARAM_GRIND, PARAM_SUB, PARAM_RESONANCE, PARAM_ENV_AMOUNT, PARAM_AFTER };
+ * grind; with shift, blue the sub, green the resonance; white and orange none (the filter envelope and grind's place
+ * went, 2026-12-12). */
+enum { PARAM_SHAPE, PARAM_CUTOFF, PARAM_DETUNE, PARAM_GRIND, PARAM_SUB, PARAM_RESONANCE };
 
-/*
- * The filter envelope's constants for TICK = 32 at 44.1 kHz (1378.125 ticks per second), from attack time t:
- * step = (2^31 - 1) / (t * 1378.125); from a decay or release time constant tau: coef = exp(-1 / (tau * 1378.125))
- * * 2^31. The amp envelope is the voice bank's (jim/dsp/voice.h).
- */
-static const jim_adsr_shape filter_shape = {
-    .attack_step = 519421593,  /* 3 ms */
-    .decay_coef = 2142295709,  /* tau 300 ms */
-    .sustain = 429496729,      /* 0.2 */
-    .release_coef = 2142295709 /* tau 300 ms */
-};
-
+/* The cutoff's range, 1/256 semitone: notes 64 (330 Hz; the owner, 2026-12-12: about 300 Hz above the old 33 Hz floor)
+ * to 124 (10.5 kHz). */
+#define CUTOFF_LOW (64 << 8)
+#define CUTOFF_SPAN ((124 - 64) << 8)
 #define DETUNE_PER_STEP 573  /* 30 cents at Q15_MAX: 2^(30/1200) - 1 in Q15 */
 #define SNAP 900             /* 2.7% of a span, Q15 (300 of the dial's 32767): a shape the bars show at a whole
                                       * wave's percent (33 is 10650-10977, the saw 10923) plays that wave, on its own
@@ -93,8 +87,8 @@ typedef struct grind_state {
     q31 slack, x1, y1;
 } grind_state;
 
-/* The shape's three spans, each morphing from one wave to the next. */
-enum { SPAN_SINE_SAW, SPAN_SAW_SQUARE, SPAN_SQUARE_PULSE };
+/* The shape's four spans, each morphing from one wave to the next (the triangle: the owner, 2026-12-12). */
+enum { SPAN_SINE_TRI, SPAN_TRI_SAW, SPAN_SAW_SQUARE, SPAN_SQUARE_PULSE };
 
 typedef struct voice {
     /* Audio rate, read every sample. */
@@ -109,7 +103,6 @@ typedef struct voice {
     q31 gain_l, gain_r;                  /* the place in the stereo field times VOICE_GAIN: set each tick, not ramped
                                           * (the level's ramp fades every note in; only unison moves a voice) */
     /* Control rate. */
-    jim_adsr fenv;
     bool active;      /* rendering: the shared voice sounds, or its level ramp hasn't landed */
 } voice;
 
@@ -124,18 +117,25 @@ typedef struct gears_state {
     uint32_t width;
     q15 osc2_level;     /* the second oscillator, faded in with the detune */
     q15 sub_level;
+    /* What the encoders last set: the cutoff, the second oscillator's and the sub's levels and the grind glide there a
+     * tick at a time (control_tick), so turning one doesn't step the sound (the owner, 2026-12-12: zipper). */
+    int32_t cutoff_to;
+    q15 osc2_to, sub_to, grind_to;
     int32_t cutoff;     /* base cutoff pitch, 1/256 semitone */
     q31 damping;
-    int32_t env_amount; /* 1/256 semitone at full envelope */
     int32_t detune;     /* Q15 fraction of 30 cents' ratio */
-    /* Grind: off at 0. The drive (a Q15 quarter of the gain, 1..4), the backlash's gap (Q31), the make-up gain after
-     * it (a Q15 quarter, 1..2), and the output's gain, 1 / drive, so turning grind up distorts without getting
-     * louder. */
+    /* Grind: off at 0. Its value; the drive (a Q15 sixteenth of the gain, 1..16); the bias before the first clip
+     * (Q31); the backlash's gap (Q31, none below half); the output's gain (Q15), so turning grind up distorts
+     * without getting much louder; the cutoff it opens at full level (1/256 semitone) and how far it shakes it. */
     bool grind;
-    bool after;         /* the grind after the filter, not before it */
+    q15 grind_v;
     q15 drive;
+    q31 bias;
+    q31 rest;           /* the two clips' output at silence (the bias's): taken off, so silence stays 0 */
     q31 gap;
-    q15 out;            /* the make-up gain times 1 / drive, Q15: at most 1 */
+    q15 out;
+    int32_t grind_open, grind_shake;
+    uint32_t noise;     /* the shake's random walk (an LCG, a tick at a time) */
     /* The screen (screen.c): written here and in idle(), read by draw(). */
     q15 resonance;          /* as set (the damping doesn't map back to it) */
     uint16_t frame;         /* frames drawn: the sparks' flicker, the art's pace */
@@ -146,26 +146,36 @@ typedef struct gears_state {
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
     int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it with the sound (E178) */
     int32_t drawn_spin;     /* E201: spin as the last frame drew it (idle() sets it): unmoved, the picture is still */
+    gears_camera camera;    /* where the art looks, eased toward gears_picture_aim a frame at a time (zoom 0: not yet
+                             * aimed, the first frame looks straight there) */
     q15 heard;              /* the output's level, smoothed (E178): the sparks fly while it sounds */
     int32_t pitch;          /* the sounding voices' pitch in Hz, weighted by their levels, smoothed */
     int32_t heard_x, pitch_x; /* the two, smoothed, with 8 bits more */
-    q15 env_param;          /* the envelope's amount as set: the train's zig-zag */
     jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } gears_state;
 
-/* Grind's settings from its value v, 0..Q15_MAX: gain 1 + 3v into the clip, a gap of v^2 / 2 of full scale (gentle
- * at first), make-up of 1 / (1 - gap) after it, and 1 / (1 + 3v) on the way out. */
+/* Grind's settings from its value v, 0..Q15_MAX: the gain 1 + 15 v^2 into the clips (gentle at first), a bias
+ * up to a fifth of full scale (the tube's lean), the slack only past half (to 0.55 at the top: the breakdown), the
+ * output 0.444 / (1 + 3v) with the slack's make-up, the cutoff opened up to 36 semitones, shaken up to 14 past half. */
 static void set_grind(gears_state *s, int32_t v)
 {
     s->grind = v > 0;
-    s->drive = (q15)(8192 + ((v * 3) >> 2));               /* (1 + 3v) / 4 */
-    const int32_t square = (v * v) >> 15;                  /* v^2, Q15 */
-    s->gap = (q31)((uint32_t)square << 15);                /* v^2 / 2, Q31 */
-    /* make-up 1 / (1 - v^2 / 2) times 1 / (1 + 3v): 32768^3 / ((32768 - v^2/2) (32768 + 3v)), in two divisions
-     * that stay in 32 bits */
-    const int32_t back = (1 << 30) / (32768 + 3 * v);                       /* 1 / (1 + 3v), Q15 */
-    const int32_t out = (back << 15) / (32768 - (square >> 1));             /* times the make-up, Q15 */
+    s->grind_v = (q15)v;
+    const int32_t square = (v * v) >> 15;                         /* v^2, Q15 */
+    const int32_t gain = 32768 + square * 15;                     /* 1 + 15 v^2, Q15 (1..16): gentle at first */
+    s->drive = (q15)((gain >> 4) > Q15_MAX ? Q15_MAX : gain >> 4); /* a sixteenth */
+    s->bias = (q31)((uint32_t)((v * 6554) >> 15) << 16);          /* v / 5 of full scale */
+    const q31 first = q31_soft_clip(s->bias);
+    s->rest = q31_soft_clip(q31_add_sat(first, q31_mul_q15(first, (q15)v))); /* grind_step's clips at silence */
+    const int32_t past = v > 16384 ? (v - 16384) * 2 : 0;         /* 0..1 over the top half, Q15 */
+    const int32_t slack = (((past * past) >> 15) * 18022) >> 15;  /* past^2 * 0.55, Q15 */
+    s->gap = (q31)((uint32_t)slack << 16);
+    const int32_t back = (14550 << 15) / (32768 + 3 * v);         /* 0.444 / (1 + 3v), Q15: the clips' own gain (1.5
+                                                                     * each) out, then about as loud as clean */
+    const int32_t out = (back << 15) / (32768 - slack);           /* with the slack made up */
     s->out = (q15)(out > Q15_MAX ? Q15_MAX : out);
+    s->grind_open = (v * (36 << 8)) >> 15;
+    s->grind_shake = (((past * past) >> 15) * (14 << 8)) >> 15;
 }
 
 static void set_param(gears_state *s, uint8_t index, q15 value)
@@ -173,13 +183,13 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
     int32_t v = value < 0 ? 0 : value;
     switch (index) {
     case PARAM_SHAPE: {
-        const int32_t along = v * 3; /* 0..3 spans, Q15 */
+        const int32_t along = v * 4; /* 0..4 spans, Q15 */
         s->span = (uint32_t)(along >> 15);
         if (s->span > SPAN_SQUARE_PULSE) {
             s->span = SPAN_SQUARE_PULSE;
         }
         s->morph = (q15)(along - ((int32_t)s->span << 15));
-        if (along >= 3 * 32768 - 3) {
+        if (along >= 4 * 32768 - 4) {
             s->morph = Q15_MAX;
         }
         /* Near a whole wave, the whole wave: a pure sine or saw has a path of its own (one waveform an oscillator,
@@ -194,22 +204,17 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
         s->width = HALF_CYCLE - ((HALF_CYCLE - NARROWEST) >> 15) * (uint32_t)s->morph; /* 32-bit: no __muldi3 */
         break;
     }
-    case PARAM_CUTOFF: s->cutoff = (24 << 8) + ((v * 25600) >> 15); break; /* notes 24..124 */
+    case PARAM_CUTOFF: s->cutoff_to = CUTOFF_LOW + ((v * CUTOFF_SPAN) >> 15); break;
     case PARAM_DETUNE:
         s->detune = (v * DETUNE_PER_STEP) >> 15;
-        s->osc2_level = (q15)(v * OSC2_RAMP > Q15_MAX ? Q15_MAX : v * OSC2_RAMP);
+        s->osc2_to = (q15)(v * OSC2_RAMP > Q15_MAX ? Q15_MAX : v * OSC2_RAMP);
         break;
-    case PARAM_GRIND: set_grind(s, v); break;
-    case PARAM_SUB: s->sub_level = (q15)v; break;
+    case PARAM_GRIND: s->grind_to = (q15)v; break;
+    case PARAM_SUB: s->sub_to = (q15)v; break;
     case PARAM_RESONANCE:
         s->damping = jim_svf_damping((q15)v);
         s->resonance = (q15)v;
         break;
-    case PARAM_ENV_AMOUNT:
-        s->env_amount = (v * 18432) >> 15; /* 0..72 semitones */
-        s->env_param = (q15)v;
-        break;
-    case PARAM_AFTER: s->after = v >= 16384; break;
     default: break;
     }
 }
@@ -220,6 +225,10 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
+    s->cutoff = s->cutoff_to; /* where they start: no glide */
+    s->osc2_level = s->osc2_to;
+    s->sub_level = s->sub_to;
+    set_grind(s, s->grind_to);
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_expression_open(&s->style, config ? config->expression : 0);
@@ -257,13 +266,19 @@ static inline __attribute__((always_inline)) void voice_control_as(gears_state *
     const unsigned slot = (unsigned)(v - s->voices);
     jim_voice *shared = &s->shared.voice[slot];
     q31 amp = jim_voice_tick(&s->shared, slot);
-    q31 fenv = jim_adsr_tick(&v->fenv, &filter_shape);
     if (shared->moved || v->increment2 != v->increment1 + (v->increment1 >> 15) * (uint32_t)s->detune) {
         tune(s, v, shared); /* a new pitch, or a new detune */
     }
 
-    int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15)
+    int32_t pitch = s->cutoff
                     + ((int32_t)shared->note - 60) * 128; /* half keyboard tracking */
+    if (s->grind) { /* the grind opens the filter as loud as the note is, and past half shakes it */
+        pitch += (s->grind_open * (v->level >> 16)) >> 15; /* at most 9216 x 32767: 32 bits */
+        if (s->grind_shake) {
+            s->noise = s->noise * 1664525u + 1013904223u;
+            pitch += (s->grind_shake * ((int32_t)(s->noise >> 16) - 32768)) >> 15; /* 3584 x 32768 at most */
+        }
+    }
     if (timbre) { /* E326: a note's timbre (MPE's controller 74) opens its */
         pitch += ((int32_t)s->expression.note[slot].timbre - 64) * 96; /* filter, 24 semitones either way */
     }
@@ -317,8 +332,21 @@ static inline __attribute__((always_inline)) void control_voices(gears_state *s,
 
 static void follow(gears_state *s, uint32_t mask);
 
+/* A tick's glide toward a value an encoder set: an eighth of the way (about 6 ms to settle), the last steps whole. */
+static int32_t toward(int32_t at, int32_t to)
+{
+    const int32_t d = to - at;
+    return d / 8 ? at + d / 8 : to;
+}
+
 static void control_tick(gears_state *s)
 {
+    s->cutoff = toward(s->cutoff, s->cutoff_to);
+    s->osc2_level = (q15)toward(s->osc2_level, s->osc2_to);
+    s->sub_level = (q15)toward(s->sub_level, s->sub_to);
+    if (s->grind_v != s->grind_to || s->grind != (s->grind_to > 0)) {
+        set_grind(s, toward(s->grind_v, s->grind_to));
+    }
     const uint32_t started = jim_voices_tick(&s->shared);
     if (__builtin_expect(started != 0u, 0)) {
         follow(s, started); /* E349: a stolen voice's note, started after its fade */
@@ -342,7 +370,6 @@ static void start(gears_state *s, unsigned slot)
     v->phase_sub = 0;
     v->filter = (jim_svf){ 0, 0 };
     v->grind = (grind_state){ 0, 0, 0 };
-    v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->level = 0;
     v->active = true;
 }
@@ -358,12 +385,6 @@ static void follow(gears_state *s, uint32_t mask)
         const uint32_t news = jim_voice_take(&s->shared, i);
         if (news & JIM_VOICE_STARTED) {
             start(s, i);
-        }
-        if (news & JIM_VOICE_TRIGGERED) {
-            jim_adsr_gate_on(&v->fenv);
-        }
-        if (news & JIM_VOICE_RELEASED) {
-            jim_adsr_gate_off(&v->fenv);
         }
         if (news & JIM_VOICE_STARTED) {
             voice_control_timbre(s, v, TICK - s->tick_pos); /* ramp in from here to the next tick */
@@ -432,10 +453,16 @@ static void handle_event(void *state, const jim_event *event)
  * outside): sine to saw, saw to square (the saw less a saw half a cycle on), square to a narrow pulse (two saws,
  * the second's offset narrowing). Each span ends where the next begins, so the morph has no step.
  */
-JIM_INLINE q31 osc_sine_saw(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
+JIM_INLINE q31 osc_sine_tri(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
 {
-    const q31 sine = jim_sine_at(p) >> 1, saw = jim_blep_saw(p, inc, n) >> 1;
-    return q31_add_sat(sine, q31_mul_q15(saw - sine, morph));
+    const q31 sine = jim_sine_at(p) >> 1, tri = jim_blamp_tri(p, inc, n) >> 1;
+    return q31_add_sat(sine, q31_mul_q15(tri - sine, morph));
+}
+
+JIM_INLINE q31 osc_tri_saw(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
+{
+    const q31 tri = jim_blamp_tri(p, inc, n) >> 1, saw = jim_blep_saw(p, inc, n) >> 1;
+    return q31_add_sat(tri, q31_mul_q15(saw - tri, morph));
 }
 
 JIM_INLINE q31 osc_saw_square(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
@@ -448,14 +475,19 @@ JIM_INLINE q31 osc_pulse(jim_phase p, uint32_t inc, jim_blep_norm n, uint32_t wi
     return (jim_blep_saw(p, inc, n) >> 1) - (jim_blep_saw(p + width, inc, n) >> 1);
 }
 
-/* One sample of grind: drive into the soft clip, the gear's slack, make-up gain and back to the level it came in at
- * (one gain: the slack keeps |y| within 1 - gap, so the make-up can't overflow), the offset taken out. */
-JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 gap, q15 out_gain)
+/* One sample of grind: the drive (16 x a sixteenth, saturating), the bias, a soft clip, a second soft clip at twice
+ * 1 + v (the power stage), the gear's slack, the output gain, the offset (the bias's and the slack's) taken out. */
+JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 bias, q31 rest, q31 gap, q15 out_gain,
+                          q15 grind_v)
 {
-    q31 g = q31_mul_q15(x, drive); /* gain / 4 */
+    q31 g = q31_mul_q15(x, drive);
+    g = q31_add_sat(g, g);
+    g = q31_add_sat(g, g);
     g = q31_add_sat(g, g);
     g = q31_add_sat(g, g);         /* the gain, saturating */
-    g = q31_soft_clip(g);
+    g = q31_soft_clip(q31_add_sat(g, bias));
+    g = q31_soft_clip(q31_add_sat(g, q31_mul_q15(g, grind_v))); /* the power stage: 1 + v */
+    g = q31_sub_sat(g, rest);      /* silence is 0: no step at a note's start or as the bias moves */
     q31 y = g_state->slack;
     if (g > q31_add_sat(y, gap)) {
         y = g - gap;
@@ -463,7 +495,7 @@ JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 gap, q15 o
         y = g + gap;
     }
     g_state->slack = y;
-    const q31 out = q31_mul_q15(y, out_gain); /* within +-1/(1 + 3v): the high-pass's sums can't overflow */
+    const q31 out = q31_mul_q15(y, out_gain);
     const q31 hp = out - g_state->x1 + g_state->y1 - (g_state->y1 >> DC_SHIFT);
     g_state->x1 = out;
     g_state->y1 = hp;
@@ -514,15 +546,24 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
     }
 #define SINE_(p, inc, n) (jim_sine_at(p) >> 1)
 #define SAW_(p, inc, n) (jim_blep_saw(p, inc, n) >> 1)
-#define SINE_SAW_(p, inc, n) osc_sine_saw(p, inc, n, morph)
+#define TRI_(p, inc, n) (jim_blamp_tri(p, inc, n) >> 1)
+#define SINE_TRI_(p, inc, n) osc_sine_tri(p, inc, n, morph)
+#define TRI_SAW_(p, inc, n) osc_tri_saw(p, inc, n, morph)
 #define SAW_SQUARE_(p, inc, n) osc_saw_square(p, inc, n, morph)
 #define PULSE_(p, inc, n) osc_pulse(p, inc, n, width)
         switch (s->span) {
-        case SPAN_SINE_SAW:
+        case SPAN_SINE_TRI:
             if (morph == 0) {
                 OSC_PASS(SINE_)
             } else {
-                OSC_PASS_SPLIT(SINE_SAW_)
+                OSC_PASS_SPLIT(SINE_TRI_)
+            }
+            break;
+        case SPAN_TRI_SAW:
+            if (morph == 0) {
+                OSC_PASS(TRI_)
+            } else {
+                OSC_PASS_SPLIT(TRI_SAW_)
             }
             break;
         case SPAN_SAW_SQUARE:
@@ -540,7 +581,9 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
 #undef OSC_PASS_SPLIT
 #undef SINE_
 #undef SAW_
-#undef SINE_SAW_
+#undef TRI_
+#undef SINE_TRI_
+#undef TRI_SAW_
 #undef SAW_SQUARE_
 #undef PULSE_
         v->phase1 = p1;
@@ -561,27 +604,23 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
         v->phase_sub = p;
     }
 
-    /* Pass 2: the voice's level (ramped), then grind and the filter, in place, in the order chosen. */
+    /* Pass 2: the voice's level (ramped), then grind, then the filter, in place. */
     {
         jim_svf filter = v->filter;
         const jim_svf_coefs coefs = v->coefs;
         grind_state grind = v->grind;
         q31 level = v->level;
-        const q31 step = v->level_step, gap = s->gap;
-        const q15 drive = s->drive, out_gain = s->out;
+        const q31 step = v->level_step, gap = s->gap, bias = s->bias, rest = s->rest;
+        const q15 drive = s->drive, out_gain = s->out, grind_v = s->grind_v;
         if (!s->grind) {
             for (uint32_t i = 0; i < frames; i++, level += step) {
                 buffer[i] = jim_svf_lowpass(&filter, &coefs, q31_mul_q31(buffer[i], level));
             }
-        } else if (s->after) {
-            for (uint32_t i = 0; i < frames; i++, level += step) {
-                buffer[i] = grind_step(jim_svf_lowpass(&filter, &coefs, q31_mul_q31(buffer[i], level)), &grind, drive,
-                                       gap, out_gain);
-            }
         } else {
             for (uint32_t i = 0; i < frames; i++, level += step) {
                 buffer[i] = jim_svf_lowpass(&filter, &coefs,
-                                            grind_step(q31_mul_q31(buffer[i], level), &grind, drive, gap, out_gain));
+                                            grind_step(q31_mul_q31(buffer[i], level), &grind, drive, bias, rest, gap, out_gain,
+                                                       grind_v));
             }
         }
         v->filter = filter;
@@ -716,15 +755,6 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 
 /* ---- The screen (screen.c draws it). ---- */
 
-static JIM_COLD const char *word_of(const gears_state *s)
-{
-    switch (s->turned) {
-    case PARAM_SHAPE: return 0; /* E178 (the owner): the wave isn't named on the screen */
-    case PARAM_AFTER: return s->after ? "grind after filter" : "grind before filter";
-    default: return 0;
-    }
-}
-
 static JIM_COLD q15 clamped(int32_t v)
 {
     return (q15)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
@@ -736,18 +766,32 @@ static JIM_COLD gears_picture picture_of(const gears_state *s)
         .span = s->span,
         .morph = s->morph,
         .width = s->width,
-        .cutoff = clamped(((s->cutoff - (24 << 8)) * 32768) / 25600),
+        .cutoff = clamped(((s->cutoff - CUTOFF_LOW) * 32768) / CUTOFF_SPAN),
         .detune = clamped((s->detune * 32768) / DETUNE_PER_STEP),
-        .env = s->env_param,
         .heard = s->heard,
-        .grind = s->grind ? clamped(((s->drive - 8192) * 4) / 3) : 0,
+        .grind = s->grind ? s->grind_v : 0,
         .sub = s->sub_level,
         .resonance = s->resonance,
         .spin = s->spin,
         .frame = s->frame,
         .turning = s->turning,
-        .word = word_of(s),
+        .camera = s->camera,
     };
+}
+
+/* One frame of the camera's glide: a fifth of the way there (about a quarter second to settle at the panel's 42
+ * frames a second), the last steps whole so it lands. */
+static JIM_COLD int32_t glide(int32_t at, int32_t to)
+{
+    const int32_t d = to - at;
+    return d / 5 ? at + d / 5 : to;
+}
+
+static JIM_COLD int aimed(const gears_state *s)
+{
+    const gears_picture p = picture_of(s);
+    const gears_camera want = gears_picture_aim(&p);
+    return s->camera.zoom == want.zoom && s->camera.x == want.x && s->camera.y == want.y;
 }
 
 /* The art, above the bottom bar, redrawn every frame while it turns (E170: in the frame itself, no kept picture),
@@ -758,7 +802,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const gears_state *s = state;
     const gears_picture p = picture_of(s);
     gears_draw_picture(&p, canvas); /* the art's rows only (screen.c) */
-    static const char *const waves[] = { "sine", "saw", "square" };
+    static const char *const waves[] = { "sine", "triangle", "saw", "square" };
     static const char *const parts[] = { "none", "blue", "green", "white", "orange" };
     const char count[2] = { (char)('0' + gears_picture_count(&p)), 0 };
     const jim_rect a = jim_ui_safe(); /* the art, where it can be seen */
@@ -767,7 +811,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
                 a.x0, a.y0, w, h);
     jim_ui_note("gears.gears", count, a.x0, a.y0, w, h);
     jim_ui_note("gears.turning", parts[s->turning], a.x0, a.y0, w, h);
-    jim_ui_note("gears.grind", s->after ? "after" : "before", a.x0, a.y0, w, h); /* where the grind sits */
 }
 
 /* Redrawn while the picture moves (E201): the driver turned since the last frame, sparks flying (they flicker each
@@ -776,7 +819,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 static JIM_COLD int animating(const void *state)
 {
     const gears_state *s = state;
-    if (s->turning != GEARS_PART_NONE || s->shown != GEARS_PART_NONE || s->spin != s->drawn_spin) {
+    if (s->turning != GEARS_PART_NONE || s->shown != GEARS_PART_NONE || s->spin != s->drawn_spin || !aimed(s)) {
         return 1;
     }
     for (size_t i = 0; i < VOICES; i++) {
@@ -795,17 +838,20 @@ static JIM_COLD void idle(void *state)
     s->fresh = false;
     s->shown = s->turning;
     s->drawn_spin = s->spin; /* the frame about to be drawn shows this turn */
+    const gears_picture p = picture_of(s);
+    const gears_camera want = gears_picture_aim(&p);
+    s->camera = s->camera.zoom ? (gears_camera){ glide(s->camera.zoom, want.zoom), glide(s->camera.x, want.x),
+                                                 glide(s->camera.y, want.y) } : want;
 }
 
-/* The shape's value where the saw is whole: a third (sine 0, square two thirds, the narrowest pulse at the top). No
- * factory presets while the engine is prototyped (the owner, 2026-12-06). */
-#define SAW 10923
+/* The shape's value where the saw is whole: a half (sine 0, triangle a quarter, square three quarters, the narrowest
+ * pulse at the top). No factory presets while the engine is prototyped (the owner, 2026-12-06). */
+#define SAW 16384
 
-static const char *const after_choices[] = { "before", "after", 0 };
 
 static const char *const notes[JIM_HELP_LINES] = {
-    "grind: the slack between gears' teeth",
-    "loud it bites, quiet it sputters",
+    "grind: a tube driven hard: it opens the filter",
+    "past half it chokes, shakes and breaks up",
 };
 
 const jim_module jim_engine_gears = {
@@ -822,10 +868,9 @@ const jim_module jim_engine_gears = {
         { "grind", 0 },
         { "sub", 0 },
         { "resonance", 12000 },
-        { "env", 16000 },
-        { "grind after", 0 },
+        { 0, 0 },          /* none: the filter envelope went (2026-12-12) */
+        { 0, 0 },          /* none: grind's place went (2026-12-12): always before the filter */
     },
-    .choices = { [PARAM_AFTER] = after_choices }, /* one detent flips it (the owner) */
     .help = { notes[0], notes[1] },
     .init = init,
     .handle_event = handle_event,
