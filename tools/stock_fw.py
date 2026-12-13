@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Verify and unpack your own copy of the stock OP-1 firmware into local/.
 
-JimOS never ships Teenage Engineering's files. Some workflows still need them
-on your machine: the emulator boots TE-BOOT, and restoring a unit uses TE's own
-package (SAFETY.md, rules S2 and S6). This
+JimOS never ships Teenage Engineering's files. One workflow still needs them
+on your machine: restoring a unit uses TE's own package (SAFETY.md, rules S2
+and S6). This
 tool is the single place where stock files enter the project, and it only
 accepts the exact release it knows.
 

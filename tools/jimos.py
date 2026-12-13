@@ -404,7 +404,7 @@ def crash(args: list[str]) -> int:
 
 
 CHUNK_REQUEST, RUN_REQUEST, RUN_VALUE = 4, 5, 0x7E57
-CHUNK = 56  # bytes a request (the unit takes 64; 56 since E45, when op1emu's 64-byte EP0 FIFO was a target too)
+CHUNK = 56  # bytes a request (the unit takes 64; 56 since E45)
 
 
 def run(args: list[str]) -> int:
