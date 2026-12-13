@@ -50,10 +50,10 @@ If a task seems to need anything else the rules cover, stop and ask.
 
 There is no CI. These scripts, run here, are the gates.
 
-- **`scripts/check.sh`, before every commit** (about 9 s warm). The core's checks, always: the safety scan,
+- **`scripts/check.sh`, before every commit** (about 7 s warm). The core's checks, always: the safety scan,
   layering, generated tables, both builds, the core's C tests and sessions, every manifest, the export table, the
-  SDK alone, the L1 budget, the stack. Anything else only when what it reads changed since it last passed: a
-  module's tests and sessions (its folder), the scaffold's tests, the tools' self-tests.
+  L1 budget, the stack. Anything else only when what it reads changed since it last passed: a module's tests and
+  sessions (its folder), the scaffold's tests, the SDK alone, the tools' self-tests.
 - **`scripts/check.sh --device`, when `core/` changed** (15 s with nothing to run, about 40 s after a core change).
   Also the core's tests and benchmarks in the Blackfin simulator, only the programs whose bytes changed. A change to
   a module alone doesn't need it.

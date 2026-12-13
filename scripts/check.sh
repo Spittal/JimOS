@@ -5,8 +5,9 @@
 #                               reads changed since it last passed (tools/check_changed.py).
 #                               Always: the safety scan, layering, the generated tables, the Mac build, the core's C
 #                               tests and sessions (on the test modules), every manifest against its module, the
-#                               Blackfin build, the export table, the SDK alone, the L1 budget, the stack.
+#                               Blackfin build, the export table, the L1 budget, the stack.
 #                               When changed: a module's own tests and sessions (its folder), the scaffold's tests
+#                               and the SDK alone
 #                               (the tools, the core, the simulator), the safety scanner's self-test and the unit's
 #                               claim's tests (their tools), the module author's commands.
 #   scripts/check.sh --device   also the core's Blackfin tests in GDB's simulator and the cycle benchmark, in one
@@ -103,7 +104,8 @@ if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   say "a module file's code check: bad objects refused by mkjmod and by the loader (E250, ADR 0019)"
   python3 -I tools/test_modcheck.py >/dev/null
   say "the module SDK: a scaffold built outside the tree (ADR 0020, docs/modules.md)"
-  python3 -I tools/jimos_sdk.py check
+  when_changed sdk-alone tools tests/support tests/modules cmake core platform/sim platform/host CMakeLists.txt \
+    modules/metronome -- python3 -I tools/jimos_sdk.py check
   say "the module author's commands, run for real (E322; about 5 s, skipped when nothing they read changed)"
   if (( device )); then
     python3 -I tools/test_module_commands.py
