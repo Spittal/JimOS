@@ -16758,3 +16758,28 @@ tests only. Left: the mixer's C test installs the real tape; `test_module_comman
 Checks on the merged tree: `scripts/check.sh --all` 0 (223 host tests, 158 Blackfin programs), `./jimos test` 41
 of 41, `jimos sdk check --all` 44 of 44. Simulator only. **Not measured:** 128 modules on the unit (the module code
 region and the arena's pages may refuse earlier); the unit's start with the new defaults.
+
+## E411: JimOS 0.2.0 installed; the tools made leaner (2026-12-12, perf lane)
+
+**The dry run** (the tree at c37517f3, from RAM on the unit, on installed 0.1.8's storage): mounted at 316 ms, 42
+modules loaded from the storage, all isolated, the setup restored, the start screen down at 1,805 ms, late 0, cpu
+148 to 165 per mille mean. A fresh place took the first of its list by name (the synth belt, the input the FM
+radio). Two module files of the old layout on the unit (a hottub, a sine) were refused, "the file's layout is
+broken", and nothing else went wrong with 0.1.8's files: removed by hand. Three "less big memory than it asked", as
+since E338.
+
+**0.2.0** (the owner: "0.2.0 is fine, go"): `scripts/check.sh --all` 0 at the release commit (37d095c6; the status
+module's golden shows the version, made again). `build/release/JIM020.OP1`, package SHA-256 61d32741...149a, copied
+by S5's procedure (the disk held only `.fseventsd`; the copy's hash equal; ejected) and installed by TE-BOOT. **The
+cold boot** after it, the owner watching: the screen came up as usual: the panel start-up change of 3446511f
+(unreachable variants removed) is confirmed from a cold boot (S8). Afterwards: no crash record, the owner's setup in
+place, cpu 147 per mille mean. Late 36,658 in the first 14 minutes: the owner pushing the unit on purpose, not a
+fault; steady after.
+
+**Tools** (the owner: "I want 1.0.0 code to be lean af everywhere"): an audit of `scripts/` and `tools/` found
+every file in use and no function uncalled. Removed: the manual disk test against macOS's FAT driver
+(`disk_mac_test.sh`, `same_files.py`, `tests/disk_mac.c`); `synths_report.py` and the `jimos-os-synths` image
+(`jimos module bench` and `jimos perf capture` say what a module costs); `stock_fw.py` (nothing read what it
+unpacked); the loader's messages for options removed in E276 (an option it doesn't have is refused as such).
+`check_safety.py` exempted `tools/device/`, a folder that never existed, from the `/Volumes/` rule: no folder is
+exempt now. Kept: `nand_dump.py` and its image, until 1.0.0.
