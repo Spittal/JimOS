@@ -16863,3 +16863,19 @@ showed its tracks. The unit was restarted into installed 0.2.0 (both fixes wait 
 audit). Not measured: a recording to the tape's end, to see its length on the unit.
 
 Checks: `scripts/check.sh --device` 0.
+
+## E415: The non-instrument, non-effect modules audited for dead code; JimOS 0.2.1 (2026-12-12, perf lane)
+
+**The audit** (the owner: the synths, drums and effects are audited separately): 22 folders (tape, mixer, recorder,
+metronome, clock, safearea, stack, status, the four inputs, library, arp, chord, endless, key, twin, follower, lfo,
+playstyle, drumstyle). Little was dead: 23 files, 32 lines added and 37 removed. Removed: the tape's unused
+`COAST_DECEL`, the library's `pitch_dirty` (a field nothing read), the recorder's `JIM_RECORDER_FILE`, `jim_dsp` off
+three link lines (recorder, chord, key), twin's scaffold `.gitignore`; comments citing old ABI numbers and two
+removed files. Only the library's `.jmod` changed bytes (same size); every golden hash and screen as it was; `module
+bench` on library, tape and recorder unchanged. Left for the owner: the library's five test-only accessors (84 bytes;
+its tests would go through `expect ui`); 14 core exports no bundled module imports (`jim_fft`, `jim_image`,
+`jim_voices_note_on` and others: API for outside authors, or dead).
+
+**0.2.1:** 0.2.0 with E412's fix (more than 47 modules), E413 (a removed module's slot freed on a still screen),
+E414 (module code to 4 MB) and this audit. `scripts/check.sh --all` 0 at the release commit; the status module's
+golden shows the version, made again and looked at.
