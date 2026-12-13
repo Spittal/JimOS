@@ -11,6 +11,12 @@ core's in tests/ui/data/.
     named.wav        0.25 s stereo WAV as a computer's editor might write one: after the audio a chunk JimOS doesn't
                      know (an odd size, padded), then LIST/INFO with a tool's name and the title "COPIED"
                      (modules/recorder/tests/ui/album_wav.jss: a recording copied in, read back)
+    overlong.wav     0.25 s stereo WAV whose header says twice the audio the file holds (a copy cut short, a
+                     writer that never came back to the header): read back by what is there
+                     (modules/recorder/tests/ui/album_wav_sizes.jss, as the next two)
+    trailing.wav     0.25 s stereo WAV with bytes after the audio that are no chunks and that its header doesn't
+                     count: read back by its header
+    stub.wav         20 bytes: the start of a WAV's header and nothing more, no recording
     placeholder.raw  1 byte: a placeholder the library leaves out
     long.raw         24 s of silence, 2 MB: a drum sample that loads over 33 passes, past the setup's baseline at a
                      restore (E147; silence: a few KB in git)
@@ -29,6 +35,9 @@ USED = {
     "blip.raw": ["library"],
     "chord.wav": ["", "belt", "library", "recorder"],
     "named.wav": ["recorder"],
+    "overlong.wav": ["recorder"],
+    "trailing.wav": ["recorder"],
+    "stub.wav": ["recorder"],
     "placeholder.raw": ["", "library"],
     "long.raw": ["drumsampler"],
 }
@@ -64,11 +73,21 @@ def wav_named(left, right, title):
     return plain[:4] + struct.pack("<I", len(plain) - 8 + len(after)) + plain[8:] + after
 
 
+def wav_overlong(left, right):
+    plain = wav_stereo(left, right)
+    data = len(plain) - 44
+    return plain[:4] + struct.pack("<I", 36 + 2 * data) + plain[8:40] + struct.pack("<I", 2 * data) + plain[44:]
+
+
 def main():
     write("tone.raw", struct.pack("<%dh" % (2 * RATE), *tone(220, 2.0, 0.6, 1.2)))
     write("blip.raw", struct.pack("<%dh" % (RATE // 4), *tone(880, 0.25, 0.7, 12.0)))
     write("chord.wav", wav_stereo(tone(330, 0.5, 0.5, 4.0), tone(440, 0.5, 0.5, 4.0)))
     write("named.wav", wav_named(tone(550, 0.25, 0.5, 6.0), tone(660, 0.25, 0.5, 6.0), b"COPIED"))
+    short = (tone(550, 0.25, 0.5, 2.0), tone(660, 0.25, 0.5, 2.0))
+    write("overlong.wav", wav_overlong(*short))
+    write("trailing.wav", wav_stereo(*short) + b"\xff" * 37 + b"left here by another program")
+    write("stub.wav", wav_stereo(*short)[:20])
     write("placeholder.raw", b"\0")
     write("long.raw", bytes(2 * 1060480))
 

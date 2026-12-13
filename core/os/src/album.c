@@ -7,7 +7,8 @@
  *
  * A recording is its WAV (the owner, 2026-12-12): no second file beside it. The file, album/recording.wav:
  *   the 44-byte header: RIFF, WAVE, fmt (PCM, stereo, 16 bits, 44.1 kHz), data
- *   the audio: the recording's length is its bytes / 4
+ *   the audio: the recording's length is its bytes / 4 (read back: what the header says or what the file holds of
+ *           it, the smaller)
  *   LIST/INFO with INAM: the recording's name (E362), when it has one
  *   "jims": the recorder's saved state, when its save() gives one: u8 the module's id's length, the id, u16 its
  *           state_version, then what save() wrote, which the core never reads (the recorder's: its overview)
@@ -207,6 +208,20 @@ JIM_COLD static int album_state_back(const jim_module *e, void *state, uint32_t 
     return jim_module_call_load(e, state, t, bytes, e->state_version) == 0;
 }
 
+/* The recording's file's size as the storage lists it (the header was read from it: it is there, 44 bytes at least).
+ * A storage that doesn't list it: no limit, the header is believed. */
+JIM_COLD static uint32_t album_file_bytes(void)
+{
+    char name[JIM_STORE_NAME_MAX + 1u];
+    uint32_t bytes = 0;
+    for (unsigned i = 0; jim_store_list(JIM_ALBUM_DIR, i, name, &bytes) == 0; i++) {
+        if (jim_str_equal(name, JIM_ALBUM_FILE)) {
+            return bytes < 44u ? 44u : bytes;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
 /* At start: the recording read back from its WAV alone (the file's layout, above): the length from the audio's size,
  * the name from INAM, the recorder's saved state from its chunk, if it is there and this recorder's. 1 if still
  * waiting for storage. */
@@ -218,12 +233,32 @@ JIM_COLD static int album_read_back(const jim_module *e, void *state)
         return 1; /* the storage still mounting */
     }
     if (wav != (int32_t)sizeof h) {
+        if (wav >= 0) {
+            jim_hal_log(JIM_LOG_WARN, "album", "a file shorter than a WAV's header: no recording");
+        }
         return 0; /* no recording */
     }
-    const uint32_t data = jim_get32(h + 40), frames = data / 4u;
+    /* The audio is what the header says and the file holds: the smaller. A header may claim more than is there (a
+     * copy cut short, a writer that never came back to its header): taken at its word, playback waited at the real
+     * end for audio that never came, and the page showed the length claimed. The file's size is asked once, here; a
+     * failed read later never shortens the recording (it may be the storage's trouble, not the file's). */
+    const uint32_t said = jim_get32(h + 40), held = album_file_bytes() - 44u;
+    const uint32_t data = said < held ? said : held, frames = data / 4u;
     if (!album_header_ok(h) || !frames) {
         jim_hal_log(JIM_LOG_WARN, "album", "a recording that isn't a plain 16-bit stereo 44.1 kHz WAV: not read back");
         return 0;
+    }
+    if (said > held) {
+        char line[96], num[12];
+        jim_str_copy(line, sizeof line, "the WAV's header says ");
+        jim_decimal(num, (int32_t)said);
+        jim_str_append(line, sizeof line, num);
+        jim_str_append(line, sizeof line, " bytes of audio, the file holds ");
+        jim_decimal(num, (int32_t)held);
+        jim_str_append(line, sizeof line, num);
+        jim_str_append(line, sizeof line, ": read as ");
+        jim_str_append(line, sizeof line, num);
+        jim_hal_log(JIM_LOG_WARN, "album", line);
     }
     int stated = 0;
     uint32_t at = 44u + data + (data & 1u);
@@ -383,7 +418,7 @@ JIM_COLD static void album_rename_step(const jim_module *e, void *state, int fed
         album_rename.active = 1;
         album_rename.ending = 0;
         jim_str_copy(album_rename.name, sizeof album_rename.name, told);
-        album_rename.data = jim_get32(h + 40);
+        album_rename.data = album_load.length * 4u; /* the audio as read back: what the file holds of what it says */
         album_rename.copied = album_rename.have = album_rename.at = album_rename.tail_at = 0;
         album_rename.tail_bytes = album_tail(album_rename.name, e, state);
         album_rename_log(JIM_LOG_INFO, "renaming the recording: ", album_rename.name);
