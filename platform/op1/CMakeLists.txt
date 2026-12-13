@@ -117,14 +117,6 @@ jim_os_image(jimos-os-isolatetest NO_SEED SOURCES src/isolate_test.c DEFINES JIM
 # jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
 # the drum's arpeggiator holding): the audio's worst case, measured with notes from `jimos do` (docs/memory.md).
 jim_os_image(jimos-os-load DEFINES JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1)
-# jimos-os-synths (E398): jimos-os-nostore that plays every synth engine in turn, as the simulator's bench_instruments
-# had it (E326; now `jimos module bench`: at rest, one note, the chord of eight), each phase said in the log: the
-# engines' cost on the unit, the same way every time (tools/synths_report.py reads it out).
-jim_os_image(jimos-os-synths DEFINES JIM_DIAG_NO_STORE=1 JIM_DIAG_SYNTHS=1)
-set(JIM_SYNTHS_ONLY "" CACHE STRING "jimos-os-synths: one engine's id only (a quick run), or empty: all of them")
-if(JIM_SYNTHS_ONLY)
-  target_compile_definitions(jimos-os-synths PRIVATE JIM_DIAG_SYNTHS_ONLY="${JIM_SYNTHS_ONLY}")
-endif()
 # jimos-os-nandread (M6 stage 4, E119): jimos-os that also logs the NAND's ID and the application area's blocks, and
 # answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run).
 jim_os_image(jimos-os-nandread DEFINES JIM_TEST_NAND=1)

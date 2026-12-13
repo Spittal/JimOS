@@ -193,14 +193,6 @@ jim_make_test(test_song test_song.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES ${P
 jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
               SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/disk.c ${PROJECT_SOURCE_DIR}/platform/op1/src/disk_scsi.c ${jim_yaffs})
 
-if(JIM_TARGET STREQUAL "host")
-    # the same against macOS's FAT driver: tools/disk_mac_test.sh (not a ctest: it needs hdiutil)
-    add_executable(disk_mac disk_mac.c ../platform/op1/src/disk.c ../platform/op1/src/yaffs_fs.c
-                   ../platform/op1/src/yaffs_format.c support/nand_ram.c)
-    target_include_directories(disk_mac PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(disk_mac PRIVATE jim_engine_api)
-endif()
-
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
 if(JIM_TARGET STREQUAL "host")
     file(GLOB JIM_UI_SESSIONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ui/*.jss)

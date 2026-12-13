@@ -50,23 +50,20 @@ def main() -> int:
     check("the list's word for each", loader.runs_line(info) == "PRIVILEGED  has: storage"
           and loader.runs_line(plain) == "isolated  has: screen-set")
 
-    # the options and verbs that granted are refused aloud, before anything is built or sent
-    # (a folder and an id nobody has: the refusal comes before the module is looked for)
-    for args in (["install", "some/hum", "--grant", "storage"], ["push", "some/hum", "--privileged"],
-                 ["install", "some/hum", "--privileged"], ["grant", "com.example.hum"],
-                 ["revoke", "com.example.hum"]):
+    # nothing grants: an option nobody has is refused before anything is built or sent
+    # (a folder nobody has: the refusal comes before the module is looked for)
+    for args in (["install", "some/hum", "--grant", "storage"], ["push", "some/hum", "--privileged"]):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             status = loader.main(args)
-        check(f"{' '.join(args)}: refused with status 2", status == 2 and "is gone" in err.getvalue())
+        check(f"{' '.join(args)}: refused with status 2", status == 2 and "no option" in err.getvalue())
 
     # the push sends one value, and no tool names the grants file or the values that granted
     check("request 15's one value", loader.MODULE_VALUE == 0x7E57)
     for name in ("jimos_module_loader.py", "jimos_module.py", "jimos.py"):
         text = (ROOT / "tools" / name).read_text()
         check(f"{name}: no 0x7E58 or 0x7E59", "7E58" not in text.upper() and "7E59" not in text.upper())
-        check(f"{name}: nothing reads or writes the grants file",
-              "system/privileged" not in text.replace("There was a file of grants, system/privileged", ""))
+        check(f"{name}: nothing reads or writes a grants file", "system/privileged" not in text)
     unit = (ROOT / "platform" / "op1" / "src" / "os_main.c").read_text()
     check("os_main.c: 0x7E57 alone is accepted",
           "if (value != MODULE_VALUE || length != 8u || module_length)" in unit and "#define MODULE_VALUE 0x7E57u" in unit

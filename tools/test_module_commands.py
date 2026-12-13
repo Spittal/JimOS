@@ -18,7 +18,7 @@ itself adds to the manifest it hands over, and nothing ran the command. So this 
       its first command); new refuses a folder in use, a type with no scaffold and an unknown type; a manifest with a
       key no module has, or a capability that isn't one, is refused by build with the reason
       a utility: install --target sim --store (the simulator loads it from its store as the unit does from its own:
-      in its list, its page opened), remove; a mounted volume is refused, and an option that granted
+      in its list, its page opened), remove; a mounted volume is refused, and an option nobody has
   the SDK exported with `jimos sdk export DIR` into a temporary folder
       what it holds; DIR/bin/jimos-module new, test, build, info and push with it alone (every type's scaffold built
       with a fresh export: `jimos sdk check`; each type played in the simulator: tests/test_module_scaffold.py)
@@ -231,7 +231,7 @@ def installed(work: Path) -> None:
     volume = Path("/Volumes") / "jimos-test-no-such-unit"  # never there: the refusal comes before anything is made
     jimos("module", "install", dial, "--target", "sim", "--store", volume, status=1, has="mounted volume")
     check(not volume.exists(), f"jimos module install made {volume}")
-    jimos("module", "push", dial, "--target", "sim", "--grant", "storage", status=2, has="is gone")
+    jimos("module", "push", dial, "--target", "sim", "--grant", "storage", status=2, has="no option --grant")
 
 
 def exported(work: Path, sdk: Path) -> None:

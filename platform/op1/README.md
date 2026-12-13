@@ -41,7 +41,7 @@ is played is run first on the unit with the owner; a change to the NAND driver's
   `jimos-os-nostore` never mounts the storage.
 - The safety-net images, run from RAM at milestones (docs/first-flash.md): `jimos-os-hangtest`, `-nmitest`,
   `-crashtest`, `-stalltest`, `-bursttest`.
-- Measuring and test images, run from RAM: `jimos-os-isolatetest` (S10's fence), `-load` and `-synths` (the audio's
+- Measuring and test images, run from RAM: `jimos-os-isolatetest` (S10's fence), `-load` (the audio's
   cost), `-nandread` (the NAND read raw, `tools/nand_dump.py`).
 
 An image reaches a unit only as a released package (`tools/mkpkg.py`, S2, S5), or run from RAM by `./jimos run`,

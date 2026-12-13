@@ -33,8 +33,7 @@ SAFETY.md S10; E276). It runs isolated unless its manifest says "privileged": tr
 JimOS's own code does, with nothing fencing it. Every capability in its "capabilities" is given; `storage` (files in
 its own folder, data/<id>/) and `screen-set` (the safe area) keep or change something on the unit, within the core's
 limits. Nobody grants anything and the unit asks nothing: read what a module declares before you install it. These
-verbs print it. (There was a file of grants, system/privileged, and --privileged and --grant options, until E276: the
-file is no longer read or written; one left on a unit is harmless.)
+verbs print it.
 
 MODULE: a .jmod, or a module's folder (modules/chef, or chef), built first: the Blackfin library, then tools/mkjmod.py.
 Exit status: 0 done, 1 refused (by the unit, or a bad file), 2 bad usage or a build failure.
@@ -285,8 +284,7 @@ def remove_sim(module_id: str, args: list[str]) -> int:
     return 0
 
 
-GONE = {"--privileged": 'a module is privileged when its module.json says "privileged": true, and only then',
-        "--grant": "a capability in a module.json's \"capabilities\" is given: there is nothing to grant"}
+OPTIONS = {"--target", "--modules", "--store", "--json", "--build", "--preset", "--sim-only", "--manifest", "--out"}
 
 
 def reason_of(args: list[str]) -> str | None:
@@ -424,13 +422,9 @@ def main(args: list[str]) -> int:
         print(__doc__)
         return 0 if args else 2
     verb, rest = args[0], args[1:]
-    for gone, why in GONE.items():  # E276: said, not silently ignored
-        if gone in rest:
-            return fail(f"{gone} is gone: {why} (docs/modules.md)")
-    if verb in ("grant", "revoke"):
-        return fail(f"{verb} is gone: nothing is granted. A module is privileged when its module.json says so, and "
-                    "has the capabilities its module.json lists (docs/modules.md). To take either away, remove the "
-                    "module (jimos module remove ID) or install a file that doesn't declare it.")
+    for a in rest:
+        if a.startswith("--") and a not in OPTIONS:
+            return fail(f"no option {a}")
     names = positional(rest)
     target = option(rest, "--target", "device")
     if verb == "push" and len(names) == 1:

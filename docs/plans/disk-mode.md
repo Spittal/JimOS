@@ -70,7 +70,7 @@ else: CHECK CONDITION, illegal request.
    the commit; SCSI on top (`disk_scsi.c`). Tests: `test_disk` (a FAT16 writer of the test's own: new files and
    folders, a rename, a move, a swap, an edit in place, a delete, a folder renamed, the computer's metadata; the
    sectors back in four orders; the filesystem then holds exactly the volume's files, also after a remount); then
-   **macOS's own FAT driver**: `tools/disk_mac_test.sh` attaches the volume as a raw disk image (`hdiutil`, at a
+   **macOS's own FAT driver** (a script removed since, 2026-12-12: `test_disk` is the test kept): it attached the volume as a raw disk image (`hdiutil`, at a
    mount point in a temporary folder), `fsck_msdos` checks it, a user's session on it, detached and checked again, the
    changed sectors back shuffled; the commit leaves the filesystem holding exactly what macOS showed, and the next
    session's volume checks clean. Done 2026-12-06 (the disk; SCSI with stage 3). Found on the way: after a walk that
