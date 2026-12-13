@@ -32,8 +32,20 @@ static struct {
     uint8_t fast_count, big_count, carved;
     jim_arena fast_pool[REGIONS], big_pool[REGIONS]; /* what is left of each region: shared */
     jim_arena share_fast[JIM_MEM_ROLES], share_big[JIM_MEM_ROLES];
+    /* each arena's blocks, in the order above */
+    jim_arena_block blocks[2u * REGIONS + 2u * JIM_MEM_ROLES][JIM_ARENA_BLOCKS];
 } mem MAIN_LOOP_DATA;
 static uint8_t mem_ready; /* L1 .bss, zeroed at start: `mem` (SDRAM, not zeroed) set */
+
+/* One of `mem`'s arenas over [base, base + bytes), with its own blocks. */
+JIM_COLD static void arena(jim_arena *a, void *base, uint32_t bytes)
+{
+    const unsigned at = a >= mem.share_big    ? 2u * REGIONS + JIM_MEM_ROLES + (unsigned)(a - mem.share_big)
+                        : a >= mem.share_fast ? 2u * REGIONS + (unsigned)(a - mem.share_fast)
+                        : a >= mem.big_pool   ? REGIONS + (unsigned)(a - mem.big_pool)
+                                              : (unsigned)(a - mem.fast_pool);
+    jim_arena_init(a, mem.blocks[at], JIM_ARENA_BLOCKS, base, bytes);
+}
 
 JIM_COLD void jim_mem_reset(void)
 {
@@ -65,7 +77,7 @@ JIM_COLD static void add(region_t *list, uint8_t *count, jim_arena *pools, void 
     r->size = (uint32_t)(end - a);
     r->carved = 0;
     if (mem.carved) { /* after carving: shared as it is */
-        jim_arena_init(&pools[*count], r->base, r->size);
+        arena(&pools[*count], r->base, r->size);
     }
     (*count)++;
 }
@@ -106,7 +118,7 @@ JIM_COLD static void carve_kind(region_t *list, unsigned count, jim_arena *share
             }
         }
         if (at >= 0) { /* else: no share; the role's module takes shared memory as any other */
-            jim_arena_init(&shares[pick], list[at].base + list[at].carved, want);
+            arena(&shares[pick], list[at].base + list[at].carved, want);
             list[at].carved += want;
         }
     }
@@ -122,10 +134,10 @@ JIM_COLD static void carve(void)
     carve_kind(mem.fast, mem.fast_count, mem.share_fast, 0);
     carve_kind(mem.big, mem.big_count, mem.share_big, 1);
     for (unsigned i = 0; i < mem.fast_count; i++) {
-        jim_arena_init(&mem.fast_pool[i], mem.fast[i].base + mem.fast[i].carved, mem.fast[i].size - mem.fast[i].carved);
+        arena(&mem.fast_pool[i], mem.fast[i].base + mem.fast[i].carved, mem.fast[i].size - mem.fast[i].carved);
     }
     for (unsigned i = 0; i < mem.big_count; i++) {
-        jim_arena_init(&mem.big_pool[i], mem.big[i].base + mem.big[i].carved, mem.big[i].size - mem.big[i].carved);
+        arena(&mem.big_pool[i], mem.big[i].base + mem.big[i].carved, mem.big[i].size - mem.big[i].carved);
     }
 }
 

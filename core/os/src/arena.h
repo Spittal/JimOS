@@ -5,21 +5,25 @@
 
 #include <stdint.h>
 
-#define JIM_ARENA_BLOCKS 48u /* blocks (used or free) a region can be split into */
+#define JIM_ARENA_BLOCKS 48u /* the blocks most regions are given: a few modules' states and bulks */
+
+typedef struct jim_arena_block {
+    uint32_t offset, length;
+    uint32_t clean; /* bytes from its start known to be zero (a free block's; a used one's when it was taken) */
+    uint8_t used;
+} jim_arena_block;
 
 typedef struct jim_arena {
     uint8_t *base;
     uint32_t size;
-    uint32_t count;
-    struct {
-        uint32_t offset, length;
-        uint32_t clean; /* bytes from its start known to be zero (a free block's; a used one's when it was taken) */
-        uint8_t used;
-    } blocks[JIM_ARENA_BLOCKS];
+    uint32_t count, most;    /* blocks now, and the most `blocks` holds */
+    jim_arena_block *blocks; /* the caller's table: as many blocks (used or free) as the region can be split into */
 } jim_arena;
 
-/* The region [base, base + size); base aligned to 32. Empty if base is null. */
-void jim_arena_init(jim_arena *a, void *base, uint32_t size);
+/* The region [base, base + size), base aligned to 32, split into at most `most` blocks recorded in `blocks` (the
+ * caller's, kept as long as the arena). Empty if base is null. A region holding one block for each of N things needs
+ * 2 N + 1: a free block between each two and one at the end. */
+void jim_arena_init(jim_arena *a, jim_arena_block *blocks, uint32_t most, void *base, uint32_t size);
 /* `bytes` (rounded up to 32) aligned to `align` (a power of two, at most 32), or null if none fits. */
 void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align);
 /* Gives back a block from jim_arena_alloc; anything else (null too) is ignored. */

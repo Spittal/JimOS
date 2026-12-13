@@ -69,6 +69,8 @@ static struct {
         uint32_t mark, frame;
     } dying[DYING];
     jim_arena code;
+    /* E412: a block for every module file there can be and the gaps between them */
+    jim_arena_block code_blocks[2u * JIM_ISOLATED_MAX + 8u];
     int have_code;
     const jim_module *entering; /* ADR 0020: the module enter() takes now (placed, so configured, before it is */
     uint32_t entering_caps;     /* recorded), and the capabilities its file declares */
@@ -233,7 +235,7 @@ JIM_COLD uint32_t jim_os_module_version(const jim_module *m)
 JIM_COLD void jim_os_module_setup(void *code, uint32_t bytes, const jim_export *exports, uint32_t count,
                                   void (*code_written)(const void *p, uint32_t bytes))
 {
-    jim_arena_init(&mods.code, code, bytes);
+    jim_arena_init(&mods.code, mods.code_blocks, sizeof mods.code_blocks / sizeof mods.code_blocks[0], code, bytes);
     mods.have_code = code && bytes;
     mods.exports = exports;
     mods.export_count = count;

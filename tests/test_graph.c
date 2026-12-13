@@ -1425,6 +1425,30 @@ static void test_roles_fast(void)
 
 /* A role's big share (the album's ring) held by the one before: the old goes first, the new one follows into the share
  * once the audio path has let go; meanwhile the place is empty. */
+/* E412: a region holds a block for every module there can be (128), with gaps between them: the unit's module code
+ * is one such region, and at 48 blocks it refused the 48th module file with room to spare. */
+static void test_arena_many(void)
+{
+    static _Alignas(32) uint8_t region[64u << 10];
+    static void *held[128];
+    jim_arena a;
+    static jim_arena_block blocks[2u * 128u + 8u]; /* as the module code's (core/os/src/modules.c) */
+    jim_arena_init(&a, blocks, sizeof blocks / sizeof blocks[0], region, sizeof region);
+    for (unsigned i = 0; i < 128u; i++) { /* 128 modules' blocks */
+        held[i] = jim_arena_alloc(&a, 96u + (i % 3u) * 32u, 4u);
+        CHECK(held[i] != 0);
+    }
+    for (unsigned i = 0; i < 128u; i += 2u) { /* every other one removed: a free block between each two */
+        jim_arena_free(&a, held[i]);
+    }
+    for (unsigned i = 0; i < 128u; i += 2u) { /* smaller ones in their places: each gap splits */
+        held[i] = jim_arena_alloc(&a, 32u, 4u);
+        CHECK(held[i] != 0);
+    }
+    CHECK(jim_arena_largest(&a) >= 32u << 10); /* and the rest of the region is still to be had */
+    CHECK(jim_arena_alloc(&a, 32u << 10, 32u) != 0);
+}
+
 /* E146: freed memory is cleared in the background, a slice a pass, so what is taken next comes zeroed at once; what
  * isn't swept yet is cleared when taken, as before. Every block taken reads zero either way. */
 static void test_sweep(void)
@@ -1434,7 +1458,8 @@ static void test_sweep(void)
         region[i] = 0xEEu;
     }
     jim_arena a;
-    jim_arena_init(&a, region, sizeof region);
+    static jim_arena_block blocks[JIM_ARENA_BLOCKS];
+    jim_arena_init(&a, blocks, JIM_ARENA_BLOCKS, region, sizeof region);
     uint8_t *p = jim_arena_alloc(&a, 4096u, 32u);
     CHECK(p != 0 && jim_arena_clean(&a, p) == 0u); /* as the platform gave it: not known */
     uint32_t swept = 0, n;
@@ -1514,6 +1539,7 @@ int main(void)
     RUN(test_guard);
     RUN(test_set_source);
     RUN(test_list_order);
+    RUN(test_arena_many);
     RUN(test_note_place);
     RUN(test_master_place);
     RUN(test_input_and_tails);

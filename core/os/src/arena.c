@@ -5,10 +5,12 @@
 
 #define GRAIN 32u
 
-JIM_COLD void jim_arena_init(jim_arena *a, void *base, uint32_t size)
+JIM_COLD void jim_arena_init(jim_arena *a, jim_arena_block *blocks, uint32_t most, void *base, uint32_t size)
 {
+    a->blocks = blocks;
+    a->most = most;
     a->base = base;
-    a->size = base ? size & ~(GRAIN - 1u) : 0u;
+    a->size = base && most ? size & ~(GRAIN - 1u) : 0u;
     a->count = a->size ? 1u : 0u;
     if (a->count) {
         a->blocks[0].offset = 0;
@@ -29,7 +31,7 @@ JIM_COLD void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
             continue;
         }
         if (a->blocks[i].length > bytes) { /* split: the rest stays free, after it */
-            if (a->count >= JIM_ARENA_BLOCKS) {
+            if (a->count >= a->most) {
                 continue; /* no room to record the split: try a block that fits exactly */
             }
             for (uint32_t j = a->count; j > i + 1u; j--) {

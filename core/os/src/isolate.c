@@ -54,6 +54,7 @@ typedef struct {
         uint8_t *base;
         uint32_t bytes;
         jim_arena a;
+        jim_arena_block blocks[JIM_ARENA_BLOCKS];
     } page[JIM_ISOLATE_PAGES];
     void *statics; /* E254: its file's data and bss, in one of its pages from its load to its close */
     /* E285: the core's memory lent to it (its role's big share: the multitrack's tracks' memory, the album's ring): the
@@ -1081,7 +1082,7 @@ JIM_COLD static void *own(rec_t *r, uint32_t bytes, uint32_t align, uint32_t lea
         }
         r->page[i].base = base;
         r->page[i].bytes = size;
-        jim_arena_init(&r->page[i].a, base, size);
+        jim_arena_init(&r->page[i].a, r->page[i].blocks, JIM_ARENA_BLOCKS, base, size);
         n = n < size ? n : size & ~31u;
         p = jim_arena_alloc(&r->page[i].a, n, align);
     }
