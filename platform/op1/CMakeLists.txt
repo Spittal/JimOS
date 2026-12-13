@@ -105,7 +105,8 @@ jim_os_image(jimos-os-nostore DEFINES JIM_DIAG_NO_STORE=1)
 # jimos-os-base: jimos-os carrying a bare minimum set, for testing modules one by one (the owner, 2026-12-12): the
 # tempo, the synth expression, the tape, the mixer, the recorder, one synth (gears) and status. No drum, no effect, no
 # input. Its payload adds to the storage's modules folder, never removes: a unit given it holds only these once the
-# folder's other files are removed (`jimos module remove ID --target device`).
+# folder's other files are removed (`jimos module remove ID --target device`). Never its own: a seeded file removed is
+# never written back (ADR 0018, E419); `jimos module install modules/NAME --target device` puts one back.
 jim_os_payload(jim_os_base_payload metronome playstyle tape mixer recorder gears status)
 jim_os_image(jimos-os-base PAYLOAD jim_os_base_payload)
 

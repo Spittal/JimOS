@@ -43,7 +43,7 @@ install the same way:
 | Image | What it is |
 |---|---|
 | `jimos-os-empty` | `jimos-os` carrying no module files: it starts with what the storage's `modules/` folder holds |
-| `jimos-os-base` | `jimos-os` carrying a bare minimum set for testing modules one by one: tempo, voice, tape, mixer, recorder, gears, status. It adds to the storage's `modules/` folder and never removes: remove the other files first |
+| `jimos-os-base` | `jimos-os` carrying a bare minimum set for testing modules one by one: tempo, voice, tape, mixer, recorder, gears, status. It adds to the storage's `modules/` folder and never removes: remove the other files, never its own (a seeded file you removed is never written back, ADR 0018; `jimos module install` puts one back) |
 | `jimos-os-nostore` | `jimos-os` that never mounts the storage: an installed image to come back to when something on the drive stops start-up |
 
 **Versions** (the owner, 2026-12-07, 2026-12-12): JimOS has one version, `JIM_OS_VERSION`
