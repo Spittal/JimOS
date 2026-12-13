@@ -1,7 +1,7 @@
 # Plan: every module equal, on a solid core
 
-**Status:** done, 2026-12-12. Phases 0 to 3 are E406; 4 and 5 followed it. The done-when at the end holds; what is
-left is under "Where things stand".
+**Status:** done, 2026-12-12. Phases 0 to 3 are E406; 4 and 5 followed it. The done-when at the end holds; nothing
+is left ("Where things stand").
 
 The owner, 2026-12-12: *there should be nothing that separates these default modules from any module anyone else
 installs, basically at all.* JimOS's own modules are modules like anyone's. The firmware package installs a set of
@@ -71,9 +71,15 @@ services alone (the descriptor's big memory, `load` and `bulk_used`; the samples
 `jim_tracks_link`). `restore_quiet` (the core's restore with a sample that loads over many passes) is the core's
 session, on `test.take`.
 
-**The tie that is left:** `modules/mixer/tests/test_mixer.c` installs the real tape beside the mixer
-(`jim_host_install("org.jimos.tape")`): takes recorded on it, played through the mixer and without it, bit for bit
-the same. It needs a multitrack that records and sums its own tracks; no test module does.
+**No C test of a module loads another real module** (2026-12-12). The last that did was the mixer's
+(`modules/mixer/tests/test_mixer.c` installed the real tape, recorded takes on it and played them through the mixer
+and without it). What the case asks of a multitrack is tracks that sound and its own sum of them when no mixer mixes
+them, not recording: it runs beside `test.reel.noise`, a fourth variant of the test tape (four tracks of noise while
+the transport runs, the same from every start; with no mixer, their sum held at 16 bits over the live sound, as the
+tracks service asks). The module host installs it by its id (`jim_host_install("test.reel.noise")`: an id that starts
+`test.` is a test module's file). That the real tape's lent tracks sum to its own output is the tape's own test
+(`test_tracks_sum_to_process`). Shown by writing the tape's lent tracks at half their level: of the 223 tests on the
+host only `test_tape` fails; the mixer's old case fails on the same change.
 
 ## The phases
 

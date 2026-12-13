@@ -8,9 +8,14 @@
  * Built with TEST_PAIRS ("reel pairs", test.reel.pairs): eight tracks that link in pairs, for a session about a mixer's
  * linked strips. Track key n links or parts tracks 2n - 1 and 2n: it asks the tracks service (jim_tracks_link) and
  * asks again from background() until the core's word is its own, as a multitrack must. Its page says the word.
+ * Built with TEST_NOISE ("reel noise", test.reel.noise): while the transport runs each of its four tracks carries
+ * its own noise at half scale, the same from every start. With no mixer it sums them itself, as the tracks service
+ * asks of a multitrack: the sum kept within 16 bits, added to the live sound. For a mixer's test that compares its
+ * mix with a multitrack's own sum.
  */
 #include "modules.h"
 
+#include "jim/dsp/fixed.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
 
@@ -23,7 +28,7 @@ typedef struct reel_state {
     const jim_transport_service *transport;
     const jim_tracks_service *tracks;
     uint32_t keys; /* rec, play and stop presses, counted */
-    uint32_t hum; /* TEST_HUM: the square's phase */
+    uint32_t hum; /* TEST_HUM: the square's phase; TEST_NOISE: the noise's last value */
     uint8_t setting[2];
     uint8_t stereo; /* TEST_PAIRS: the pairs it wants linked (bit p: tracks 2p and 2p + 1) */
 } reel_state;
@@ -88,10 +93,30 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 #else
     (void)s->hum;
 #endif
+#ifdef TEST_NOISE
+    const int rolling = s->transport && s->transport->state->clock.running;
+    const uint32_t lent = tracks ? tracks->lent : 0u;
+    s->hum = rolling ? s->hum : 0u; /* at rest: the same noise from every start */
+    for (uint32_t n = 0; n < frames; n++) {
+        int32_t sum = 0;
+        for (uint32_t t = 0; rolling && t < 4u; t++) {
+            s->hum = s->hum * 1664525u + 1013904223u;
+            const int32_t x = (int16_t)(s->hum >> 16) >> 1;
+            if (t < lent) {
+                tracks->track[t][n] = (q31)((uint32_t)x << 16);
+            }
+            sum += lent ? 0 : x; /* lent: a mixer sums them */
+        }
+        sum = sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum;
+        left[n] = q31_add_sat(in_left[n], (q31)((uint32_t)sum << 16));
+        right[n] = q31_add_sat(in_right[n], (q31)((uint32_t)sum << 16));
+    }
+#else
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = in_left[n];
         right[n] = in_right[n];
     }
+#endif
 }
 
 static JIM_COLD int animating(const void *state)

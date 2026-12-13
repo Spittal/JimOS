@@ -1567,7 +1567,7 @@ the test's process, with no hardware. The test never includes a header of the co
 |---|---|
 | `jim_host_start()` | the core at its start; again: back to it (places emptied, the transport stopped at 120 BPM) |
 | `jim_host_add(m, JIM_MANIFEST_METRONOME)` | your module installed, with what its `module.json` declares |
-| `jim_host_install("org.jimos.tape")` | another module your test needs, from the installed set's files (host only) |
+| `jim_host_install("test.reel.noise")` | another module your test needs: a test module's file (host only) |
 | `jim_host_put(m, values)`, `jim_host_remove(m)` | put where its kind belongs; its place emptied |
 | `jim_host_event(m, &event)` | an event for it, at the next block's start |
 | `jim_host_key`, `jim_host_press`, `jim_host_turn` | the unit's keys and encoders, by name |
@@ -1613,15 +1613,17 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
 - A session whose first line is `boot seed none` has your module alone; `boot seed tests` the test modules and
   yours (each place takes its list's first by name, yours or a test module's); `boot seed bundled` JimOS's bundled
   set, as on a unit your module was installed on.
-- Three more test modules are in no set, for a session about two modules working together to load:
+- A few more test modules are in no set, for a session about two modules working together to load:
   `module load build:jmod/test/test.take.jmod`. **take** (`test.take`) is an instrument that takes a sample (big
   memory the core fills, `load` and `bulk_used`: its page says `take.length`); **hand** (`test.hand`) is an input
   that makes its own sound and hands a sample over (an orange click: the first file of the library's folder
   `samples`, through the samples service and `jim_input_take`; its page says `hand.sample`); **reel pairs**
   (`test.reel.pairs`) is a tape of eight tracks that link in pairs (track key n links or parts tracks 2n - 1 and
   2n, through `jim_tracks_link`; its page says the word as `reel.stereo`). **reel hum** (`test.reel.hum`) is a tape
-  whose track 1 sounds while it runs. So an instrument's session about its input, an input's about the instrument
-  it hands to and a mixer's about linked tracks need no other author's module.
+  whose track 1 sounds while it runs; **reel noise** (`test.reel.noise`) one whose four tracks each carry noise
+  while it runs, the same from every start, and which sums them itself when no mixer does (a C test installs it
+  with the module host's `jim_host_install`). So an instrument's session about its input, an input's about the
+  instrument it hands to and a mixer's about linked tracks need no other author's module.
 - A session can still load one particular other module: `module load build:jmod/org.jimos.tape.jmod` (the SDK's
   `host/sim/jmod/`). It then fails when that module changes what the session looks at. None of JimOS's own
   modules' sessions does.

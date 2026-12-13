@@ -34,6 +34,7 @@ set(JIM_TEST_MODULES
     "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
     "reel_hum|reel|tape|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
     "reel_pairs|reel|tape|transport,tracks|test.reel.pairs|reel pairs|TEST_PAIRS=1"   # eight tracks that link in pairs
+    "reel_noise|reel|tape|transport,tracks|test.reel.noise|reel noise|TEST_NOISE=1"   # four tracks that sound
     "take|take|synth||test.take|take|"   # an instrument that takes a sample
     "hand|hand|input|input,samples|test.hand|hand|"   # an input that hands a sample over
     "disc|disc|recorder||test.disc|disc|"
@@ -56,8 +57,9 @@ set(JIM_TEST_MODULES
 # place on a fresh load): "tests", one of each kind a place needs and a second of the kinds with lists; "tests-two",
 # for each fixed place two to choose between (tests/live/places); "tests-many", nine instruments for one channel (a
 # column longer than the screen); "order-a" and "order-b", one set of modules written in two orders (tests/order: the
-# same lists and the same filled places from both). The modules in no set (reel hum, reel pairs, take, hand, the
-# further ones of a kind) are loaded by the session that needs one: `module load build:jmod/test/<id>.jmod`.
+# same lists and the same filled places from both). The modules in no set (reel hum, reel pairs, reel noise, take,
+# hand, the further ones of a kind) are loaded by the session that needs one: `module load
+# build:jmod/test/<id>.jmod` (a C test: the module host's jim_host_install).
 set(JIM_TEST_SEED_tests tone tone2 hit hit2 style drumstyle gain gain2 octave ramp feed feed2 reel disc count card
     desk tick)
 set(JIM_TEST_SEED_tests-two reel reel2 desk desk2 disc disc2 tick tick2 style style2 drumstyle drumstyle2 tone tone2

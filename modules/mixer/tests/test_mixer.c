@@ -1,7 +1,8 @@
 /*
- * The mixer (docs/plans/m5-mix.md, ADR 0009) through its module ABI: at its defaults the tape's own sum, bit for bit
- * (with the real tape, in the core: the module host); every level and pan against a 64-bit reference; constant power; ramps that don't depend on
- * the block size; banks for any track count; saturation; in place; save and load; a golden hash.
+ * The mixer (docs/plans/m5-mix.md, ADR 0009) through its module ABI: at its defaults a multitrack's own sum, bit for
+ * bit (in the core, beside the core's test multitrack: the module host); every level and pan against a 64-bit
+ * reference; constant power; ramps that don't depend on the block size; banks for any track count; saturation; in
+ * place; save and load; a golden hash.
  */
 #include "jim/engines/mixer.h"
 #include "jim/manifest.h"
@@ -154,67 +155,65 @@ static void test_defaults_are_the_sum(void)
     }
 }
 
-/* With the real tape, in the core (support/module_host.h): the tape is another module, installed beside this one as
- * an owner has it (jim_host_install: the host's alone, so this case is). Three tracks of noise recorded from the
- * input, then played twice from the start: through this mixer at its defaults, and with the mixer removed (the
- * multitrack's own sum). The core's output is the same, bit for bit. */
+/* In the core (support/module_host.h), beside a multitrack: the core's test multitrack whose four tracks carry noise
+ * while it runs (test.reel.noise, a test module's file, so this case is the host's alone), installed as an owner has
+ * one. The same passage played twice from its start: through this mixer at its defaults, and with the mixer removed,
+ * when the multitrack sums its tracks itself. The core's output is the same, bit for bit, where the sum stays within
+ * 16 bits and where it doesn't; then both again over the input's noise, the live sound. */
 #define TAKE (60u * BLOCK)
 static q31 heard[TAKE], alone_l[TAKE], alone_r[TAKE], mixed_l[TAKE], mixed_r[TAKE];
 
-static void to_the_start(void)
+static void play_into(q31 *left, q31 *right, int live)
 {
+    jim_host_input(live ? heard : 0, live ? heard : 0, live ? TAKE : 0);
+    jim_host_press("play");
+    jim_host_run(left, right, TAKE, BLOCK);
     jim_host_press("stop");
-    jim_host_run(0, 0, 44100, BLOCK); /* the reels run down (0.74 s from normal speed): at rest before it is moved */
-    jim_host_key("stop", 1); /* stop held + left: back to the start */
-    jim_host_press("left");
-    jim_host_key("stop", 0);
-    jim_host_run(0, 0, 4 * BLOCK, BLOCK);
+    jim_host_input(0, 0, 0);
+    jim_host_run(0, 0, 4 * BLOCK, BLOCK); /* at rest: its noise starts again */
 }
 
-static void test_with_the_tape(void)
+static void test_beside_a_multitrack(void)
 {
-    static const char *const track_key[3] = { "t1", "t2", "t3" };
     jim_host_start();
-    const jim_module *tape = jim_host_install("org.jimos.tape");
-    CHECK(tape != 0);
-    if (!tape) {
+    const jim_module *reel = jim_host_install("test.reel.noise");
+    CHECK(reel != 0);
+    if (!reel) {
         return;
     }
-    CHECK_EQ_I(jim_host_put(tape, 0), 0);
+    CHECK_EQ_I(jim_host_put(reel, 0), 0);
     CHECK_EQ_I(jim_host_add(&jim_engine_mixer, JIM_MANIFEST_MIXER), 0);
     CHECK_EQ_I(jim_host_put(&jim_engine_mixer, 0), 0);
-    jim_host_press("mic"); /* the input heard with the channels: what the tape records */
+    jim_host_press("mic"); /* the input heard with the channels: the live sound the tracks are mixed over */
     jim_host_press("tape");
     seed = 12345u;
-    for (unsigned take = 0; take < 3; take++) {
-        for (uint32_t i = 0; i < TAKE; i++) {
-            heard[i] = (q31)(rnd() & 0xFFFF0000u) >> 1;
-        }
-        jim_host_press(track_key[take]);
-        jim_host_key("rec", 1);
-        jim_host_press("play");
-        jim_host_key("rec", 0);
-        jim_host_input(heard, heard, TAKE);
-        jim_host_run(0, 0, TAKE, BLOCK);
-        to_the_start();
-    }
-    jim_host_input(0, 0, 0);
-    jim_host_key("play", 1);
-    jim_host_key("play", 0);
-    jim_host_run(mixed_l, mixed_r, TAKE, BLOCK);
-    to_the_start();
-    CHECK_EQ_I(jim_host_remove(&jim_engine_mixer), 0);
-    jim_host_key("play", 1);
-    jim_host_key("play", 0);
-    jim_host_run(alone_l, alone_r, TAKE, BLOCK);
-    jim_host_press("stop");
-    int bad = 0, sounds = 0;
     for (uint32_t i = 0; i < TAKE; i++) {
-        bad += mixed_l[i] != alone_l[i] || mixed_r[i] != alone_r[i];
-        sounds += alone_l[i] != 0;
+        heard[i] = (q31)(rnd() & 0xFFFF0000u) >> 2;
     }
-    CHECK_EQ_I(bad, 0);
-    CHECK(sounds > (int)(TAKE / 2u)); /* the takes are heard */
+    uint32_t dry = 0;
+    for (int live = 0; live < 2; live++) {
+        CHECK_EQ_I(jim_host_put(&jim_engine_mixer, 0), 0);
+        play_into(mixed_l, mixed_r, live);
+        CHECK_EQ_I(jim_host_remove(&jim_engine_mixer), 0);
+        play_into(alone_l, alone_r, live);
+        int bad = 0, sounds = 0, full = 0, other = 0;
+        const uint32_t hash = test_hash_stereo(TEST_HASH_START, alone_l, alone_r, TAKE);
+        for (uint32_t i = 0; i < TAKE; i++) {
+            bad += mixed_l[i] != alone_l[i] || mixed_r[i] != alone_r[i];
+            sounds += alone_l[i] != 0;
+            full += alone_l[i] == (q31)(32767u << 16) || alone_l[i] == Q31_MIN;
+            other += (alone_l[i] & 0xFFFF) != 0 || alone_l[i] != mixed_r[i];
+        }
+        CHECK_EQ_I(bad, 0);
+        CHECK(sounds > (int)(TAKE / 2u)); /* the tracks are heard */
+        if (!live) {
+            CHECK(full > (int)(TAKE / 100u)); /* the tracks alone: some of their sum was held at 16 bits */
+            CHECK_EQ_I(other, 0); /* and nothing else is in it */
+            dry = hash;
+        } else {
+            CHECK(hash != dry); /* the live sound is in it */
+        }
+    }
 }
 
 /* Settles the gains (runs past the ramp) with silence. */
@@ -643,7 +642,7 @@ int main(void)
 {
     test_print("test_mixer\n");
     RUN(test_defaults_are_the_sum);
-    RUN_HOST(test_with_the_tape);
+    RUN_HOST(test_beside_a_multitrack);
     RUN(test_levels_and_pans_against_reference);
     RUN(test_constant_power);
     RUN(test_pan_and_saturation);

@@ -14,5 +14,5 @@ if(JIM_TARGET STREQUAL "host")
 endif()
 
 # Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`. One
-# case wants a tape beside it: the module host installs the tape's module file (the host's alone), so no tape is linked.
+# case wants a multitrack beside it: the module host installs a test module's file (test.reel.noise; the host's alone).
 jim_module_test(test_mixer tests/test_mixer.c LIBS jim_engine_mixer jim_ui jim_module_host)

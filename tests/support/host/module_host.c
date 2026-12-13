@@ -21,6 +21,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #endif
 
@@ -218,7 +219,7 @@ const jim_module *jim_host_install(const char *id)
         jim_os_module_host(open_library);
     }
     char path[1400], why[96] = "";
-    snprintf(path, sizeof path, "%s/%s.jmod", dir, id);
+    snprintf(path, sizeof path, "%s/%s%s.jmod", dir, strncmp(id, "test.", 5) == 0 ? "test/" : "", id);
     FILE *f = fopen(path, "rb");
     long n = -1;
     if (f && fseek(f, 0, SEEK_END) == 0) {
