@@ -55,7 +55,7 @@ is tagged `v<version>`, the package attached; only the images the owner picks be
 
 **At a big milestone only** (the owner, 2026-12-07: "reserve those for big milestones"), or when a release changes
 how the image starts, restarts, uses memory or the caches (crt0, op1.ld, the crash and watchdog code, the cache
-setup), also `scripts/check.sh --device --full` and:
+setup), also `scripts/check.sh --all` (everything, changed or not, every module's tests with it) and:
 - Four safety-net images, each run from RAM on the unit (`./jimos run
   build/bfin-sim/platform/op1/<image>.ldr`), must bring the unit back by
   themselves into the installed image, within about 15 s. Each must be
