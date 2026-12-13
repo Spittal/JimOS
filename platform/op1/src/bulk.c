@@ -1,5 +1,5 @@
 /*
- * The big memory modules may ask for (jim/module.h's bulk_size; tape.md T1): 31 MB of SDRAM at 0x00100000, below
+ * The big memory modules may ask for (jim/module.h's bulk_size; tape.md T1): 24 MB of SDRAM at 0x00400000, below
  * every other area the images use (op1.ld), cleared by memory DMA. The core may not clear it itself: tens of MB of
  * its own uncached SDRAM writes would starve the panel's video (E40, E63); memory DMA yields to the video (E41).
  */

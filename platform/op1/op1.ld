@@ -5,7 +5,8 @@
  *   (cache)     L1 instruction       0xFFA10000, 16 KB: the instruction cache (E95, op1_cache.h), for .text_sdram.
  *                                    Nothing is loaded there (TE-BOOT's INIT loads its own code there, as SRAM:
  *                                    the cache is off at every reset and before every hand-over)
- *   .text_sdram SDRAM                0x00040000, 768 KB (E95): code off the audio path, through the cache. Low
+ *   .text_sdram SDRAM                0x00040000, to 4 MB (E95, E414): code off the audio path, through the cache, then
+ *                                    the module files' code (ADR 0018). Low
  *                                    SDRAM, so a CALL reaches it from L1 and back (24-bit PC-relative, +-16 MB,
  *                                    addresses wrapping at 32 bits). TE-BOOT runs from 0x00000004-0x00029294 while
  *                                    it loads an image and its data is at 0x01000000 and up (its LDR): this lies
@@ -21,7 +22,7 @@
  *                                    (core/gfx, hal, ui, os). Named for where it was until
  *                                    E63: in SDRAM, uncached, the core's traffic to it made
  *                                    the video underrun
- *   .bulk       SDRAM                0x00100000, 27 MB, not loaded: the big memory modules ask for (the
+ *   .bulk       SDRAM                0x00400000, 24 MB, not loaded: the big memory modules ask for (the
  *                                    tape's tracks, tape.md), cleared by memory DMA (bulk.c)
  *   .sdram      SDRAM                with .sdram_bss, zeroed by crt0 (buffers; E188)
  *   .persist    SDRAM                0x02400000, not loaded, never zeroed: what outlives an image
@@ -47,13 +48,13 @@ ENTRY(start)
 MEMORY
 {
     l1_code    (rx)  : ORIGIN = 0xFFA00000, LENGTH = 48K
-    sdram_code (rx)  : ORIGIN = 0x00040000, LENGTH = 768K
+    sdram_code (rx)  : ORIGIN = 0x00040000, LENGTH = 0x003C0000 /* E414: to 4 MB, the module files' code after the image's */
     l1_data_a  (rw)  : ORIGIN = 0xFF800000, LENGTH = 16K
     l1_data_a2 (rw)  : ORIGIN = 0xFF804000, LENGTH = 16K
     l1_data_b  (rw)  : ORIGIN = 0xFF900000, LENGTH = 16K
     l1_data_b2 (rw)  : ORIGIN = 0xFF904000, LENGTH = 16K
     scratch    (rw)  : ORIGIN = 0xFFB00000, LENGTH = 4K
-    bulk       (rw)  : ORIGIN = 0x00100000, LENGTH = 27M /* E235: 0x01C00000-0x01FFFFFF is the isolation arena's */
+    bulk       (rw)  : ORIGIN = 0x00400000, LENGTH = 24M /* E235: 0x01C00000-0x01FFFFFF is the isolation arena's */
     sdram      (rw)  : ORIGIN = 0x02000000, LENGTH = 4M
     persist    (rw)  : ORIGIN = 0x02400000, LENGTH = 4M
     ramrun_ld  (rx)  : ORIGIN = 0x02C01000, LENGTH = 28K
@@ -134,7 +135,9 @@ SECTIONS
     } > sdram_code
     ___sdram_code_end = ORIGIN(sdram_code) + LENGTH(sdram_code); /* ADR 0018: module files' code from
                                                                    * ___text_sdram_end to here (os_main.c) */
-    ASSERT(___text_sdram_end <= 0x00100000, "E95: .text_sdram must end below .bulk (and within a CALL's reach of L1)")
+    /* E414: module code to 4 MB, within a CALL's reach of L1 (24-bit PC-relative, +-16 MB: anything below 10 MB) and
+     * all in the 4 MB page that holds the core's code, which is never lent to a module (E286) */
+    ASSERT(___sdram_code_end <= 0x00400000 && ___sdram_code_end <= ORIGIN(bulk), "E414: module code must end at .bulk, by 4 MB")
     .text : {
         KEEP(*(.text.start))
         *(.text .text.*)

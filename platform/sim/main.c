@@ -1697,7 +1697,7 @@ int main(int argc, char **argv)
     /* The slot graph (ADR 0008): memory for effects added at run time (fast, as L1 on the unit, and slow), and the
      * effects the browser offers. */
     /* The unit's regions (docs/memory.md), so the simulator places modules as it does: fast, L1 banks A2, B and A; big,
-     * .slow less the storage's index and queue, and the 31 MB below the code. */
+     * .slow less the storage's index and queue, and the 24 MB after the code (E414). */
     /* On 32 bytes, as the unit's are: a region is trimmed to that, and the tape's share is all of `below_code`. */
     static _Alignas(32) uint64_t fast_memory[4096 / 8];
     static _Alignas(32) uint64_t slow_memory[(0x013F0000u - (1536u << 10) - (3u << 20)) / 8];
@@ -1705,7 +1705,7 @@ int main(int argc, char **argv)
     static _Alignas(32) uint64_t fast_b[5120 / 8], fast_a[6144 / 8];
     jim_os_memory_fast_more(fast_b, sizeof fast_b);
     jim_os_memory_fast_more(fast_a, sizeof fast_a);
-    static _Alignas(32) uint64_t below_code[(31u << 20) / 8];
+    static _Alignas(32) uint64_t below_code[(24u << 20) / 8];
     jim_os_memory_big_more(below_code, sizeof below_code);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);

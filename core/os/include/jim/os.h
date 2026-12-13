@@ -145,7 +145,7 @@ int jim_os_remove(jim_unit unit, unsigned place);
 int jim_os_move(jim_unit unit, unsigned place, int delta);
 /* ADR 0009, the host side of M5 (the Presets and Sampler lanes). Main loop only. */
 #define JIM_OS_NO_VALUE (-1) /* in a values array: keep that parameter's shown value */
-/* More regions of fast or big memory (the unit's other L1 banks; its 31 MB below the code), after jim_os_memory and
+/* More regions of fast or big memory (the unit's other L1 banks; its 24 MB after the code), after jim_os_memory and
  * before the first module: no module is named, the core decides who uses them. */
 void jim_os_memory_fast_more(void *fast, uint32_t bytes);
 void jim_os_memory_big_more(void *big, uint32_t bytes);

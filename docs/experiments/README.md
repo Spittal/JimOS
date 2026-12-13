@@ -16835,3 +16835,31 @@ without its four workaround key presses fails at the push after a removal before
 measured on the unit: the three forced frames' cost (an unchanged list is not played again).
 
 Checks on the merged tree: `scripts/check.sh --all` 0, `./jimos test` 41 of 41, `jimos sdk check --all` 44 of 44.
+
+## E414: Module code gets the 3 MB below 4 MB: 528 KB to 3.5 MB, the tape loses nothing (2026-12-12, perf lane)
+
+**Question** (E412): the unit's module code region (the image's code's end to 1 MB, 528 KB) held the bundled set
+(483 KB) and 45 KB more. The owner: make it larger before 1.0.0.
+
+**Where it can go.** A module's calls into the core are 24-bit PC-relative (mkjmod's PCREL24; the loader refuses a
+module whose calls can't reach), ±16 MB, and the core's audio-path code is in L1 at 0xFFA00000: module code must lie
+below 10 MB (addresses wrap at 32 bits). Every 4 MB page of SDRAM to 0x02FFFFFF is in the instruction map, cacheable
+and user-readable (cache.c), so no CPLB changes for any place under 10 MB.
+
+**What was there:** the big memory (`.bulk`) from 1 MB, 27 MB, all of it the multitrack's share. But an isolated tape
+is lent only whole 4 MB pages with nothing of the core's in them (E286; PRM rev 2.2 p6-54, a data CPLB's page aligned
+to its size), and 0-4 MB holds the core's code: the tape was lent 0x00400000-0x01BFFFFF, 24 MB, and the 3 MB from
+1 MB to 4 MB was in its share and never written (read from `jim_op1_isolate_lend` and `bulk_for`; not logged).
+
+**Change:** module code from the image's code's end (0x7F120) to 4 MB, 3.5 MB (`op1.ld`, with an assert that it
+ends at `.bulk` by 4 MB); `.bulk` from 4 MB, 24 MB; the multitrack's share 24 MB; the simulator's big memory 24 MB
+(it was 31). The tape is lent the same 24 MB as before; docs/memory.md's "27 MB, about 39 s" was what it asked to be
+given, not what it could write: about 35 s.
+
+**On the unit, from RAM:** 42 bundled modules loaded, then 86 of E412's 2.5 KB scaffold effects pushed: 128, the
+129th refused "too many isolated modules": the count is the limit now, not the code's room (3 MB free after the
+bundled set). With 128 loaded: late 0, cpu 129/146 per mille, stack least free 1,140; the tape's page drew and
+showed its tracks. The unit was restarted into installed 0.2.0 (both fixes wait for the next install, with the module
+audit). Not measured: a recording to the tape's end, to see its length on the unit.
+
+Checks: `scripts/check.sh --device` 0.

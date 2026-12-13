@@ -4,9 +4,10 @@
 
 #include <stdint.h>
 
-/* 0x00100000-0x01BFFFFF: about 39 s of the tape's eight tracks (E235: the 4 MB above it, 0x01C00000, is the isolation
- * arena's second page: isolate_ops.c, docs/memory.md) */
-#define JIM_OP1_BULK_BYTES (27u * 1024u * 1024u)
+/* 0x00400000-0x01BFFFFF: the tape's eight tracks (E235: the 4 MB above it, 0x01C00000, is the isolation arena's second
+ * page: isolate_ops.c, docs/memory.md). E414: it began at 1 MB, but an isolated tape is lent only whole 4 MB pages
+ * without the core's code in them (E286), so the 3 MB below 4 MB was never written: module code has it now. */
+#define JIM_OP1_BULK_BYTES (24u * 1024u * 1024u)
 
 extern uint8_t jim_op1_bulk[JIM_OP1_BULK_BYTES];
 /* Zeroes `bytes` (a multiple of 4) at `p` (aligned to 4) by memory DMA; 0 when done (ADR 0008: jim_hal_clear). Main
