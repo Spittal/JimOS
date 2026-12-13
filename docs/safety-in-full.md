@@ -106,7 +106,6 @@ Hence:
 - No TE-BOOT image, patched or not, is ever stored in this repository.
 - **Enforced by:**
   - `tools/check_safety.py`: no `.ldr`, `.op1` or `.key` files tracked;
-  - `tools/stock_fw.py`: hash-verified extraction;
   - `tools/mkpkg.py`, which refuses a package breaking any point above: one
     member, `OP1_vdk.ldr`; the name; the sizes; and no block TE-BOOT's INIT
     would decrypt with the unit's key. TE-BOOT's installer was shown to leave

@@ -95,7 +95,7 @@ def check_image(image: bytes, label: str) -> None:
 
 
 def container(blob: bytes) -> bytes:
-    """The tar inside TE's container (E15; tools/stock_fw.py reads TE's own package with this too)."""
+    """The tar inside TE's container (E15)."""
     if len(blob) < 4 or struct.unpack("<I", blob[:4])[0] != zlib.crc32(blob[4:]):
         raise Refused("CRC-32 does not match")
     try:
