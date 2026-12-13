@@ -45,7 +45,7 @@
 #define TAPE_LEN (6u * 60u * RATE) /* six minutes of tape, as the OP-1's; recording is limited by the pool */
 #define BAR (4u * 60u * RATE / JIM_TAPE_BPM) /* a 4/4 bar at JIM_TAPE_BPM: the grid without a clock */
 /* The grid follows the clock (the owner, 2026-12-04: "the clock doesn't line up with the tape"): its beats are the
- * master tempo's, counted from the tape's start, where the tape puts the clock's beat 1 (ABI 7, ADR 0012: a LOCATE
+ * master tempo's, counted from the tape's start, where the tape puts the clock's beat 1 (ADR 0012: a LOCATE
  * with its head). A beat and a bar from the grid's tick (the state's grid_q16: the tempo's tick at rate 1, in frames
  * as recorded; beat_len, bar_len); a 16th, a quarter of a beat (step_len). Without a state, JIM_TAPE_BPM in 4/4.
  *
@@ -68,9 +68,8 @@
 /* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): the speed falls by a constant
  * amount a frame, as a platter's does against its friction, so from normal speed the tape comes to rest in 32768
  * frames (0.74 s) having moved on 16384 samples (0.37 s), the pitch falling all the way; twice the speed takes twice
- * as long. The sound fades below a quarter of normal speed as always (`motion`), so nothing clicks. */
-#define COAST_DECEL 2         /* Q16 a frame, a frame: the setting's start (`inertia`) */
-/* How long the reels run down: a setting (the owner, 2026-12-04: "tape inertia ... under settings -> tape"). The
+ * as long. The sound fades below a quarter of normal speed as always (`motion`), so nothing clicks.
+ * How long the reels run down: a setting (the owner, 2026-12-04: "tape inertia ... under settings -> tape"). The
  * speed's fall a frame for each choice; off stops at once. From normal speed: 0.19, 0.37, 0.5, 0.74, 1.49 s. */
 #define INERTIAS 6
 #define INERTIA_START 4
@@ -1535,7 +1534,7 @@ static void handle_event(void *state, const jim_event *e)
             s->push = s->push > PUSH_MAX ? PUSH_MAX : s->push < -PUSH_MAX ? -PUSH_MAX : s->push;
         } else if (e->param == P_SLIDE) {
             slide(s, e->value);
-        } else if (e->param == P_SPEED) { /* white: a semitone a detent (ABI 7: the tape keeps it, the core's rate) */
+        } else if (e->param == P_SPEED) { /* white: a semitone a detent (the tape keeps it, the core's rate) */
             const int to = (int)s->semis + e->value;
             set_semis(s, to < -SEMIS ? -SEMIS : to > SEMIS ? SEMIS : to);
         } else if (e->param == P_STEPS) { /* shift + white: the next interval up or down (octave, fifth, fourth) */
@@ -1590,7 +1589,7 @@ static void handle_event(void *state, const jim_event *e)
         }
     } else if (e->type == JIM_EVENT_TAP && e->param == 3) {
         s->bounce = !s->bounce; /* an orange click: out to in, the tape's own sound recorded too (a bounce) */
-    } else if (e->type == JIM_EVENT_SETTING) { /* the settings page (ABI 6 amendment) */
+    } else if (e->type == JIM_EVENT_SETTING) { /* the settings page */
         const unsigned v = e->value < 0 ? 0u : (unsigned)e->value;
         if (e->param == 0) {
             s->inertia = (uint8_t)(v < INERTIAS ? v : INERTIAS - 1);
@@ -2831,7 +2830,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     return 0;
 }
 
-/* Its settings (the settings page, ABI 6 amendment): how long the reels run down; what the loop's end does to a
+/* Its settings (the settings page): how long the reels run down; what the loop's end does to a
  * recording (shift + green's click too). */
 static const jim_setting_info tape_settings[] = {
     { "stop inertia", inertia_names },
@@ -3322,7 +3321,7 @@ const jim_module jim_engine_tape = {
     .taps = TAPE_TAPS,
 
     .help = TAPE_HELP, /* notes only: the host shows the controls and keys (ui-kit.md) */
-    .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
+    .key_help = key_help, /* E104: help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
     .settings = tape_settings,
     .setting = setting,
     .init = init,

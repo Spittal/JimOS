@@ -10,7 +10,6 @@
  * the host writes "recording.wav" when it turns nonzero, with what save() gives inside it, and at start fills bulk
  * from that file, load()s that saved state if the file holds it, and gives the length and the name through the album
  * service. */
-#define JIM_RECORDER_FILE "recording.wav"
 #define JIM_RECORDER_STATE_SAVE 1u /* state_version: the overview and its zoom */
 #define JIM_RECORDER_BULK (16u * 1024u * 1024u) /* asked for: ~95 s; the unit's slow arena gives ~14 MB (E106) */
 /* M7: with a ring (the album service) a recording may be longer than its memory, up to an album side: 6 minutes. */

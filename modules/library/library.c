@@ -53,7 +53,7 @@ typedef struct library {
     volatile uint8_t go_in, go_back, want_request;
     /* shared: idle() writes length and the head, then sets ready; process() plays only while ready */
     volatile uint8_t ready, restart;
-    uint8_t loop, pitch_dirty;
+    uint8_t loop;
     int8_t pitch;
     uint32_t length;
     q31 level;
