@@ -16668,3 +16668,54 @@ simulator runs under `caffeinate -i`, the plain `scripts/check.sh` too when nobo
 **The effects' new goldens heard (E406):** the owner listened to the ten effects' renders of the generated signal
 beside the old ones (2026-12-12): "they are fine". The hashes stand, the eq's saturated loud passage and chef's
 low thump included as heard.
+
+## E408: The frame after a page stops moving; a WAV's header against its file (2026-12-12, perf lane)
+
+**Chef's high-mid meter stuck at 2 (E407) and the recorder's page still reading "play" at the end of playback: one
+cause, in the core.** Chef's state, printed from inside the simulator, had every band's heat at 0 while the page read
+2. The core drew a module's page only while its `animating` said so, so the frame showing the state at rest was
+never drawn: `process()` changes the state between the last `animating` that said yes and the next. Fix
+(`jim_os_tick`, `os.moving`): one more frame when a page's module stops saying `animating`. No module named, no
+module changed: `chef.c` is untouched, its hash `0x606dfec1` stands, `module bench` worst 117 per mille before and
+after. New core session `tests/ui/last_frame.jss` on the test synth (1,207 pixels differed before). Two goldens
+captured mid-motion made again and looked at (the extra frame shifts the frame clock's phase): `gears-playing.png`
+(28 pixels), `library-folder.png` (78). Chef's session checks all four meters; the recorder's checks stop at 0:00.5
+with no key pressed.
+
+**Chef's low thump (E406) is the design:** the tail peaks at -26.1 dBFS, centroid 2 Hz: the DC blocker discharging
+the DC that full warmth's lopsided clippers make while the chord sounds. Output 106,944,192 to 1,407,022 in 4,410
+frames, ratio 0.0132 against e^(-4410/1024) = 0.0135 (the blocker's 1,024-frame time constant). Smaller means a
+faster blocker, which costs bass: the owner's call, left. Its output also rests about -120 dBFS of DC, never exact
+zero (the blocker's leak rounds down): below 16 bits, left.
+
+**A WAV whose header claims more audio than the file holds:** `album_read_back` took the length from the header
+alone, so playback waited at the real end and the page showed the claimed length (session `album_wav_sizes.jss`:
+0:00.5 for 0:00.2, still "play" a second past the end). Now the audio is the smaller of the header's size and the
+bytes after the 44-byte header (the file's size asked once, `jim_store_list`), logged when they differ; a file
+shorter than a header is no recording; a rename writes a true header. Fixtures `overlong.wav`, `trailing.wav`,
+`stub.wav` (`tools/gen_test_samples.py`).
+
+Checks on the merged tree: `scripts/check.sh` 0, `./jimos test` 39 of 39, `scripts/check.sh --device` 0. Simulator
+only; nothing run on the unit.
+
+## E409: The commit check runs the core's checks; anything else when what it reads changed (2026-12-12, perf lane)
+
+The owner (2026-12-12): "we're being maybe a little too overzealous on our checks". `scripts/check.sh` ran 218 host
+tests on every commit, 129 of them modules' own (44 C tests, 44 moved-state tests, 41 session sets), plus 11
+scaffold tests, the safety scanner's 89 self-test cases and the unit's claim's tests, whatever the commit touched.
+
+**Now** (`tools/check_changed.py`, the way `check_device.py` already skips an unchanged program): the core's checks
+run always (the safety scan, layering, tables, both builds, the core's 81 C tests and sessions, every manifest, the
+export table, the SDK alone, L1, the stack). A module's tests and sessions (its moved-state test with them) run when
+its folder's bytes differ from those they last passed on; the scaffold's when the tools, the core, the test support
+or the simulator changed; the scanner's self-test and the claim's tests when their tools changed. `scripts/check.sh
+--all` runs everything, changed or not, with the whole Blackfin run and every module's own tests in it: milestones
+and releases. The script keeps a Mac awake for its whole run itself (E407). `DEVICE_CHECK` is gone: no module's test
+is in the core's Blackfin run (46 programs, from 54).
+
+**Measured** (14 cores, warm): the commit check 21 s before; 8 to 9 s now with nothing but the core to run, 10 s
+with one module changed (lfo: its 3 tests), 34 s the first time (no record: every module's). `--all`: 204 s, 219
+host tests and 158 Blackfin programs, exit 0. `--device` with nothing changed: 15 s.
+
+**Given up on purpose:** a core change that breaks one module's test or session is found at the next `--all`, not
+at the commit. The core's tests on the test modules are what must catch a core change.

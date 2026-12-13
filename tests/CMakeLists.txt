@@ -123,13 +123,8 @@ foreach(spec IN LISTS module_tests)
     list(GET parts 2 deps)
     list(GET parts 3 shards)
     list(GET parts 4 dir)
-    list(GET parts 5 asked)
     string(REPLACE "," ";" deps "${deps}")
-    set(labels "module:${dir}")
-    if(asked) # jim_module_test's DEVICE_CHECK: in the core's device run too (tools/check_device.py)
-        list(APPEND labels device-check)
-    endif()
-    jim_make_test(${name} ${source} "${deps}" ${shards} "${labels}" MODULE)
+    jim_make_test(${name} ${source} "${deps}" ${shards} "module:${dir}" MODULE)
 endforeach()
 
 
@@ -242,7 +237,8 @@ endif()
 
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the
 # tree, built with an SDK exported for the host, its own tests run, pushed into a folder the simulator watches, put at
-# its type's place and used there (host only). One test a type, so they run side by side.
+# its type's place and used there (host only). One test a type, so they run side by side. Labelled `scaffold`:
+# scripts/check.sh runs them when what they read changed (tools/check_changed.py), and all of them with --all.
 if(JIM_TARGET STREQUAL "host")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
@@ -251,7 +247,7 @@ if(JIM_TARGET STREQUAL "host")
             add_test(NAME test_module_scaffold_${kind}
                      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_module_scaffold.py
                              ${PROJECT_BINARY_DIR} ${kind})
-            set_tests_properties(test_module_scaffold_${kind} PROPERTIES LABELS "unit;ui" TIMEOUT 120)
+            set_tests_properties(test_module_scaffold_${kind} PROPERTIES LABELS "unit;ui;scaffold" TIMEOUT 120)
         endforeach()
     endif()
 endif()

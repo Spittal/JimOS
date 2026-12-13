@@ -3,11 +3,10 @@
 
 The simulator is deterministic: a test whose program (its ELF), the simulator and the command are the same bytes as
 when it last passed gives the same result, so it isn't run again (the owner, 2026-12-04: test what changed; the whole
-suite at milestones). The run is the core's: its tests, its benchmarks and the test modules they use. A module's
-own test (ctest's label `module:<dir>`) is part of it only if its folder asks (`DEVICE_CHECK` in its jim_module_test,
-the label `device-check`: cmake/jim_module.cmake); `jimos module test DIR --device` runs any module's, asked or not,
-and `--modules` here runs every module's with the core's (a milestone's run; they leave the record at the next run
-without it).
+suite at milestones). The run is the core's: its tests, its benchmarks and the test modules they use. No module's own
+test (ctest's label `module:<dir>`) is part of it (the owner, 2026-12-12: every module equal): `jimos module test DIR
+--device` runs a module's, and `--modules` here runs every module's with the core's (a milestone's run; they leave
+the record at the next run without it).
 A change to shared code (core/dsp, a header, a flag, the toolchain) changes every program that
 compiled it, so those run. `--full` runs everything and refreshes the record. The benchmark's lines are kept with the
 record, so its table is always whole.
@@ -59,8 +58,8 @@ def main():
             if os.path.isfile(c):
                 parts.append(sha(c))
         key = hashlib.sha256("\n".join(parts).encode()).hexdigest()
-        if any(l.startswith("module:") for l in labels) and "device-check" not in labels and not every_module:
-            modules_own += 1  # a module's own, and its folder didn't ask: `jimos module test DIR --device`
+        if any(l.startswith("module:") for l in labels) and not every_module:
+            modules_own += 1  # a module's own: `jimos module test DIR --device`
             continue
         tests.append((t["name"], key, "bench" in labels))
     # a test or benchmark that no longer exists leaves the record, so its lines aren't printed (or read by
@@ -71,7 +70,7 @@ def main():
     run = [n for n, k, _ in tests if record.get(n, {}).get("key") != k]
     print(f"{len(run)} of {len(tests)} to run" + ("" if full else
           f" ({len(tests) - len(run)} unchanged since they passed: skipped; --full runs all)")
-          + ("" if every_module else f"; {modules_own} more are modules' own, not asked for here (jimos module test "
+          + ("" if every_module else f"; {modules_own} more are modules' own, not run here (jimos module test "
                                       "DIR --device; --modules: all of them)"), flush=True)
     if run:
         pattern = "^(" + "|".join(re.escape(n) for n in run) + ")$"
