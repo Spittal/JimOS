@@ -16719,3 +16719,42 @@ host tests and 158 Blackfin programs, exit 0. `--device` with nothing changed: 1
 
 **Given up on purpose:** a core change that breaks one module's test or session is found at the next `--all`, not
 at the commit. The core's tests on the test modules are what must catch a core change.
+
+## E410: One order for modules, a place the owner chose empty, room for 128; the last sessions off real modules (2026-12-12, perf lane)
+
+**The order** (the owner, 2026-12-12: "should just be alphanumeric and first one in the list loads if it's a fresh
+load. This rule should apply across the board"). Modules sort by kind, then by the name lists show (case ignored, a
+run of digits as a number), then by id. One sorted array (`listed[]`, `core/os/src/audio.c`); every list of a kind
+is a run of it. A place the setup names nothing for takes its run's first (`apply_defaults`, one table of places).
+No module is named; `JIM_BUNDLED_MODULES`'s order no longer matters. Proof: `ui_order` runs the same lists from two
+seed orders and from the folder alone and compares them byte for byte; `test_list_order` (case, "tone 2" before
+"tone 10", ties by id).
+
+Fresh unit, bundled set, before to after: synth gears to **belt**; drum drumsynth to **drumsampler**; input mic to
+**fm radio**; tape, mixer, recorder, tempo, voice, envelope unchanged; master empty (none bundled; it now takes the
+first master module once one is installed).
+
+**Chosen empty:** bit 1 of the marks byte in the setup's existing place record (`live.c`), no format version
+changed. "None" chosen for the clock or the master place survives a restart; a fresh store still fills
+(`ui_live_empty`, three sessions on one store).
+
+**128 modules:** `JIM_ISOLATED_MAX` 48 to 128, `SEED_MAX` 64 to 128, the per-kind list caps gone. `.sdram_bss`
+1,159,088 to 1,592,792 bytes (+433,704; `recs` 234,432 to 625,152); L1 unchanged (code 1,008 free, data 408);
+stack 456 free, as before. The audio path's lookup is still one table read; its fallback scan and the main loop's
+are bounded by the highest slot in use. `jimos perf sim --only core`: no audio key moved; 18 `os_frame` keys each
+5,288 cycles lower (the main loop no longer walks empty slots; not profiled). `tests/ui/modules_many.jss`: 128
+loaded, the 129th refused with a notice, a freed slot taken.
+
+**Module sessions** now run with the module as the only one of its kind (the tests set minus that kind), so it
+fills its place whatever its name. One golden made again and looked at: `stack-all.png` (the stack the only
+utility).
+
+**The last sessions off real modules:** three more test modules (`test.take`, `test.hand`, `test.reel.pairs`); the
+samplers', the library's and the mixer's stereo sessions load them; `restore_quiet` is the core's. The tool tests
+use a scaffold or the test effect. Proof: a change to the library, the sampler, the tape or status failed its own
+tests only. Left: the mixer's C test installs the real tape; `test_module_commands`'s tree commands run on status;
+`jimos sdk check` copies out the metronome.
+
+Checks on the merged tree: `scripts/check.sh --all` 0 (223 host tests, 158 Blackfin programs), `./jimos test` 41
+of 41, `jimos sdk check --all` 44 of 44. Simulator only. **Not measured:** 128 modules on the unit (the module code
+region and the arena's pages may refuse earlier); the unit's start with the new defaults.
