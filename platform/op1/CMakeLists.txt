@@ -36,11 +36,14 @@ set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/
 set(JIM_OS_SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
     src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c)
 
-# jim_os_image(name [NO_SEED] [SOURCES source...] [DEFINES definition...]): a jimos-os image: the core behind the
-# OP-1's jim/hal.h, the storage, and the bundled modules' payload (below) unless NO_SEED.
+# jim_os_image(name [NO_SEED | PAYLOAD lib] [SOURCES source...] [DEFINES definition...]): a jimos-os image: the core
+# behind the OP-1's jim/hal.h, the storage, and the bundled modules' payload (below), or PAYLOAD's, or none (NO_SEED).
 function(jim_os_image name)
-    cmake_parse_arguments(OS "NO_SEED" "" "SOURCES;DEFINES" ${ARGN})
+    cmake_parse_arguments(OS "NO_SEED" "PAYLOAD" "SOURCES;DEFINES" ${ARGN})
     set(seed $<TARGET_OBJECTS:jim_os_seed_payload>)
+    if(OS_PAYLOAD)
+        set(seed $<TARGET_OBJECTS:${OS_PAYLOAD}>)
+    endif()
     if(OS_NO_SEED)
         set(seed)
     endif()
@@ -57,33 +60,40 @@ jim_os_image(jimos-os-empty NO_SEED)
 
 # ADR 0018: the bundled set (JIM_BUNDLED_MODULES, the root CMakeLists.txt), each a .jmod made by tools/mkjmod.py from
 # its library (build/bfin-sim/jmod/<id>.jmod: `jimos module install` or `push` one), then one payload (tools/mkseed.py:
-# jmod/seed.bin) that seed.S puts in every jimos-os image but jimos-os-empty, as data in SDRAM (op1.ld's
+# jmod/jim_os_seed_payload.bin) that its .S puts in every jimos-os image but jimos-os-empty, as data in SDRAM (op1.ld's
 # .sdram_rodata): written into the storage's modules folder on the first start of a new set (core/os/src/modules.c).
-set(JIM_OS_SEED_FILES)
-foreach(m IN LISTS JIM_BUNDLED_MODULES)
-    file(READ ${PROJECT_SOURCE_DIR}/modules/${m}/module.json m_json)
-    string(JSON m_id GET "${m_json}" id)
-    set(out ${CMAKE_BINARY_DIR}/jmod/${m_id}.jmod)
-    add_custom_command(OUTPUT ${out}
-        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${PROJECT_SOURCE_DIR}/modules/${m}
-                --build ${CMAKE_BINARY_DIR} --image $<TARGET_FILE:jimos-os-empty> --out ${out}
-        DEPENDS jimos-os-empty jim_engine_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json
-                ${PROJECT_SOURCE_DIR}/tools/mkjmod.py ${PROJECT_SOURCE_DIR}/core/os/exports.def
-                ${PROJECT_SOURCE_DIR}/tools/check_stack.py ${PROJECT_SOURCE_DIR}/tools/stack_calls.json
-        VERBATIM)
-    add_custom_target(jmod_${m} DEPENDS ${out})
-    set(JIM_JMOD_${m} ${out} CACHE INTERNAL "the module file of ${m} (ADR 0018)")
-    list(APPEND JIM_OS_SEED_FILES ${out})
-endforeach()
-set(JIM_OS_SEED ${CMAKE_BINARY_DIR}/jmod/seed.bin)
-set(JIM_OS_SEED_ASM ${CMAKE_BINARY_DIR}/jmod/seed.S)
-add_custom_command(OUTPUT ${JIM_OS_SEED} ${JIM_OS_SEED_ASM}
-    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${JIM_OS_SEED} ${JIM_OS_SEED_FILES} --asm ${JIM_OS_SEED_ASM}
-    DEPENDS ${JIM_OS_SEED_FILES} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
-add_custom_target(jim_os_seed ALL DEPENDS ${JIM_OS_SEED} ${JIM_OS_SEED_ASM})
-set_source_files_properties(${JIM_OS_SEED_ASM} PROPERTIES GENERATED TRUE OBJECT_DEPENDS ${JIM_OS_SEED})
-add_library(jim_os_seed_payload OBJECT ${JIM_OS_SEED_ASM})
-add_dependencies(jim_os_seed_payload jim_os_seed)
+# jim_os_payload(name module...): the module files of the modules named (each made once) and their payload, an object
+# library `name` that an image links in place of the bundled set's (jim_os_image's PAYLOAD).
+function(jim_os_payload name)
+    set(files)
+    foreach(m IN LISTS ARGN)
+        file(READ ${PROJECT_SOURCE_DIR}/modules/${m}/module.json m_json)
+        string(JSON m_id GET "${m_json}" id)
+        set(out ${CMAKE_BINARY_DIR}/jmod/${m_id}.jmod)
+        if(NOT TARGET jmod_${m})
+            add_custom_command(OUTPUT ${out}
+                COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${PROJECT_SOURCE_DIR}/modules/${m}
+                        --build ${CMAKE_BINARY_DIR} --image $<TARGET_FILE:jimos-os-empty> --out ${out}
+                DEPENDS jimos-os-empty jim_engine_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json
+                        ${PROJECT_SOURCE_DIR}/tools/mkjmod.py ${PROJECT_SOURCE_DIR}/core/os/exports.def
+                        ${PROJECT_SOURCE_DIR}/tools/check_stack.py ${PROJECT_SOURCE_DIR}/tools/stack_calls.json
+                VERBATIM)
+            add_custom_target(jmod_${m} DEPENDS ${out})
+            set(JIM_JMOD_${m} ${out} CACHE INTERNAL "the module file of ${m} (ADR 0018)")
+        endif()
+        list(APPEND files ${out})
+    endforeach()
+    set(bin ${CMAKE_BINARY_DIR}/jmod/${name}.bin)
+    set(asm ${CMAKE_BINARY_DIR}/jmod/${name}.S)
+    add_custom_command(OUTPUT ${bin} ${asm}
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${bin} ${files} --asm ${asm}
+        DEPENDS ${files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
+    add_custom_target(${name}_files ALL DEPENDS ${bin} ${asm})
+    set_source_files_properties(${asm} PROPERTIES GENERATED TRUE OBJECT_DEPENDS ${bin})
+    add_library(${name} OBJECT ${asm})
+    add_dependencies(${name} ${name}_files)
+endfunction()
+jim_os_payload(jim_os_seed_payload ${JIM_BUNDLED_MODULES})
 # Every jimos-os image below carries it (the test images too: jimos-os-load, without storage, runs from it), but
 # jimos-os-isolatetest (E250, NO_SEED): no payload, no storage.
 
@@ -92,6 +102,12 @@ jim_os_image(jimos-os)
 # jimos-os-nostore: jimos-os that never mounts the storage (no setup restored, no library): an installed image to come
 # back to when something on the drive stops start-up, and from which a RAM run's crash record can be read.
 jim_os_image(jimos-os-nostore DEFINES JIM_DIAG_NO_STORE=1)
+# jimos-os-base: jimos-os carrying a bare minimum set, for testing modules one by one (the owner, 2026-12-12): the
+# tempo, the synth expression, the tape, the mixer, the recorder, one synth (gears) and status. No drum, no effect, no
+# input. Its payload adds to the storage's modules folder, never removes: a unit given it holds only these once the
+# folder's other files are removed (`jimos module remove ID --target device`).
+jim_os_payload(jim_os_base_payload metronome playstyle tape mixer recorder gears status)
+jim_os_image(jimos-os-base PAYLOAD jim_os_base_payload)
 
 # The safety nets (docs/first-flash.md): release checks, run from RAM, never installed.
 # jimos-os-hangtest (E45, E95): hangs after start-up: the watchdog's NMI must restart it into the installed image.

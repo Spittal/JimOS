@@ -16920,3 +16920,12 @@ com.example.hum (usb), isolated"), log, screenshot, install into modules/, remov
 package's proof now also drives its simulator with the stock PATH (push, ui, screenshot, remove). `device_record.py`
 needed `from __future__ import annotations` for Python 3.9. Not proved by a test: the unit's commands (they need
 the unit); `record` in the package's proof (ffmpeg isn't on a stock PATH).
+
+## E418: jimos-os-base, a bare minimum set for testing modules one by one (2026-12-12, perf lane)
+
+The owner: test the modules one by one from a baseline of the tempo (metronome), the synth expression (playstyle),
+the tape, the mixer, the recorder, gears and status; no drum, no effect, no input. `jim_os_payload(name module...)`
+(platform/op1/CMakeLists.txt) makes a payload of any list, each module file made once; `jim_os_image(... PAYLOAD
+lib)` links it. `jimos-os-base`: 7 modules, 131,988 bytes of payload; its package `build/release/JIMBASE.OP1`
+(sha256 a5677951...0a61). `jimos-os` byte-identical after the change (eea7ddaa...). A payload only adds to the
+storage's `modules/` folder (ADR 0018), so a unit given it holds only these once the folder's other files are removed.
