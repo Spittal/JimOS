@@ -22,7 +22,7 @@ expect ui tape.speed == +3 st
 turn enc3 -20
 expect ui tape.speed == -12 st    # an octave down at most
 down shift
-turn enc3 1                       # shift + white: the next interval from here (octave, fifth, fourth; ABI 7)
+turn enc3 1                       # shift + white: the next interval from here (octave, fifth, fourth)
 up shift
 expect ui tape.speed == -7 st
 down shift

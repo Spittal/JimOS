@@ -3,7 +3,7 @@
  *
  * The tempo: blue turns it a BPM a detent, shift + blue a tenth (10.2); the tempo key pressed on its page taps it:
  * the average of the last four intervals, rounded to a whole BPM, a gap of over 2 s starting again. 40-300 BPM (the
- * owner). Green sets the beats a bar. It asks the core for them (ABI 7, ADR 0012: SET_TEMPO, SET_METER); the core's
+ * owner). Green sets the beats a bar. It asks the core for them (ADR 0012: SET_TEMPO, SET_METER); the core's
  * counter (core/os/src/clock.c) does the arithmetic and every module reads the result in the shared state.
  *
  * The click (10.3): it sounds while the transport runs (the state's `running`: play and stop are the host's, on every

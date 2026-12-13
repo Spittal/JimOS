@@ -1,4 +1,4 @@
-# Stack, a utility (ABI 7 amendment; the owner's design, 2026-12-07, tools/mockups/stack.html): what JimOS is and what
+# Stack, a utility (the owner's design, 2026-12-07): what JimOS is and what
 # is installed on it. Settings, "utilities", then "stack". It opens on the three principles; blue's first detent
 # scrolls them away to the foundation, each after drops the next installed module as a tower and turns the field; past
 # the end blue only spins it, and turned back from there the first detent takes the last tower off.

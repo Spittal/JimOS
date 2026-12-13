@@ -37,7 +37,7 @@ static void input(uint32_t i, int32_t v)
     in_r[i] = stereo_in ? (q31)((uint32_t)-(v & 0x3FFF) << 16) : in_l[i];
 }
 
-static const jim_clock *use_clock; /* the next start() gives the core's state with this clock (ABI 7), or none */
+static const jim_clock *use_clock; /* the next start() gives the core's state with this clock, or none */
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
 static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
@@ -279,7 +279,7 @@ static void test_speed_semitones(void)
 {
     start();
     CHECK(note_is("tape.speed", "0 st"));
-    send(JIM_EVENT_TURN, 2, 0, 0, 20); /* white: an octave up at most, twice the speed (ABI 7: the tape keeps it) */
+    send(JIM_EVENT_TURN, 2, 0, 0, 20); /* white: an octave up at most, twice the speed (the tape keeps it) */
     CHECK(note_is("tape.speed", "+12 st"));
     press(JIM_MKEY_PLAY, 0);
     run(44100, 0);
@@ -471,7 +471,7 @@ static void test_punch_round_the_loop(void)
     press(JIM_MKEY_STOP, 0);
 }
 
-/* The settings (the settings page, ABI 6 amendment): stop inertia off stops at once; the loop's end; both kept. */
+/* The settings (the settings page): stop inertia off stops at once; the loop's end; both kept. */
 static void test_settings(void)
 {
     start();
@@ -568,7 +568,7 @@ static void test_bounce_meter(void)
     press(JIM_MKEY_STOP, 0);
 }
 
-/* The tape tells the state (ABI 7, ADR 0012): play from stopped, a loop going round, the count-in's end LOCATE the
+/* The tape tells the state (ADR 0012): play from stopped, a loop going round, the count-in's end LOCATE the
  * clock at the head, nothing while it just plays on; its speed is the rate; a tempo set elsewhere (the rate back to
  * 1) is its speed back to 0 (the owner's OP-1 rule). */
 static void test_cue(void)
@@ -782,7 +782,7 @@ static void test_count_in(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
 }
 
-/* Rec held and a keyboard key (the owner, 2026-12-04): the host asks the state to record (ABI 7: RECORD); the tape
+/* Rec held and a keyboard key (the owner, 2026-12-04): the host asks the state to record (RECORD); the tape
  * records at once (the count-in skipped: it would lose the note) and carries on after rec and the key are let go,
  * until stop. A second key while recording changes nothing. */
 static void test_rec_and_a_key(void)

@@ -1,4 +1,4 @@
-/* Stack: what JimOS is and what is installed on it, a field of towers (a utility, ABI 7 amendment). */
+/* Stack: what JimOS is and what is installed on it, a field of towers (a utility). */
 #ifndef JIM_ENGINES_STACK_H
 #define JIM_ENGINES_STACK_H
 

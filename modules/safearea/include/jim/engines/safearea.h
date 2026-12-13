@@ -1,4 +1,4 @@
-/* The safe-area finder (M3.17, E42), a utility (ABI 7 amendment): a page for measuring the bezel, in settings under
+/* The safe-area finder (M3.17, E42), a utility: a page for measuring the bezel, in settings under
  * "utilities". */
 #ifndef JIM_ENGINES_SAFEAREA_H
 #define JIM_ENGINES_SAFEAREA_H

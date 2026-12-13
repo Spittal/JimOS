@@ -1,6 +1,5 @@
 /*
- * The safe-area finder (M3.17, E42), a utility module (ABI 7 amendment, the owner, 2026-12-07). It was part of the
- * core (core/os/src/safe_finder.c) until utilities became a kind of module.
+ * The safe-area finder (M3.17, E42), a utility module (the owner, 2026-12-07).
  *
  * Four one-pixel lines, one per encoder in its colour: blue the left edge, green the top, white the right, orange the
  * bottom, a pixel a detent (clockwise: right or down). Move each line out until it disappears under the bezel, then

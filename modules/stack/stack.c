@@ -1,6 +1,5 @@
 /*
- * Stack: what JimOS is and what is installed on it, a utility (ABI 7 amendment; the owner's design, 2026-12-07, from
- * the mockup tools/mockups/stack.html).
+ * Stack: what JimOS is and what is installed on it, a utility (the owner's design, 2026-12-07).
  *
  * It opens on the project's three principles, front and centre. Blue's first detent scrolls them away to the JimOS
  * foundation, a gridded plate in perspective; each detent after drops the next installed module onto it as a tower of
