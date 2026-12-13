@@ -16905,3 +16905,18 @@ session. That run found one f-string only Python 3.12 parses (`jimos_module_sdk.
 
 **Not done:** Linux (run `package` on a Linux computer); Apple signing (a browser download is quarantined by
 Gatekeeper; `curl` isn't); publishing.
+
+## E417: The SDK drives the simulator and the unit: no checkout for an author at all (2026-12-12, perf lane)
+
+`jimos-module` gained `ui`, `screenshot`, `record`, `sim` (the SDK's own simulator, watching DIR/sim-modules in a
+package), `remove`, and for the unit `push|install|remove --target device`, `log`, `do`, `screenshot --target
+device`, `record --target device`. No second copy: the SDK carries JimOS's own `jimos.py`, the module loader, the USB
+layer and the claim (`tools/jimos.py` reads DIR/sdk.json when it is in an SDK: its simulator, nothing built). They are
+S5's developer commands to a running JimOS, as from a checkout.
+
+Tried from an exported SDK: push, ui (the module's "hello" line), screenshot (its page, looked at), record (46 frames,
+1.5 s), remove; on the unit (running 0.2.0, claim taken as main and released): push into RAM ("loaded
+com.example.hum (usb), isolated"), log, screenshot, install into modules/, remove, a second remove refused. The
+package's proof now also drives its simulator with the stock PATH (push, ui, screenshot, remove). `device_record.py`
+needed `from __future__ import annotations` for Python 3.9. Not proved by a test: the unit's commands (they need
+the unit); `record` in the package's proof (ffmpeg isn't on a stock PATH).

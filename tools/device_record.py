@@ -8,6 +8,8 @@ mach_absolute_time) is the unit's plus the least delay any frame arrived with. T
 computer's time (usb_record's last line); its first second is dropped (AVAudioEngine's start garbles it, E184).
 --do sends input events meanwhile, as `jimos do` (SAFETY.md S5's developer commands).
 """
+from __future__ import annotations
+
 import math
 import re
 import shutil

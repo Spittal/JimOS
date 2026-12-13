@@ -248,6 +248,8 @@ def exported(work: Path, sdk: Path) -> None:
     run([command, "info", fx / "build" / "com.example.fx-0.1.0.jmod"], work, has="kind           effect")
     run([command, "push", "fx", "--modules", work / "fx-watch"], work, has="com.example.fx")
     check((work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos-module push: nothing in the watched folder")
+    run([command, "remove", "com.example.fx", "--modules", work / "fx-watch"], work, has="out of")
+    check(not (work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos-module remove: the file is still there")
     run([command], work, status=2, has="jimos-module new NAME")
 
 

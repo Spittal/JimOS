@@ -37,8 +37,9 @@ PATTERN = re.compile(r"[*<]|\.\.\.")
 VERBS = {
     "jimos module": {"list", "info", "test", "check", "build", "bench", "new", "push", "install", "remove",
                      "help"},
-    "jimos-module": {"new", "build", "test", "push", "info"},
-    "jimos sdk": {"export", "path", "check"},
+    "jimos-module": {"new", "build", "test", "push", "info", "install", "remove", "ui", "screenshot", "record",
+                     "sim", "log", "do"},
+    "jimos sdk": {"export", "path", "check", "package"},
 }
 
 

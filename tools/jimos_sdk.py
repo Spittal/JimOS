@@ -103,7 +103,11 @@ HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", 
              "jim_runtime": "tests/support/runner", "jim_scenarios": "tests/support/runner",
              "jim_module_host": "tests/support/host", "jim_module_place": "tests/support/host", "jim_os": "core/os",
              "jim_hal_none": "tests/support/host"}  # the HAL with nothing behind it, for the hosted core
-TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
+TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py",
+         # the simulator's and the unit's commands (`jimos-module ui|screenshot|record|sim|log|do`, push, install
+         # and remove --target device): JimOS's own, run from the SDK
+         "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_record.py", "screen_stream.py",
+         "macos/usb_record.swift"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
@@ -123,13 +127,12 @@ README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos-module test DIR       its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
                                   simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
-  bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once
+  bin/jimos-module push DIR       into the simulator's folder; then ui, screenshot, record (ffmpeg), sim
+  bin/jimos-module push|install DIR --target device, log, do, screenshot --target device: the unit (libusb)
 
-It needs python3 and a C compiler for the tests (`cc`: on a Mac, xcode-select --install); the Blackfin compiler is
+`bin/jimos-module --help` has every command. It needs python3 and a C compiler for the tests (`cc`: on a Mac, xcode-select --install); the Blackfin compiler is
 in toolchain/.
 
-From a JimOS checkout, `jimos module build|test|push|install DIR` use this SDK for a folder outside the tree, and push
-or install to the unit (--target device).
 
 include/ is everything a module may include; lib/exports.list is what it may call, grouped by header.
 """
@@ -263,7 +266,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
         shutil.copyfile(jmod, out / "host/sim/jmod/test" / jmod.name)
     for seed in sorted((host / SIM).glob("seed-tests*.bin")):
         shutil.copyfile(seed, out / "host/sim" / seed.name)
-    (out / "tools").mkdir()
+    (out / "tools" / "macos").mkdir(parents=True)
     for t in TOOLS:
         shutil.copyfile(ROOT / "tools" / t, out / "tools" / t)
     (out / "bin").mkdir()
@@ -383,10 +386,33 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
             return f"jimos-module test of {PROOF.name}, copied out: {len(ran)} of its {tests} tests and sessions ran:\n{text}"
         return None
 
+    def drove() -> str | None:
+        """A package's simulator, driven by its own commands: the synth scaffold pushed into the SDK's folder, heard
+        (`ui`: its line in the log), drawn (`screenshot`), removed. Only in a package: an SDK exported from a
+        checkout watches the checkout's folder, which other work uses."""
+        folder = work / "driven"
+        command = str(sdk / "bin" / "jimos-module")
+        steps = [(["new", "driven", str(folder)], "a synth called driven"), (["push", str(folder)], "com.example.driven"),
+                 (["ui", "--do", "instrument synth driven; down c4; wait 300ms; up c4"], "hello from driven"),
+                 (["screenshot", str(work / "driven.png"), "--do", "instrument synth driven; press synth"], ""),
+                 (["remove", "com.example.driven"], "out of")]
+        for step, wanted in steps:
+            done = subprocess.run([command, *step], capture_output=True, text=True, cwd=work, env=env)
+            text = done.stdout + done.stderr
+            if done.returncode or wanted not in text:
+                return f"jimos-module {step[0]}, driving the simulator, failed:\n{text[-3000:]}"
+        if not (work / "driven.png").exists():
+            return "jimos-module screenshot wrote no PNG"
+        return None
+
+    portable = "sim_modules" not in json.loads((sdk / "sdk.json").read_text())
     with ThreadPoolExecutor() as pool:
         proof = pool.submit(copied_out)
+        driving = pool.submit(drove) if portable else None
         problems = [p for p in pool.map(one, scaffolds) if p]
         proved = proof.result()
+        if driving and driving.result():
+            problems.append(driving.result())
     if problems:
         sys.stderr.write("\n".join(problems) + "\n")
         return fail(f"{len(problems)} of the scaffold's {len(scaffolds)} types failed with the SDK alone")
@@ -396,6 +422,8 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
     say(f"the scaffold of each type ({', '.join(scaffolds)}) built for the unit and read back with the exported SDK "
         "alone, outside the tree")
     say(f"modules/{PROOF.name}, copied out beside it, built and passed its tests and its sessions with the SDK alone")
+    if portable:
+        say("its simulator driven by its own commands: a module pushed, heard (ui), drawn (screenshot), removed")
     return 0
 
 

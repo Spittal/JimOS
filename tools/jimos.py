@@ -124,11 +124,17 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SIM = ROOT / "build" / "host" / "platform" / "sim" / ("jimos-sim.exe" if os.name == "nt" else "jimos-sim")
+# In the module SDK (tools/jimos_sdk.py) this file is DIR/tools/jimos.py beside DIR/sdk.json, run by `jimos-module`:
+# the SDK's simulator, nothing built, and the folder sdk.json names (or DIR/sim-modules) watched
+IN_SDK = (ROOT / "sdk.json").exists()
+SIM = ROOT / "host" / "sim" / "jimos-sim" if IN_SDK else \
+    ROOT / "build" / "host" / "platform" / "sim" / ("jimos-sim.exe" if os.name == "nt" else "jimos-sim")
 SESSIONS = ROOT / "tests" / "ui"
 
 
 def build() -> None:
+    if IN_SDK:
+        return
     if not (ROOT / "build" / "host" / "CMakeCache.txt").exists():
         run_quiet(["cmake", "--preset", "host"])
     run_quiet(["cmake", "--build", "--preset", "host", "--target", "jimos-sim"])
@@ -141,7 +147,8 @@ def run_quiet(cmd: list[str]) -> None:
         sys.exit(f"jimos: build failed: {' '.join(cmd)}")
 
 
-WATCH = ["--modules", str(ROOT / "build" / "host" / "sim-modules")]  # where `jimos module push --target sim` puts them
+WATCH = ["--modules", str(ROOT / json.loads((ROOT / "sdk.json").read_text()).get("sim_modules", "sim-modules"))
+         if IN_SDK else str(ROOT / "build" / "host" / "sim-modules")]  # where `module push --target sim` puts them
 
 
 def sim_with(commands: str, extra: list[str]) -> int:

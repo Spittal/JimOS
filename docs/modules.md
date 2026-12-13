@@ -66,19 +66,20 @@ JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
 ~/jimos-sdk/bin/jimos-module test hum                # its tests, on this computer: "test_hum.c: passed"
 ```
 
-**4. Hear it in the simulator.** This step needs a checkout (the simulator is JimOS itself, built for your computer):
+**4. Hear it in the simulator.** The SDK carries the simulator: JimOS itself, built for your computer.
 
 ```sh
-./jimos module push ~/hum --target sim               # built as a host library, into build/host/sim-modules/
-./jimos ui --do "instrument synth hum; down c4; wait 300ms"       # the log, then what is on screen, as JSON
-./jimos screenshot hum.png --do "instrument synth hum; press synth"   # its page, as a PNG: look at it
-./jimos record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # a video with its sound
-./jimos module remove com.example.hum --target sim   # out of that folder again
+~/jimos-sdk/bin/jimos-module push hum                # built as a host library, into the simulator's folder
+~/jimos-sdk/bin/jimos-module ui --do "instrument synth hum; down c4; wait 300ms"   # the log, then the screen as JSON
+~/jimos-sdk/bin/jimos-module screenshot hum.png --do "instrument synth hum; press synth"   # its page: look at it
+~/jimos-sdk/bin/jimos-module record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
+~/jimos-sdk/bin/jimos-module remove com.example.hum  # out of that folder again
 ```
 
 - The log says `loaded com.example.hum (sim), isolated`, then your line: `com.example.hum: hello from hum`.
-- `./jimos sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it runs: push
-  again and the new build replaces the old at once. From the SDK alone, `jimos-module push hum` puts it there too.
+- `jimos-module sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it
+  runs: push again and the new build replaces the old at once.
+- In a checkout the same are `./jimos module push ~/hum --target sim`, `./jimos ui`, `screenshot`, `record`, `sim`.
 - `instrument synth NAME` (or `drum`; a name or an id) is the simulator's shortcut for an instrument. Any other
   type is chosen as its owner chooses it, with the keys in the table: an effect with
   `--do "press synth; down shift; press t3; up shift; press enc4; turn enc4 40; press enc4"`.
@@ -96,15 +97,17 @@ module costs: `jimos module bench`", below). Nothing to write for it.
 ```sh
 ~/jimos-sdk/bin/jimos-module build hum               # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
 ~/jimos-sdk/bin/jimos-module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
-./jimos module push ~/hum --target device            # into RAM, to try it: gone at power-off
-./jimos log --target device --for 10                 # "info  com.example.hum: hello from hum"
-./jimos module install ~/hum --target device         # into the storage's modules/ folder: loads now and at every start
-./jimos module remove com.example.hum --target device
+~/jimos-sdk/bin/jimos-module push hum --target device       # into RAM, to try it: gone at power-off
+~/jimos-sdk/bin/jimos-module log --for 10                   # "info  com.example.hum: hello from hum"
+~/jimos-sdk/bin/jimos-module screenshot unit.png --target device   # what the unit shows
+~/jimos-sdk/bin/jimos-module install hum --target device    # into the storage's modules/ folder: now and at every start
+~/jimos-sdk/bin/jimos-module remove com.example.hum --target device
 ```
 
 `build` checks the manifest against your descriptor, compiles for the Blackfin, links against the export table alone
-and measures the stack; it refuses with the reason ("The rules", below). `push` and `install` take the `.jmod` it
-made, or the folder (built first).
+and measures the stack; it refuses with the reason ("The rules", below). `push` and `install` build the folder
+first. The unit's commands need libusb (on a Mac `brew install libusb`; on Linux the libusb-1.0 package) and a unit
+running JimOS, plugged in by USB. In a checkout: `./jimos module push ~/hum --target device`, `./jimos log`...
 
 **6. Make it yours.**
 1. Change `id` to a reverse domain you own (`com.yourname.hum`), in `module.json` and the descriptor; it is the

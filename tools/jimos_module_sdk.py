@@ -38,10 +38,30 @@ usage:
         line is `boot seed none` has it alone; `boot seed bundled`: among JimOS's bundled set; any other module a
         session needs, it loads (`module load build:jmod/ID.jmod`).
   jimos-module push DIR [--modules WATCH]
-        the simulator's file into the folder a running `jimos sim` watches (default: sdk.json's sim_modules): it loads
-        at once. For the unit: `jimos module push DIR.jmod --target device` from a JimOS checkout.
+        the simulator's file into the folder the simulator watches (default: sdk.json's sim_modules, or DIR/sim-
+        modules of this SDK): `jimos-module sim`, ui, screenshot and record play it, and a running one loads it at once
+  jimos-module remove ID [--modules WATCH]
+        its file out of that folder again
   jimos-module info DIR|FILE.jmod
         a module file's header (mkjmod info), or the folder's manifest
+
+The simulator (the whole of JimOS on this computer, with what `push` put in its folder):
+  jimos-module ui [--do "CMDS"]                 what is on screen as JSON, after the commands, then the log
+  jimos-module screenshot OUT.png [--bezel] [--do "CMDS"]
+  jimos-module record OUT.mp4 --do "CMDS" [--frameless]   a video with the sound (needs ffmpeg)
+  jimos-module sim [--store DIR]                commands on stdin (platform/sim/main.c's), the folder watched
+        CMDS: `instrument synth NAME; down c4; wait 300ms; up c4; press synth; turn enc1 5`...
+
+The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the libusb-1.0 package), running JimOS:
+  jimos-module push DIR --target device         into its RAM, now: loaded at once, gone at power-off
+  jimos-module install DIR --target device      into its storage's modules/ folder: loaded now and at every start
+  jimos-module remove ID --target device        its file out of that folder: the unit unloads it
+  jimos-module log [--once | --for SECONDS]     the unit's log (your module's lines among it)
+  jimos-module do "CMDS"                        keys and encoders: down c4, up c4, tap synth, turn enc1 5, wait 500
+  jimos-module screenshot OUT.png --target device
+  jimos-module record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"]   its screen and sound (macOS)
+        One user of the unit at a time: a claim taken by each command, kept 15 minutes (~/.cache/jimos). These are
+        the developer commands to a running JimOS (SAFETY.md S5): they reach nothing else on the unit.
 
 Sources: every DIR/*.c (not tests/), headers from DIR and DIR/include. The descriptor is the one `const jim_module`
 the sources define. Exit status: 0 done, 1 a check or test failed, 2 bad usage or a build failure.
@@ -99,7 +119,7 @@ def option(args: list[str], name: str, default: str | None = None) -> str | None
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {option(args, o) for o in ("--kind", "--modules", "--sim", "--jmod")}
+    values = {option(args, o) for o in ("--kind", "--modules", "--sim", "--jmod", "--target")}
     return [a for a in args if not a.startswith("--") and a not in values]
 
 
@@ -382,6 +402,58 @@ def cmd_push(args: list[str]) -> int:
     temp.replace(watch / f"{m['id']}.jmod")  # whole, at once: the simulator never reads half a file
     say(f"{m['id']}: in {watch}: a `jimos sim` watching it loads it at its next frame")
     return 0
+
+
+def built_for_unit(folder: Path) -> Path:
+    """`build` (both files), then the unit's file's path."""
+    if cmd_build([str(folder)]) != 0:
+        raise SystemExit(2)
+    m = manifest_of(folder)
+    return folder / "build" / f"{m['id']}-{m['version']}.jmod"
+
+
+def target(args: list[str]) -> str:
+    where = option(args, "--target", "sim")
+    if where not in ("sim", "device"):
+        raise SystemExit(fail("--target sim or device"))
+    return where
+
+
+def cmd_push_any(args: list[str]) -> int:
+    """push: to the simulator's folder (cmd_push), or with --target device into the unit's RAM (the loader's)."""
+    if target(args) == "sim":
+        return cmd_push([a for a in args if a not in ("--target", "sim")])
+    names = positional(args)
+    if len(names) != 1:
+        return fail("usage: jimos-module push DIR --target device")
+    return tool("jimos_module_loader").push_device(built_for_unit(Path(names[0]).resolve()), args)
+
+
+def cmd_install(args: list[str]) -> int:
+    names = positional(args)
+    if len(names) != 1 or target(args) != "device":
+        return fail("usage: jimos-module install DIR --target device")
+    return tool("jimos_module_loader").install(built_for_unit(Path(names[0]).resolve()), args)
+
+
+def cmd_remove(args: list[str]) -> int:
+    names = positional(args)
+    if len(names) != 1:
+        return fail("usage: jimos-module remove ID [--target device] [--modules WATCH]")
+    if target(args) == "device":
+        return tool("jimos_module_loader").remove(names[0], args)
+    watch = Path(option(args, "--modules", CONFIG.get("sim_modules", str(SDK / "sim-modules"))))
+    gone = watch / f"{names[0]}.jmod"
+    if not gone.exists():
+        return fail(f"no {gone.name} in {watch}", 1)
+    gone.unlink()
+    say(f"{names[0]}: out of {watch}")
+    return 0
+
+
+def jimos(verb: str):
+    """ui, screenshot, record, sim, log, do: JimOS's own command (DIR/tools/jimos.py), with this SDK's simulator."""
+    return lambda args: tool("jimos").main(["jimos", verb, *args])
 
 
 def cmd_info(args: list[str]) -> int:
@@ -1781,8 +1853,9 @@ NO_SCAFFOLD = {
                 "modules/recorder",
 }
 
-VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push, "info": cmd_info,
-         "sessions": cmd_sessions}
+VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push_any, "install": cmd_install,
+         "remove": cmd_remove, "info": cmd_info, "sessions": cmd_sessions,
+         **{verb: jimos(verb) for verb in ("ui", "screenshot", "record", "sim", "log", "do")}}
 
 
 def main(args: list[str]) -> int:
