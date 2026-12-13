@@ -233,8 +233,8 @@ run locally for it, but nothing in the repository needs it.
   before it, so a power-up sequence is judged only from a cold boot (E55).
 - **Enforced by:**
   - `tools/mkpkg.py`, `tools/jimos.py`'s `run`;
-  - `tools/check_safety.py`, which rejects code addressing `/Volumes/`
-    outside `tools/device/`;
+  - `tools/check_safety.py`, which rejects code addressing `/Volumes/`,
+    anywhere;
   - review.
 
 ### S7. The first-flash checklist (human)

@@ -59,8 +59,6 @@ RTC_NAMES = re.compile(r"\bRTC_(STAT|ICTL|ISTAT|SWCNT|ALARM|PREN)\b")
 RTC_NEVER = re.compile(r"\bRTC_(ICTL|SWCNT|ALARM)\b")
 RTC_ASSIGN = re.compile(r"\bRTC_(STAT|ISTAT|PREN)\s*((?:<<|>>|[-+*/%&|^])?=)(?!=)\s*([^;]*)")
 RTC_STEP = re.compile(r"(\+\+|--)\s*RTC_(STAT|ISTAT|PREN)\b|\bRTC_(STAT|ISTAT|PREN)\s*(\+\+|--)|(?<!&)&\s*RTC_(STAT|ISTAT|PREN)\b")
-# S5: the only place that may address device volumes.
-DEVICE_TOOL_DIR = "tools/device/"
 # S6: file types that are Teenage Engineering material or device dumps.
 # .key: TE-BOOT programs OTP from a .KEY file on its upload disk (S1, E15).
 FORBIDDEN_SUFFIXES = (".op1", ".ldr", ".db", ".aif", ".aiff", ".nand", ".img", ".bin", ".key")
@@ -476,9 +474,10 @@ def check_any_file(path: str, data: bytes) -> list[Finding]:
         findings.append(Finding("S6", path, 0, "TE firmware/asset or device dump file type; keep it in local/"))
     elif len(data) == OTP_DUMP_SIZE and b"\0" in data:
         findings.append(Finding("S6", path, 0, "binary of exactly OTP size; looks like an OTP dump"))
-    if not path.startswith(DEVICE_TOOL_DIR) and path.endswith((".py", ".sh", ".c")) and b"/Volumes/" in data:
+    # S5: no code anywhere addresses a device volume (this file only names the path to look for it)
+    if path.endswith((".py", ".sh", ".c")) and b"/Volumes/" in data:
         if path != "tools/check_safety.py":
-            findings.append(Finding("S5", path, 0, f"addresses device volumes outside {DEVICE_TOOL_DIR}"))
+            findings.append(Finding("S5", path, 0, "addresses a device volume (/Volumes/): no tool may"))
     return findings
 
 
