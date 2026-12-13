@@ -2195,6 +2195,11 @@ JIM_COLD void jim_os_say(const char *first, const char *second)
     os.dirty = 1;
 }
 
+JIM_COLD void jim_os_redraw(void)
+{
+    os.dirty = 1;
+}
+
 /* Module files (modules.c): `old` replaced by `now` (or gone). Called before `old`'s code can go. */
 JIM_COLD void jim_os_module_replaced(const jim_module *old, const jim_module *now)
 {

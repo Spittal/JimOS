@@ -12,7 +12,8 @@
  * A module file's code and data are one block from the platform's code memory (jim_os_module_setup): on the unit,
  * SDRAM after the image's code, within a CALL of the core. Its state is the core's to place, by role, as any module's
  * (memory.c). A replaced module's block is freed once the audio path has let go of it and a few frames have been
- * drawn (a frame's recorded drawing may point at its strings).
+ * drawn (a frame's recorded drawing may point at its strings): frames asked for until then (collect), since a still
+ * screen draws none.
  */
 #include "modules.h"
 
@@ -291,23 +292,34 @@ JIM_COLD static void retire(void *block, void *handle, void (*release)(void *han
     jim_hal_log(JIM_LOG_WARN, "module", "too many replaced modules waiting: one's memory kept");
 }
 
+/* What waits to go, gone once the audio path has let go of it and its frames have been drawn. The frames are asked
+ * for while one waits: after a module goes only the first is sure to be drawn (jim_os_module_replaced), and on a still
+ * screen no other would come, so its memory and its isolation's slot would be kept until something else drew. */
 JIM_COLD static void collect(void)
 {
+    int waiting = 0;
     for (unsigned i = 0; i < DYING; i++) {
-        if ((mods.dying[i].block || mods.dying[i].handle) && jim_audio_reached(mods.dying[i].mark) &&
-            (int32_t)(jim_os_frames() - mods.dying[i].frame) >= 0) {
-            if (mods.dying[i].isolated) {
-                jim_isolate_close(mods.dying[i].isolated);
-                mods.dying[i].isolated = 0;
-            }
-            if (mods.dying[i].block) {
-                jim_arena_free(&mods.code, mods.dying[i].block);
-            }
-            if (mods.dying[i].handle && mods.dying[i].release) {
-                mods.dying[i].release(mods.dying[i].handle);
-            }
-            mods.dying[i].block = mods.dying[i].handle = 0;
+        if (!mods.dying[i].block && !mods.dying[i].handle) {
+            continue;
         }
+        if (!jim_audio_reached(mods.dying[i].mark) || (int32_t)(jim_os_frames() - mods.dying[i].frame) < 0) {
+            waiting = 1;
+            continue;
+        }
+        if (mods.dying[i].isolated) {
+            jim_isolate_close(mods.dying[i].isolated);
+            mods.dying[i].isolated = 0;
+        }
+        if (mods.dying[i].block) {
+            jim_arena_free(&mods.code, mods.dying[i].block);
+        }
+        if (mods.dying[i].handle && mods.dying[i].release) {
+            mods.dying[i].release(mods.dying[i].handle);
+        }
+        mods.dying[i].block = mods.dying[i].handle = 0;
+    }
+    if (waiting) {
+        jim_os_redraw();
     }
 }
 

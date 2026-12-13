@@ -151,6 +151,9 @@ JIM_ENTRY void jim_module_call_multitrack(const jim_module *m, void *state, q31 
 
 /* os.c's: a word in the bottom bar for a few seconds (`first` then `second`). */
 void jim_os_say(const char *first, const char *second);
+/* os.c's: a frame drawn at the frame clock's next turn, whatever changed or didn't (asleep and in standby too: its
+ * own screen). */
+void jim_os_redraw(void);
 /* os.c's: `old` is gone, `now` (or null) took its places: what the screen holds of `old` follows. */
 void jim_os_module_replaced(const jim_module *old, const jim_module *now);
 

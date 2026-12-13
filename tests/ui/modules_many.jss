@@ -81,14 +81,11 @@ wait 1s
 expect log modules/test.many.over.jmod refused: too many isolated modules
 expect ui bar.status == module refused: too many isolated modules
 
-# one of the 128 removed: there is room for it
+# one of the 128 removed: there is room for it, and on a still screen. No key is pressed between: the frames its
+# isolation waits for before it closes are asked for (modules.c's collect), where once nothing drew them
 store rm modules/test.many.fx60.jmod
 wait 1s
 expect log unloaded test.many.fx60
-press drum                                    # its isolation closes once a few frames have been drawn after it
-press synth                                   # goes (modules.c's FRAMES_AFTER): a still screen draws none
-press drum
-press synth
 module load build:jmod/many/test.many.over.jmod
 wait 200ms
 expect log loaded test.many.over (sim), isolated
