@@ -51,9 +51,10 @@ def main() -> int:
           and loader.runs_line(plain) == "isolated  has: screen-set")
 
     # the options and verbs that granted are refused aloud, before anything is built or sent
-    for args in (["install", "modules/status", "--grant", "storage"], ["push", "modules/status", "--privileged"],
-                 ["install", "modules/status", "--privileged"], ["grant", "org.jimos.status"],
-                 ["revoke", "org.jimos.status"]):
+    # (a folder and an id nobody has: the refusal comes before the module is looked for)
+    for args in (["install", "some/hum", "--grant", "storage"], ["push", "some/hum", "--privileged"],
+                 ["install", "some/hum", "--privileged"], ["grant", "com.example.hum"],
+                 ["revoke", "com.example.hum"]):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             status = loader.main(args)

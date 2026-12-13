@@ -411,7 +411,7 @@ def cmd_new(args: list[str]) -> int:
         path = folder / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    say(f"{"an" if kind[0] in "aeiou" else "a"} {kind} called {name} in {folder}:")
+    say(f"{"an" if kind[0] in "aeio" else "a"} {kind} called {name} in {folder}:")
     for rel in files:
         print(f"  {rel}")
     if os.environ.get("JIMOS_MODULE_FROM") == "tree":  # `jimos module new` in a JimOS checkout (tools/jimos_module.py)

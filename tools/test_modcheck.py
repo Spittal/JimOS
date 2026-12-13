@@ -4,7 +4,8 @@
   test_modcheck.py [BFIN_BUILD [HOST_BUILD]]      (defaults: build/bfin-sim, build/host)
 
 For each bad source below (assembly, or C that compiles to what is refused), a module is made of a good one's objects
-(modules/drive) and the bad object, as tools/mkjmod.py makes any module file. Then:
+(the core's test effect, tests/modules/gain.c: no module a person would install, so none can fail this) and the bad
+object, as tools/mkjmod.py makes any module file. Then:
   - mkjmod's own check (scan_code) must refuse it, naming what the source holds;
   - built without that check, its file must be refused by the loader's check (core/os/src/modfile.c's
     jim_modfile_scan, run on this computer by jimos-modcheck), in the same words.
@@ -90,10 +91,10 @@ def main(argv: list[str]) -> int:
     if not Path(gcc).exists() or not modcheck.exists():
         print("test_modcheck: skipped (no Blackfin toolchain, or no host build's jimos-modcheck)")
         return 0
-    src_dir = ROOT / "modules" / "drive"
-    lib = build / "modules" / "drive" / "libjim_engine_drive.a"
+    src_dir = ROOT / "tests" / "modules"  # the test effect: its source, the build's library and manifest of it
+    lib = build / "tests" / "modules" / "libjim_test_gain.a"
     good = mk.lib_objects(build, lib)
-    manifest = json.loads((src_dir / "module.json").read_text())
+    manifest = json.loads((build / "tests" / "modules" / "manifest" / "gain.json").read_text())
     out_dir = build / "badjmod"
     out_dir.mkdir(parents=True, exist_ok=True)
     mk.stack_depth_sdk = lambda *a, **k: {}  # the stack isn't what is tested here (an assembly object has no graph)

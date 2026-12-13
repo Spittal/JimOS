@@ -5,14 +5,20 @@
 itself adds to the manifest it hands over, and nothing ran the command. So this runs the commands themselves, through
 `jimos` as an author types them, each tool reading what the one before it wrote:
 
-  a module of the tree (modules/status: the services' example, in no bundled set)
+  a module of the tree (modules/TREE): the commands that exist for a folder of modules/ alone, built by the tree's
+  own build. They can't be pointed anywhere else, so this group needs one of the tree's modules; everything expected
+  of it is read from its own folder (its id, name, kind, version, test files), so nothing here says what that module
+  is, and a change to it changes what is expected with it. If its own tests fail, that is its failure and is said,
+  and the commands that need them passing aren't judged on it
       jimos module list, list --json, info (by folder and by id, --json), test, check, build (the unit's .jmod, read
-      back with info), push --target sim (the simulator's file, read back), install --target sim --store (the
-      simulator loads it from its store as the unit does from its own), remove; a mounted volume is refused
-  a module scaffolded outside the tree (`jimos module new`, built with the default SDK, build/sdk)
-      new, check, build, info (the folder, both files), test, push --target sim (a simulator plays it from its first
-      command); new refuses a folder in use, a type with no scaffold and an unknown type; a manifest with a key no
-      module has, or a capability that isn't one, is refused by build with the reason
+      back with info), push --target sim (the simulator's file, read back) and its removal
+  modules scaffolded outside the tree (`jimos module new`, built with the default SDK, build/sdk): what an outside
+  author has
+      a synth: new, check, build, info (the folder, both files), test, push --target sim (a simulator plays it from
+      its first command); new refuses a folder in use, a type with no scaffold and an unknown type; a manifest with a
+      key no module has, or a capability that isn't one, is refused by build with the reason
+      a utility: install --target sim --store (the simulator loads it from its store as the unit does from its own:
+      in its list, its page opened), remove; a mounted volume is refused, and an option that granted
   the SDK exported with `jimos sdk export DIR` into a temporary folder
       what it holds; DIR/bin/jimos-module new, test, build, info and push with it alone (every type's scaffold built
       with a fresh export: `jimos sdk check`; each type played in the simulator: tests/test_module_scaffold.py)
@@ -24,7 +30,7 @@ Blackfin part, in the default tier: what breaks these commands is a change to a 
 that tier. The three groups run side by side (only the first uses cmake).
 
 It takes about 5 s, so with --if-changed it is skipped when everything it reads is the bytes that last passed (the
-tools, modules/status, the headers and test support the SDK exports, the build files, the simulator and the Blackfin
+tools, modules/TREE, the headers and test support the SDK exports, the build files, the simulator and the Blackfin
 image: the way tools/check_device.py skips a test whose program didn't change). scripts/check.sh runs it so, and whole
 with --device.
 
@@ -107,64 +113,75 @@ def session(work: Path, name: str, options: list, lines: str) -> None:
         failed(f"the simulator's session {name} exited {done.returncode}:\n{(done.stdout + done.stderr)[-3000:]}")
 
 
-VERSION = json.loads((ROOT / "modules" / "status" / "module.json").read_text())["version"]  # the tree's module used
+TREE = "status"  # the tree's module the tree's commands are run on: any would do (it builds quickly; in no set)
+
+
+def own_tests_fail(folder: str) -> bool:
+    """Whether the module's own tests fail without the commands tested here: the whole host build, then ctest."""
+    built = subprocess.run(["cmake", "--build", "--preset", "host"], cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(["ctest", "--test-dir", str(ROOT / "build" / "host"), "-L", f"^module:{folder}$"],
+                          capture_output=True, text=True)
+    return built.returncode == 0 and done.returncode != 0 and "Not Run" not in done.stdout
 
 
 def of_the_tree(work: Path) -> None:
+    folder = ROOT / "modules" / TREE
+    manifest = json.loads((folder / "module.json").read_text())  # what is expected of it: what its folder says
+    mid, kind, version = manifest["id"], manifest["kind"], manifest["version"]
+    privileged = manifest.get("privileged") is True
     folders = tool("check_modules").module_dirs()
     listed = jimos("module", "list", has=f"{len(folders)} modules")
-    check("org.jimos.status" in listed, "jimos module list: no org.jimos.status")
+    check(mid in listed, f"jimos module list: no {mid}")
     rows = parsed(jimos("module", "list", "--json"), "jimos module list --json")
     check(len(rows) == len(folders) and len({r.get("id") for r in rows}) == len(folders) and
           all(r.get("kind") and r.get("version") for r in rows),
           f"jimos module list --json: not a whole row a folder ({len(rows)} rows, {len(folders)} folders)")
-    jimos("module", "info", "status", has="runs     isolated")
-    info = parsed(jimos("module", "info", "org.jimos.status", "--json"), "jimos module info --json")
-    check(info.get("manifest", {}).get("id") == "org.jimos.status" and info.get("problems") == [] and
-          sorted(info.get("tests", [])) == ["moved_status", "test_status", "ui_module_status"] and  # its own, the
-          # moved-state check and its sessions
-          info.get("computed", {}).get("state_size", 0) > 0,
-          f"jimos module info org.jimos.status --json: not status's manifest, computed fields and tests: {info}")
+    jimos("module", "info", TREE, has="runs     PRIVILEGED" if privileged else "runs     isolated")
+    info = parsed(jimos("module", "info", mid, "--json"), "jimos module info --json")
+    # its tests: one for each test file of its folder, the moved-state check, its sessions if it has any; no other's
+    own = {t.stem for t in (folder / "tests").glob("test_*.c")} | {f"moved_{TREE}"} | (
+        {f"ui_module_{TREE}"} if any((folder / "tests" / "ui").glob("*.jss")) else set())
+    tests = set(info.get("tests", []))
+    check(info.get("manifest") == manifest and info.get("problems") == [] and own <= tests and
+          all(TREE in t for t in tests) and info.get("computed", {}).get("state_size", 0) > 0,
+          f"jimos module info {mid} --json: not its manifest, computed fields and tests ({sorted(own)}): {info}")
     jimos("module", "info", "no_such_module", status=2, has="no module folder or id")
     # a test program that isn't built yet is built: once it was left out, and ctest said "Not Run" (E323)
-    (ROOT / "build" / "host" / "tests" / "test_status").unlink(missing_ok=True)
-    jimos("module", "test", "modules/status", has="100% tests passed")
-    jimos("module", "check", "modules/status", has="modules/status: passed")
+    for t in (folder / "tests").glob("test_*.c"):
+        (ROOT / "build" / "host" / "tests" / t.stem).unlink(missing_ok=True)
+    ran = subprocess.run([*JIMOS, "module", "test", f"modules/{TREE}"], cwd=ROOT, capture_output=True, text=True)
+    if ran.returncode != 0 and own_tests_fail(TREE):
+        print(f"module commands: modules/{TREE}'s own tests fail (its failure, not these commands'): test, check and "
+              "build aren't judged on it", flush=True)
+        healthy = False
+    else:
+        healthy = True
+        check(ran.returncode == 0 and "100% tests passed" in ran.stdout + ran.stderr,
+              f"`jimos module test modules/{TREE}` exited {ran.returncode}:\n{(ran.stdout + ran.stderr)[-3000:]}")
+        jimos("module", "check", f"modules/{TREE}", has=f"modules/{TREE}: passed")
 
     # build: the checked manifest with the build's computed fields, then mkjmod's file from it, read back
-    jmod = ROOT / "build" / "modules" / f"org.jimos.status-{VERSION}.jmod"
-    jmod.unlink(missing_ok=True)
-    jimos("module", "build", "modules/status", has=f"build/modules/org.jimos.status-{VERSION}.jmod")
-    check(jmod.exists(), "jimos module build modules/status wrote no .jmod")
-    handed = parsed((jmod.parent / f"org.jimos.status-{VERSION}.manifest.json").read_text(), "the built manifest")
-    check("computed" in handed, "jimos module build: the manifest it hands mkjmod has no computed fields")
-    if jmod.exists():
+    jmod = ROOT / "build" / "modules" / f"{mid}-{version}.jmod"
+    if healthy:
+        jmod.unlink(missing_ok=True)
+        jimos("module", "build", f"modules/{TREE}", has=f"build/modules/{mid}-{version}.jmod")
+        check(jmod.exists(), f"jimos module build modules/{TREE} wrote no .jmod")
+        handed = parsed((jmod.parent / f"{mid}-{version}.manifest.json").read_text(), "the built manifest")
+        check("computed" in handed, "jimos module build: the manifest it hands mkjmod has no computed fields")
+    if healthy and jmod.exists():
         read = parsed(jimos("module", "info", jmod, "--json"), "jimos module info X.jmod --json")
         check((read.get("id"), read.get("kind"), read.get("version"), read.get("crc_ok"), read.get("privileged")) ==
-              ("org.jimos.status", "utility", VERSION, True, False),
-              f"jimos module info of the built file: not status's: {read}")
-        jimos("module", "info", jmod, has="isolated: it can't reach the hardware")
+              (mid, kind, version, True, privileged),
+              f"jimos module info of the built file: not what its module.json says: {read}")
+        jimos("module", "info", jmod, has="PRIVILEGED" if privileged else "isolated: it can't reach the hardware")
 
-    # the simulator: pushed into a watched folder; installed into a kept store, where it is read as the unit's own
-    watch, store = work / "watch", work / "store"
-    jimos("module", "push", "modules/status", "--target", "sim", "--modules", watch, has="org.jimos.status")
-    pushed = parsed(jimos("module", "info", watch / "org.jimos.status.jmod", "--json"), "info of the pushed file")
-    check(pushed.get("id") == "org.jimos.status" and "host" in str(pushed.get("machine")),
-          f"jimos module push --target sim: not the simulator's file of status: {pushed}")
-    jimos("module", "install", "modules/status", "--target", "sim", status=2, has="--store DIR")
-    jimos("module", "install", "modules/status", "--target", "sim", "--store", store, has="installed")
-    session(work, "installed", ["--store", store, "--seed", "none"],
-            "wait 100ms\nexpect log loaded org.jimos.status (disk), isolated\n"
-            "down shift\npress help\nup shift\nturn enc4 4\npress enc4\nexpect ui bar.crumbs == settings / utilities\n"
-            "expect ui row.0 == status\npress enc4\nexpect ui bar.crumbs == utilities / status\n")
-    jimos("module", "remove", "org.jimos.status", "--target", "sim", "--store", store, has="removed")
-    check(not (store / "modules" / "org.jimos.status.jmod").exists(), "jimos module remove --target sim left the file")
-    jimos("module", "remove", "org.jimos.status", "--target", "sim", "--store", store, status=1, has="no org.jimos.status")
-    jimos("module", "remove", "org.jimos.status", "--target", "sim", "--modules", watch, has="removed")
-    volume = Path("/Volumes") / "jimos-test-no-such-unit"  # never there: the refusal comes before anything is made
-    jimos("module", "install", "modules/status", "--target", "sim", "--store", volume, status=1, has="mounted volume")
-    check(not volume.exists(), f"jimos module install made {volume}")
-    jimos("module", "push", "modules/status", "--target", "sim", "--grant", "storage", status=2, has="is gone")
+    # the simulator: the tree's build of it, pushed into a watched folder
+    watch = work / "watch"
+    jimos("module", "push", f"modules/{TREE}", "--target", "sim", "--modules", watch, has=mid)
+    pushed = parsed(jimos("module", "info", watch / f"{mid}.jmod", "--json"), "info of the pushed file")
+    check(pushed.get("id") == mid and "host" in str(pushed.get("machine")),
+          f"jimos module push --target sim: not the simulator's file of modules/{TREE}: {pushed}")
+    jimos("module", "remove", mid, "--target", "sim", "--modules", watch, has="removed")
 
 
 def scaffolded(work: Path) -> None:
@@ -195,6 +212,26 @@ def scaffolded(work: Path) -> None:
     (hum / "module.json").write_text(json.dumps({**manifest, "capabilities": ["log", "telepathy"]}))
     jimos("module", "build", hum, status=1, has="capability 'telepathy' is unknown")
     (hum / "module.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def installed(work: Path) -> None:
+    """A scaffolded utility installed into a kept store, where the simulator reads it as the unit reads its own."""
+    dial, store = work / "dial", work / "store"
+    jimos("module", "new", "dial", "--kind", "utility", cwd=work, has="a utility called dial")
+    jimos("module", "install", dial, "--target", "sim", status=2, has="--store DIR")
+    jimos("module", "install", dial, "--target", "sim", "--store", store, has="installed")
+    session(work, "installed", ["--store", store, "--seed", "none"],
+            "wait 100ms\nexpect log loaded com.example.dial (disk), isolated\n"
+            "down shift\npress help\nup shift\nturn enc4 4\npress enc4\nexpect ui bar.crumbs == settings / utilities\n"
+            "expect ui row.0 == dial\npress enc4\nexpect ui bar.crumbs == utilities / dial\n")
+    jimos("module", "remove", "com.example.dial", "--target", "sim", "--store", store, has="removed")
+    check(not (store / "modules" / "com.example.dial.jmod").exists(), "jimos module remove --target sim left the file")
+    jimos("module", "remove", "com.example.dial", "--target", "sim", "--store", store, status=1,
+          has="no com.example.dial")
+    volume = Path("/Volumes") / "jimos-test-no-such-unit"  # never there: the refusal comes before anything is made
+    jimos("module", "install", dial, "--target", "sim", "--store", volume, status=1, has="mounted volume")
+    check(not volume.exists(), f"jimos module install made {volume}")
+    jimos("module", "push", dial, "--target", "sim", "--grant", "storage", status=2, has="is gone")
 
 
 def exported(work: Path, sdk: Path) -> None:
@@ -239,7 +276,7 @@ def read_by_it() -> str:
     files = [ROOT / "CMakeLists.txt", ROOT / "CMakePresets.json", ROOT / "jimos", SIM,
              ROOT / "build" / "bfin-sim" / "platform" / "op1" / "jimos-os.elf",
              ROOT / "tests" / "CMakeLists.txt", ROOT / "tests" / "test_module_scaffold.py"]
-    for folder, pattern in (("tools", "*"), ("modules/status", "*"),
+    for folder, pattern in (("tools", "*"), (f"modules/{TREE}", "*"),
                             ("tests/support", "*"), ("cmake", "*"), ("core", "*.h"), ("core", "*.def"),
                             ("core", "CMakeLists.txt")):
         files += [f for f in (ROOT / folder).rglob(pattern) if f.is_file() and "__pycache__" not in f.parts]
@@ -277,7 +314,7 @@ def held() -> int:
         jimos("sdk", "export", "--fast", cwd=work, status=2, has="no option --fast")
         check(sorted(p.name for p in work.iterdir()) == ["sdk"], "jimos sdk export with an option made a folder")
         groups = {"tree": lambda: of_the_tree(work), "scaffold": lambda: scaffolded(work),
-                  "sdk": lambda: exported(work, work / "sdk")}
+                  "installed": lambda: installed(work), "sdk": lambda: exported(work, work / "sdk")}
         with ThreadPoolExecutor() as pool:
             for name, done in [(n, pool.submit(g)) for n, g in groups.items()]:
                 try:
