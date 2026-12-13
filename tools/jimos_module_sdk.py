@@ -171,7 +171,7 @@ def build_unit(folder: Path, m: dict) -> tuple[Path, dict]:
     """The unit's module file: the Blackfin objects (with their call graphs), then mkjmod's link and checks."""
     out = folder / "build" / "bfin"
     out.mkdir(parents=True, exist_ok=True)
-    gcc = str(Path(CONFIG["toolchain"]) / "bin" / "bfin-elf-gcc")
+    gcc = str(SDK / CONFIG["toolchain"] / "bin" / "bfin-elf-gcc")  # DIR/toolchain (an absolute path stays one)
     if not Path(gcc).exists():
         raise SystemExit(fail(f"no Blackfin compiler at {gcc} (sdk.json's toolchain)"))
     objects = []
@@ -415,7 +415,7 @@ def cmd_new(args: list[str]) -> int:
         path = folder / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    say(f"{"an" if kind[0] in "aeio" else "a"} {kind} called {name} in {folder}:")
+    say(f"{'an' if kind[0] in 'aeio' else 'a'} {kind} called {name} in {folder}:")
     for rel in files:
         print(f"  {rel}")
     if os.environ.get("JIMOS_MODULE_FROM") == "tree":  # `jimos module new` in a JimOS checkout (tools/jimos_module.py)
@@ -1788,6 +1788,8 @@ VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push,
 def main(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help", "help"):
         print(__doc__)
+        if CONFIG:  # what a module built here runs on: the JimOS of this SDK (docs/modules.md, "The SDK")
+            print(f"This SDK: JimOS {CONFIG.get('version', '?')} ({CONFIG.get('jimos', '?')}), ABI {CONFIG.get('abi')}")
         return 0 if args else 2
     if args[0] not in VERBS:
         return fail(f"unknown verb '{args[0]}'\n{__doc__}")

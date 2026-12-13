@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # In the SDK (tools/jimos_sdk.py: this file in DIR/tools beside DIR/sdk.json, no JimOS source tree): the toolchain where
 # sdk.json says, the export table and the stack table of the core's exports in DIR/lib.
 SDK = json.loads((ROOT / "sdk.json").read_text()) if (ROOT / "sdk.json").exists() else None
-BIN = Path(SDK["toolchain"]) / "bin" if SDK else ROOT / ".cache" / "toolchain" / "bfin" / "bin"
+BIN = ROOT / SDK["toolchain"] / "bin" if SDK else ROOT / ".cache" / "toolchain" / "bfin" / "bin"
 EXPORTS = ROOT / "lib" / "exports.def" if SDK else ROOT / "core" / "os" / "exports.def"
 STACKS = ROOT / "lib" / "stacks.json"  # the SDK's: each export's deepest stack in the image it was made from
 

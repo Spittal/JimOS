@@ -29,6 +29,7 @@ usage:
                                            A module's sessions are in its folder: jimos module test DIR
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
                                            anywhere (tools/jimos_sdk.py; docs/modules.md)
+  jimos sdk package                        the SDK as a download for this computer, into build/sdk-package/
   jimos run IMAGE.ldr [--target device]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
                                            S5): built and safety-checked first (refused if either fails),

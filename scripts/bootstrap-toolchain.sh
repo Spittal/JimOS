@@ -23,9 +23,16 @@ SRC="$TC/src"
 PREFIX="$TC/bfin"
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
 MK=(make MAKEINFO=true)
+# Configured for a neutral prefix, from relative source paths, without debug information, and installed through
+# DESTDIR: GCC and binutils find their parts relative to themselves, and no path of this computer's is written into
+# the binaries the module SDK carries (tools/jimos_sdk.py, package)
+CONFIGURED=/opt/jimos-bfin
+STAGE="$TC/stage"
+export CFLAGS="-O2" CXXFLAGS="-O2"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
+staged() { mkdir -p "$PREFIX" && cp -R "$STAGE$CONFIGURED/." "$PREFIX/" && rm -rf "$STAGE"; }
 
 url_of() {
   case $1 in
@@ -45,17 +52,17 @@ sha_of() {
 [[ $EUID -ne 0 ]] || die "do not run as root"
 
 if [[ "${1:-}" == "--clean" ]]; then
-  rm -rf "$TC/build-binutils" "$TC/build-gcc" "$TC/build-sim" "$PREFIX"
+  rm -rf "$TC/build-binutils" "$TC/build-gcc" "$TC/build-sim" "$PREFIX" "$STAGE"
   rm -rf "${SRC:?}/$BINUTILS" "${SRC:?}/$GCC" "${SRC:?}/$GDB"
 fi
 
 say "checking prerequisites"
-xcode-select -p >/dev/null 2>&1 || die "Xcode command line tools missing: xcode-select --install"
-command -v brew >/dev/null || die "Homebrew missing"
-for pkg in gmp mpfr libmpc xz; do
-  brew list --versions "$pkg" >/dev/null || brew install "$pkg"
-done
-GMP="$(brew --prefix gmp)"; MPFR="$(brew --prefix mpfr)"; MPC="$(brew --prefix libmpc)"
+if [[ "$(uname -s)" == Darwin ]]; then
+  xcode-select -p >/dev/null 2>&1 || die "Xcode command line tools missing: xcode-select --install"
+  # The oldest macOS the binaries run on: the module SDK carries this toolchain (tools/jimos_sdk.py, package)
+  export MACOSX_DEPLOYMENT_TARGET=13.0
+fi
+for tool in curl tar make cc; do command -v "$tool" >/dev/null || die "$tool missing"; done
 
 mkdir -p "$SRC"
 for pkg in "$BINUTILS" "$GCC" "$GDB"; do
@@ -69,27 +76,32 @@ for pkg in "$BINUTILS" "$GCC" "$GDB"; do
   [[ "$got" == "$(sha_of "$pkg")" ]] || die "$tarball: sha256 mismatch; delete it and re-run"
   [[ -d "$SRC/$pkg" ]] || { say "unpacking $pkg"; tar -xJf "$tarball" -C "$SRC"; }
 done
+# GMP, MPFR and MPC built inside GCC and linked into it statically (GCC's own script, its pinned versions and
+# checksums): the compiler then needs no library of this computer's, so the module SDK can carry it
+if [[ ! -e "$SRC/$GCC/gmp" ]]; then
+  say "downloading GCC's prerequisites"
+  (cd "$SRC/$GCC" && ./contrib/download_prerequisites --no-isl)
+fi
 
 if [[ ! -x "$PREFIX/bin/bfin-elf-ld" ]]; then
   say "building binutils"
   mkdir -p "$TC/build-binutils" && cd "$TC/build-binutils"
-  "$SRC/$BINUTILS/configure" --target=bfin-elf --prefix="$PREFIX" --disable-nls --disable-werror \
+  "../src/$BINUTILS/configure" --target=bfin-elf --prefix="$CONFIGURED" --disable-nls --disable-werror \
     --disable-gdb --disable-gdbserver --disable-gprofng --disable-sim --with-system-zlib --without-zstd
   "${MK[@]}" -j"$JOBS" all-binutils all-gas all-ld
-  "${MK[@]}" install-binutils install-gas install-ld
+  "${MK[@]}" DESTDIR="$STAGE" install-binutils install-gas install-ld && staged
 fi
 export PATH="$PREFIX/bin:$PATH"
 
 if [[ ! -x "$PREFIX/bin/bfin-elf-gcc" ]] || [[ -z "$(find "$PREFIX/lib/gcc/bfin-elf" -name libgcc.a 2>/dev/null)" ]]; then
   say "building gcc (the long step)"
   mkdir -p "$TC/build-gcc" && cd "$TC/build-gcc"
-  [[ -f Makefile ]] || "$SRC/$GCC/configure" --target=bfin-elf --prefix="$PREFIX" --enable-languages=c \
+  [[ -f Makefile ]] || "../src/$GCC/configure" --target=bfin-elf --prefix="$CONFIGURED" --enable-languages=c \
     --disable-nls --disable-werror --disable-multilib --disable-shared --disable-threads --disable-lto \
     --disable-plugin --disable-libssp --disable-libquadmath --disable-libgomp --disable-libatomic \
-    --without-headers --with-newlib --with-gmp="$GMP" --with-mpfr="$MPFR" --with-mpc="$MPC" \
-    --with-system-zlib --without-zstd
-  "${MK[@]}" -j"$JOBS" all-gcc && "${MK[@]}" install-gcc
-  "${MK[@]}" -j"$JOBS" all-target-libgcc && "${MK[@]}" install-target-libgcc
+    --without-headers --with-newlib --with-system-zlib --without-zstd
+  "${MK[@]}" -j"$JOBS" all-gcc && "${MK[@]}" -j"$JOBS" all-target-libgcc
+  "${MK[@]}" DESTDIR="$STAGE" install-gcc install-target-libgcc && staged
 fi
 
 if [[ ! -x "$PREFIX/bin/bfin-elf-run" ]]; then
@@ -104,11 +116,11 @@ if old in text:
     open(path, "w").write(text.replace(old, new))
 PY
   mkdir -p "$TC/build-sim" && cd "$TC/build-sim"
-  [[ -f Makefile ]] || "$SRC/$GDB/configure" --target=bfin-elf --prefix="$PREFIX" --disable-nls --disable-werror \
-    --with-system-zlib --without-zstd --with-gmp="$GMP" --with-mpfr="$MPFR" \
+  [[ -f Makefile ]] || "../src/$GDB/configure" --target=bfin-elf --prefix="$CONFIGURED" --disable-nls --disable-werror \
+    --with-system-zlib --without-zstd \
     --disable-binutils --disable-ld --disable-gas --disable-gprof --disable-gprofng --without-python \
     --without-guile --disable-tui --with-expat=no --disable-gdb
-  "${MK[@]}" -j"$JOBS" CFLAGS="-g -O0" all-sim && "${MK[@]}" install-sim
+  "${MK[@]}" -j"$JOBS" CFLAGS="-O0" all-sim && "${MK[@]}" DESTDIR="$STAGE" install-sim && staged
 fi
 
 say "verifying"

@@ -11,16 +11,18 @@ Ten minutes: a module that works, tested, heard in the simulator, then running o
 by JimOS's own checks as it is written (`tools/test_module_commands.py`); one that fails for you is JimOS's bug.
 
 **1. The SDK.** A folder with everything for building a module: the published headers, the export table, the
-toolchain's location, the host libraries for tests, and one command, `jimos-module`. Someone with a JimOS checkout
-makes one:
+Blackfin compiler, the host libraries for tests, the simulator, and one command, `jimos-module`. Each JimOS release
+has one to download for each system (`jimos-sdk-VERSION-macos-arm64.tar.gz`): unpack it anywhere. It needs `python3`
+and a C compiler for the tests (on a Mac, `xcode-select --install`). Someone with a JimOS checkout makes one:
 
 ```sh
 ./jimos sdk export ~/jimos-sdk        # or `./jimos sdk path`: build/sdk, made or refreshed as needed
 ```
 
-`jimos sdk export --help` lists what it holds. From then on you need no JimOS source tree to write, test and build.
-In a checkout you need no export either: `./jimos module new|test|build|info|push` do the same for a folder outside
-`modules/`, with the checkout's own SDK.
+`jimos sdk --help` lists what it holds. From then on you need no JimOS source tree to write, test and build. A
+module is built for the JimOS it runs on: use the SDK of the release on your unit (`jimos-module --help` ends with
+it). In a checkout you need no export either: `./jimos module new|test|build|info|push` do the same for a folder
+outside `modules/`, with the checkout's own SDK.
 
 **2. Scaffold it.**
 

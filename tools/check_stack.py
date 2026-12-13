@@ -38,11 +38,11 @@ CALLED = re.compile(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(')
 INDIRECT = "__indirect_call"
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)  # real paths, as the compiler records them (a checkout under /tmp is /private/tmp's)
-# In the SDK (tools/jimos_sdk.py: this file in DIR/tools beside DIR/sdk.json) the toolchain is where sdk.json says, the
+# In the SDK (tools/jimos_sdk.py: this file in DIR/tools beside DIR/sdk.json) the toolchain is where sdk.json says (DIR/toolchain), the
 # module ABI's header is DIR/include, and the module files' stack limits are DIR/lib/stacks.json's.
 SDK = os.path.join(ROOT, "sdk.json")
 if os.path.exists(SDK):
-    TOOLS = os.path.join(json.load(open(SDK))["toolchain"], "bin", "bfin-elf-")
+    TOOLS = os.path.join(ROOT, json.load(open(SDK))["toolchain"], "bin", "bfin-elf-")
 else:
     TOOLS = os.path.join(ROOT, ".cache/toolchain/bfin/bin/bfin-elf-")
 

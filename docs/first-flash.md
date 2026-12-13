@@ -29,6 +29,13 @@ python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 `release` checks the package against every S2 rule first. Only
 `build/release/JIMOS.OP1` goes to the OP-1.
 
+The module SDK of the same release, for authors to download:
+`./jimos sdk package` writes `build/sdk-package/jimos-sdk-VERSION-SYSTEM-CPU.tar.gz`,
+its `.sha256`, and `jimos-sdk-VERSION-toolchain-source.tar`, the source of the
+compiler it carries, which is published beside it (GPL). It refuses an SDK that
+holds a path of this computer's or would not run on another; then it proves the
+download unpacked elsewhere, with a stock PATH. One per system: run it on each.
+
 `jimos-os` carries the bundled modules as files and writes them into the
 storage's `modules/` folder at its first start (ADR 0018). Two other images
 install the same way:

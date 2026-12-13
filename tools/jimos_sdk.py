@@ -5,6 +5,12 @@ no JimOS source tree.
 usage:
   jimos sdk export [DIR]   the SDK into DIR (default build/sdk), from this tree's builds (made first if needed)
   jimos sdk path           where the default one is, exported first if it is missing or older than its sources
+  jimos sdk package        the SDK as a download, for this computer's system and processor, into build/sdk-package/:
+                           jimos-sdk-VERSION-SYSTEM-CPU.tar.gz and its .sha256, built from the `sdk` preset (no
+                           debug information, macOS 13 on), refused if any file holds a path of this computer's; and
+                           jimos-sdk-VERSION-toolchain-source.tar, the source of the compiler it carries (the GPL's
+                           and the LGPL's terms: published beside it). Then unpacked outside the tree and checked
+                           as `check` does, by the oldest python3 this computer has
   jimos sdk check          the default one current; then one exported afresh into a temporary folder outside the tree,
                            and with it alone `jimos-module new` for every type an author writes, each built for the
                            unit and its file read back (scripts/check.sh; tests/test_module_scaffold.py does the
@@ -17,6 +23,8 @@ usage:
                            modules); a table of which pass, and why each of the others doesn't. About half a minute; not in scripts/check.sh. 1 if any fails
 
 What DIR holds:
+  toolchain/                the Blackfin compiler, assembler and linker a module's build uses (GCC, binutils: their
+                            licences and source in toolchain/SOURCES), from scripts/bootstrap-toolchain.sh's build
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
   include/jim/...           the published headers: the contract (module.h) and the libraries a module may call
                             (jim/dsp/*.h, jim/gfx.h, jim/path.h, jim/iso.h, jim/spline.h, jim/ui.h and the jim/input.h it
@@ -43,16 +51,19 @@ What DIR holds:
                             moved.c (the moved-state check `jimos-module build` runs)
   test/include/             the engine runner and its scenarios ("jim/runtime/runner.h", "jim/scenarios.h")
   tools/                    mkjmod.py, check_stack.py, check_modules.py, jimos_module_sdk.py
-  sdk.json                  JimOS's commit and ABI, the Blackfin toolchain's location, this computer's C compiler,
-                            the folder a running `jimos sim` watches
+  sdk.json                  JimOS's version, commit and ABI, the toolchain's folder (toolchain), the C compiler
+                            for tests (cc), and in an SDK exported from a checkout, the folder its `jimos sim`
+                            watches
   README                    the commands, in short
 
 The SDK belongs to the JimOS it was exported from (ABI 1 until 1.0.0: every module is rebuilt with the OS).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -63,6 +74,23 @@ DEFAULT = ROOT / "build" / "sdk"
 HOST = ROOT / "build" / "host"
 BFIN = ROOT / "build" / "bfin-sim"
 TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
+TOOLCHAIN_SRC = ROOT / ".cache" / "toolchain" / "src"
+PACKAGES = ROOT / "build" / "sdk-package"  # not build/release/: that is the unit's packages (SAFETY.md S5)
+GCC_VERSION = "14.2.0"  # scripts/bootstrap-toolchain.sh's
+# What of the toolchain a module's build runs: the compiler (jimos-module build) and its cc1, assembler and headers;
+# ld, ar and objdump (mkjmod); readelf and objdump (check_stack). Nothing else is carried.
+TOOLCHAIN_PARTS = ["bin/bfin-elf-gcc", "bin/bfin-elf-ld", "bin/bfin-elf-ar", "bin/bfin-elf-objdump",
+                   "bin/bfin-elf-readelf", "bfin-elf/bin/as", f"libexec/gcc/bfin-elf/{GCC_VERSION}/cc1",
+                   f"lib/gcc/bfin-elf/{GCC_VERSION}/include", f"lib/gcc/bfin-elf/{GCC_VERSION}/include-fixed"]
+# The compiler's source, published beside a package (scripts/bootstrap-toolchain.sh downloads each), and the
+# licence files the package carries in toolchain/SOURCES/
+TOOLCHAIN_SOURCES = ["binutils-2.43.1.tar.xz", f"gcc-{GCC_VERSION}.tar.xz", f"gcc-{GCC_VERSION}/gmp-6.2.1.tar.bz2",
+                     f"gcc-{GCC_VERSION}/mpfr-4.1.0.tar.bz2", f"gcc-{GCC_VERSION}/mpc-1.2.1.tar.gz"]
+LICENCES = {"binutils-COPYING3": "binutils-2.43.1/COPYING3", "gcc-COPYING3": f"gcc-{GCC_VERSION}/COPYING3",
+            "gcc-COPYING.RUNTIME": f"gcc-{GCC_VERSION}/COPYING.RUNTIME",
+            "gmp-COPYING.LESSERv3": f"gcc-{GCC_VERSION}/gmp-6.2.1/COPYING.LESSERv3",
+            "mpfr-COPYING.LESSER": f"gcc-{GCC_VERSION}/mpfr-4.1.0/COPYING.LESSER",
+            "mpc-COPYING.LESSER": f"gcc-{GCC_VERSION}/mpc-1.2.1/COPYING.LESSER"}
 HEADERS = {  # published: the contract and the libraries (tools/check_layers.py: what a module may include)
     "core/engine/include": ["jim/module.h", "jim/expression_host.h"],  # the second: for a module's tests (E283)
     "core/dsp/include": None,  # every jim/dsp/*.h
@@ -96,6 +124,9 @@ README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
   bin/jimos-module test DIR       its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
                                   simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
   bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once
+
+It needs python3 and a C compiler for the tests (`cc`: on a Mac, xcode-select --install); the Blackfin compiler is
+in toolchain/.
 
 From a JimOS checkout, `jimos module build|test|push|install DIR` use this SDK for a folder outside the tree, and push
 or install to the unit (--target device).
@@ -165,6 +196,7 @@ def sources() -> list[Path]:
     """What the SDK is made from: if any is newer than its sdk.json, it is made again."""
     out = [ROOT / "tools" / t for t in TOOLS + ["jimos_sdk.py", "gen_exports.py", "stack_calls.json"]]
     out += [ROOT / "core" / "os" / "exports.def", ROOT / "core" / "os" / "exports.list"]
+    out.append(TOOLCHAIN / "bin" / "bfin-elf-gcc")  # a toolchain built again: copied again
     for base in HEADERS:
         out += list((ROOT / base).rglob("*.h"))
     out += [ROOT / "tests" / "support" / s for s in SUPPORT + SUPPORT_WHEN_THERE]
@@ -185,16 +217,18 @@ def stale(out: Path) -> bool:
     return any(p.exists() and p.stat().st_mtime > made for p in sources())
 
 
-def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
-    """`host_only`: no Blackfin part (no stack table: it builds for the simulator and tests, not the unit), and nothing
-    built: the host build `host` must hold the libraries already (the scaffold's ctest, tests/test_module_scaffold.py)."""
+def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = "host", portable: bool = False) -> int:
+    """`host_only`: no Blackfin part (no toolchain, no stack table: it builds for the simulator and tests, not the
+    unit), and nothing built: the host build `host` must hold the libraries already (the scaffold's ctest,
+    tests/test_module_scaffold.py). `preset`: the host build made and read (`sdk` for a package). `portable`: nothing
+    of this checkout's named in sdk.json (a package)."""
     if host_only:
         pass
     elif not (TOOLCHAIN / "bin" / "bfin-elf-gcc").exists():
         return fail("no Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
     else:
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
-        build("host", [*HOST_LIBS, "jimos-sim", "jim_sim_seed", "jim_test_seeds"])
+        build(preset, [*HOST_LIBS, "jimos-sim", "jim_sim_seed", "jim_test_seeds"])
         build("bfin-sim", ["jimos-os-empty"])
     if out.exists():
         shutil.rmtree(out)
@@ -238,17 +272,47 @@ def export(out: Path, host_only: bool = False, host: Path = HOST) -> int:
                         'exec python3 -I "$(dirname "$0")/../tools/jimos_module_sdk.py" "$@"\n')
     launcher.chmod(0o755)
     (out / "README").write_text(README)
+    if not host_only:
+        copy_toolchain(out / "toolchain")
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
     abi = int(next(line.split()[2].rstrip("u") for line in (ROOT / "core/engine/include/jim/module.h").read_text()
                    .splitlines() if line.startswith("#define JIM_MODULE_ABI_VERSION")))
-    config = {"jimos": commit.stdout.strip() or "unknown", "abi": abi, "toolchain": str(TOOLCHAIN.resolve()),
-              "host_cc": "cc", "sim_modules": str(host / "sim-modules"), "sim": str(host / "platform/sim/jimos-sim")}
+    config = {"version": os_version(), "jimos": commit.stdout.strip() or "unknown", "abi": abi,
+              "toolchain": "toolchain", "host_cc": "cc"}
+    if not portable:
+        config["sim_modules"] = str(host / "sim-modules")
     if host_only:
         config["host_only"] = True
     (out / "sdk.json").write_text(json.dumps(config, indent=2) + "\n")  # last: it marks the SDK whole
     n = len(tool("gen_exports").read_def())
     say(f"{out}: JimOS {config['jimos']}, ABI {abi}, {n} exports; bin/jimos-module builds a module anywhere")
     return 0
+
+
+def os_version() -> str:
+    """JIM_OS_VERSION (jim/os.h): the JimOS release an SDK belongs to."""
+    return next(line.split('"')[1] for line in (ROOT / "core/os/include/jim/os.h").read_text().splitlines()
+                if line.startswith("#define JIM_OS_VERSION"))
+
+
+def copy_toolchain(to: Path) -> None:
+    """TOOLCHAIN_PARTS of the bootstrapped toolchain, and its licences and where its source is (toolchain/SOURCES)."""
+    for part in TOOLCHAIN_PARTS:
+        src, dst = TOOLCHAIN / part, to / part
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+    (to / "SOURCES").mkdir()
+    for name, rel in LICENCES.items():
+        shutil.copyfile(TOOLCHAIN_SRC / rel, to / "SOURCES" / name)
+    (to / "SOURCES" / "README").write_text(
+        f"The Blackfin toolchain in this folder: GNU binutils 2.43.1 and GCC {GCC_VERSION} (the C compiler), with\n"
+        "GMP 6.2.1, MPFR 4.1.0 and MPC 1.2.1 linked into the compiler. Their licences are beside this file.\n\n"
+        "Their complete source is jimos-sdk-VERSION-toolchain-source.tar, published beside this SDK's package:\n"
+        "the upstream releases, unchanged, and the script that builds this toolchain from them\n"
+        "(bootstrap-toolchain.sh, JimOS's scripts/).\n")
 
 
 def ensure(out: Path = DEFAULT) -> Path:
@@ -267,8 +331,20 @@ def check() -> int:
     hardware, the stack), then its kind and its capabilities read back from its header. The types side by side. (Each
     type's own tests and its session in the simulator: tests/test_module_scaffold.py, a ctest a type.)"""
     import tempfile
-    from concurrent.futures import ThreadPoolExecutor
     ensure()
+    with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-") as tmp:
+        work = Path(tmp).resolve()
+        if ROOT in work.parents:
+            return fail(f"the temporary folder {work} is inside the tree: the check must run outside it")
+        status = export(work / "sdk")
+        return status or prove(work / "sdk", work)
+
+
+def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
+    """`check`'s half after the SDK is in place: with nothing but `sdk`'s bin/jimos-module (in `env`: a package is
+    proved with a stock computer's PATH), every type's scaffold built and read back, and PROOF copied out, built and
+    tested, side by side, in the folder `work`."""
+    from concurrent.futures import ThreadPoolExecutor
     scaffolds = tool("jimos_module_sdk").SCAFFOLDS
 
     def one(kind: str) -> str | None:
@@ -277,8 +353,8 @@ def check() -> int:
         capabilities = ", ".join(scaffolds[kind]["capabilities"])
         jmod = folder / "build" / f"com.example.{name.replace('_', '-')}-0.1.0.jmod"
         for step in (["new", name, "--kind", kind, str(folder)], ["build", str(folder)], ["info", str(jmod)]):
-            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), *step], capture_output=True, text=True,
-                                  cwd=work)
+            done = subprocess.run([str(sdk / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+                                  cwd=work, env=env)
             text = done.stdout + done.stderr
             if done.returncode or (step[0] == "build" and "the unit's" not in text):
                 return f"jimos-module {step[0]} ({kind}) failed:\n{text}"
@@ -296,8 +372,8 @@ def check() -> int:
         folder = work / PROOF.name
         shutil.copytree(PROOF, folder, ignore=shutil.ignore_patterns("build", "*.actual.png"))
         for step in (["build", str(folder)], ["test", str(folder)]):
-            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), *step], capture_output=True, text=True,
-                                  cwd=work)
+            done = subprocess.run([str(sdk / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+                                  cwd=work, env=env)
             text = done.stdout + done.stderr
             if done.returncode:
                 return f"jimos-module {step[0]} of {PROOF.name}, copied out, failed:\n{text}"
@@ -307,17 +383,10 @@ def check() -> int:
             return f"jimos-module test of {PROOF.name}, copied out: {len(ran)} of its {tests} tests and sessions ran:\n{text}"
         return None
 
-    with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-") as tmp:
-        work = Path(tmp).resolve()
-        if ROOT in work.parents:
-            return fail(f"the temporary folder {work} is inside the tree: the check must run outside it")
-        status = export(work / "sdk")
-        if status:
-            return status
-        with ThreadPoolExecutor() as pool:
-            proof = pool.submit(copied_out)
-            problems = [p for p in pool.map(one, scaffolds) if p]
-            proved = proof.result()
+    with ThreadPoolExecutor() as pool:
+        proof = pool.submit(copied_out)
+        problems = [p for p in pool.map(one, scaffolds) if p]
+        proved = proof.result()
     if problems:
         sys.stderr.write("\n".join(problems) + "\n")
         return fail(f"{len(problems)} of the scaffold's {len(scaffolds)} types failed with the SDK alone")
@@ -328,6 +397,92 @@ def check() -> int:
         "alone, outside the tree")
     say(f"modules/{PROOF.name}, copied out beside it, built and passed its tests and its sessions with the SDK alone")
     return 0
+
+
+def machine() -> str:
+    """SYSTEM-CPU, a package's name's end: macos-arm64, linux-x64..."""
+    system = {"Darwin": "macos"}.get(platform.system(), platform.system().lower())
+    cpu = {"x86_64": "x64", "AMD64": "x64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    return f"{system}-{cpu}"
+
+
+def leaks(folder: Path) -> list[str]:
+    """Each file of `folder` holding a path of this computer's: the checkout's or the home folder's."""
+    marks = {str(ROOT).encode(), str(ROOT.resolve()).encode(), str(Path.home()).encode()}
+    return [str(f.relative_to(folder)) for f in sorted(folder.rglob("*"))
+            if f.is_file() and any(m in f.read_bytes() for m in marks)]
+
+
+def too_new(folder: Path) -> list[str]:
+    """On a Mac, each program of `folder` that needs a macOS newer than 13, or a library outside the system's (one of
+    Homebrew's, say): it would not run on another Mac."""
+    if platform.system() != "Darwin":
+        return []
+    out = []
+    for f in sorted(folder.rglob("*")):
+        if not f.is_file() or f.suffix in (".a", ".o", ".h", ".py", ".jmod", ".bin", ".json") or \
+                not os.access(f, os.X_OK) or f.read_bytes()[:4] not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+            continue
+        loads = subprocess.run(["otool", "-l", str(f)], capture_output=True, text=True).stdout.split()
+        minos = [loads[i + 1] for i, w in enumerate(loads) if w == "minos"]
+        if any(tuple(int(x) for x in v.split(".")) > (13, 0) for v in minos):
+            out.append(f"{f.relative_to(folder)}: macOS {minos[0]} on")
+        libs = subprocess.run(["otool", "-L", str(f)], capture_output=True, text=True).stdout.splitlines()[1:]
+        for lib in libs:
+            path = lib.split()[0]
+            if not path.startswith(("/usr/lib/", "/System/")):
+                out.append(f"{f.relative_to(folder)}: links {path}")
+    return out
+
+
+def package() -> int:
+    """The SDK as a download (`jimos sdk package`): exported from the `sdk` preset, refused if it would not run on
+    another computer, packed with its checksum and the toolchain's source beside it, then unpacked outside the tree and
+    proved (`prove`) with a stock computer's PATH."""
+    import tarfile
+    import tempfile
+    name = f"jimos-sdk-{os_version()}-{machine()}"
+    with tempfile.TemporaryDirectory(prefix="jimos-sdk-package-") as tmp:
+        work = Path(tmp).resolve()
+        sdk = work / name
+        status = export(sdk, host=ROOT / "build" / "sdk-host", preset="sdk", portable=True)
+        if status:
+            return status
+        problems = [f"{f}: holds a path of this computer's" for f in leaks(sdk)] + too_new(sdk)
+        if problems:
+            sys.stderr.write("\n".join(problems) + "\n")
+            return fail(f"{len(problems)} problems: {name} would not run on another computer, or would tell about this one")
+        PACKAGES.mkdir(parents=True, exist_ok=True)
+        archive = PACKAGES / f"{name}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(sdk, arcname=name, filter=lambda i: None if "__pycache__" in i.name else _owned(i))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (PACKAGES / f"{archive.name}.sha256").write_text(f"{digest}  {archive.name}\n")
+        source = PACKAGES / f"jimos-sdk-{os_version()}-toolchain-source.tar"
+        with tarfile.open(source, "w") as tar:
+            for rel in TOOLCHAIN_SOURCES:
+                tar.add(TOOLCHAIN_SRC / rel, arcname=f"{source.stem}/{Path(rel).name}", filter=_owned)
+            tar.add(ROOT / "scripts" / "bootstrap-toolchain.sh", arcname=f"{source.stem}/bootstrap-toolchain.sh",
+                    filter=_owned)
+        say(f"{archive.relative_to(ROOT)}: {archive.stat().st_size >> 20} MB, sha256 {digest}")
+        say(f"{source.relative_to(ROOT)}: {source.stat().st_size >> 20} MB, the toolchain's source, published beside it")
+        # Proved as a downloader has it: unpacked elsewhere, with a stock computer's PATH (on a Mac: the system's
+        # python3 and cc, nothing of Homebrew's), by the bin/jimos-module it carries
+        out = work / "unpacked"
+        out.mkdir()
+        with tarfile.open(archive) as tar:
+            tar.extractall(out, filter="data")
+        env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(work), "TMPDIR": str(work)}
+        python = subprocess.run(["python3", "--version"], capture_output=True, text=True, env=env).stdout.strip()
+        say(f"proving the package unpacked in {out}, with {python} and PATH {env['PATH']}")
+        return prove(out / name, out, env)
+
+
+def _owned(info):
+    """A packed file belongs to nobody of this computer's."""
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    return info
 
 
 def check_all() -> int:
@@ -395,16 +550,18 @@ def main(args: list[str]) -> int:
     if args == ["check", "--all"]:
         return check_all()
     if any(a.startswith("-") for a in args[1:]):  # `export --help` once made an SDK in a folder called --help
-        return fail(f"no option {next(a for a in args[1:] if a.startswith('-'))}: export [DIR] | path | "
+        return fail(f"no option {next(a for a in args[1:] if a.startswith('-'))}: export [DIR] | path | package | "
                     "check [--all]")
     if args[0] == "export" and len(args) <= 2:
         return export(Path(args[1]).resolve() if len(args) == 2 else DEFAULT)
     if args[0] == "check" and len(args) == 1:
         return check()
+    if args[0] == "package" and len(args) == 1:
+        return package()
     if args[0] == "path" and len(args) == 1:
         print(ensure())
         return 0
-    return fail(f"usage: jimos sdk export [DIR] | path | check [--all]\n{__doc__}")
+    return fail(f"usage: jimos sdk export [DIR] | path | package | check [--all]\n{__doc__}")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,17 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "JIM_WERROR": "ON" }
     },
     {
+      "name": "sdk",
+      "displayName": "The module SDK's package, its host half (tools/jimos_sdk.py): no debug information, no path of this computer's, macOS 13 on",
+      "inherits": "host",
+      "binaryDir": "${sourceDir}/build/sdk-host",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_FLAGS": "-ffile-prefix-map=${sourceDir}/=",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0"
+      }
+    },
+    {
       "name": "bfin-sim",
       "displayName": "Blackfin build, tests and benchmarks in the instruction simulator",
       "generator": "Ninja",
@@ -19,6 +30,7 @@
   ],
   "buildPresets": [
     { "name": "host", "configurePreset": "host" },
+    { "name": "sdk", "configurePreset": "sdk" },
     { "name": "bfin-sim", "configurePreset": "bfin-sim" }
   ],
   "testPresets": [
