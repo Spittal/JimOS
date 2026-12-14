@@ -4,8 +4,8 @@
 #   GCC (C)   freestanding compiler + libgcc, no libc
 #   sim       GDB's Blackfin instruction simulator (bfin-elf-run), for cycle benches
 #
-#   scripts/bootstrap-toolchain.sh          build (finished steps are skipped)
-#   scripts/bootstrap-toolchain.sh --clean  wipe build dirs and install (keeps downloads)
+#   jimos bootstrap           build (finished steps are skipped)
+#   jimos bootstrap --clean   wipe build dirs and install (keeps downloads)
 #
 # Two macOS pitfalls, both found and documented by the op1-sdk project:
 #   1. the simulator must be compiled at -O0: clang -O2 miscompiles its decoder

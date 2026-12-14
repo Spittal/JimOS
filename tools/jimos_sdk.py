@@ -13,18 +13,18 @@ usage:
                            as `check` does, by the oldest python3 this computer has
   jimos sdk check          the default one current; then one exported afresh into a temporary folder outside the tree,
                            and with it alone `jimos-module new` for every type an author writes, each built for the
-                           unit and its file read back (scripts/check.sh; tests/test_module_scaffold.py does the
+                           unit and its file read back (jimos check; tests/test_module_scaffold.py does the
                            simulator's half, a ctest a type); and one of this tree's modules (modules/metronome)
                            copied out beside it, built and tested there with the SDK alone: its C tests (the module
                            host among them) and its session against its goldens, among the test modules
   jimos sdk check --all    the measure of "a module copied out of this repository builds and passes its tests with
                            the SDK alone" (docs/plans/modules-equal.md): EVERY folder of modules/ copied out beside a
                            freshly exported SDK, built and tested there with it alone (its C tests, then its sessions among the test
-                           modules); a table of which pass, and why each of the others doesn't. About half a minute; not in scripts/check.sh. 1 if any fails
+                           modules); a table of which pass, and why each of the others doesn't. About half a minute; not in jimos check. 1 if any fails
 
 What DIR holds:
   toolchain/                the Blackfin compiler, assembler and linker a module's build uses (GCC, binutils: their
-                            licences and source in toolchain/SOURCES), from scripts/bootstrap-toolchain.sh's build
+                            licences and source in toolchain/SOURCES), from tools/bootstrap-toolchain.sh's build
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
   include/jim/...           the published headers: the contract (module.h) and the libraries a module may call
                             (jim/dsp/*.h, jim/gfx.h, jim/path.h, jim/iso.h, jim/spline.h, jim/ui.h and the jim/input.h it
@@ -76,13 +76,13 @@ BFIN = ROOT / "build" / "bfin-sim"
 TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
 TOOLCHAIN_SRC = ROOT / ".cache" / "toolchain" / "src"
 PACKAGES = ROOT / "build" / "sdk-package"  # not build/release/: that is the unit's packages (SAFETY.md S5)
-GCC_VERSION = "14.2.0"  # scripts/bootstrap-toolchain.sh's
+GCC_VERSION = "14.2.0"  # tools/bootstrap-toolchain.sh's
 # What of the toolchain a module's build runs: the compiler (jimos-module build) and its cc1, assembler and headers;
 # ld, ar and objdump (mkjmod); readelf and objdump (check_stack). Nothing else is carried.
 TOOLCHAIN_PARTS = ["bin/bfin-elf-gcc", "bin/bfin-elf-ld", "bin/bfin-elf-ar", "bin/bfin-elf-objdump",
                    "bin/bfin-elf-readelf", "bfin-elf/bin/as", f"libexec/gcc/bfin-elf/{GCC_VERSION}/cc1",
                    f"lib/gcc/bfin-elf/{GCC_VERSION}/include", f"lib/gcc/bfin-elf/{GCC_VERSION}/include-fixed"]
-# The compiler's source, published beside a package (scripts/bootstrap-toolchain.sh downloads each), and the
+# The compiler's source, published beside a package (tools/bootstrap-toolchain.sh downloads each), and the
 # licence files the package carries in toolchain/SOURCES/
 TOOLCHAIN_SOURCES = ["binutils-2.43.1.tar.xz", f"gcc-{GCC_VERSION}.tar.xz", f"gcc-{GCC_VERSION}/gmp-6.2.1.tar.bz2",
                      f"gcc-{GCC_VERSION}/mpfr-4.1.0.tar.bz2", f"gcc-{GCC_VERSION}/mpc-1.2.1.tar.gz"]
@@ -228,7 +228,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
     if host_only:
         pass
     elif not (TOOLCHAIN / "bin" / "bfin-elf-gcc").exists():
-        return fail("no Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
+        return fail("no Blackfin toolchain (tools/bootstrap-toolchain.sh)")
     else:
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
         build(preset, [*HOST_LIBS, "jimos-sim", "jim_sim_seed", "jim_test_seeds"])
@@ -315,7 +315,7 @@ def copy_toolchain(to: Path) -> None:
         "GMP 6.2.1, MPFR 4.1.0 and MPC 1.2.1 linked into the compiler. Their licences are beside this file.\n\n"
         "Their complete source is jimos-sdk-VERSION-toolchain-source.tar, published beside this SDK's package:\n"
         "the upstream releases, unchanged, and the script that builds this toolchain from them\n"
-        "(bootstrap-toolchain.sh, JimOS's scripts/).\n")
+        "(bootstrap-toolchain.sh, JimOS's tools/).\n")
 
 
 def ensure(out: Path = DEFAULT) -> Path:
@@ -490,7 +490,7 @@ def package() -> int:
         with tarfile.open(source, "w") as tar:
             for rel in TOOLCHAIN_SOURCES:
                 tar.add(TOOLCHAIN_SRC / rel, arcname=f"{source.stem}/{Path(rel).name}", filter=_owned)
-            tar.add(ROOT / "scripts" / "bootstrap-toolchain.sh", arcname=f"{source.stem}/bootstrap-toolchain.sh",
+            tar.add(ROOT / "tools" / "bootstrap-toolchain.sh", arcname=f"{source.stem}/bootstrap-toolchain.sh",
                     filter=_owned)
         say(f"{archive.relative_to(ROOT)}: {archive.stat().st_size >> 20} MB, sha256 {digest}")
         say(f"{source.relative_to(ROOT)}: {source.stat().st_size >> 20} MB, the toolchain's source, published beside it")

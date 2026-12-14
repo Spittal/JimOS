@@ -121,7 +121,7 @@ host only `test_tape` fails; the mixer's old case fails on the same change.
   them).
 - `test_graph`, `test_sound_format`, `test_modfile` and the core's sessions move onto them; their goldens are made
   again, each PNG looked at.
-- `scripts/check.sh --device` runs the core's Blackfin tests; a module's run only if its folder asks.
+- `./jimos check --device` runs the core's Blackfin tests; a module's run only if its folder asks.
 
 ### 5. Every module's tests in its folder
 
@@ -129,7 +129,7 @@ host only `test_tape` fails; the mixer's old case fails on the same change.
   them), built with the SDK alone.
 - A module's session runs with the module under test and the test modules, not the bundled set; a session about one
   particular other module loads it and says why.
-- `scripts/check.sh` checks a module here as any author's CI would: its manifest, its build, its own tests.
+- `./jimos check` checks a module here as any author's CI would: its manifest, its build, its own tests.
 
 ## Order
 

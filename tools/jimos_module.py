@@ -348,7 +348,7 @@ def cmd_test(args: list[str]) -> int:
     status = test_on("host", HOST, folder)
     if "--device" in args:
         if not has_toolchain():
-            return usage_exit("--device needs the Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
+            return usage_exit("--device needs the Blackfin toolchain (jimos bootstrap)")
         status |= test_on("bfin-sim", BFIN, folder)
     return status
 
@@ -380,7 +380,7 @@ def cmd_build(args: list[str]) -> int:
         say(f"modules/{folder.name}: checks failed; nothing written")
         return 1
     if not has_toolchain():
-        return usage_exit("the Blackfin build needs its toolchain (scripts/bootstrap-toolchain.sh)")
+        return usage_exit("the Blackfin build needs its toolchain (jimos bootstrap)")
     say(f"modules/{folder.name}: {library} for the Blackfin, and the image it is built into")
     build_targets("bfin-sim", BFIN, [library, "jimos-os-empty"])  # mkjmod measures the stack against it
     say("the stack's worst case with it (docs/plans/audio-stack.md)")
@@ -448,7 +448,7 @@ def cmd_bench(args: list[str]) -> int:
     if len(names) != 1:
         fail("usage: jimos module bench DIR|FILE.jmod [--out RUN.json]")
     if not has_toolchain():
-        return usage_exit("bench needs the Blackfin toolchain (scripts/bootstrap-toolchain.sh)")
+        return usage_exit("bench needs the Blackfin toolchain (jimos bootstrap)")
     jmod = bench_file(names[0])
     if not jmod.is_file():
         fail(f"no module file at {jmod}")

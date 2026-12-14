@@ -2,7 +2,7 @@
 """Generate core/dsp/src/tables.c and fft_tables.c: the lookup tables shared by host and device.
 
 Tables are generated once and committed, so the Mac build and the Blackfin
-build read exactly the same numbers (bit-exact output depends on it). scripts/check.sh
+build read exactly the same numbers (bit-exact output depends on it). jimos check
 runs `gen_tables.py --check` to catch hand edits.
 
 usage: gen_tables.py [--check]

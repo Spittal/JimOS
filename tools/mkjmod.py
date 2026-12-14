@@ -99,7 +99,7 @@ PLANNED = ("output-set",)
 #
 # The one table of it: tools/check_modules.py and mkjmod refuse a key the module's type doesn't have, `jimos module
 # info` prints a type's settings with the defaults filled in, and docs/modules.md's "The manifest by type" is written
-# from it (tools/check_modules.py --write-docs; scripts/check.sh checks the two agree).
+# from it (tools/check_modules.py --write-docs; jimos check checks the two agree).
 COMMON_REQUIRED = {
     "schema": "1",
     "id": "reverse-DNS, lower case, stable for ever: `org.example.hum`",

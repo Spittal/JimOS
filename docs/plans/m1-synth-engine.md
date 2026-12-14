@@ -145,7 +145,7 @@ to M2's developer experience.
 | Quality | all M1.4 targets met |
 | Bit-exact | golden hashes identical on host and simulator |
 | L1 | within budget (M1.2) |
-| Safety | `scripts/check.sh --device` green |
+| Safety | `./jimos check --device` green |
 
 ## Not in M1
 

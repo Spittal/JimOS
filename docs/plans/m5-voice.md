@@ -234,7 +234,7 @@ or any change to `process`.
 2. Build `voice.h` (settings, pool, voice, tick) and its allocator tests.
 3. Port `sub`, then `sine`, with new goldens and the bench.
 4. Once the contract has the flag and the events: the T2 page with the Platform lane, then UI sessions.
-5. Write the experiment entry, run `scripts/check.sh --device`, and merge.
+5. Write the experiment entry, run `./jimos check --device`, and merge.
 
 ## Open questions for the owner
 

@@ -1,5 +1,5 @@
 # Cross-compile for the OP-1's ADSP-BF524 with the toolchain from
-# scripts/bootstrap-toolchain.sh. Test programs run in GDB's Blackfin
+# jimos bootstrap. Test programs run in GDB's Blackfin
 # simulator through CTest's cross-compiling emulator hook.
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR bfin)

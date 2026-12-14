@@ -91,7 +91,7 @@ commands"). The proposal as written:
 > - It writes only SDRAM and L1 (through memory DMA).
 > - It never writes NAND, OTP, or an I²C register.
 > - The I²C allowlist and the S8 panel rules are compiled into every image as
->   today, and `scripts/check.sh` checks images sent this way like installed
+>   today, and `./jimos check` checks images sent this way like installed
 >   ones.
 > - An image run from RAM must pass the gate's boot and panel checks in op1emu
 >   (no install, so no NAND check). It is gone at the next power-on.
@@ -130,5 +130,5 @@ are governed by S4's allowlist.
 - A crash shows a crash screen, and `jimos crash` explains it.
 - `jimos run` puts a new build on the unit in under 10 seconds with no hands
   on it, and `jimos log` streams its log.
-- Every item is logged in docs/experiments, and `scripts/check.sh --device`
+- Every item is logged in docs/experiments, and `./jimos check --device`
   passes.

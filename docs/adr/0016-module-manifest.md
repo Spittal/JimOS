@@ -3,7 +3,7 @@
 **Status:** accepted 2026-12-08 (the owner: a JSON manifest, as package managers have, and "some package manager
 features like versioning"; "a very rudimentary package manager as part of the CLI"; accepted: "You can change ADR 16
 to accepted"). **Landed (E214, 2026-12-08):** section 1's `module.json` in every module folder, checked against the
-compiled descriptors by `scripts/check.sh`; each module's tests in its folder; section 5's `jimos module list`, `info`,
+compiled descriptors by `./jimos check`; each module's tests in its folder; section 5's `jimos module list`, `info`,
 `test`, `check` and `build` up to the `.jmod` (its header and the loader's verbs are M4.5's) ([modules.md](../modules.md)).
 
 ## Context
@@ -124,7 +124,7 @@ pinned by commit, as Open-XY's is.
 ## Consequences
 
 - Every module folder gets a `module.json`, the built-in ones included, so `jimos module list` and the stack utility
-  can show every module the same way. `scripts/check.sh` checks them against the descriptors.
+  can show every module the same way. `./jimos check` checks them against the descriptors.
 - The descriptor in C stays what the unit runs; JSON is a build input and a tool's output only.
 - The `.jmod` header, `install` to a unit and the live loader's checks wait for M4.5 (module files) and M4.6
   (isolation). Before then, `module.json`, its check, `info` and `list` over the built-in modules can land.

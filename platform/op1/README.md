@@ -13,7 +13,7 @@ through this directory.
 | `src/nand_read.c`, `src/nand_write.c` | S3 | The NAND controller. Blocks 0–131 are never programmed or erased; the storage area (132–4095) only as well-formed YAFFS2 pages. |
 | `src/rtc.c` | S11 | The real-time clock: the date and time, set when the owner asks. |
 
-`tools/check_safety.py` (in `scripts/check.sh`) enforces the boundaries. A change to how the panel or I²C start-up
+`tools/check_safety.py` (in `./jimos check`) enforces the boundaries. A change to how the panel or I²C start-up
 is played is run first on the unit with the owner; a change to the NAND driver's checks needs the owner's approval
 (S3, S8).
 

@@ -1,4 +1,4 @@
-# The core's cycle benchmarks: programs run in the Blackfin simulator by `scripts/check.sh --device`, their lines kept
+# The core's cycle benchmarks: programs run in the Blackfin simulator by `jimos check --device`, their lines kept
 # by tools/check_device.py and read by `jimos perf sim` (tools/perf.py: a line's first fields are its key). The core's
 # only (E404): a module's cost is `jimos module bench`, below.
 #

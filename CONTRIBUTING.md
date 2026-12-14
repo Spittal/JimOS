@@ -9,7 +9,7 @@ Thanks for helping build a future for the OP-1.
 
 ## Workflow
 
-1. Run `scripts/check.sh` before opening a pull request; `--device` too if you
+1. Run `./jimos check` before opening a pull request; `--device` too if you
    touched anything under `core/`, `modules/` or `platform/bfin-sim/`.
 2. One topic per pull request. Changes to SAFETY.md, `tools/check_safety.py` or
    `platform/op1/panel_sequence.def` go in their own pull request, with evidence.

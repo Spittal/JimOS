@@ -102,9 +102,9 @@ HAL header lands.
   and push a module, on the sim or the unit, as tool calls. Device commands
   follow SAFETY.md S5 exactly as the CLI's do.
 - **Fast checks, in tiers.**
-  - `scripts/check.sh --quick` runs in under 30 s: build, unit tests and sim
+  - `./jimos check --quick` runs in under 30 s: build, unit tests and sim
     UI tests for what changed.
-  - `scripts/check.sh` and `--device` stay the full gates.
+  - `./jimos check` and `--device` stay the full gates.
 - **Docs that agents read.** AGENTS.md at the root, plus a short AGENTS.md in
   the module template (the ABI, the real-time rules, how to test). The module
   API docs are generated from the headers, so they can't drift.

@@ -4,7 +4,7 @@
 The logo is the owner's face (white pixel line art: middle-parted hair, glasses, a nose with a bump, a smile) and
 "JimOS" in letters after GT Cinetype (Grilli Type): monoline strokes and curves built from straight facets, as the
 cinema subtitling laser it comes from could only cut straight lines. This file is the logo's source: edit the art
-here and rerun the tool. `--check` (scripts/check.sh) catches hand edits; `--png out.png [scale]` draws it to look at.
+here and rerun the tool. `--check` (jimos check) catches hand edits; `--png out.png [scale]` draws it to look at.
 
 usage: gen_logo.py [--check | --png out.png [scale]]
 """

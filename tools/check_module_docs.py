@@ -14,12 +14,12 @@ For docs/modules.md and AGENTS.md:
   - every `--kind NAME` and every type the first page's table offers is one tools/jimos_module_sdk.py scaffolds, and
     every scaffolded type is in that table;
   - every `jimos module VERB`, `jimos-module VERB` and `jimos sdk VERB` is a verb the command has;
-  - every path it names in the tree (modules/..., tools/..., docs/..., core/..., tests/..., scripts/...) exists;
+  - every path it names in the tree (modules/..., tools/..., docs/..., core/..., tests/..., bench/...) exists;
   - no line of the guide is over 120 characters outside a table or the generated reference.
 
 The commands themselves are run by tools/test_module_commands.py; this checks that the guide still names them.
 
-usage: check_module_docs.py     (scripts/check.sh; under 0.2 s)
+usage: check_module_docs.py     (jimos check; under 0.2 s)
 Exit status: 0 all exist, 1 something doesn't (each is said, with its line).
 """
 from __future__ import annotations
@@ -103,7 +103,7 @@ def main() -> int:
                 for capability in re.findall(r'"([a-z-]+)"', line.split("[", 1)[1]):
                     if capability not in capabilities:
                         said(f"the capability \"{capability}\" isn't one (tools/mkjmod.py)")
-            for path in re.findall(r"(?<![A-Za-z0-9_/.~<-])((?:modules|tools|docs|core|tests|scripts|platform|bench)"
+            for path in re.findall(r"(?<![A-Za-z0-9_/.~<-])((?:modules|tools|docs|core|tests|platform|bench)"
                                    r"/[A-Za-z0-9_./-]*[A-Za-z0-9_])", line):
                 if "<" in line[line.find(path) + len(path):][:1] or "*" in line[line.find(path) + len(path):][:2]:
                     continue  # modules/<dir>/..., tests/ui/*.jss

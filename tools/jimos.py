@@ -4,6 +4,15 @@
 Targets: the simulator (jimos-sim, the whole OS on this computer, headless) and the device (over USB, libusb). Not every verb reaches every target yet.
 
 usage:
+  jimos check [--device [--full] [--modules]] [--all]
+                                           the gates, run before every commit (tools/check.py; --help says
+                                           what each tier runs): --device too when core/ changed, --all at
+                                           milestones and before a release. There is no CI
+  jimos worktree NAME | --remove NAME      a git worktree for a parallel agent: ../jimos-NAME on branch
+                                           lane/NAME (tools/worktree.py; docs/parallel.md)
+  jimos bootstrap [--clean]                build the Blackfin toolchain into .cache/toolchain
+                                           (tools/bootstrap-toolchain.sh; finished steps are skipped)
+
   jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE). It, ui,
                                            screenshot and record load the modules `jimos module push --target sim`
                                            put in build/host/sim-modules (`jimos test` never does)
@@ -896,6 +905,12 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm, "clock": clock}
+    if verb == "check":
+        return tool("check").main(args)
+    if verb == "worktree":
+        return tool("worktree").main(args)
+    if verb == "bootstrap":
+        return subprocess.run(["bash", str(ROOT / "tools" / "bootstrap-toolchain.sh"), *args]).returncode
     if verb not in ("sim", "ui", "screenshot", "record", "watch", "test", "device", "module", "sdk", "perf",
                     *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")

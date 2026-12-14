@@ -41,7 +41,7 @@ jimos device release --force                          # break another holder's c
 ```
 
 **Who you are.** The holder's name is `$JIMOS_AGENT` if set, otherwise the checkout's directory name. Each
-worktree made by `scripts/worktree.sh` is `jimos-NAME`, so agents in worktrees get distinct names without setting
+worktree made by `./jimos worktree` is `jimos-NAME`, so agents in worktrees get distinct names without setting
 anything. The main checkout is `jimos`: the platform lane's.
 
 **One holder, several processes.** One holder's processes share the claim: following the log in one process
@@ -99,8 +99,8 @@ merged, remove it and delete its branch: the repository goes back to one checkou
 lanes' worktrees and branches were folded into `main` and removed).
 
 ```sh
-scripts/worktree.sh drums             # ../jimos-drums on a new branch lane/drums from main
-scripts/worktree.sh --remove drums    # when merged (then: git branch -d lane/drums)
+./jimos worktree drums             # ../jimos-drums on a new branch lane/drums from main
+./jimos worktree --remove drums    # when merged (then: git branch -d lane/drums)
 ```
 
 The script links the main checkout's git-ignored `.cache` (the Blackfin toolchain), `local` (TE material and the
@@ -109,7 +109,7 @@ builds into its own `build/`, so builds don't mix.
 
 **Merging.**
 1. Rebase on `main`.
-2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` changed. A change to a module alone
+2. Run `./jimos check`, and also `./jimos check --device` when `core/` changed. A change to a module alone
    doesn't need it: the Blackfin simulator is a tool its author may use (AGENTS.md, "Writing a module").
 3. Push to `main`, as AGENTS.md says.
 
@@ -123,7 +123,7 @@ always yours to add.
 
 | Lane | Owns | Uses the unit? |
 |---|---|---|
-| **Platform** (the main checkout) | `platform/op1/`, `op1.ld`, `tools/` for the device (`op1_usb.py`, `device_lock.py`, `mkldr.py`, `mkpkg.py`), `scripts/`, the safety files (with the owner, SAFETY.md) | **yes**: holds the unit and runs other lanes' device checks |
+| **Platform** (the main checkout) | `platform/op1/`, `op1.ld`, `tools/` for the device (`op1_usb.py`, `device_lock.py`, `mkldr.py`, `mkpkg.py`, `check.py`, `bootstrap-toolchain.sh`), the safety files (with the owner, SAFETY.md) | **yes**: holds the unit and runs other lanes' device checks |
 | **Core / ABI** | `core/engine` (`module.h`: the module ABI), `core/os`, `core/hal/include` (with Platform for the device side) | no: the simulator |
 | **UI kit** | `core/ui`, `core/gfx` | no |
 | **Tooling** | `tools/jimos.py`'s simulator verbs, `platform/sim`, `platform/host`, module files and `jimos push` on the host side, `jimos new/dev` | no |

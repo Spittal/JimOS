@@ -54,7 +54,7 @@ it (2026-12-11). Every image made for the owner bumps `JIM_OS_VERSION`, and its 
 is tagged `v<version>`, the package attached; only the images the owner picks become releases.
 
 **Before a release, from the release commit (E95):**
-- `scripts/check.sh --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
+- `./jimos check --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
   no warning; what changed, tried on the unit).
 - A release that changes the panel or I²C start-up (SAFETY.md S8) was run first on the unit with the owner, from a
   cold boot.
@@ -63,7 +63,7 @@ is tagged `v<version>`, the package attached; only the images the owner picks be
 
 **At a big milestone only** (the owner, 2026-12-07: "reserve those for big milestones"), or when a release changes
 how the image starts, restarts, uses memory or the caches (crt0, op1.ld, the crash and watchdog code, the cache
-setup), also `scripts/check.sh --all` (everything, changed or not, every module's tests with it) and:
+setup), also `./jimos check --all` (everything, changed or not, every module's tests with it) and:
 - Four safety-net images, each run from RAM on the unit (`./jimos run
   build/bfin-sim/platform/op1/<image>.ldr`), must bring the unit back by
   themselves into the installed image, within about 15 s. Each must be

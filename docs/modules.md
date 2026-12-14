@@ -234,10 +234,10 @@ before it calls a module is its type and its capabilities, all from `module.json
 file's header). A type may have settings of its own, plain keys in `module.json`; none has one today.
 
 A key that no module has is refused, and so is a setting of
-another type, by `jimos module check`, `jimos module build` and `scripts/check.sh`; the message lists the keys the
+another type, by `jimos module check`, `jimos module build` and `./jimos check`; the message lists the keys the
 type does have. `jimos module info` prints a module's settings with the defaults filled in. This reference is
 written from the tools' own table (`tools/mkjmod.py`, `TYPES`): `python3 -I tools/check_modules.py --write-docs`
-after changing it, and `scripts/check.sh` fails when the two differ.
+after changing it, and `./jimos check` fails when the two differ.
 
 <!-- the manifest by type: written by tools/check_modules.py --write-docs from tools/mkjmod.py -->
 Every `module.json` has these keys:
@@ -416,7 +416,7 @@ there: no empty function, no placeholder name.
   them by their index (`.params = { [MY_PARAM_GAIN] = { "gain", 0 } }`) and leave the rest out. `"-"` is no longer
   a convention: the core would show a control called "-", so `jimos module build` and the tree's check refuse it.
   A module may name none at all.
-- **Checked before the unit:** `jimos module build` (mkjmod) and `scripts/check.sh` (tools/check_modules.py) apply
+- **Checked before the unit:** `jimos module build` (mkjmod) and `./jimos check` (tools/check_modules.py) apply
   the same rule to the compiled descriptor, so a module the core would refuse is refused at build, with the reason.
 - **`process`** is for a type with audio:
   - a synth, a drum, an effect, an input, a clock, a tape, a mixer and a recorder must have one;
@@ -1445,8 +1445,8 @@ of where it is kept, and JimOS's own modules are held to nothing more.
 
 In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_test`, labelled `module:<dir>`. They
 run on the host with `ctest --preset host`, and for the Blackfin in its instruction simulator (`./jimos module test
-modules/<dir> --device`; `SHARDS_BFIN K` splits a long one). `scripts/check.sh` runs a module's tests when its folder
-changed since they last passed, and every module's with `--all`. `scripts/check.sh --device` is the core's run (its
+modules/<dir> --device`; `SHARDS_BFIN K` splits a long one). `./jimos check` runs a module's tests when its folder
+changed since they last passed, and every module's with `--all`. `./jimos check --device` is the core's run (its
 tests, its benchmarks, its test modules): no module's Blackfin test is part of it.
 
 A module's tests link no other module. An effect's test takes its input from the generated test signal
@@ -1655,7 +1655,7 @@ with your module and runs it before a module file is written. A module whose sta
 `jimos sdk check` proves the whole of this on one of the tree's modules: `modules/metronome` copied out beside a
 freshly exported SDK, built there, its C tests and its session passed with the SDK alone (about 3 s).
 `jimos sdk check --all` does it for every folder of `modules/`, C tests and sessions, and prints which pass (about
-half a minute; not in `scripts/check.sh`).
+half a minute; not in `./jimos check`).
 
 ## JimOS's own modules: the tree's `modules/`
 
@@ -1684,7 +1684,7 @@ modules/<dir>/
 ```
 
 `build` writes `build/modules/<id>-<version>.manifest.json` and `.descriptor.json`, then the `.jmod` with
-`tools/mkjmod.py`. `scripts/check.sh` checks every folder's `module.json` against its compiled descriptor
+`tools/mkjmod.py`. `./jimos check` checks every folder's `module.json` against its compiled descriptor
 (`tools/check_modules.py`). It also scaffolds every type `jimos module new` writes and builds each for the unit
 with a freshly exported SDK alone, outside the tree (`jimos sdk check`); the ctests `test_module_scaffold_KIND`
 play each in the simulator; `tools/test_module_commands.py` runs every command of this guide's first section but

@@ -202,7 +202,7 @@ if(JIM_TARGET STREQUAL "host")
         set_tests_properties(ui_${name} PROPERTIES LABELS ui TIMEOUT 60)
     endforeach()
     # A module folder's own sessions (modules/<dir>/tests/ui/*.jss, goldens beside them in golden/), one test a
-    # folder, labelled as the module's: `jimos module test DIR` and scripts/check.sh run them, `jimos test` (the
+    # folder, labelled as the module's: `jimos module test DIR` and jimos check run them, `jimos test` (the
     # core's sessions above) doesn't. Each runs as an author's would (tools/jimos_module_sdk.py, `test`): the module's
     # file in the simulator's modules folder when it starts.
     foreach(manifest IN LISTS jim_module_manifests)
@@ -238,7 +238,7 @@ endif()
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the
 # tree, built with an SDK exported for the host, its own tests run, pushed into a folder the simulator watches, put at
 # its type's place and used there (host only). One test a type, so they run side by side. Labelled `scaffold`:
-# scripts/check.sh runs them when what they read changed (tools/check_changed.py), and all of them with --all.
+# jimos check runs them when what they read changed (tools/check_changed.py), and all of them with --all.
 if(JIM_TARGET STREQUAL "host")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)

@@ -100,7 +100,7 @@ module: the module hears its input itself.
 9. **Module settings** (built as an ABI 6 amendment, 2026-12-04: `settings`, `setting()`, `JIM_EVENT_SETTING`)
    folded into ABI 7 as they are.
 10. **ABI 7:** `JIM_MODULE_ABI_VERSION` 7, every in-tree module rebuilt; `docs/plans/m4-modules.md` and the module
-    template updated; the Blackfin tests and benchmarks run (`scripts/check.sh --device --full`).
+    template updated; the Blackfin tests and benchmarks run (`./jimos check --device --full`).
 11. **Documentation for module developers** (the owner, 2026-12-04: the full docs come later; this must not be missed
     there). Written with ABI 7, in `docs/plans/m4-modules.md` now and carried into the module developers' guide (M8):
     - **The flow:** state down, actions up (props in, events out); a module never writes shared state and never asks

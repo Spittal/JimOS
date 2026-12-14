@@ -3,7 +3,7 @@
 restore) with the transport
 faked: which requests each verb sends on --target device, and that the unit's claim is checked
 before anything else touches the unit (docs/parallel.md; SAFETY.md S5). No USB; run by
-scripts/check.sh."""
+jimos check."""
 from __future__ import annotations
 
 import contextlib

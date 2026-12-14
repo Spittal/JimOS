@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Blackfin tests and the cycle benchmark (scripts/check.sh --device), skipping what can't have changed.
+"""The Blackfin tests and the cycle benchmark (jimos check --device), skipping what can't have changed.
 
 The simulator is deterministic: a test whose program (its ELF), the simulator and the command are the same bytes as
 when it last passed gives the same result, so it isn't run again (the owner, 2026-12-04: test what changed; the whole

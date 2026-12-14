@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""A check run only when what it reads changed since it last passed (scripts/check.sh).
+"""A check run only when what it reads changed since it last passed (jimos check).
 
 The commit check runs the core's checks every time. A check of something else (one module's tests, the scaffold's,
 a tool's own self-test) says what it reads, and is skipped while those files are the bytes it last passed on: the way
 tools/check_device.py skips a Blackfin test whose program didn't change. The record is build/checked/NAME, one hash a
-check; no record, or `scripts/check.sh --all`, and it runs.
+check; no record, or `jimos check --all`, and it runs.
 
 What this gives up, on purpose (the owner, 2026-12-12): a change to the core that breaks one module's test or session
-is found at the next `scripts/check.sh --all`, not at the commit. The core's own tests, on the test modules, are what
+is found at the next `jimos check --all`, not at the commit. The core's own tests, on the test modules, are what
 must catch a core change; a module's tests are its author's.
 
 usage: check_changed.py run NAME PATH... -- COMMAND...   run COMMAND unless every PATH is as when NAME last passed
@@ -70,7 +70,7 @@ def run(args: list[str]) -> int:
     name, paths, command = args[0], args[1:cut], args[cut + 1:]
     before = digest(paths)
     if same(name, before):
-        print(f"{name}: what it reads is unchanged since it last passed: skipped (scripts/check.sh --all runs it)")
+        print(f"{name}: what it reads is unchanged since it last passed: skipped (jimos check --all runs it)")
         return 0
     record(name).unlink(missing_ok=True)
     status = subprocess.run(command, cwd=ROOT).returncode

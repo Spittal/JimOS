@@ -1,7 +1,7 @@
 # The stack limit: no overflow on the audio path
 
 **Status:** a plan, proposed 2026-12-08 (the owner chose it from Open-XY's ideas; ADR 0016 uses its numbers). Built
-the same day for the image (E200): `tools/check_stack.py` in `scripts/check.sh`; the module part (a `.jmod`'s depth,
+the same day for the image (E200): `tools/check_stack.py` in `./jimos check`; the module part (a `.jmod`'s depth,
 the reserve) waits for M8. Answered: no handler pushes RETI, so handlers don't nest (the check fails if one does);
 frames are read from the prologues, since the compiler's figure leaves out 60-80 bytes a function on the Blackfin.
 
@@ -23,7 +23,7 @@ crash to find. Modules from outside (ADR 0016) make it worse: their depth is unk
 
 ## What we build
 
-`tools/check_stack.py`, run by `scripts/check.sh` on the Blackfin build:
+`tools/check_stack.py`, run by `./jimos check` on the Blackfin build:
 
 1. **Every function's frame.** Compile the Blackfin build with `-fcallgraph-info=su` (GCC 10 and later; we use 14.2):
    each unit writes its functions' stack use and calls. It changes no generated code (2026-12-08: `gears.c` compiled
@@ -62,5 +62,5 @@ refuses a module deeper than that, with the reason. That reserve becomes part of
 
 ## Done when
 
-`scripts/check.sh` fails a build whose worst case doesn't fit, names the path, and its figure sits above the unit's
+`./jimos check` fails a build whose worst case doesn't fit, names the path, and its figure sits above the unit's
 measured least free on a heavy project.

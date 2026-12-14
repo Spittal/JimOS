@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the unit's claim (tools/device_lock.py), in a temporary lock directory; run by scripts/check.sh."""
+"""Tests of the unit's claim (tools/device_lock.py), in a temporary lock directory; run by jimos check."""
 from __future__ import annotations
 
 import importlib.util

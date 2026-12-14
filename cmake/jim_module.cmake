@@ -7,8 +7,8 @@
 # on the host natively, on Blackfin in the instruction simulator (sharded K ways there: tests/CMakeLists.txt,
 # "Shards"). Each gets the labels `unit` and `module:<dir>`, so `jimos module test modules/<dir>` runs exactly its
 # module's tests (ctest -L '^module:<dir>$'). The test includes "support/test.h" (tests/support, shared) as before.
-# The core's runs never include it (the owner, 2026-12-12: every module equal): `scripts/check.sh` runs a module's
-# tests when its folder changed, `scripts/check.sh --device` is the core's tests, benchmarks and test modules, and
+# The core's runs never include it (the owner, 2026-12-12: every module equal): `jimos check` runs a module's
+# tests when its folder changed, `jimos check --device` is the core's tests, benchmarks and test modules, and
 # `jimos module test DIR [--device]` runs a module's whenever its author wants them.
 # SKIP_BFIN "why": the host's test only, none in the Blackfin simulator (--device, --full), the reason said at configure
 # time: for a module being reworked, undone when the rework lands.

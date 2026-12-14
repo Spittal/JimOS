@@ -8,7 +8,7 @@
  * A check every module passes, wherever it lives: `jimos module build` and the SDK's `jimos-module build` compile
  * this file with the module and run it before a module file is written (JIM_MOVED_MODULE: its descriptor's name);
  * in a JimOS tree it is also each module's test moved_<dir>, on the host and in the Blackfin simulator
- * (tests/CMakeLists.txt), so `jimos module test DIR` and scripts/check.sh run it. It asks nothing of the core: the
+ * (tests/CMakeLists.txt), so `jimos module test DIR` and jimos check run it. It asks nothing of the core: the
  * transport it gives is the test support's quiet one.
  */
 #include "jim/module.h"

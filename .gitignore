@@ -27,7 +27,7 @@
 __pycache__/
 *.pyc
 
-# A worktree's links to the main checkout's .cache, local and docs/research (scripts/worktree.sh) are
+# A worktree's links to the main checkout's .cache, local and docs/research (jimos worktree) are
 # symlinks, which the directory patterns above don't match: hence the patterns without a slash.
 
 # Local logs

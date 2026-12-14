@@ -41,23 +41,23 @@ If a task seems to need anything else the rules cover, stop and ask.
 | You are | Work in | Read | Your gate |
 |---|---|---|---|
 | Writing or changing a module | its folder | docs/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
-| Changing the core | `core/`, `tests/` | docs/architecture.md | `scripts/check.sh --device` |
+| Changing the core | `core/`, `tests/` | docs/architecture.md | `./jimos check --device` |
 | Drawing a screen, UI | the simulator | docs/drawing.md, docs/plans/ui-kit.md | sessions and their goldens |
 | Changing a driver | `platform/op1` | SAFETY.md, the chip's manual | the above, then the unit |
-| At a milestone or a release | | docs/first-flash.md | `scripts/check.sh --all` |
+| At a milestone or a release | | docs/first-flash.md | `./jimos check --all` |
 
 ## The gates
 
-There is no CI. These scripts, run here, are the gates.
+There is no CI. These commands, run here, are the gates.
 
-- **`scripts/check.sh`, before every commit** (about 7 s warm). The core's checks, always: the safety scan,
+- **`./jimos check`, before every commit** (about 7 s warm). The core's checks, always: the safety scan,
   layering, generated tables, both builds, the core's C tests and sessions, every manifest, the export table, the
   L1 budget, the stack. Anything else only when what it reads changed since it last passed: a module's tests and
   sessions (its folder), the scaffold's tests, the SDK alone, the tools' self-tests.
-- **`scripts/check.sh --device`, when `core/` changed** (15 s with nothing to run, about 40 s after a core change).
+- **`./jimos check --device`, when `core/` changed** (15 s with nothing to run, about 40 s after a core change).
   Also the core's tests and benchmarks in the Blackfin simulator, only the programs whose bytes changed. A change to
   a module alone doesn't need it.
-- **`scripts/check.sh --all`, at milestones and before a release** (about 3.5 minutes). Everything, changed or not:
+- **`./jimos check --all`, at milestones and before a release** (about 3.5 minutes). Everything, changed or not:
   every module's tests, on the host and in the Blackfin simulator. A core change that breaks one module's test is
   found here, not at the commit: the core's own tests, on the test modules, are what must catch a core change.
 - **`./jimos module build DIR`, for any module, anyone's.** The requirements, the same for every module: the
@@ -70,7 +70,7 @@ A check that fails stops you: read its exit status directly, and never chain a c
 ## Git
 
 - In the main checkout, commit and push to `main` as you see fit: no branch, no worktree, no need to ask. Before a
-  commit: `scripts/check.sh` passes (`--device` too when `core/` changed) and the experiment log
+  commit: `./jimos check` passes (`--device` too when `core/` changed) and the experiment log
   (docs/experiments/README.md) is current.
 - A change to SAFETY.md, docs/safety-in-full.md, `tools/check_safety.py` or `panel_sequence.def` goes in a dedicated
   commit that explains the change and its evidence. Allowlist and read entries may go with the code that needs them,
@@ -82,7 +82,7 @@ A check that fails stops you: read its exit status directly, and never chain a c
 
 ## Working in parallel
 
-Only an agent working beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its branch once
+Only an agent working beside another takes a worktree (`./jimos worktree NAME`), removed with its branch once
 merged. Read [docs/parallel.md](docs/parallel.md) first: lanes own files, and the module ABI is frozen.
 
 - **The unit has one holder at a time.** Every `--target device` command takes or renews the claim and is refused
@@ -179,7 +179,7 @@ Good to know before you write one (docs/modules.md has the rest):
 `./jimos --help` lists every one. The daily ones:
 
 ```sh
-scripts/check.sh [--device | --all]                 # the gates (above)
+./jimos check [--device | --all]                    # the gates (above)
 ./jimos test [NAME...]                              # the core's sessions (tests/ui/*.jss), against goldens
 ./jimos module list | info DIR | test DIR | build DIR | bench DIR | new NAME
 ./jimos ui --do "press drum; turn enc1 5"           # what is on screen, as JSON

@@ -16,7 +16,7 @@ usage:
   jimos perf capture RUN.json [--for SECONDS] [--after SECONDS] [--label TEXT]
         follow the unit's log for SECONDS (default 45: four reports), then as read
   jimos perf sim [--out RUN.json] [--build DIR] [--only core]
-        the cycle benchmark's figures from the last `scripts/check.sh --device` (--only core: the ones the baseline,
+        the cycle benchmark's figures from the last `jimos check --device` (--only core: the ones the baseline,
         bench/baseline/core-sim.json, keeps; bench/ holds the core's benchmarks only since E404: a module's figures
         are `jimos module bench DIR --out RUN.json`, a run like these)
   jimos perf diff BEFORE.json AFTER.json [--all]
@@ -223,7 +223,7 @@ def main(args):
     if verb == "sim":
         build = Path(option(rest, "--build", str(ROOT / "build" / "bfin-sim")))
         if not (build / "check-device-record.json").exists():
-            sys.exit("jimos perf: no benchmark record: run scripts/check.sh --device first")
+            sys.exit("jimos perf: no benchmark record: run jimos check --device first")
         only = option(rest, "--only", "")
         return finish(rest, "simulator cycles" + (", the core's benchmarks" if only == "core" else ""),
                       parse_bench(build, only == "core"))

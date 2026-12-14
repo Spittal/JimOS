@@ -26,7 +26,7 @@ graphics, so read the PDF's pages too).
 | Effects and LFO | `modules/delay`, `modules/reverb`, `modules/lfo` | a delay and a reverb; one LFO once modulation exists |
 
 Module lanes work in the simulator only, each in its own worktree
-(`scripts/worktree.sh`); the Platform lane holds the unit, does device checks,
+(`./jimos worktree`); the Platform lane holds the unit, does device checks,
 reviews and merges.
 
 ## Order

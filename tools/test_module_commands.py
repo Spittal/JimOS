@@ -25,13 +25,13 @@ itself adds to the manifest it hands over, and nothing ran the command. So this 
   the tables agree: the scaffold has every type of tools/mkjmod.py's TYPES or says why not, and the scaffold's test and
   its ctest list name the same types
 
-It needs the Blackfin toolchain (`jimos module build` makes the unit's file), so scripts/check.sh runs it in its
+It needs the Blackfin toolchain (`jimos module build` makes the unit's file), so jimos check runs it in its
 Blackfin part, in the default tier: what breaks these commands is a change to a tool, and a tool's change runs only
 that tier. The three groups run side by side (only the first uses cmake).
 
 It takes about 5 s, so with --if-changed it is skipped when everything it reads is the bytes that last passed (the
 tools, modules/TREE, the headers and test support the SDK exports, the build files, the simulator and the Blackfin
-image: the way tools/check_device.py skips a test whose program didn't change). scripts/check.sh runs it so, and whole
+image: the way tools/check_device.py skips a test whose program didn't change). jimos check runs it so, and whole
 with --device.
 
 usage: test_module_commands.py [-v] [--if-changed]     -v: every command and its output
@@ -291,7 +291,7 @@ def read_by_it() -> str:
 
 def main() -> int:
     if not (ROOT / ".cache" / "toolchain" / "bfin" / "bin" / "bfin-elf-gcc").exists():
-        print("test_module_commands: no Blackfin toolchain (scripts/bootstrap-toolchain.sh): skipped")
+        print("test_module_commands: no Blackfin toolchain (jimos bootstrap): skipped")
         return 0
     before = read_by_it()
     if "--if-changed" in sys.argv and STAMP.exists() and STAMP.read_text().strip() == before:
