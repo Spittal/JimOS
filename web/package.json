@@ -10,7 +10,8 @@
     "dev": "npm run gen && astro dev",
     "build": "npm run gen && astro build",
     "check": "npm run gen && astro check && node --test scripts/*.test.mjs",
-    "db:migrate:local": "cf d1 migrations apply 00000000-0000-4000-8000-00000000d1d1 --local",
+    "db:migrate:local": "cf d1 migrations apply 260c6e47-8d4e-49f8-bec9-4e87871e35a9 --local",
+    "db:migrate": "cf d1 migrations apply 260c6e47-8d4e-49f8-bec9-4e87871e35a9",
     "registry": "node scripts/registry.mjs"
   },
   "dependencies": {
