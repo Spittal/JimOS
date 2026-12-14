@@ -8,7 +8,7 @@ import Row from "../../components/Row.astro";
 import BoardMap from "../../components/BoardMap.astro";
 import BoardParts from "../../components/BoardParts.astro";
 import { NAV, FURTHER_READING } from "../../lib/docs-nav.ts";
-import { REPO, docUrl } from "../../lib/docs-paths.mjs";
+import { docUrl } from "../../lib/docs-paths.mjs";
 import "../../styles/doc.css";
 
 export async function getStaticPaths() {
@@ -22,7 +22,6 @@ const { Content, headings } = await render(entry);
 const h1 = headings.find((h) => h.depth === 1)?.text ?? (id.split("/").pop() || "JimOS");
 const toc = headings.filter((h) => h.depth === 2);
 const title = h1;
-const source = `${REPO}/blob/main/${entry.filePath?.replace(/^\.\.\//, "")}`;
 
 ---
 <Base title={title}>
@@ -46,7 +45,6 @@ const source = `${REPO}/blob/main/${entry.filePath?.replace(/^\.\.\//, "")}`;
       {id === "hardware" && (<><BoardMap /><BoardParts /></>)}
 
 
-      <p class="mt-12 max-w-measure font-px text-px2"><a class="text-dim no-underline hover:text-bright" href={source}>EDIT THIS PAGE ON GITHUB</a></p>
     </div>
 
     {toc.length > 2 && (
