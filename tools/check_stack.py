@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The stack's worst case, from the compiler's call graph (docs/plans/audio-stack.md).
+"""The stack's worst case, from the compiler's call graph (docs/further-reading/plans/audio-stack.md).
 
 The Blackfin build is compiled with -fcallgraph-info=su (cmake/toolchain-bfin-elf.cmake): each unit writes a .ci file,
 every function's calls. This reads the ones linked into an image, joins them, and finds each root's deepest path. A
@@ -397,7 +397,7 @@ def main(argv):
         if pushed is None:
             continue  # not linked into this image
         if reti:
-            walk.problems.append(f"{name} pushes RETI (nests): not modelled; see docs/plans/audio-stack.md")
+            walk.problems.append(f"{name} pushes RETI (nests): not modelled; see docs/further-reading/plans/audio-stack.md")
         total, path = walk.deepest(h)
         results.append((name, total, pushed, path))
         if "nmi" in open(h.rsplit(":", 1)[0]).read().split(name)[0][-40:]:

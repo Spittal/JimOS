@@ -189,7 +189,7 @@ jim_make_test(test_store test_store.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES $
 # the song (E302; core/os/src/song.c): the multitrack's chunks and table, power cuts included
 jim_make_test(test_song test_song.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
               SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/store_nand.c ${jim_yaffs})
-# disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit
+# disk mode's disk (docs/further-reading/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit
 jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
               SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/disk.c ${PROJECT_SOURCE_DIR}/platform/op1/src/disk_scsi.c ${jim_yaffs})
 

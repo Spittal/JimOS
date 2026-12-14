@@ -1,5 +1,5 @@
 /*
- * The NAND, read only (M6 stage 4, docs/plans/m6-storage.md). SAFETY.md S3 lists this file among the read-only NAND
+ * The NAND, read only (M6 stage 4, docs/further-reading/plans/m6-storage.md). SAFETY.md S3 lists this file among the read-only NAND
  * files: it may touch the NAND flash controller (NFC) to read, and check_safety.py refuses in it any program, erase,
  * feature or OTP command and the controller's data-write and page-control registers. It also refuses, at run time,
  * any command outside its read list, before anything reaches the chip.

@@ -1,4 +1,4 @@
-/* The mixer (docs/plans/m5-mix.md): each multitrack track's level and pan, and the live sound, into one stereo
+/* The mixer (docs/further-reading/plans/m5-mix.md): each multitrack track's level and pan, and the live sound, into one stereo
  * signal. Kind JIM_MODULE_MIXER (ADR 0009), in the mixer slot. */
 #ifndef JIM_ENGINES_MIXER_H
 #define JIM_ENGINES_MIXER_H

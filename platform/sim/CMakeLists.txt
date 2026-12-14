@@ -1,4 +1,4 @@
-# jimos-sim: JimOS on this computer, headless (docs/plans/developer-experience.md).
+# jimos-sim: JimOS on this computer, headless (docs/further-reading/plans/developer-experience.md).
 # ADR 0018: no module is linked in, as none is into the unit's image. Every module is a file: the module built as a host
 # library, wrapped as a module file (tools/mkjmod.py host: the .jmod header, machine 1), and the bundled set gathered
 # into seed.bin (tools/mkseed.py), which the simulator seeds into its store's modules folder at start, as the unit does

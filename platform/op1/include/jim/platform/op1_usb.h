@@ -31,7 +31,7 @@ void jim_op1_usb_set_string(int index, const char *text);
 
 /* Enables the controller and connects to the bus (TE-BOOT's set-up). */
 void jim_op1_usb_start(void);
-/* The USB plan's step 0 (docs/plans/usb-audio.md): ask for high speed at the bus reset (before jim_op1_usb_start).
+/* The USB plan's step 0 (docs/further-reading/plans/usb-audio.md): ask for high speed at the bus reset (before jim_op1_usb_start).
  * At high speed only the vendor interface is offered. */
 void jim_op1_usb_high_speed(int on);
 /* 1 if the last bus reset negotiated high speed (HS_MODE, HRM p26-98). */
@@ -127,7 +127,7 @@ int jim_op1_usb_midi_send(const uint8_t message[3]);
 int jim_op1_usb_midi_ready(void);
 uint32_t jim_op1_usb_midi_count(int to_host);
 
-/* Disk mode (docs/plans/disk-mode.md): a mass storage interface (SCSI over bulk-only transport, endpoint 2) beside
+/* Disk mode (docs/further-reading/plans/disk-mode.md): a mass storage interface (SCSI over bulk-only transport, endpoint 2) beside
  * the vendor interface, in place of MIDI. `ops` answers the commands (disk_scsi.h's calls, in this order); null: back
  * to the usual configuration. Either way the device disconnects and, 200 ms later in jim_op1_usb_poll, connects again,
  * so the host reads the new configuration. */

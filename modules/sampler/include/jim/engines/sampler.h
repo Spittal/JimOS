@@ -1,5 +1,5 @@
 /*
- * The sampler (M5, docs/plans/m5-sampler.md): one mono recording, up to 12 s, played across the keyboard (C4 as
+ * The sampler (M5, docs/further-reading/plans/m5-sampler.md): one mono recording, up to 12 s, played across the keyboard (C4 as
  * recorded), with start and end points, a loop (off, forwards, ping-pong), reverse and tune. The mic key (or an orange
  * click) opens the sampling page: hold a key to record from the input (the capability "input"), from when it crosses the
  * threshold until the key is let go or the memory is full. With an input module as the input (the library), the host

@@ -1,5 +1,5 @@
 /*
- * The LFO (M5, docs/plans/m5-effects.md): a modulator. The host calls modulate() once a period (ADR 0009:
+ * The LFO (M5, docs/further-reading/plans/m5-effects.md): a modulator. The host calls modulate() once a period (ADR 0009:
  * every 32 frames), adds the offset it returns to the parameter it targets (params 2 and 3, the host's), and sends the
  * sum as an ordinary parameter event. The LFO itself is a phase and a shape:
  *

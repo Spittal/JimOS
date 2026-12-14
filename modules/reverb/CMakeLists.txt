@@ -1,4 +1,4 @@
-# The reverb (M5, docs/plans/m5-effects.md): a four-line feedback delay network, rooms to halls. Kind
+# The reverb (M5, docs/further-reading/plans/m5-effects.md): a four-line feedback delay network, rooms to halls. Kind
 # JIM_MODULE_EFFECT; its lines in bulk memory (SDRAM on the unit), read and written in bursts (jim/dsp/ring.h).
 add_library(jim_engine_reverb STATIC reverb.c)
 target_include_directories(jim_engine_reverb PUBLIC include)

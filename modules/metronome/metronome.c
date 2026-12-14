@@ -1,5 +1,5 @@
 /*
- * The metronome: the clock slot's module (ADR 0009; docs/plans/m5-time.md; the OP-1 guide 10.1-10.3, p. 32).
+ * The metronome: the clock slot's module (ADR 0009; docs/further-reading/plans/m5-time.md; the OP-1 guide 10.1-10.3, p. 32).
  *
  * The tempo: blue turns it a BPM a detent, shift + blue a tenth (10.2); the tempo key pressed on its page taps it:
  * the average of the last four intervals, rounded to a whole BPM, a gap of over 2 s starting again. 40-300 BPM (the
@@ -283,7 +283,7 @@ static JIM_COLD int animating(const void *state)
     return running(s);
 }
 
-/* The page (the owner, 2026-12-05; docs/plans/groove.md): the BPM huge, flashing on the bar's first beat; the
+/* The page (the owner, 2026-12-05; docs/further-reading/plans/groove.md): the BPM huge, flashing on the bar's first beat; the
  * bar as a tile a beat, the beat playing lit and fading over its length; under it the song's groove, a mark a
  * sixteenth moved by its timing and as tall as its velocity, the playhead sweeping over it; below, the UI kit's
  * blocks (the default look, the owner 2026-12-07: these cards were its model), one an encoder, the shift layer's while

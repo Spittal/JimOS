@@ -1,5 +1,5 @@
 /*
- * The LFO (M5, docs/plans/m5-effects.md): the module alone (its routing to a parameter is the host's). Each shape at
+ * The LFO (M5, docs/further-reading/plans/m5-effects.md): the module alone (its routing to a parameter is the host's). Each shape at
  * 0, 90, 180 and 270 degrees, the period, depth, retrigger, invariance to how the host splits its periods, and sync
  * to a clock.
  */

@@ -1,4 +1,4 @@
-# The sampler (M5, docs/plans/m5-sampler.md): one recording played across the keyboard. A synth-kind module that hears
+# The sampler (M5, docs/further-reading/plans/m5-sampler.md): one recording played across the keyboard. A synth-kind module that hears
 # the input (the capability "input") and records into its bulk memory; it draws its own screen (the UI kit).
 add_library(jim_engine_sampler STATIC sampler.c)
 target_include_directories(jim_engine_sampler PUBLIC include)

@@ -1,5 +1,5 @@
 /*
- * The UI kit (docs/plans/ui-kit.md): the widgets, layout and theme every
+ * The UI kit (docs/further-reading/plans/ui-kit.md): the widgets, layout and theme every
  * JimOS screen is built from, so modules look and behave alike.
  *
  * Every widget records what it drew (name, value as shown, bounds) in the
@@ -103,7 +103,7 @@ typedef struct jim_ui_row {
     uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
-/* Two lists side by side (the preset browser, docs/plans/m5-presets.md; the owner, 2026-12-02; the effects and modulators
+/* Two lists side by side (the preset browser, docs/further-reading/plans/m5-presets.md; the owner, 2026-12-02; the effects and modulators
  * lists on "add new", 2026-12-03): the left one narrow (2/5, wider for a long name, at most half; an
  * engine), the right one wide (its presets). `active` (0 left, 1 right) is the one orange scrolls: its selected row is
  * highlighted with the orange marker; the other's selected row stays highlighted, without it, and its text dim. The left
@@ -141,7 +141,7 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
 void jim_ui_set_load(int per_mille);
 
 /*
- * Blocks: the default look (the owner, 2026-12-07; docs/plans/ui-kit.md, "Blocks"). One block is one encoder's
+ * Blocks: the default look (the owner, 2026-12-07; docs/further-reading/plans/ui-kit.md, "Blocks"). One block is one encoder's
  * control, drawn as the metronome's cards were: a strip of the encoder's colour along its top, its label small and
  * dim, its value large in the encoder's colour, and a gauge along its bottom (a bar, a slider, dots...). Four make a
  * row, blue to orange. A page is two rows, each half the space above the bottom bar:
@@ -256,7 +256,7 @@ static inline jim_ui_hint jim_ui_note_hint(const char *text)
 {
     return (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_NONE, text, 0 };
 }
-/* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): the title small at the top, a line per
+/* A help pop-up as jim_ui_help (the help conventions: docs/further-reading/plans/ui-kit.md): the title small at the top, a line per
  * control, its icon then its text, its shift variant after it on the same line; the T keys in a row along the bottom
  * (the keys sit below the screen: "1: sound", shift's below). Lines that don't fit scroll: `scroll` is the first shown
  * (clamped), and an orange turn icon at the top right says so (the shell scrolls with orange, as every list). Records "help" (the title),

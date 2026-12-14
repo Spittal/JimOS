@@ -1,4 +1,4 @@
-# Gears' own screen (E157; docs/plans/engine-series.md): a clock movement, isometric, each encoder a part in its
+# Gears' own screen (E157; docs/further-reading/plans/engine-series.md): a clock movement, isometric, each encoder a part in its
 # colour (the owner, 2026-12-07, as the mockup, E176). Blue the shape (the driver, whose teeth are the wave), green
 # the cutoff (how many gears turn), white the detune (the train zig-zags out of line), orange the grind (the hub's
 # ring, sparks where teeth meet); with shift, blue the sub (the ring underneath), green the resonance (it fills the

@@ -19,7 +19,7 @@
    (read-only state, named actions, a reducer) without being dogmatic about it: it is what makes JimOS a stable
    platform to build on, because a new module can only ever do what any other module could, and every change to
    shared state can be tested as state in, request, state out. Where the code doesn't yet work this way it is a
-   debt to pay down ([plans/core-state.md](plans/core-state.md)), not a pattern to copy.
+   debt to pay down ([plans/core-state.md](further-reading/plans/core-state.md)), not a pattern to copy.
    What the OS shows and acts on follows the same way (ADR 0017, the owner 2026-12-08): facts are the core's
    *signals*, fed by whoever knows them (the state, the platform's jacks and battery); views read them as they draw
    and the screen is drawn again when any changed; what a change does beyond the screen is an *effect* registered
@@ -27,7 +27,7 @@
 7. **Audio first, the screen a close second** (the owner, 2026-12-07). Audio is never late: its interrupt preempts
    everything, and nothing may delay it. The screen comes right after, nearly as important: every animation steady at
    the panel's full rate, 42 a second (it refreshes at 42.3 Hz, E179), through one drawing system
-   ([drawing.md](drawing.md), [plans/display.md](plans/display.md)). So the screen takes every
+   ([drawing.md](drawing.md), [plans/display.md](further-reading/plans/display.md)). So the screen takes every
    resource audio doesn't need: the whole main loop between audio's interrupts (`FRAME_SHARE` 1, E170), L1 for
    drawing's hot code and state, the data cache written back for drawing's memory (E171). Storage, USB and the rest
    fit around the two; they wait, the picture doesn't. Don't hold the screen back "to be safe for audio" without a
@@ -35,7 +35,7 @@
    screen was choppy for it. When the two truly conflict (one L1 buffer, one cycle budget), audio wins, and the
    screen's cost is measured and logged so the trade is visible.
 8. **A solid core, and everything a module touches is a service** (the owner, 2026-12-09: "this is the whole
-   architecture"; [ADR 0020](adr/0020-module-capabilities-and-services.md)). The core owns the hardware, the shared
+   architecture"; [ADR 0020](https://github.com/Spittal/JimOS/issues/20)). The core owns the hardware, the shared
    state and the screen. A module is a file that reaches none of them directly: whatever it reads or asks for comes
    through a service in its config (`transport`, `time`, `power`, `input`, `output`, `radio`, `samples`, `log`,
    `storage`, `midi`...), each with the same three parts: state to read, requests the core checks and carries out,
@@ -78,7 +78,7 @@
 | `modules/<name>` | One instrument each; never another engine | dsp, engine |
 | `core/gfx` | Drawing: canvas, rectangles, the 5x7 font, formatting | itself |
 | `core/hal` | The hardware layer's interface (`jim/hal.h`, implemented by each platform) and the control names (`jim/input.h`) | gfx |
-| `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([ui-kit.md](plans/ui-kit.md)) | gfx, hal |
+| `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([ui-kit.md](further-reading/plans/ui-kit.md)) | gfx, hal |
 | `core/os` | The JimOS core: platforms drive it through `jim/os.h` (ADR 0006) | dsp, engine, gfx, hal, ui |
 | `platform/*` | Everything target-specific | anything |
 
@@ -106,13 +106,13 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
 - **Help and screens.** Up to four help lines; the core draws a standard screen
   from the parameters unless the module supplies `draw`: the UI kit's blocks, a
   row for the encoders and one for the shift layer, or the module's `visual`
-  above the encoders' row (docs/plans/ui-kit.md, "Blocks").
+  above the encoders' row (docs/further-reading/plans/ui-kit.md, "Blocks").
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
 - **Shared state is read, not written** (principles 6 and 8; ADR 0012, ADR 0020). A module reads the states of the
   services it was given (`config->transport->state`, `config->input->state`) and asks for changes through their
   requests; the core carries each as an action and its reducer applies them. It never holds a pointer it writes into the core through. ABI 6's doors (`clock_out`, the
-  multitrack's `cue`, `input_gain`) are gone ([plans/core-state.md](plans/core-state.md)). Don't add another.
+  multitrack's `cue`, `input_gain`) are gone ([plans/core-state.md](further-reading/plans/core-state.md)). Don't add another.
 
 ## Test tiers
 
@@ -148,5 +148,6 @@ because stalls are invisible here: run it on the unit in a real workload and rea
 
 ## Decisions
 
-Recorded in [docs/adr](adr/): one decision per file, never rewritten; a newer
-ADR supersedes an older one.
+Recorded as [GitHub issues labelled `decision`](https://github.com/Spittal/JimOS/issues?q=label%3Adecision), titled
+`ADR NNNN: ...`, where NNNN is the issue's number: ADR 0019 is #19. One decision an issue, closed once
+decided; a newer ADR supersedes an older one.

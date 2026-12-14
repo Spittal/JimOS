@@ -1262,7 +1262,7 @@ JIM_COLD static void describe(const jim_isolate_end *e, char *out, uint32_t max)
     }
 }
 
-/* Main loop only; its texts off the stack (the main loop's worst case: docs/plans/audio-stack.md). */
+/* Main loop only; its texts off the stack (the main loop's worst case: docs/further-reading/plans/audio-stack.md). */
 static struct {
     char text[128], line[64], reason[64], id[65];
 } said MAIN_LOOP_DATA;

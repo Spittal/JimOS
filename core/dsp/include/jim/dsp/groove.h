@@ -1,5 +1,5 @@
 /*
- * Groove: the feel of the song's sixteenths, timing and velocity (ADR 0014; docs/plans/groove.md).
+ * Groove: the feel of the song's sixteenths, timing and velocity (ADR 0014; docs/further-reading/plans/groove.md).
  *
  * The core holds one groove for the song, in the transport service's state (its `groove`, ADR 0020): a type and an
  * amount, resolved into a table over two beats of sixteenths. A sequencer reads it for each step it plays: how many ticks late

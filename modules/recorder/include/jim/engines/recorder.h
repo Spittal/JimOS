@@ -1,4 +1,4 @@
-/* The recorder (docs/plans/m5-mix.md, ADR 0009): one recording of the master, after its effects, on the COM key.
+/* The recorder (docs/further-reading/plans/m5-mix.md, ADR 0009): one recording of the master, after its effects, on the COM key.
  * Kind JIM_MODULE_RECORDER, in the recorder slot. */
 #ifndef JIM_ENGINES_RECORDER_H
 #define JIM_ENGINES_RECORDER_H

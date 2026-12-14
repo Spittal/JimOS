@@ -1,5 +1,5 @@
 /*
- * The clock's tick counting (clock.h; docs/plans/m5-time.md; ADR 0009).
+ * The clock's tick counting (clock.h; docs/further-reading/plans/m5-time.md; ADR 0009).
  *
  * A tick lasts 60 * 44100 / (BPM * 96) frames = 264,600,000 / (bpm_x100 * 96), held in Q16.16. The main loop does that
  * division when the tempo changes; the audio path only adds and compares, and turns its exact position into the

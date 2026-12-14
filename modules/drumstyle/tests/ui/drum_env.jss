@@ -1,4 +1,4 @@
-# Drum mode's T2, the dynamic envelope (E163; the OP-1 guide v2.2, 6.4 p.14; docs/plans/drum-envelope.md): its page
+# Drum mode's T2, the dynamic envelope (E163; the OP-1 guide v2.2, 6.4 p.14; docs/further-reading/plans/drum-envelope.md): its page
 # for the drum channel's instrument (the test drum, hit), the four encoders (attack, middle and release levels, the region), help, and the envelope kept
 # when the drum engine changes. Run: jimos module test drumstyle. Goldens: golden/drum-env-*.png, looked at before committing.
 

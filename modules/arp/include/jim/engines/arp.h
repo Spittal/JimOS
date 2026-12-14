@@ -1,4 +1,4 @@
-/* The arpeggiator (docs/plans/m5-time.md; the OP-1 guide 7.13-7.14, p. 21-22): the notes held, played one at a time
+/* The arpeggiator (docs/further-reading/plans/m5-time.md; the OP-1 guide 7.13-7.14, p. 21-22): the notes held, played one at a time
  * on the clock, with notes added by type. A note effect (JIM_MODULE_NOTE) before a synth's or a drum's source. */
 #ifndef JIM_ENGINES_ARP_H
 #define JIM_ENGINES_ARP_H

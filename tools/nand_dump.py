@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The storage area (NAND blocks 132-4095, the YAFFS2) read from a unit running jimos-os-nandread from RAM
-(M7 storage stage 2, docs/plans/m7-full-hardware.md). Reads only: vendor request 13 (os_main.c), served by the
+(M7 storage stage 2, docs/further-reading/plans/m7-full-hardware.md). Reads only: vendor request 13 (os_main.c), served by the
 read-only NAND driver. The output holds the owner's data (tapes, albums): it goes under local/ and is never committed.
 
 usage:

@@ -33,7 +33,7 @@ jim_bench(clock LIBS jim_os gcc) # the core's clock (core/os/src/clock.c): publi
 jim_bench(os_audio LIBS jim_os SOURCES ${no_store})
 # the same with every module isolated behind ops that call directly (E374): the core's glue around an isolated call
 jim_bench(os_audio_isolated SOURCE bench_os_audio.c LIBS jim_os SOURCES ${no_store} DEFINITIONS BENCH_ISOLATED=1)
-# a page's frame as the unit draws it, against the same frame drawn whole (docs/plans/display.md), on the core's test
+# a page's frame as the unit draws it, against the same frame drawn whole (docs/further-reading/plans/display.md), on the core's test
 # modules' pages (tests/modules); libgcc last: the shell divides
 jim_bench(os_frame SOURCES ${no_store}
           LIBS jim_os jim_test_tone jim_test_hit jim_test_reel jim_test_gain jim_test_desk gcc)

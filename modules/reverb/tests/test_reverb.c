@@ -1,5 +1,5 @@
 /*
- * The reverb (M5, docs/plans/m5-effects.md): the decay time it is set to, stable at the longest and frozen, freeze
+ * The reverb (M5, docs/further-reading/plans/m5-effects.md): the decay time it is set to, stable at the longest and frozen, freeze
  * shuts the input out, width, silence after the tail, no bulk, the scratch's two places, a golden hash and block-size
  * invariance.
  *

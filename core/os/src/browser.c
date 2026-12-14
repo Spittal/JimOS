@@ -1,5 +1,5 @@
 /*
- * Sounds 1-8 and the sound browser (browser.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD, so on the unit it
+ * Sounds 1-8 and the sound browser (browser.h; docs/further-reading/plans/m5-presets.md). Main loop only: JIM_COLD, so on the unit it
  * runs from SDRAM through the instruction cache (E95). Its buffers (two sounds, a file, the eight sounds of each
  * channel: about 45 KB) live in SDRAM too (MAIN_LOOP_DATA): L1's core state is nearly full.
  *

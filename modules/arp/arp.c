@@ -1,5 +1,5 @@
 /*
- * The arpeggiator (the OP-1 guide 7.13-7.14, p. 21-22; docs/plans/m5-time.md), a note effect.
+ * The arpeggiator (the OP-1 guide 7.13-7.14, p. 21-22; docs/further-reading/plans/m5-time.md), a note effect.
  *
  * Hold a chord: its notes play one at a time, a step each, on the clock's ticks (jim/dsp/tick.h). The sequence is
  * rebuilt whenever the notes held or the settings change:
@@ -409,7 +409,7 @@ static JIM_COLD int place_of(uint32_t i, uint32_t n)
     return n > 1u ? (int)(i * 1000u / (n - 1u)) : 0;
 }
 
-/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"), from the state: "1/16",
+/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"), from the state: "1/16",
  * "each", "x-x-", "on"; shift's "12 ticks", "+7 +9 -5", "skip", "50%". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {

@@ -8,12 +8,12 @@ JimOS is not ready for the primetime but you can flash the latest release now. I
 
 All of this is AI written 👇, which means it's inscrutable. Take a look if you want but I plan to write every doc by hand, because I'm a sadist but I also think it's important.
 
-- [Architecture](docs/architecture.md) and [decisions](docs/adr/)
+- [Architecture](docs/architecture.md) and [decisions](https://github.com/Spittal/JimOS/issues?q=label%3Adecision)
 - [Hardware notes](docs/hardware/)
-- [Roadmap](docs/plans/roadmap.md):
-- [Developer experience](docs/plans/developer-experience.md)
-- [UI kit](docs/plans/ui-kit.md)
-- [Experiment log](docs/experiments/README.md)
+- [Roadmap](docs/further-reading/plans/roadmap.md):
+- [Developer experience](docs/further-reading/plans/developer-experience.md)
+- [UI kit](docs/further-reading/plans/ui-kit.md)
+- [Experiment log](docs/further-reading/experiments/README.md)
 - [Contributing](CONTRIBUTING.md)
 
 I use MacOS so all the tooling is pretty MacOS specific right now, but it's designed to eventually work with Windows and Linux.

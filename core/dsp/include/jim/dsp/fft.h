@@ -14,7 +14,7 @@
  *     rather than wraps.
  *   - In place, no heap, no floating point. The caller owns the buffers.
  *
- * Cost (bench/bench_fft.c, simulator estimate): see docs/experiments, E97.
+ * Cost (bench/bench_fft.c, simulator estimate): see docs/further-reading/experiments, E97.
  */
 #ifndef JIM_DSP_FFT_H
 #define JIM_DSP_FFT_H

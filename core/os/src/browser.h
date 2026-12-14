@@ -1,5 +1,5 @@
 /*
- * Sounds 1-8 and the sound browser (docs/plans/m5-presets.md; the owner, 2026-12-02). Inside core/os; the shell (os.c)
+ * Sounds 1-8 and the sound browser (docs/further-reading/plans/m5-presets.md; the owner, 2026-12-02). Inside core/os; the shell (os.c)
  * opens the browser, routes input to it while it is open, and draws it.
  *
  * Sounds 1-8: each channel (synth, drum) has eight sounds; the number keys pick one. The one in play lives in the

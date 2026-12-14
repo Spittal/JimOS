@@ -1,4 +1,4 @@
-# The core's test modules (modules.h; docs/plans/modules-equal.md, phase 4). Never bundled, never on a unit; the SDK
+# The core's test modules (modules.h; docs/further-reading/plans/modules-equal.md, phase 4). Never bundled, never on a unit; the SDK
 # carries their simulator files, for a module's sessions to run among (tools/jimos_sdk.py). A row a module: NAME|SOURCE|KIND|CAPABILITIES|ID|SHOWN|DEFINITIONS. NAME is the build's name for it, SOURCE
 # its file here (one source may make several modules: a second of a kind for a list to choose between), ID and SHOWN
 # what its descriptor and its manifest say (TEST_ID, TEST_NAME), CAPABILITIES separated by commas, DEFINITIONS more

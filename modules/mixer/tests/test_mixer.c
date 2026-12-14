@@ -1,5 +1,5 @@
 /*
- * The mixer (docs/plans/m5-mix.md, ADR 0009) through its module ABI: at its defaults a multitrack's own sum, bit for
+ * The mixer (docs/further-reading/plans/m5-mix.md, ADR 0009) through its module ABI: at its defaults a multitrack's own sum, bit for
  * bit (in the core, beside the core's test multitrack: the module host); every level and pan against a 64-bit
  * reference; constant power; ramps that don't depend on the block size; banks for any track count; saturation; in
  * place; save and load; a golden hash.

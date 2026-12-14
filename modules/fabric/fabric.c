@@ -1,5 +1,5 @@
 /*
- * Fabric: a wavetable synth (docs/plans/engine-series.md). Five tables of eight frames (wavetable.c, built at init
+ * Fabric: a wavetable synth (docs/further-reading/plans/engine-series.md). Five tables of eight frames (wavetable.c, built at init
  * into big memory); a voice reads two neighbouring frames and blends them, at a band limit for its pitch.
  *
  * Parameters (the series plan): table, position, tightness, spread; with shift: warp, drift, fold, width.

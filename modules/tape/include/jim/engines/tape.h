@@ -1,4 +1,4 @@
-/* The tape module (docs/plans/tape.md). */
+/* The tape module (docs/further-reading/plans/tape.md). */
 #ifndef JIM_ENGINES_TAPE_H
 #define JIM_ENGINES_TAPE_H
 

@@ -1,4 +1,4 @@
-# The sound browser (docs/plans/m5-presets.md; the owner, 2026-12-02): two columns, the channel's engines then the
+# The sound browser (docs/further-reading/plans/m5-presets.md; the owner, 2026-12-02): two columns, the channel's engines then the
 # highlighted engine's presets. Orange scrolls the column the cursor is in, as every list (the owner, 2026-12-03:
 # blue and green no longer scroll it; nothing loads while scrolling the engines, each preset plays as it is
 # highlighted), and its click enters the presets or keeps one; a blue click goes back, and from the engines out,

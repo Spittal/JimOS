@@ -2,7 +2,7 @@
 
 A JimOS module is a synth, an effect, a sequencer, a tape or any other piece the OS plays. It's a folder of C, built
 into one `.jmod` file. The unit loads that file from its storage's `modules/` folder
-([ADR 0018](adr/0018-module-files.md)). This guide is for anyone writing one, inside the JimOS tree or in a folder of
+([ADR 0018](https://github.com/Spittal/JimOS/issues/18)). This guide is for anyone writing one, inside the JimOS tree or in a folder of
 their own: the first section gets one running, the rest is reference.
 
 ## How to work: prototype first, test later
@@ -145,10 +145,10 @@ think you need it, a service is missing from JimOS: say which. The details are i
 
 ## What a module uses: libraries, services and the contract
 
-A module uses three kinds of thing ([ADR 0020](adr/0020-module-capabilities-and-services.md), section 2a). Each has its
+A module uses three kinds of thing ([ADR 0020](https://github.com/Spittal/JimOS/issues/20), section 2a). Each has its
 own shape:
 
-- **The contract** (`jim/module.h`, the module ABI: [ADR 0007](adr/0007-one-module-abi.md)) is what you give the OS.
+- **The contract** (`jim/module.h`, the module ABI: [ADR 0007](https://github.com/Spittal/JimOS/issues/7)) is what you give the OS.
   - It is one `const jim_module` descriptor with your id, kind, name, parameters and memory.
   - It also holds the callbacks the OS calls: `init`, `handle_event`, `process`, and optionally `draw` or `visual`,
     `show`, `save`, `load` and others.
@@ -205,7 +205,7 @@ state (docs/architecture.md, principles 6 and 8).
 }
 ```
 
-The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
+The manifest is [ADR 0016](https://github.com/Spittal/JimOS/issues/16)'s.
 
 - `id`, `kind`, `name` and `abi` are also in the descriptor. They must be equal, and the build checks it. The
   descriptor stays what the unit runs.
@@ -1394,7 +1394,7 @@ typedef struct jim_tuning {
 
 ## Drawing
 
-The core draws a module's page in one of two ways (docs/plans/ui-kit.md, "Blocks").
+The core draws a module's page in one of two ways (docs/further-reading/plans/ui-kit.md, "Blocks").
 
 - **Without `draw()`**, the page is the UI kit's blocks, one for each encoder. You can add two things:
   - `visual(state, canvas, x0, y0, x1, y1)` draws a picture in the top half.
@@ -1496,7 +1496,7 @@ These are checked by the build, by `mkjmod`, or on the unit:
 ## Isolated or privileged
 
 A module file runs **isolated** unless its manifest says `"privileged": true`
-([ADR 0019](adr/0019-module-isolation.md), SAFETY.md S10). **Ship isolated.** Every kind runs isolated (E285, E288);
+([ADR 0019](https://github.com/Spittal/JimOS/issues/19), SAFETY.md S10). **Ship isolated.** Every kind runs isolated (E285, E288);
 privileged is highly advised against (the owner, 2026-12-09: "only request
 privilege access if you absolutely need to ... [as] in Docker, it should be highly advised against if you don't need
 it").

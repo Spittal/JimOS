@@ -1,5 +1,5 @@
 /*
- * The dynamic envelope (the OP-1 guide v2.2, 6.4, p. 14; docs/plans/drum-envelope.md): drum mode's T2, a gain over
+ * The dynamic envelope (the OP-1 guide v2.2, 6.4, p. 14; docs/further-reading/plans/drum-envelope.md): drum mode's T2, a gain over
  * each hit's own length. The core keeps the four settings (the drum channel's expression; ADR 0020, section 3) and a
  * drum reads them from the expression service (jim/module.h; jim_drum_env_follow); the engine keeps a jim_drum_env_shape in its state and a jim_drum_env in each voice,
  * starts it on a hit with the hit's length, and at every control tick multiplies its voice's gain target by the level

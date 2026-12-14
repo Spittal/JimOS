@@ -1,4 +1,4 @@
-# The sampler (M5, docs/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
+# The sampler (M5, docs/further-reading/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
 # host fills its memory and loads it, ADR 0009), played and edited; the sampling page from the mic key, and help on
 # both pages; then sampling itself (the capability "input": the platform's input, monitored or not).
 # Run: jimos module test sampler. Goldens: golden/sampler-*.png, looked at before committing.

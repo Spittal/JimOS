@@ -91,7 +91,7 @@ static uint32_t current_ctx;          /* the context entry 11 holds (0: none) */
 
 
 /* A call in progress, one a level: a level never makes two at once (an isolated module calls no other), so its frame
- * is static, off the caller's stack (the audio path's stack depth, docs/plans/audio-stack.md). The audio path's in L1
+ * is static, off the caller's stack (the audio path's stack depth, docs/further-reading/plans/audio-stack.md). The audio path's in L1
  * (every call), the main loop's in SDRAM. */
 typedef struct level_t {
     jim_op1_ucall_frame f;

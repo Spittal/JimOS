@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""jimos: one command for working on JimOS (docs/plans/developer-experience.md).
+"""jimos: one command for working on JimOS (docs/further-reading/plans/developer-experience.md).
 
 Targets: the simulator (jimos-sim, the whole OS on this computer, headless) and the device (over USB, libusb). Not every verb reaches every target yet.
 

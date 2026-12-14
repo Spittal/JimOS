@@ -1,6 +1,6 @@
 /*
  * The drum channel's expression page (ADR 0020, section 3; E283; the OP-1 guide's dynamic envelope, v2.2 p. 14;
- * docs/plans/drum-envelope.md): the level over each hit: at its start, over its middle, at its end, and where the
+ * docs/further-reading/plans/drum-envelope.md): the level over each hit: at its start, over its middle, at its end, and where the
  * middle sits.
  *
  * The settings are the core's (the expression service, jim/module.h): this module keeps none. It draws what the
@@ -126,7 +126,7 @@ static JIM_COLD void shape_of(const page *p, jim_drum_env_shape *s)
     }
 }
 
-/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"): "75%", "33-67%". */
+/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"): "75%", "33-67%". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const page *p = state;

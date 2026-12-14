@@ -1,5 +1,5 @@
 /*
- * The library (ADR 0009; docs/plans/m5-sampler.md, step 3; E139): an input module that browses the sample library,
+ * The library (ADR 0009; docs/further-reading/plans/m5-sampler.md, step 3; E139): an input module that browses the sample library,
  * every audio file on the drive by folder, and plays the chosen sample into the input channel.
  *
  *   browsing  the top lists the folders holding audio; an orange click enters one, a blue click goes back. Orange

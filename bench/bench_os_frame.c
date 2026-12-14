@@ -1,5 +1,5 @@
 /*
- * A page's frame drawn the unit's way (docs/plans/display.md; platform/op1/src/hal_op1.c), against the same frame
+ * A page's frame drawn the unit's way (docs/further-reading/plans/display.md; platform/op1/src/hal_op1.c), against the same frame
  * drawn once into a whole-screen canvas, the yardstick (E160). The unit's way: the scene written down once as a list
  * of its drawing calls (jim_list, jim/gfx.h; E164), one of two lists; a list word for word the one shown isn't played
  * (E199); otherwise its calls are indexed by strip, and a strip whose calls are the shown frame's, which were the

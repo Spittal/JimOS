@@ -1,5 +1,5 @@
 /*
- * Sounds (docs/plans/m5-presets.md): a channel's whole setup, its source and its insert effects, each with its values
+ * Sounds (docs/further-reading/plans/m5-presets.md): a channel's whole setup, its source and its insert effects, each with its values
  * and its own state, and the JimOS sound file that holds one (.jsnd). Inside core/os.
  *
  * The file: all integers little-endian, every chunk padded to 4 bytes.
@@ -119,7 +119,7 @@ void jim_sound_capture_place(jim_unit unit, unsigned place, const jim_module *mo
  * that is installed (E335), and its expression's settings and shapes; then, if the sound has effects, they
  * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
  * and no modulators
- * (every factory preset) leaves the channel's effects and modulators alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:
+ * (every factory preset) leaves the channel's effects and modulators alone (docs/further-reading/plans/m5-presets.md), unless `exact` (sounds 1-8:
  * each keeps its own effects, none included). An effect not installed is left out, with a log line.
  * 0, or -1 if the source isn't installed or was refused (the channel is unchanged). */
 int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact);

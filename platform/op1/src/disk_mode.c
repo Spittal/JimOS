@@ -1,4 +1,4 @@
-/* Disk mode on the unit (docs/plans/disk-mode.md): the core asks (jim_hal_disk_mode), the storage's own writes are
+/* Disk mode on the unit (docs/further-reading/plans/disk-mode.md): the core asks (jim_hal_disk_mode), the storage's own writes are
  * held, the disk is made from the filesystem (disk.c) and the USB device comes back as mass storage (usb.c, SCSI by
  * disk_scsi.c); each main-loop pass then serves USB in a tight loop for most of the pass. At the computer's eject, or
  * when the core leaves: the device goes back to its usual configuration first (the computer can't write meanwhile),

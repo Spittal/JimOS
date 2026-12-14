@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate modules/mixer/gains.c: the mixer's level and pan tables (docs/plans/m5-mix.md).
+"""Generate modules/mixer/gains.c: the mixer's level and pan tables (docs/further-reading/plans/m5-mix.md).
 
 Levels 0-99 (as the OP-1's mixer shows them): gain (level / 99)^2, so 70 is about -6 dB, 50 about -12 dB, 0 silent.
 Level 99 is unity, and mixer.c treats it exactly (no multiply), so a mix left at its defaults is bit-exact.

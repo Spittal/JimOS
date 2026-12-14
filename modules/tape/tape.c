@@ -1,5 +1,5 @@
 /*
- * The tape (docs/plans/tape.md): the original OP-1's tape, from its guide's description of behaviour, with eight
+ * The tape (docs/further-reading/plans/tape.md): the original OP-1's tape, from its guide's description of behaviour, with eight
  * tracks.
  *
  * Audio lives in a pool, the big memory the host gives (config.bulk), mono 16-bit, written only by recording and

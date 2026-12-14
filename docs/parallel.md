@@ -130,7 +130,7 @@ always yours to add.
 | **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/` with its tests, its sessions (`modules/<name>/tests/ui/`) and its plan | no: hands device checks to Platform |
 
 Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
-target), `docs/experiments/README.md` (your own entries), and `docs/plans/` (your lane's plan).
+target), `docs/further-reading/experiments/` (your own entries), and `docs/further-reading/plans/` (your lane's plan).
 
 ## The order (2026-12-02)
 
@@ -155,16 +155,15 @@ device checks.
 
 Entries keep their sequential numbers. To avoid two agents writing the same one, **reserve the number on `main`
 first**:
-1. Commit and push just the heading (`## E93: <title> (in progress, <lane>)`) to `docs/experiments/README.md`.
+1. Commit and push just the file, with its heading (`# E93: <title> (in progress, <lane>)`), as `docs/further-reading/experiments/E93.md`.
 2. Fill in the entry as you work.
 
-If a push fails because someone reserved the same number, take the next one. (A one-file-per-experiment layout
-may replace this once several lanes run.)
+If a push fails because someone reserved the same number, take the next one.
 
 ## Budgets
 
 The unit's limits are shared: L1 code (48 KB plus 16 KB), L1 data, the audio CPU (late 0 is the bar) and
-main-loop time (smooth frames). [system-budget.md](plans/system-budget.md) has the overall split between audio,
+main-loop time (smooth frames). [system-budget.md](further-reading/plans/system-budget.md) has the overall split between audio,
 UI and the rest.
 
 **Today (E95).** L1 code holds 21.9 of 48 KB: the audio path only. Everything else, about 37.5 KB, is in SDRAM

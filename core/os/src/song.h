@@ -1,4 +1,4 @@
-/* The song on the storage (song.c; E302; docs/plans/tape.md, "The six-minute tape: the design"): the multitrack's
+/* The song on the storage (song.c; E302; docs/further-reading/plans/tape.md, "The six-minute tape: the design"): the multitrack's
  * chunks and its table, as files in the folder tape/ (ADR 0011), moved to and from the multitrack's big memory a short
  * step a main-loop pass. Private to the core: services.c gives the multitrack the tracks service's requests and checks
  * who may ask; this does the files. Main loop only: the audio path never comes here. */

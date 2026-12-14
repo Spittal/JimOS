@@ -1,5 +1,5 @@
 /*
- * Paths: thin anti-aliased line art in the OP-1's style (docs/plans/svg.md, E165). Build a path in your own words,
+ * Paths: thin anti-aliased line art in the OP-1's style (docs/further-reading/plans/svg.md, E165). Build a path in your own words,
  * then stroke or fill it, as on monome norns or in cairo:
  *
  *   int16_t words[64];

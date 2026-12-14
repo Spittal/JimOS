@@ -1,5 +1,5 @@
 /*
- * The drum sampler (M5, docs/plans/m5-sampler.md; the OP-1 guide v2.2's drum sampler, pp. 13-14 and 46): one mono
+ * The drum sampler (M5, docs/further-reading/plans/m5-sampler.md; the OP-1 guide v2.2's drum sampler, pp. 13-14 and 46): one mono
  * recording, up to 24 s, and each of the 24 drum keys plays its own part of it, with its own pitch, direction, play
  * mode and level. A new recording is cut into 24 equal parts. "Cut at hits" (shift + orange click) opens the cut page
  * (E162): orange sets the sensitivity (1-9; 5, the default, is +6 dB in under 12 ms over -18 dB of the loudest), the

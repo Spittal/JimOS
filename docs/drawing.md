@@ -2,13 +2,13 @@
 
 The rules for drawing any JimOS screen, a module's own or the core's, learned taking Gears from a ragged 15-17 frames
 a second to the panel's full 42 (experiments E164-E179) and approved by the owner (2026-12-07). Read this before you
-draw anything. The UI kit (`jim/ui.h`, docs/plans/ui-kit.md) covers widgets, help and the OP-1's conventions; this
+draw anything. The UI kit (`jim/ui.h`, docs/further-reading/plans/ui-kit.md) covers widgets, help and the OP-1's conventions; this
 covers how pictures should look and what makes them fast. The two go together.
 
 ## Style: what the owner chose
 
 **The UI kit is JimOS's look** (the owner, 2026-12-10). A page's values are the kit's blocks, a block an encoder
-(docs/plans/ui-kit.md, "Blocks"), and a module's own drawing is the picture above them: give `visual()` and `show()`
+(docs/further-reading/plans/ui-kit.md, "Blocks"), and a module's own drawing is the picture above them: give `visual()` and `show()`
 and let the core draw the page, rather than a `draw()` that writes its own row of labels and values. Full art is the
 exception, not a second style: an engine whose whole screen is its picture (Gears, Bricks) may own the screen with
 `draw()`, and so may the system's own screens that aren't rows of encoders (the tape, the mixer, lists). Even then,

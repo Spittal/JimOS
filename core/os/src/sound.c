@@ -1,5 +1,5 @@
 /*
- * Sounds and the JimOS sound file (sound.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD throughout, so on the
+ * Sounds and the JimOS sound file (sound.h; docs/further-reading/plans/m5-presets.md). Main loop only: JIM_COLD throughout, so on the
  * unit it runs from SDRAM through the instruction cache (E95).
  */
 #include "sound.h"

@@ -1,4 +1,4 @@
-/* The NAND, read only (M6 stage 4, docs/plans/m6-storage.md; SAFETY.md S3, read-only NAND code). */
+/* The NAND, read only (M6 stage 4, docs/further-reading/plans/m6-storage.md; SAFETY.md S3, read-only NAND code). */
 #ifndef JIM_OP1_NAND_READ_H
 #define JIM_OP1_NAND_READ_H
 

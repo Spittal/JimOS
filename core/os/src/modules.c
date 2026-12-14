@@ -1,7 +1,7 @@
 /*
  * Module files (ADR 0018): every module JimOS runs is one; the image links none (the owner, 2026-12-08). Here:
  *  - loading one while the OS runs, replacing a module of the same id at a block boundary, unloading it;
- *  - the storage's modules folder (docs/plans/m4-modules.md, "The modules folder"), read at start and again whenever
+ *  - the storage's modules folder (docs/further-reading/plans/m4-modules.md, "The modules folder"), read at start and again whenever
  *    the drive's files change (disk mode's eject, `jimos module install`): how a module is installed;
  *  - the bundled set: the image's payload of module files, written into the modules folder on the first start of a
  *    new version by the seed rules (seed_run), and with no storage the payload loaded into RAM instead (no_storage);

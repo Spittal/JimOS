@@ -1,6 +1,6 @@
 /*
  * Gears' screen: a clock movement floating on black, seen isometric, its gears solid as Bricks' bricks are (jim/iso.h):
- * their tops a faded tint of their colour, brighter as it sounds, their walls lit from the left (docs/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder
+ * their tops a faded tint of their colour, brighter as it sounds, their walls lit from the left (docs/further-reading/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder
  * owns a part in its colour (E176, the owner, 2026-12-07, as the mockup); turning one changes only its part (E177:
  * nothing dims):
  *   blue    shape: the driver, every gear's teeth the oscillator's wave (sine, saw, square, pulse); shift: sub, a big

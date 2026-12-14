@@ -2,7 +2,7 @@
  * The hardware layer: what the JimOS core needs from a platform, and what it
  * tells a platform. The core and modules reach hardware only through here, so
  * the same core runs on the device (platform/op1), in the simulator
- * (platform/sim) and in tests. docs/plans/developer-experience.md.
+ * (platform/sim) and in tests. docs/further-reading/plans/developer-experience.md.
  *
  * Direction of calls:
  *   platform -> core: jim/os.h (start, input events, time).
@@ -36,7 +36,7 @@ typedef enum jim_log_level {
  * Returns how long it took in microseconds, or 0 if the platform doesn't measure it: the core paces its frames by
  * it (E89). */
 uint32_t jim_hal_present(void);
-/* The screen's refreshes (docs/plans/display.md, E179): how many since start, and `period_us` the time of one. A frame
+/* The screen's refreshes (docs/further-reading/plans/display.md, E179): how many since start, and `period_us` the time of one. A frame
  * presented now is shown from the next refresh on, whole. Period 0: the platform has no refresh to lock to (the core
  * then paces by its own clock). */
 uint32_t jim_hal_refreshes(uint32_t *period_us);
@@ -192,7 +192,7 @@ typedef struct jim_storage_info {
 } jim_storage_info;
 int jim_hal_storage_info(jim_storage_info *out); /* 0, or -1: no storage */
 
-/* Disk mode (docs/plans/disk-mode.md): the storage's files on a computer over USB, as a disk (FAT); the computer's
+/* Disk mode (docs/further-reading/plans/disk-mode.md): the storage's files on a computer over USB, as a disk (FAT); the computer's
  * changes are applied when it ejects the disk, or when disk mode is left. While it is anything but off, the storage's
  * writes are refused (the computer has the files); reads go on. Main loop only. */
 enum { JIM_DISK_MODE_OFF, JIM_DISK_MODE_STARTING, JIM_DISK_MODE_ON, JIM_DISK_MODE_SAVING, JIM_DISK_MODE_FAILED };

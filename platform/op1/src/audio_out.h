@@ -31,7 +31,7 @@ JIM_INLINE uint32_t jim_op1_audio_scaled(q31 a, int32_t gain)
  * from the low half of `ramp` to its high half across them in equal steps, each 0 to 32767; the side's magnitude,
  * Q31. A side at a time, so the loop's values all have a register (both sides in one loop: 38 instructions a frame, a
  * third of them moves); its own function, so L1 holds its loops once; three arguments, so none goes by the stack
- * (the interrupt's stack is short: docs/plans/audio-stack.md). */
+ * (the interrupt's stack is short: docs/further-reading/plans/audio-stack.md). */
 JIM_OP1_AUDIO_ONCE static uint32_t jim_op1_audio_side(uint32_t *out, const q31 *in, uint32_t ramp)
 {
     const int32_t from = (int32_t)(ramp & 0xFFFFu), to = (int32_t)(ramp >> 16);

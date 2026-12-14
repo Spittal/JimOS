@@ -1,6 +1,6 @@
 /*
- * The shared voice: the envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md;
- * docs/plans/expression.md; ADR 0020, section 3). The core keeps the synth channel's expression (a row of settings,
+ * The shared voice: the envelope and play mode every melodic synth gets the same way (docs/further-reading/plans/m5-voice.md;
+ * docs/further-reading/plans/expression.md; ADR 0020, section 3). The core keeps the synth channel's expression (a row of settings,
  * the envelope's curve and the tuning) and an instrument reads it from the expression service (jim/module.h;
  * jim_voices_follow); the engine owns a jim_voices in its state, hands it the notes, the expression, bend and stop,
  * ticks it every JIM_VOICE_TICK frames on its absolute grid, and renders voice i with voice[i].increment and the
@@ -74,7 +74,7 @@
  * starts; untuned, a note costs one compare more than it did and a tick nothing. The bank keeps a pointer to the
  * tuning, not a copy (the expression state's, which outlives it).
  *
- * Per-note expression (E314; MPE, docs/plans/expression.md): a note may carry an id (JIM_EVENT_NOTE_ON's, 1..255;
+ * Per-note expression (E314; MPE, docs/further-reading/plans/expression.md): a note may carry an id (JIM_EVENT_NOTE_ON's, 1..255;
  * 0: none), so the same pitch can sound twice and each be ended and addressed alone. A voice keeps its
  * note's id, and three things of its own that jim_voices_express sets (JIM_EVENT_EXPRESSION):
  *   bend      a pitch bend for this note alone, times the note bend range (setting 16), added to the channel's

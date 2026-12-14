@@ -52,7 +52,7 @@
 #define INTRUSB_RESET 0x0004u
 #define INTRUSB_SOF 0x0008u /* HRM p26-107: start of frame */
 
-/* The USB plan's step 1 (docs/plans/usb-audio.md, E183): the controller's common interrupts (SOF, reset, suspend)
+/* The USB plan's step 1 (docs/further-reading/plans/usb-audio.md, E183): the controller's common interrupts (SOF, reset, suspend)
  * through USB_INT0, peripheral 52 (HRM Table 5-3: SIC_IMASK1 bit 20, SIC_IAR6 bits 19-16), at IVG10, its default:
  * taken before the audio's render when both are waiting, but never inside it (E183: letting the render nest crashed
  * the unit), so a start of frame can wait up to a render (about 1.3 ms); the isochronous packets keep two queued for
@@ -98,7 +98,7 @@ static const uint8_t config_descriptor[18] = {
 
 /* M7: the same with a MIDI function (USB MIDI 1.0, its appendix B layout): interface 1 audio control, interface 2
  * MIDI streaming with an embedded and an external jack each way, bulk endpoint 1 OUT and IN. The USB plan's step 2
- * (docs/plans/usb-audio.md, E184): interface 3, audio streaming (USB Audio 1.0): the OP-1's master to the computer,
+ * (docs/further-reading/plans/usb-audio.md, E184): interface 3, audio streaming (USB Audio 1.0): the OP-1's master to the computer,
  * 16-bit stereo at 44.1 kHz, isochronous IN on endpoint 6, asynchronous (the codec's crystal is the clock: each packet
  * carries what it made, 44 or 45 frames). The audio control interface's collection holds both streaming interfaces;
  * its two terminals are the OP-1 (an input terminal) and the stream to the computer. */
@@ -193,7 +193,7 @@ static const uint8_t *config_for(int high, uint8_t type)
 #define RXCSR_FLUSH 0x0010u
 #define RXCSR_CLEAR_TOGGLE 0x0080u
 
-/* Disk mode (docs/plans/disk-mode.md): the vendor interface and a mass storage interface (class 8, SCSI transparent
+/* Disk mode (docs/further-reading/plans/disk-mode.md): the vendor interface and a mass storage interface (class 8, SCSI transparent
  * 6, bulk-only transport 0x50; the USB Mass Storage Class Bulk-Only Transport 1.0) on endpoint 2, bulk OUT and IN,
  * 64-byte packets: double-buffered in its 128-byte FIFO (ADSP-BF52x HRM Table 26-1, p. 26-7). */
 #define DISK_CONFIG_BYTES (9u + 9u + 9u + 7u + 7u)

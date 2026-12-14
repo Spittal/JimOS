@@ -322,7 +322,7 @@ typedef struct jim_levels_status {
 typedef struct jim_levels_service {
     const jim_levels_status *state;
 } jim_levels_service;
-/* The song (E302; docs/plans/tape.md, "The six-minute tape: the design"): what a multitrack keeps on the storage, as
+/* The song (E302; docs/further-reading/plans/tape.md, "The six-minute tape: the design"): what a multitrack keeps on the storage, as
  * numbered chunks and one table, in a folder that is the core's. The multitrack's big memory (config.bulk) is then a
  * window on it: the core moves chunks between the two when asked, in the main loop, and the audio path only ever
  * reads and writes the memory. The multitrack's alone: `song` is null for every other module, and where the platform
@@ -1315,7 +1315,7 @@ typedef struct jim_module {
     /* Optional (null: the core draws its standard screen from params): the module's own screen, drawn with the UI
      * kit into `canvas` (a struct jim_canvas). Called from the main loop, never the audio path; reads state only.
      * The style and the budget: docs/drawing.md (line widths, colours, motion; under about 15 ms a frame).
-     * Called once a frame with the whole screen (docs/plans/display.md, E164): draw everything you show, in screen
+     * Called once a frame with the whole screen (docs/further-reading/plans/display.md, E164): draw everything you show, in screen
      * coordinates; the core decides how it reaches the panel. Draw only through the drawing calls (jim/gfx.h, the UI
      * kit): the canvas may hold no pixels (the core writes the calls down and plays them later), so never write
      * `canvas->pixels`; a picture you keep goes on screen with jim_image. */
@@ -1362,7 +1362,7 @@ typedef struct jim_module {
     const jim_setting_info *settings;
     uint32_t (*setting)(const void *state, uint32_t index);
     /* The core's standard page, for a module without draw(), is the UI kit's blocks, one an encoder
-     * (docs/plans/ui-kit.md, "Blocks"). Both optional; main loop only, reading state as draw() does, in its style and
+     * (docs/further-reading/plans/ui-kit.md, "Blocks"). Both optional; main loop only, reading state as draw() does, in its style and
      * budget (docs/drawing.md). */
     /* A picture in the page's top half, x0..x1, y0..y1 (screen coordinates): the encoders' blocks go below it (the
      * shift layer's while shift is held). Null: no picture; the encoders' blocks on top, the shift layer's below.

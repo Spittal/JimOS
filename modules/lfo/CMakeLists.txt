@@ -1,4 +1,4 @@
-# The LFO (M5, docs/plans/m5-effects.md): a modulator (JIM_MODULE_MODULATOR). The core routes its offset to a
+# The LFO (M5, docs/further-reading/plans/m5-effects.md): a modulator (JIM_MODULE_MODULATOR). The core routes its offset to a
 # parameter; the module is the oscillator and the picture over its blocks.
 add_library(jim_engine_lfo STATIC lfo.c)
 target_include_directories(jim_engine_lfo PUBLIC include)

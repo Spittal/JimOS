@@ -676,7 +676,7 @@ static JIM_COLD int place_of(uint32_t i, uint32_t n)
     return n > 1u ? (int)(i * 1000u / (n - 1u)) : 0;
 }
 
-/* A block's words and gauge (docs/plans/ui-kit.md, "Blocks"): "1/16", "50%", "+3", "off"; with shift the edited
+/* A block's words and gauge (docs/further-reading/plans/ui-kit.md, "Blocks"): "1/16", "50%", "+3", "off"; with shift the edited
  * pattern's and step's: "16", "99", "c4", "3/4" ("-" past the pattern's end, "rest"). */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {

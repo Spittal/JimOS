@@ -1,6 +1,6 @@
 # Memory on the unit
 
-What lives where, why, and how much room is left. The policy: [ADR 0013](adr/0013-memory-by-role.md). `check.sh`
+What lives where, why, and how much room is left. The policy: [ADR 0013](https://github.com/Spittal/JimOS/issues/13). `check.sh`
 prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when one has under 256 bytes free.
 
 ## The kinds
@@ -10,7 +10,7 @@ prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when
 | L1 code | instructions the audio path runs | 48 KB | one cycle |
 | L1 data | banks A, A2, B, B2 | 4 x 16 KB | one cycle, about ten times SDRAM |
 | SDRAM | everything else; modules' big memory | 64 MB | slow, shared with the screen's video DMA (E103); cached through L1 A2 (E156) |
-| NAND | storage: files ([ADR 0011](adr/0011-jimos-owns-the-storage.md)) | 512 MB | not memory |
+| NAND | storage: files ([ADR 0011](https://github.com/Spittal/JimOS/issues/11)) | 512 MB | not memory |
 
 ## L1 (E156: the data cache on; the room as of 2026-12-11, E375)
 

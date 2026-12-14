@@ -12,7 +12,7 @@ object, as tools/mkjmod.py makes any module file. Then:
 The good module alone must pass both, and so must every module file of the bundled set (BFIN_BUILD/jmod/*.jmod).
 
 The bad files stay in BFIN_BUILD/badjmod/NAME.jmod: push one to a unit (`jimos module push FILE.jmod`) to see the
-loader refuse it there (docs/experiments, E250). Nothing here reaches a device.
+loader refuse it there (docs/further-reading/experiments, E250). Nothing here reaches a device.
 """
 from __future__ import annotations
 

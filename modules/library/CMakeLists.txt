@@ -1,4 +1,4 @@
-# The sample library's input module (ADR 0009, docs/plans/m5-sampler.md step 3): browses samples/*.wav through
+# The sample library's input module (ADR 0009, docs/further-reading/plans/m5-sampler.md step 3): browses samples/*.wav through
 # config->samples and plays the chosen one into the input channel. It draws its own screen (the UI kit).
 add_library(jim_engine_library STATIC library.c)
 target_include_directories(jim_engine_library PUBLIC include)

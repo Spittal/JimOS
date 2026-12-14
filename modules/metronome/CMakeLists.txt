@@ -1,4 +1,4 @@
-# The metronome (M5, docs/plans/m5-time.md): the clock slot's module (JIM_MODULE_CLOCK): the tempo, tap tempo,
+# The metronome (M5, docs/further-reading/plans/m5-time.md): the clock slot's module (JIM_MODULE_CLOCK): the tempo, tap tempo,
 # the meter and the click. It draws its own page.
 add_library(jim_engine_metronome STATIC metronome.c)
 target_include_directories(jim_engine_metronome PUBLIC include)

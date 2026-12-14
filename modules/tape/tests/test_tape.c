@@ -1,5 +1,5 @@
 /*
- * The tape module (docs/plans/tape.md) through its module ABI: what is recorded is what plays back, forwards and
+ * The tape module (docs/further-reading/plans/tape.md) through its module ABI: what is recorded is what plays back, forwards and
  * reversed; overdub adds; the takes' edits (lift, drop, split, join, slide, erase) and the loop. The state is read
  * through what the tape's screen records (jim/ui.h), as the simulator's sessions do. The test calls the tape itself;
  * where a case gives it a transport, it is the module host's transport alone (support/module_host.h): what the tape

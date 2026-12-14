@@ -1,4 +1,4 @@
-/* Endless (docs/plans/m5-time.md; the OP-1 guide 7.3-7.4, p. 16-17): a step sequencer recorded from the keyboard and
+/* Endless (docs/further-reading/plans/m5-time.md; the OP-1 guide 7.3-7.4, p. 16-17): a step sequencer recorded from the keyboard and
  * played transposed by it. A note effect (JIM_MODULE_NOTE) before a synth's or a drum's source. */
 #ifndef JIM_ENGINES_ENDLESS_H
 #define JIM_ENGINES_ENDLESS_H

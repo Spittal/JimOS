@@ -1,5 +1,5 @@
 /*
- * The delay (M5, docs/plans/m5-effects.md): echoes where and as loud as set, hold, a loop that never grows, glides
+ * The delay (M5, docs/further-reading/plans/m5-effects.md): echoes where and as loud as set, hold, a loop that never grows, glides
  * without clicks, short or no bulk, the scratch's two places, a golden hash and block-size invariance.
  *
  * The golden's input is the test signal (tests/support/signal.h). The hash is the same on the Mac and in the

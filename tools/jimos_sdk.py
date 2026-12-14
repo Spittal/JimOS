@@ -18,7 +18,7 @@ usage:
                            copied out beside it, built and tested there with the SDK alone: its C tests (the module
                            host among them) and its session against its goldens, among the test modules
   jimos sdk check --all    the measure of "a module copied out of this repository builds and passes its tests with
-                           the SDK alone" (docs/plans/modules-equal.md): EVERY folder of modules/ copied out beside a
+                           the SDK alone" (docs/further-reading/plans/modules-equal.md): EVERY folder of modules/ copied out beside a
                            freshly exported SDK, built and tested there with it alone (its C tests, then its sessions among the test
                            modules); a table of which pass, and why each of the others doesn't. About half a minute; not in jimos check. 1 if any fails
 
@@ -113,7 +113,7 @@ TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
 SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "input_service.h", "expression.h",
            "module_checks.h", "note_runner.h", "module_host.h", "moved.c"]
-# Exported when it is there: the effects' generated test signal (docs/plans/modules-equal.md, phase 3) lands with its
+# Exported when it is there: the effects' generated test signal (docs/further-reading/plans/modules-equal.md, phase 3) lands with its
 # own branch; until then an SDK simply has none.
 SUPPORT_WHEN_THERE = ["signal.h"]
 RUNNER_HEADERS = "tests/support/runner/include"  # jim/runtime/runner.h, jim/scenarios.h
@@ -368,7 +368,7 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
         return None
 
     def copied_out() -> str | None:
-        """The plan's done-when (docs/plans/modules-equal.md): a module copied out of this repository builds and passes
+        """The plan's done-when (docs/further-reading/plans/modules-equal.md): a module copied out of this repository builds and passes
         its tests with the SDK alone. PROOF's folder, copied beside the exported SDK; `build` (the manifest, the
         moved-state check, both module files), then `test` (its C tests, the module host's among them, and its
         sessions against its goldens)."""

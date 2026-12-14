@@ -181,7 +181,7 @@ static struct {
 } storage MAIN_LOOP_DATA;
 
 static struct {
-    int on;             /* the disk page is up: every key is its (docs/plans/disk-mode.md) */
+    int on;             /* the disk page is up: every key is its (docs/further-reading/plans/disk-mode.md) */
     int asked;          /* a mode key before the computer ejected: again leaves anyway */
     jim_disk_info info; /* the platform's, as shown */
     uint32_t next;      /* ms: when to ask the platform again */
@@ -477,7 +477,7 @@ static jim_ui_key ui_key(unsigned mkey)
     return mkey < JIM_MKEY_COUNT ? (jim_ui_key)keys[mkey] : JIM_UI_KEY_NONE;
 }
 
-/* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
+/* A module's help (the conventions, docs/further-reading/plans/ui-kit.md): from what it declares, the encoders left to right, each
  * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its keys,
  * then its `help` lines, notes on anything else. At most `max` lines. */
 static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
@@ -1414,7 +1414,7 @@ static unsigned choices_of(const char *const *choices)
     return n;
 }
 
-/* The core's standard page (the owner, 2026-12-07; docs/plans/ui-kit.md, "Blocks"): a block an encoder, from the
+/* The core's standard page (the owner, 2026-12-07; docs/further-reading/plans/ui-kit.md, "Blocks"): a block an encoder, from the
  * module's parameters, its shift layer's beside them, and its picture (`visual`) if it has one. A block's value is
  * the module's own words (`show`), a choice's name, or 0-100. */
 static char block_text[2 * JIM_ENCODERS][16] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
@@ -1858,7 +1858,7 @@ static void draw_scene(const jim_canvas *c)
     } else {
         draw_blocks(c, stack);
     }
-    if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
+    if (os.help) { /* the help conventions (docs/further-reading/plans/ui-kit.md): the module's controls, then its notes */
         static jim_ui_hint hints[40] MAIN_LOOP_DATA; /* not on the stack: a module's draw() runs in this function's
                                                       * frame too (E170), on the unit's 4 KB stack */
         const jim_controls k = controls_of(module, pg.state);

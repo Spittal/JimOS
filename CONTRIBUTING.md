@@ -17,7 +17,7 @@ Thanks for helping build a future for the OP-1.
 3. If you change how something sounds, the golden test will fail. Listen to a
    render, update the hash, and explain the change in the commit message.
 4. If you claim something is faster, include before and after benchmark numbers.
-5. Log experiments in [docs/experiments](docs/experiments/README.md), including the
+5. Log experiments in [docs/further-reading/experiments](docs/further-reading/experiments/README.md), including the
    ones that did not work.
 
 ## Style
