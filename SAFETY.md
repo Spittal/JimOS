@@ -14,7 +14,7 @@ because JimOS's shape does most of the work. Each rule's exact limits, approvals
 - **The core reaches the hardware only through `jim/hal.h`.** Work on the core, the UI or a module is done in the
   simulator, where there is no hardware to break.
 - **The few files that do touch a chip refuse what isn't listed,** at run time, and `tools/check_safety.py` (in
-  `scripts/check.sh`) scans every source file for hardware access outside them.
+  `./jimos check`) scans every source file for hardware access outside them.
 
 So: writing a module, or working on the core or the UI, you can't brick a unit or fry a chip, and you need nothing
 below but the three absolutes. The rest of this file is for work on a guarded driver, the package tools, or what is
@@ -93,4 +93,4 @@ copied from anywhere. Facts learned from them go into the experiment log in our 
   the owner.
 - Allowlist and read entries may go in the commit that needs them, each with its source. A power device's inferred
   value needs the owner's approval, recorded in the experiment log first.
-- There is no CI. `scripts/check.sh`, run before every commit, is the mechanical gate.
+- There is no CI. `./jimos check`, run before every commit, is the mechanical gate.

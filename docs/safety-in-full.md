@@ -42,7 +42,7 @@ little; a power setting needs a lot.
 When a case isn't covered, choose what keeps TE-BOOT reachable and the chips
 within their limits, and ask the owner.
 
-Run every mechanical check with `scripts/check.sh`. There is no CI: that script, run here, is the gate.
+Run every mechanical check with `./jimos check`. There is no CI: that command, run here, is the gate.
 
 ## How the OP-1 boots, and why goal B holds
 
@@ -647,7 +647,7 @@ What is true now:
     `tests/test_modstore.c`: a path that escapes, a pointer outside the
     module's memory, a forged request, an undeclared capability), the
     file's check (`core/os/src/modfile.c`, `tools/mkjmod.py`; its bad files:
-    `tools/test_modcheck.py`, in `scripts/check.sh`) and the list's check
+    `tools/test_modcheck.py`, in `./jimos check`) and the list's check
     (`core/gfx/src/list.c`);
   - the test image `jimos-os-isolatetest` (E220-E222, E234). Each of these is
     caught on the unit: a module reading an MMR, writing the core's memory,
