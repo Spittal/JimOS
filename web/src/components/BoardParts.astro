@@ -1,0 +1,38 @@
+---
+// The board's parts as a list (src/lib/board.ts): what each is, how sure we are, its driver, and the services a
+// module reaches it through. Each is the anchor the board map links to.
+import Badge from "./Badge.astro";
+import { BUS, CPU, CODEC, RTC, PARTS } from "../lib/board.ts";
+import { REPO, docUrl } from "../lib/docs-paths.mjs";
+
+const all = [
+  { ...CPU, chip: "Analog Devices ADSP-BF524C", bus: "memory" as const },
+  { ...CODEC, bus: "audio" as const, confidence: "documented" as const, page: "hardware/audio-codec" },
+  { ...RTC, bus: "memory" as const, confidence: "verified" as const, page: undefined },
+  ...PARTS,
+];
+const services = docUrl("modules") + "#the-services";
+const sure = { verified: "MEASURED ON A UNIT", documented: "FROM THE DATA SHEET", inferred: "INFERRED" };
+const drivers = (d?: string) => (d ? d.split(", ").map((f) => ({ f, href: `${REPO}/blob/main/platform/op1/src/${f}` })) : []);
+---
+<section class="max-w-measure" aria-label="The parts">
+  {all.map((p) => (
+    <article id={p.id} class="scroll-mt-6 border-t-2 border-line py-5 target:border-orange">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 class="font-px text-px3 text-bright">{p.name}</h3>
+        <span class="font-px text-px2" style={`color: ${BUS[p.bus].colour}`}>{BUS[p.bus].label}</span>
+      </div>
+      <p class="mb-2 text-dim">{p.chip} · <span class:list={[p.confidence === "inferred" && "text-accent"]}>{sure[p.confidence]}</span></p>
+      <p class="mb-3">{p.about}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        {p.services.length
+          ? p.services.map((s) => <a class="no-underline" href={services}><Badge>{s.toUpperCase()}</Badge></a>)
+          : <span class="text-sm text-dim">No service: the core reads it for every page.</span>}
+      </div>
+      <p class="mt-3 text-sm text-dim">
+        {drivers(p.driver).length > 0 && <>Driver: {drivers(p.driver).map((d, i) => <>{i > 0 && ", "}<a href={d.href}><code>{d.f}</code></a></>)}</>}
+        {p.page && <>{p.driver && " · "}<a href={docUrl(p.page)}>More</a></>}
+      </p>
+    </article>
+  ))}
+</section>

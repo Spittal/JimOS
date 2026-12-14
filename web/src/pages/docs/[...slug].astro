@@ -1,0 +1,59 @@
+---
+// The docs (ADR 0022): the repository's own Markdown with a nested sidebar (src/lib/docs-nav.ts), as the style
+// guide's docs page draws it. Further reading (docs/further-reading: the lab notebook and the plans, written by AI
+// agents) isn't rendered here: the sidebar links to the folder on GitHub (the owner, 2026-12-14).
+import { getCollection, render } from "astro:content";
+import Base from "../../layouts/Base.astro";
+import Row from "../../components/Row.astro";
+import BoardMap from "../../components/BoardMap.astro";
+import BoardParts from "../../components/BoardParts.astro";
+import { NAV, FURTHER_READING } from "../../lib/docs-nav.ts";
+import { REPO, docUrl } from "../../lib/docs-paths.mjs";
+import "../../styles/doc.css";
+
+export async function getStaticPaths() {
+  const all = await getCollection("docs");
+  return all.map((entry) => ({ params: { slug: entry.id === "index" ? undefined : entry.id }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+const id = entry.id;
+const { Content, headings } = await render(entry);
+const h1 = headings.find((h) => h.depth === 1)?.text ?? (id.split("/").pop() || "JimOS");
+const toc = headings.filter((h) => h.depth === 2);
+const title = h1;
+const source = `${REPO}/blob/main/${entry.filePath?.replace(/^\.\.\//, "")}`;
+
+---
+<Base title={title}>
+  <div class="mx-auto grid max-w-[1320px] grid-cols-1 gap-8 px-gutter pt-12 pb-16 min-[1001px]:grid-cols-[260px_1fr] min-[1401px]:grid-cols-[260px_1fr_220px]">
+    <aside class="flex flex-col gap-0.5 min-[1001px]:sticky min-[1001px]:top-6 min-[1001px]:max-h-[calc(100vh-48px)] min-[1001px]:self-start min-[1001px]:overflow-y-auto" aria-label="Docs">
+      {NAV.map((s) => (
+        <>
+          <p class="mt-6 mb-1 border-b-2 border-line pb-1 pl-5 font-px text-px2 text-bright first:mt-0">{s.label}</p>
+          {s.pages.map((p) => (
+            <>
+              <Row name={p.label} href={docUrl(p.id)} selected={p.id === id} />
+            </>
+          ))}
+        </>
+      ))}
+      <a href={FURTHER_READING} class="mt-8 pl-5 font-px text-px2 text-[color-mix(in_srgb,var(--dim)_50%,black)] no-underline hover:text-dim">FURTHER READING</a>
+    </aside>
+
+    <div class="min-w-0">
+      <article class="doc"><Content /></article>
+      {id === "hardware" && (<><BoardMap /><BoardParts /></>)}
+
+
+      <p class="mt-12 max-w-measure font-px text-px2"><a class="text-dim no-underline hover:text-bright" href={source}>EDIT THIS PAGE ON GITHUB</a></p>
+    </div>
+
+    {toc.length > 2 && (
+      <nav class="hidden flex-col gap-1 self-start text-sm min-[1401px]:sticky min-[1401px]:top-6 min-[1401px]:flex min-[1401px]:max-h-[calc(100vh-48px)] min-[1401px]:overflow-y-auto" aria-label="On this page">
+        <p class="mb-1 font-px text-px2 text-dim">ON THIS PAGE</p>
+        {toc.map((h) => <a class="text-dim no-underline hover:text-bright" href={`#${h.slug}`}>{h.text}</a>)}
+      </nav>
+    )}
+  </div>
+</Base>
