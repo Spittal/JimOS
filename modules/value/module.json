@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "org.jimos.value",
+  "version": "1.0.0",
+  "kind": "modulator",
+  "abi": 1,
+  "name": "value",
+  "description": "A modulator moving any parameter by a value from the unit: a level, an envelope the notes play, a note, the tilt, the volume knob or USB MIDI.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "levels",
+    "midi",
+    "motion",
+    "output"
+  ]
+}

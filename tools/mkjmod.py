@@ -162,8 +162,8 @@ TYPES = {
         calls="`init`, `handle_event` (the notes played), `notes` (once a chunk); `draw` or the kit's blocks; "
               "`save`, `load`."),
     "modulator": dict(
-        what="It gives an offset the core adds to one parameter of another module (an LFO; the follower, an envelope "
-             "follower).",
+        what="It gives an offset the core adds to one parameter of another module (an LFO; the value, moved by a level, "
+             "the notes, the tilt or MIDI).",
         place="A channel's or the master's modulators (T4; shift + T4: the list). Its parameters 2 and 3 are the "
               "core's: the target and its parameter.",
         keys={},

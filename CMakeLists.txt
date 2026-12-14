@@ -58,7 +58,7 @@ add_subdirectory(modules/chef)    # the four-band saturator
 add_subdirectory(modules/halo)    # the lush reverb with a shimmer
 add_subdirectory(modules/volume)  # E345: the utility effect: gain, balance, width, polarity
 add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
-add_subdirectory(modules/follower) # E356: the follower, a modulator moved by a level (the levels service)
+add_subdirectory(modules/value)    # the value (E356's follower): a modulator moved by a value from the unit
 add_subdirectory(modules/drumsynth)
 add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
 add_subdirectory(modules/drumsampler)
@@ -89,7 +89,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 set(JIM_BUNDLED_MODULES
     gears bricks sampler belt toad collage fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
-    input_mic input_line input_usb input_radio library lfo follower tape recorder safearea stack clock mixer metronome)
+    input_mic input_line input_usb input_radio library lfo value tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

@@ -208,7 +208,7 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   chunk. A modulator runs at a chunk's start, before the tape, so it reads the chunk before's: a chunk late, and the
   same for every module wherever it runs. `tracks` was not the answer: it lends the buffers inside a process() call
   only, a modulator has none, and a follower wants a level, not the samples. No level is held or smoothed: each
-  module follows at its own speed. The follower (`modules/follower`) is built on it.
+  module follows at its own speed. The follower (now `modules/value`) is built on it.
 - **`system`** has JimOS's version, the ABI, free memory (shared fast and the largest big block) and, in the module's
   own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
   free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).

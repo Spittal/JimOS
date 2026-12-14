@@ -317,7 +317,7 @@ defaults filled in.
 
 | | |
 |---|---|
-| What it is | It gives an offset the core adds to one parameter of another module (an LFO; the follower, an envelope follower). |
+| What it is | It gives an offset the core adds to one parameter of another module (an LFO; the value, moved by a level, the notes, the tilt or MIDI). |
 | Its place and keys | A channel's or the master's modulators (T4; shift + T4: the list). Its parameters 2 and 3 are the core's: the target and its parameter. |
 | Settings of its own | none |
 | Capabilities it typically declares | `transport`, `motion`, `levels` |
@@ -1057,7 +1057,7 @@ const uint32_t live = s->levels ? s->levels->live : 0;    /* anywhere, modulate(
 - The core measures from the first module given the service on: about 4 simulator cycles a sample, the live sound's
   two channels and the tape's tracks (E356).
 - No change signal: a page showing a level says `animating`.
-- `modules/follower` is built on it: an envelope follower, a modulator moving its target by a level.
+- `modules/value` is built on it: a modulator moving its target by a level, among its other sources.
 
 **`expression`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
 section 3). The synth channel's is the envelope, the play mode, glide, unison and the bend range; the drum
