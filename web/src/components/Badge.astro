@@ -1,0 +1,12 @@
+---
+// A word in a box, for what a module declares. Privileged is the loudest thing on any page that shows it.
+interface Props { kind?: "privileged" | "capability" | "keeps" | "kind" }
+const { kind = "capability" } = Astro.props;
+const look = {
+  privileged: "border-red bg-red text-bg",
+  capability: "border-line text-dim",
+  keeps: "border-orange text-orange",
+  kind: "border-blue text-blue",
+}[kind];
+---
+<span class:list={["inline-block whitespace-nowrap border-2 px-2 py-0.5 font-px text-px2", look]}><slot /></span>

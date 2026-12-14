@@ -1,0 +1,11 @@
+---
+// The synth page's encoder card: a coloured rule on top, a faint tint of the colour, a name and a value, a bar.
+interface Props { name: string; value: string; colour: "blue" | "green" | "white" | "orange"; fill?: number }
+const { name, value, colour, fill } = Astro.props;
+---
+<div class="min-w-0 border-t-4 border-(--c) bg-[color-mix(in_srgb,var(--c)_var(--tint),black)] px-3.5 pt-3 pb-3.5"
+  style={`--c: var(--${colour})`}>
+  <div class="font-px text-px2 text-dim">{name}</div>
+  <div class="font-px text-px4/[1.4] text-(--c)">{value}</div>
+  {fill !== undefined && <div class="mt-2 h-1.5 bg-line"><span class="block h-full bg-(--c)" style={`width: ${Math.round(fill * 100)}%`} /></div>}
+</div>

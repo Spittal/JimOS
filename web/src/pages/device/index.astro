@@ -1,0 +1,13 @@
+---
+// The device page: the OP-1 on USB, read and changed from the browser (WebUSB, src/device/): its screen, its modules as
+// cards by kind, its disk. Nothing here reaches the server: the page is the same for everyone, the unit is the visitor's.
+import Base from "../../layouts/Base.astro";
+import DevicePage from "../../components/DevicePage.vue";
+import Install from "../../components/Install.astro";
+import { VIEW, plugIn } from "../../install/steps";
+---
+<Base title="Your OP-1" description="Your OP-1 running JimOS, from the browser: its modules and its disk.">
+  <div class="mx-auto max-w-[1120px] px-gutter pt-10 pb-16">
+    <DevicePage client:load view={VIEW} plug={plugIn()}><Install /></DevicePage>
+  </div>
+</Base>

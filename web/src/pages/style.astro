@@ -1,0 +1,225 @@
+---
+// The style guide (ADR 0022): what every page is made of, for the owner to approve before content is written.
+import Base from "../layouts/Base.astro";
+import Badge from "../components/Badge.astro";
+import Button from "../components/Button.astro";
+import IsoGears from "../components/IsoGears.astro";
+import IsoModule from "../components/IsoModule.astro";
+import Panel from "../components/Panel.astro";
+import Row from "../components/Row.astro";
+import Screen from "../components/Screen.astro";
+import palette from "../generated/palette.json";
+import logo from "../generated/logo.svg?raw";
+
+const glyphs = " !'#%&()+,-./0123456789:<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+const roles = [
+  { name: "TEXT", token: "--text", use: "the selected thing, values" },
+  { name: "BRIGHT", token: "--bright", use: "headings, the logo" },
+  { name: "DIM", token: "--dim", use: "everything not selected" },
+  { name: "LINE", token: "--line", use: "rules, tracks, borders" },
+  { name: "ACCENT", token: "--accent", use: "small marks" },
+];
+const encoders = [
+  { name: "BLUE", token: "--blue", use: "first: goes back" },
+  { name: "GREEN", token: "--green", use: "second: shape" },
+  { name: "WHITE", token: "--white", use: "third: edits" },
+  { name: "ORANGE", token: "--orange", use: "last: opens and acts" },
+];
+// The repeated looks, named once.
+const sec = "border-b-2 border-line pt-12 pb-2 last:border-b-0";
+const h2 = "mb-4 font-px text-px3 text-bright";
+const h3 = "mt-8 mb-3 font-px text-px2 text-dim";
+const lede = "mb-3 max-w-measure text-lg";
+const note = "mb-3 max-w-measure text-sm text-dim";
+const label = "mb-3 font-px text-px2 text-dim";
+const row = "flex flex-wrap items-center gap-3";
+const rows = "flex max-w-[480px] flex-col gap-0.5";
+const code = "mb-3 overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-4";
+const square = "M0 40 L0 4 L60 4 L60 40 L120 40 L120 4 L180 4 L180 40 L240 40 L240 4 L300 4 L300 40";
+---
+<Base title="Style guide">
+  <div class="mx-auto max-w-[1120px] px-gutter pb-16">
+    <section class={`${sec} pt-16`}>
+      <div class="mb-6 max-w-[560px] text-bright [&>svg]:block [&>svg]:h-auto [&>svg]:w-full" set:html={logo} />
+      <p class={label}>STYLE GUIDE · DRAFT 1 · FOR THE OWNER'S APPROVAL</p>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>1 / THE GROUND</h2>
+      <p class={lede}>Always dark: the page is the unit's screen. Black, never near-black. Colour is light on it, used
+        the way the screen uses it: a little, and always meaning something.</p>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>2 / COLOUR</h2>
+      <h3 class={h3}>THE SCREEN'S ROLES</h3>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
+        {roles.map((r) => (
+          <div class="grid grid-cols-[32px_1fr] items-start gap-x-3"><span class="row-span-2 size-8 border-2 border-line" style={`background: var(${r.token})`} />
+            <span class="font-px text-px2">{r.name}</span><span class="text-sm text-dim">{r.use}</span></div>
+        ))}
+      </div>
+      <h3 class={h3}>THE ENCODERS: POSITION, BLUE FIRST AND ORANGE LAST</h3>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
+        {encoders.map((r) => (
+          <div class="grid grid-cols-[32px_1fr] items-start gap-x-3"><span class="row-span-2 size-8 border-2 border-line" style={`background: var(${r.token})`} />
+            <span class="font-px text-px2">{r.name}</span><span class="text-sm text-dim">{r.use}</span></div>
+        ))}
+      </div>
+      <h3 class={h3}>TRACKS: FOR ANYTHING COUNTED (KINDS, CHARTS)</h3>
+      <div class="flex gap-1">{palette.track.map((c, i) => <span class="h-6 flex-1" style={`background: ${c}`} title={`track ${i}: ${c}`} />)}</div>
+      <p class={note}>Every colour here is generated from <code>core/gfx</code> and <code>core/ui</code>: change the
+        unit's palette and the site follows.</p>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>3 / TYPE</h2>
+      <h3 class={h3}>JIMOS 5X7: THE UNIT'S OWN FONT, FROM ITS GLYPH TABLE</h3>
+      <p class="mb-3 font-px text-px8 min-[761px]:text-px12">JIMOS</p>
+      <p class="mb-3 font-px text-px4 min-[761px]:text-px6">MODULES 0.2.1</p>
+      <p class="mb-3 font-px text-px4">SYNTH / SOUND 5 / TONE 2</p>
+      <p class="mb-3 font-px text-px3">THE QUICK BROWN FOX JUMPS OVER 1234567890</p>
+      <p class={label}>{glyphs}</p>
+      <p class={note}>Capitals, digits and a few signs; lower case draws as upper case, as on the unit. Sizes are
+        multiples of 8px so every pixel lands on whole screen pixels. For headings, labels, numbers and navigation;
+        never for paragraphs.</p>
+
+      <h3 class={h3}>BODY: JETBRAINS MONO (CHOSEN OVER INTER, 2026-12-14)</h3>
+      <div class="grid grid-cols-1 gap-8 min-[761px]:grid-cols-2">
+        <div>
+          <p class={label}>A · INTER</p>
+          <p class="mb-3 max-w-measure font-[Inter,system-ui,sans-serif]">JimOS is an open-source firmware for the original OP-1, written from scratch. Every
+            synth, drum, effect and tool is a module: a small file the core loads and runs fenced off from the
+            hardware, so a mistake in one can't hurt the unit.</p>
+        </div>
+        <div>
+          <p class={label}>B · JETBRAINS MONO</p>
+          <p class="mb-3 max-w-measure">JimOS is an open-source firmware for the original OP-1, written from scratch. Every
+            synth, drum, effect and tool is a module: a small file the core loads and runs fenced off from the
+            hardware, so a mistake in one can't hurt the unit.</p>
+        </div>
+      </div>
+      <h3 class={h3}>CODE</h3>
+      <pre class={code}><code><span class="text-dim">// a module's process(): fixed point, no floats</span>
+<span class="text-blue">static void</span> <span class="text-green">process</span>(jim_module *m, <span class="text-blue">const</span> jim_block *in, jim_block *out)
+{'{'}
+    <span class="text-blue">for</span> (<span class="text-blue">int</span> i = <span class="text-orange">0</span>; i &lt; JIM_BLOCK; i++) {'{'}
+        out-&gt;l[i] = <span class="text-green">jim_mul_q15</span>(in-&gt;l[i], m-&gt;level);
+    {'}'}
+{'}'}</code></pre>
+      <pre class={code}><code><span class="text-orange">$</span> ./jimos module push modules/delay --target device
+<span class="text-dim">org.jimos.delay 1.0.0: 9120 bytes in 0.9 s; the unit: loaded</span></code></pre>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>4 / THE SCREEN'S PIECES</h2>
+      <h3 class={h3}>PANELS: FOR NUMBERS THAT MATTER (A MODULE'S SIZE, ITS CPU, ITS VERSION)</h3>
+      <div class="grid grid-cols-2 gap-2 min-[761px]:grid-cols-4">
+        <Panel name="SIZE" value="9 KB" colour="blue" fill={0.12} />
+        <Panel name="CPU" value="2.4%" colour="green" fill={0.24} />
+        <Panel name="VERSION" value="1.0.0" colour="white" />
+        <Panel name="ABI" value="1" colour="orange" />
+      </div>
+
+      <h3 class={h3}>ROWS: LISTS, THE DOCS' SIDEBAR, SETTINGS</h3>
+      <div class={rows}>
+        <Row name="GETTING STARTED" opens />
+        <Row name="WRITING A MODULE" selected opens mark />
+        <Row name="DRAWING A SCREEN" opens />
+        <Row name="SAFETY" value="READ FIRST" />
+      </div>
+
+      <h3 class={h3}>BUTTONS: ORANGE ACTS, WHITE IS QUIET, BLUE GOES BACK</h3>
+      <div class={row}>
+        <Button>PUSH TO UNIT ▶</Button>
+        <Button variant="quiet">DOWNLOAD .JMOD</Button>
+        <Button variant="back">◀ ALL MODULES</Button>
+        <Button disabled>NO UNIT</Button>
+      </div>
+
+      <h3 class={h3}>BADGES: WHAT A MODULE DECLARES, PRIVILEGED LOUDEST</h3>
+      <div class={row}>
+        <Badge kind="privileged">PRIVILEGED</Badge>
+        <Badge kind="keeps">STORAGE</Badge>
+        <Badge kind="kind">EFFECT</Badge>
+        <Badge>TRANSPORT</Badge>
+        <Badge>MIDI</Badge>
+      </div>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>5 / DRAWINGS</h2>
+      <p class={lede}>Line drawings lit in an encoder colour: isometric solids, as gears and fabric draw on the unit,
+        and the screen's own waveforms. Drawn as SVG from code, so they stay sharp and small.</p>
+      <div class="grid grid-cols-1 items-end gap-8 min-[761px]:grid-cols-[1.4fr_1fr_1.2fr]">
+        <figure><IsoGears /><figcaption class="font-px text-px2 text-dim">GEARS</figcaption></figure>
+        <figure><IsoModule name="DELAY" /><figcaption class="font-px text-px2 text-dim">A MODULE</figcaption></figure>
+        <figure>
+          <svg class="h-auto w-full" viewBox="-4 0 308 44" role="img" aria-label="A square wave">
+            <path d={square} fill="none" stroke="var(--green)" stroke-width="2" />
+          </svg>
+          <figcaption class="font-px text-px2 text-dim">A WAVE</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>6 / THE UNIT'S SCREENS</h2>
+      <p class={lede}>Real screens from the simulator, at whole pixels. A module's page leads with its own.</p>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
+        <Screen src="/screens/gears.png" alt="Gears: a train of isometric gears" />
+        <Screen src="/screens/fabric.png" alt="Fabric: an isometric loom" />
+        <Screen src="/screens/synth.png" alt="The synth page: four encoder panels" />
+        <Screen src="/screens/settings.png" alt="Settings: a list" />
+      </div>
+    </section>
+
+    <section class={sec}>
+      <h2 class={h2}>7 / PUT TOGETHER</h2>
+      <h3 class={h3}>A MODULE IN THE DIRECTORY</h3>
+      <article class="grid max-w-[760px] grid-cols-1 gap-5 border-2 border-line p-4 hover:border-orange min-[761px]:grid-cols-[auto_1fr] [&>figure]:self-start">
+        <Screen src="/screens/gears.png" alt="Gears" scale={1} />
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-3">
+            <span class="font-px text-px3">GEARS</span>
+            <Badge kind="kind">SYNTH</Badge>
+          </div>
+          <p class="mt-2 mb-3">A synth of meshing gears: grind turns a clean tone into a tube's saturation, and the
+            train turns with every note.</p>
+          <div class={row}>
+            <Badge>EXPRESSION</Badge>
+          </div>
+          <p class={label}>ORG.JIMOS.GEARS · 1.0.0 · 14 KB</p>
+        </div>
+      </article>
+
+      <h3 class={h3}>A DOCS PAGE</h3>
+      <div class="grid grid-cols-1 gap-8 border-2 border-line p-4 min-[761px]:grid-cols-[240px_1fr] min-[761px]:py-6 min-[761px]:pr-6 min-[761px]:pb-3 min-[761px]:pl-0">
+        <aside class={rows}>
+          <Row name="START" opens />
+          <Row name="MODULES" selected opens />
+          <Row name="THE MANIFEST" depth={1} />
+          <Row name="SERVICES" depth={1} />
+          <Row name="DRAWING" opens />
+        </aside>
+        <div class="max-w-measure [&_code]:bg-[#151515] [&_code]:px-1.5 [&_code]:py-px [&_p]:mb-3">
+          <h1 class="mb-3 font-px text-px4 text-bright">WRITING A MODULE</h1>
+          <p>A module is a folder with a <code>module.json</code> and its C sources. Push it to the simulator or
+            the unit in about a second, change it, push again: that is the whole loop while a sound is being found.</p>
+          <h2 class={`${h2} mt-6`}>THE MANIFEST</h2>
+          <p>What a module may do is what it declares. Nobody grants anything later and the unit asks nothing, so
+            read what a module declares before you install it. <a href="#">Capabilities and services</a> lists
+            every one.</p>
+        </div>
+      </div>
+
+      <h3 class={h3}>THE UNIT, SEEN FROM THE PAGE</h3>
+      <div class="flex max-w-[760px] flex-wrap items-center gap-4 border-2 border-green px-4 py-3">
+        <span class="size-2.5 bg-green" />
+        <span class="flex-1 font-px text-px2 text-green">OP-1 · JIMOS 0.2.1 · CONNECTED</span>
+        <Button>INSTALL ▶</Button>
+      </div>
+    </section>
+  </div>
+</Base>
+

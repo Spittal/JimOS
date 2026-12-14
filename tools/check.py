@@ -8,7 +8,7 @@
                          export table, the L1 budget, the stack.
                          When changed: a module's own tests and sessions (its folder), the scaffold's tests and the SDK
                          alone (the tools, the core, the simulator), the safety scanner's self-test and the unit's
-                         claim's tests (their tools), the module author's commands.
+                         claim's tests (their tools), the module author's commands, the website (web/).
   jimos check --device   also the core's Blackfin tests in GDB's simulator and the cycle benchmark, in one parallel
                          run, only those whose compiled program changed since they last passed (the simulator is
                          deterministic: the same bytes, the same result): when core/ changes, and before a release.
@@ -132,6 +132,23 @@ def main(args: list[str]) -> int:
     tool("test_module_declares")
     tool("check_modules", "build/host/tools/module_info/jimos-module-info")
     tool("check_module_docs")
+
+    say("the website (web/, ADR 0022): its generated assets, types and tests, when it or what it reads changed")
+    if shutil.which("npm"):
+        if not (ROOT / "web" / "node_modules").is_dir():
+            run("npm", "--prefix", "web", "ci", "--silent")
+        when_changed("web", ["web/src/pages", "web/src/components", "web/src/layouts", "web/src/lib", "web/src/styles",
+                             "web/scripts", "web/migrations", "web/package.json", "web/package-lock.json",
+                             "web/astro.config.mjs", "web/cloudflare.config.ts", "web/tsconfig.json", "core/gfx",
+                             "core/ui", "tools/gen_logo.py", "web/src/registry", "web/registry",
+                             # the registry's checks are made from these (web/scripts/gen-registry.mjs) and held to
+                             # the loader's check and mkjmod's (web/scripts/registry.test.mjs)
+                             "core/os/exports.def", "core/os/include/jim/modfile.h", "core/os/src/modfile.c",
+                             "core/engine/include/jim/module.h", "core/os/include/jim/os.h", "tools/mkjmod.py",
+                             "tools/check_modules.py"],
+                     "npm", "--prefix", "web", "run", "check")
+    else:
+        print("no npm (Node 26, web/.node-version): the website's checks skipped")
 
     say("Blackfin build")
     if os.access(ROOT / ".cache/toolchain/bfin/bin/bfin-elf-gcc", os.X_OK):

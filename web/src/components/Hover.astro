@@ -1,0 +1,17 @@
+---
+// A name in one of the front page's lists, and a card that floats beside it on hover or focus (Features.astro
+// places it with Floating UI): an image if it has one, then the slot's words.
+interface Props { name: string; img?: string; alt?: string }
+const { name, img, alt = "" } = Astro.props;
+const id = `hover-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+---
+<li>
+  <button type="button" data-hover aria-describedby={id}
+    class="cursor-default text-left font-px text-px2 text-bright hover:text-orange focus-visible:text-orange">{name}</button>
+  <div id={id} role="tooltip" popover="manual"
+    class:list={["pointer-events-none inset-auto m-0 border-2 border-line bg-bg p-3 text-sm text-text shadow-[0_8px_32px_black]",
+      "[&_code]:bg-[#151515] [&_code]:px-1 [&_code]:text-orange", img ? "w-[min(496px,calc(100vw-32px))]" : "w-[min(380px,calc(100vw-32px))]"]}>
+    {img && <img class="pixelated mb-2 block h-auto w-full" src={img} width="640" height="320" alt={alt} />}
+    <p><slot /></p>
+  </div>
+</li>

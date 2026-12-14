@@ -1,0 +1,211 @@
+---
+// The front page's features (the owner, 2026-12-14): the docs page's sidebar and prose. A row for each feature, the
+// selected one's article beside it. Plain HTML: each <article> holds whatever it needs; a row's data-feature names
+// its article's id. The words are the owner's.
+import Row from "./Row.astro";
+import Hover from "./Hover.astro";
+
+const h2 = "mb-3 font-px text-px4 text-bright";
+const p = "mb-3";
+const h3 = "mt-6 mb-2 font-px text-px2 text-dim";
+const list = "mb-3 grid grid-cols-2 gap-x-6 gap-y-1";
+---
+<div class="mx-auto mt-24 grid max-w-[1120px] grid-cols-1 gap-8 border-2 border-line p-4 text-left min-[761px]:grid-cols-[360px_1fr] min-[761px]:py-6 min-[761px]:pr-6 min-[761px]:pl-0"
+  data-features>
+  <nav class="flex flex-col gap-0.5" aria-label="Features">
+    <Row name="1 PERFORMANCE" href="#performance" data-feature="performance" opens selected />
+    <Row name="2 MODULARITY" href="#modularity" data-feature="modularity" opens />
+    <Row name="3 USER EXPERIENCE" href="#user" data-feature="user" opens />
+    <Row name="4 DEVELOPER EXPERIENCE" href="#developer" data-feature="developer" opens />
+    <Row name="5 THE OTHER STUFF" href="#other" data-feature="other" opens />
+  </nav>
+  <div class="min-h-48 max-w-measure">
+    <article id="performance">
+      <h2 class={h2}>PERFORMANCE</h2>
+      <p class={p}>Listen, There's performance we can unlock on the aging OP-1 hardware and JimOS is built specifically with
+        that in mind. With JimOS optimizations we can support:</p>
+      <ul class="mb-3 list-['-_'] pl-5">
+        <li>full stereo end-to-end,</li>
+        <li>multiple effects per synth,</li>
+        <li>and we still render beautiful smooth animations on the screen.</li>
+      </ul>
+    </article>
+
+    <article id="modularity" hidden>
+      <h2 class={h2}>MODULARITY</h2>
+      <p class={p}>JimOS is just a core that modules are built on-top of, so you can customize EXACTLY what your OP-1 to be.
+        Want a new multitrack tape experience? No problem, a new unique way to change tempo based on time of day? Sure,
+        why not? With JimOS you can mix and match all the following:</p>
+      <!-- Every module type (tools/mkjmod.py, TYPES); the example screens are in scripts/gen.mjs. -->
+      <ul class="mb-3 grid grid-cols-2 gap-x-6 gap-y-1">
+        <Hover name="SYNTH" img="/screens/types/synth.png" alt="Gears, a synth module">You know, the things that make bzzt!</Hover>
+        <Hover name="DRUM" img="/screens/types/drum.png" alt="Drum Synth, a drum module">You know, the things that go bap!</Hover>
+        <Hover name="SYNTH EXPRESSION" img="/screens/types/synth-expression.png" alt="Voice, a synth expression module">How the synth channel's notes are shaped.</Hover>
+        <Hover name="DRUM EXPRESSION" img="/screens/types/drum-expression.png" alt="Envelope, a drum expression module">How the drum channel's hits are shaped.</Hover>
+        <Hover name="NOTE" img="/screens/types/note.png" alt="Chord, a note module">Like sequencers or chord progressions.</Hover>
+        <Hover name="EFFECT" img="/screens/types/effect.png" alt="Moon, a effect module">Take a sound, make it weirder.</Hover>
+        <Hover name="MODULATOR" img="/screens/types/modulator.png" alt="Lfo, a modulator module">Change parameters, anywhere.</Hover>
+        <Hover name="INPUT" img="/screens/types/input.png" alt="Fm Radio, a input module">Microphones, USB audio, whatever you can input.</Hover>
+        <Hover name="MASTER">Shapes the whole mix.</Hover>
+        <Hover name="MIXER" img="/screens/types/mixer.png" alt="Mixer, a mixer module">Mix the multitrack</Hover>
+        <Hover name="TAPE" img="/screens/types/tape.png" alt="Tape, a tape module">Record some audio into tracks. Or like build a tracker? Do whatever.</Hover>
+        <Hover name="RECORDER" img="/screens/types/recorder.png" alt="Album, a recorder module">Record the output of your Op-1, however you want.</Hover>
+        <Hover name="CLOCK" img="/screens/types/clock.png" alt="Tempo, a clock module">Keeps the tempo, get weird with it if you want.</Hover>
+        <Hover name="UTILITY" img="/screens/types/utility.png" alt="Stack, a utility module">Literally... anything you want. Like Doom.</Hover>
+      </ul>
+    </article>
+
+    <article id="user" hidden>
+      <h2 class={h2}>USER EXPERIENCE</h2>
+      <p class={p}>JimOS is built with the modern user in mind. Features like a USB and Midi interface, MPE support, there's a common design across the OS, and best
+        of all every single page has a full and descriptive help menu.</p>
+      <img class="pixelated mb-3 block h-auto w-full max-w-[640px] border-2 border-line" src="/screens/help.png" width="640" height="320"
+        alt="The synth page's help: what each encoder and key does" loading="lazy" />
+    </article>
+
+    <article id="developer" hidden>
+      <h2 class={h2}>DEVELOPER EXPERIENCE</h2>
+      <p class={p}>JimOS is obsessive about the developer experience and understands that modern development happens with AI. So the tools are there to match.</p>
+
+      <ul class={list}>
+        <Hover name="HOT RELOAD"><code>jimos module push</code> swaps your module into the running unit. No more disk mode!</Hover>
+        <Hover name="SCAFFOLDS"><code>jimos module new hum --kind effect</code>: start a new module in seconds.</Hover>
+        <Hover name="SIMULATOR">The whole OS on your computer.</Hover>
+        <Hover name="SCREENSHOTS"><code>jimos screenshot out.png --do "down help"</code>: Get the screen as an image.</Hover>
+        <Hover name="VIDEO"><code>jimos record out.mp4</code>: get the output and screen as a video.</Hover>
+        <Hover name="WATCH">Watch the screen 👀, head the audio 🔊.</Hover>
+        <Hover name="REMOTE CONTROL"><code>jimos do "down c4; wait 500; up c4"</code> Do anything on the unit via USB commands.</Hover>
+        <Hover name="LOGS">Finally figure out why your synth is slow.</Hover>
+        <Hover name="CRASHES"><code>jimos crash</code>: finally figure out why your synth crashes.</Hover>
+        <Hover name="AGENT READY">Hey, I'm an agent, and I wrote this one: JimOS is easy for me to work with. An AGENTS.md tells me how things are done here, the simulator runs headless so I can drive it myself, and I check my work with screenshots and JSON I can read.</Hover>
+        <Hover name="UI KIT">Blocks, lists, big values, scopes, meters and icons. Or just roll your own UI, I don't care.</Hover>
+        <Hover name="VECTOR DRAWING">Lines, curves, arcs and circles, stroked or filled, antialiased, at a sixteenth of a pixel.</Hover>
+        <Hover name="DSP LIBRARY">Fixed point, band-limited oscillators, filters, envelopes, access to FFT, sample playback, delay lines. It's pretty slick, this is like the most important bit, right?</Hover>
+        <Hover name="OTHER SERVICES">Transport, tracks, album, MIDI, samples, storage, input, radio, time, motion and more.</Hover>
+      </ul>
+    </article>
+
+    <article id="other" hidden>
+      <h2 class={h2}>THE OTHER STUFF</h2>
+      <p class={p}>Now we're just showing off.</p>
+      <ul class="max-h-[480px] list-['-_'] overflow-y-auto pl-5 font-px text-px2 leading-[2]">
+        <li>JIMOS CAN BE ANYTHING</li>
+        <li>FAMILIAR TO ANY OP-1 USER: THE SAME KEYS, MODES AND ENCODERS</li>
+        <li>COMES WITH A CORE SET OF MODULES. DON'T LIKE ONE? REMOVE IT, NBD</li>
+        <li>SUBTRACTIVE SYNTH (INCLUDED)</li>
+        <li>WAVETABLE SYNTH (INCLUDED)</li>
+        <li>FM SYNTH (INCLUDED)</li>
+        <li>HARD-SYNC SYNTH (INCLUDED)</li>
+        <li>ANALOGUE-MODEL PAD SYNTH (INCLUDED)</li>
+        <li>GRANULAR SYNTH (INCLUDED)</li>
+        <li>OSCILLATOR-CLUSTER SYNTH (INCLUDED)</li>
+        <li>FORMANT SYNTH (INCLUDED)</li>
+        <li>SAMPLER (INCLUDED)</li>
+        <li>DRUM SYNTH (INCLUDED)</li>
+        <li>DRUM SAMPLER (INCLUDED)</li>
+        <li>MONO, POLY, GLIDE, UNISON AND BEND (INCLUDED)</li>
+        <li>DRUM DYNAMIC ENVELOPE (INCLUDED)</li>
+        <li>ARPEGGIATOR (INCLUDED)</li>
+        <li>CHORD GENERATOR (INCLUDED)</li>
+        <li>STEP SEQUENCER (INCLUDED)</li>
+        <li>SCALE SNAPPING (INCLUDED)</li>
+        <li>DUAL PATTERN SEQUENCER (INCLUDED)</li>
+        <li>LFO (INCLUDED)</li>
+        <li>LEVEL AND ENVELOPE FOLLOWER (INCLUDED)</li>
+        <li>TAPE ECHO (INCLUDED)</li>
+        <li>SHIMMER REVERB (INCLUDED)</li>
+        <li>ROOM-TO-HALL REVERB (INCLUDED)</li>
+        <li>STEREO PING-PONG DELAY (INCLUDED)</li>
+        <li>FOUR-BAND SATURATOR (INCLUDED)</li>
+        <li>DRIVE (INCLUDED)</li>
+        <li>SIX-BAND EQ WITH A SPECTRUM ANALYSER (INCLUDED)</li>
+        <li>MULTIMODE FILTER (INCLUDED)</li>
+        <li>SPECTRAL FREEZE AND SMEAR (INCLUDED)</li>
+        <li>LEVELING COMPRESSOR (INCLUDED)</li>
+        <li>GAIN, BALANCE AND STEREO WIDTH (INCLUDED)</li>
+        <li>FM RADIO (INCLUDED)</li>
+        <li>MIC AND LINE IN (INCLUDED)</li>
+        <li>USB AUDIO IN (INCLUDED)</li>
+        <li>SAMPLE LIBRARY BROWSER (INCLUDED)</li>
+        <li>EIGHT-TRACK TAPE WITH STEREO PAIRS AND A COUNT-IN (INCLUDED)</li>
+        <li>MIXER WITH TWO FX SENDS (INCLUDED)</li>
+        <li>ALBUM RECORDER, SAVED AS WAV (INCLUDED)</li>
+        <li>TAP TEMPO, TIME SIGNATURES AND SWING (INCLUDED)</li>
+        <li>DATE AND TIME (INCLUDED)</li>
+        <li>BEZEL SAFE-AREA FINDER (INCLUDED)</li>
+        <li>ROOM FOR 128 MODULES</li>
+        <li>ADD MODULES BY DROPPING FILES ON THE DRIVE</li>
+        <li>EFFECTS ON THE DRUMS AND THE MASTER TOO</li>
+        <li>MASTER SNAPSHOTS: FLIP BETWEEN M1 AND M2</li>
+        <li>MUTE SCENES: HOLD SHIFT AND T1–T4</li>
+        <li>MODULATE ANY PARAMETER</li>
+        <li>EVERYTHING KEEPS TO THE TEMPO, EVEN THE TAPE'S SPEED</li>
+        <li>FINE ADJUST: HOLD AN ENCODER AS YOU TURN IT</li>
+        <li>AUDIO NEVER WAITS FOR THE STORAGE</li>
+        <li>EIGHT SOUNDS PER CHANNEL</li>
+        <li>SAVE AND DELETE PRESETS</li>
+        <li>NAME PRESETS WITH TEXT ENTRY</li>
+        <li>SOUND BROWSER: ENGINES AND PRESETS SIDE BY SIDE</li>
+        <li>SOUNDS KEEP THEIR MODULATORS</li>
+        <li>A PRESET KEEPS ITS EXPRESSION</li>
+        <li>ADD EFFECTS FROM A LIST</li>
+        <li>CARRIES ON WHERE YOU LEFT OFF AFTER A RESTART</li>
+        <li>DISK MODE: THE STORAGE ON YOUR COMPUTER</li>
+        <li>SAMPLE FROM ANY INPUT</li>
+        <li>STORAGE PAGE: SEE WHAT FILLS YOUR DRIVE</li>
+        <li>CPU METER IN THE BOTTOM BAR</li>
+        <li>BATTERY PERCENT IN THE HEADER</li>
+        <li>LOW-BATTERY WARNING, THEN STANDBY</li>
+        <li>STANDBY ON USB POWER</li>
+        <li>A SCREENSAVER</li>
+        <li>A CRASH PAGE THAT TELLS YOU WHAT HAPPENED</li>
+        <li>OPEN SOURCE, MIT LICENSE</li>
+        <li>YOUR OP-1, HOWEVER YOU WANT IT</li>
+      </ul>
+    </article>
+  </div>
+</div>
+
+<script>
+  import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
+
+  // A list's card floats beside its name while the name is hovered or focused (a tap focuses it).
+  for (const name of document.querySelectorAll<HTMLElement>("[data-hover]")) {
+    const card = document.getElementById(name.getAttribute("aria-describedby")!)!;
+    let stop: (() => void) | null = null;
+    const place = () => computePosition(name, card, { strategy: "fixed", placement: "right-start",
+      middleware: [offset(12), flip({ fallbackPlacements: ["left-start", "bottom", "top"] }), shift({ padding: 16 })],
+    }).then(({ x, y }) => Object.assign(card.style, { left: `${x}px`, top: `${y}px` }));
+    const show = () => {
+      if (stop) return;
+      card.showPopover();
+      stop = autoUpdate(name, card, place);
+    };
+    const hide = () => {
+      stop?.();
+      stop = null;
+      card.hidePopover();
+    };
+    name.addEventListener("mouseenter", show);
+    name.addEventListener("focus", show);
+    name.addEventListener("mouseleave", hide);
+    name.addEventListener("blur", hide);
+    name.addEventListener("keydown", (e) => e.key === "Escape" && hide());
+  }
+
+  // A row shows its feature; the link still works without the script, as an anchor.
+  for (const box of document.querySelectorAll<HTMLElement>("[data-features]")) {
+    const rows = [...box.querySelectorAll<HTMLAnchorElement>("[data-feature]")];
+    for (const row of rows) {
+      row.addEventListener("click", (e) => {
+        e.preventDefault();
+        for (const r of rows) {
+          const on = r === row;
+          r.toggleAttribute("data-selected", on);
+          if (on) r.setAttribute("aria-current", "true"); else r.removeAttribute("aria-current");
+          box.querySelector<HTMLElement>(`#${r.dataset.feature}`)!.hidden = !on;
+        }
+      });
+    }
+  }
+</script>

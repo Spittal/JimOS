@@ -1,0 +1,138 @@
+---
+// A module's page (ADR 0022): its screen first, what it is, what it declares (privileged loudest), how to install it,
+// and every version with its SHA-256. Read from the registry as each request comes.
+import { env } from "cloudflare:workers";
+import Base from "../../layouts/Base.astro";
+import Badge from "../../components/Badge.astro";
+import Button from "../../components/Button.astro";
+import ModuleScreen from "../../components/ModuleScreen.astro";
+import Panel from "../../components/Panel.astro";
+import ModuleInstall from "../../components/ModuleInstall.vue";
+import tables from "../../generated/registry.json";
+import { getModule } from "../../registry/store.ts";
+import { ID, moduleView, releaseView } from "../../registry/views.ts";
+import { kindOf, size } from "../../registry/kinds.ts";
+
+export const prerender = false;
+
+const id = Astro.params.id ?? "";
+const found = ID.test(id) ? await getModule(env.DB, id) : null;
+if (!found) Astro.response.status = 404;
+const m = found ? moduleView(found.module) : null;
+const releases = found ? found.releases.map(releaseView) : [];
+const latest = releases.find((r) => r.version === m?.version);
+const k = m ? kindOf(m.kind) : null;
+const caps = tables.capabilities as Record<string, { what: string; changing: boolean }>;
+const declared = latest?.capabilities ?? [];
+const fileName = m ? `${m.id}-${m.version}.jmod` : "";
+const sec = "border-t-2 border-line pt-8 pb-4";
+const h2 = "mb-4 font-px text-px3 text-bright";
+const code = "mb-3 overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-4";
+const day = (iso: string) => iso.slice(0, 10);
+Astro.response.headers.set("Cache-Control", found ? "public, max-age=60" : "no-store");
+---
+<Base title={m ? m.name : "Not found"} description={m?.description}>
+  <div class="mx-auto max-w-[1120px] px-gutter pt-10 pb-16">
+    <div class="mb-8"><Button variant="back" href="/modules/">◀ ALL MODULES</Button></div>
+    {!m || !k || !latest ? (
+      <h1 class="mb-3 font-px text-px4 text-bright">NO SUCH MODULE</h1>
+      <p class="max-w-measure">The registry lists nothing at <code>{id}</code>. It may have been yanked, or never published.</p>
+    ) : (
+      <>
+        <section class="grid grid-cols-1 gap-8 pb-10 min-[1001px]:grid-cols-[auto_1fr]">
+          <ModuleScreen src={m.screen} name={m.name} colour={k.colour} scale={2} />
+          <div class="flex min-w-0 flex-col gap-3">
+            <div class="flex flex-wrap items-center gap-4">
+              <h1 class="font-px text-px6 text-bright">{m.name.toUpperCase()}</h1>
+              <Badge kind="kind">{m.kind.toUpperCase()}</Badge>
+            </div>
+            <p class="max-w-measure text-lg">{m.description}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              {m.privileged && <Badge kind="privileged">PRIVILEGED</Badge>}
+              {declared.map((c) => <Badge kind={caps[c]?.changing ? "keeps" : "capability"}>{c.toUpperCase()}</Badge>)}
+            </div>
+            <div class="mt-3 flex flex-wrap gap-3">
+              <Button href={latest.file}>DOWNLOAD .JMOD ▶</Button>
+              {m.source && <Button variant="quiet" href={m.source}>SOURCE</Button>}
+            </div>
+            <p class="font-px text-px2 break-all text-dim">{m.id.toUpperCase()}</p>
+          </div>
+        </section>
+
+        <div class="mb-10 grid grid-cols-1 gap-2 min-[561px]:grid-cols-3">
+          <Panel name="SIZE" value={size(latest.bytes)} colour="blue" fill={latest.bytes / tables.file.max} />
+          <Panel name="VERSION" value={latest.version} colour="green" />
+          <Panel name="MODULE CONTRACT VERSION" value={String(latest.abi)} colour="orange" />
+        </div>
+
+        {m.privileged && (
+          <section class="mb-10 max-w-[760px] border-2 border-red p-4">
+            <p>This module is <strong class="text-red">privileged</strong>: it runs as JimOS's own code does, outside
+              isolation. Nothing fences it. Install it only if you trust its author.{latest.privileged_reason && <> Its author's reason: “{latest.privileged_reason}”</>}</p>
+          </section>
+        )}
+
+        <section class={sec}>
+          <h2 class={h2}>INSTALL</h2>
+          <ModuleInstall client:load id={m.id} name={m.name} version={m.version} file={latest.file} sha256={latest.sha256}
+            crc={latest.crc} privileged={latest.privileged}>
+            <p class="mb-3 max-w-measure">With the unit on USB, running JimOS, from a checkout of JimOS: try it in the unit's memory first
+              (gone at power-off), then install it into the unit's modules folder.</p>
+            <pre class={code}><code><span class="text-orange">$</span> curl -fLO {new URL(latest.file, Astro.url).href}
+<span class="text-dim"># check it: SHA-256 {latest.sha256}</span>
+<span class="text-orange">$</span> ./jimos module push {m.id}.jmod --target device
+<span class="text-orange">$</span> ./jimos module install {m.id}.jmod --target device</code></pre>
+            <p class="text-sm text-dim">The download is named {fileName} by a browser.</p>
+          </ModuleInstall>
+        </section>
+
+        <section class={sec}>
+          <h2 class={h2}>VERSIONS</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full min-w-[640px] border-collapse text-sm">
+              <thead><tr class="font-px text-px2 text-dim [&>th]:border-b-2 [&>th]:border-line [&>th]:py-2 [&>th]:pr-4 [&>th]:text-left [&>th]:font-normal">
+                <th>VERSION</th><th>PUBLISHED</th><th>SIZE</th><th>SHA-256</th><th></th>
+              </tr></thead>
+              <tbody>
+                {releases.map((r) => (
+                  <tr class:list={["[&>td]:border-b [&>td]:border-line [&>td]:py-2 [&>td]:pr-4", r.yanked && "text-dim"]}>
+                    <td class="font-px text-px2">{r.version}{r.yanked && <span class="ml-2"><Badge>YANKED</Badge></span>}</td>
+                    <td>{day(r.published)}</td>
+                    <td>{size(r.bytes)}</td>
+                    <td><code title={r.sha256}>{r.sha256.slice(0, 16)}…</code></td>
+                    <td><a href={r.file}>.jmod</a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details class="mt-8 max-w-[760px] border-2 border-line p-4 open:border-dim">
+            <summary class="cursor-pointer font-px text-px2 text-dim hover:text-bright">DETAILS</summary>
+
+            <h3 class="mt-6 mb-3 font-px text-px2 text-bright">CAPABILITIES</h3>
+          {declared.length ? (
+              <dl class="grid max-w-[760px] grid-cols-1 gap-x-6 gap-y-2 min-[761px]:grid-cols-[180px_1fr]">
+                {declared.map((c) => (
+                  <>
+                    <dt class:list={["font-px text-px2", caps[c]?.changing ? "text-orange" : "text-bright"]}>{c.toUpperCase()}</dt>
+                    <dd class="mb-2 text-dim min-[761px]:mb-0">{caps[c]?.what ?? "a service"}{caps[c]?.changing && <span class="text-orange">; changes the unit</span>}</dd>
+                  </>
+                ))}
+              </dl>
+            ) : <p class="font-px text-px2 text-dim">NONE</p>}
+
+            <h3 class="mt-8 mb-3 font-px text-px2 text-bright">CORE CALLS ({latest.imports.length})</h3>
+            <p class="text-sm break-words">{latest.imports.join(", ") || "none"}</p>
+
+            <h3 class="mt-8 mb-3 font-px text-px2 text-bright">FILE DETAILS</h3>
+            <dl class="grid grid-cols-[160px_1fr] gap-x-4 gap-y-1 text-sm [&>dt]:text-dim">
+              <dt>CRC</dt><dd>{latest.crc.toUpperCase()}</dd>
+              <dt>SHA-256</dt><dd class="break-all">{latest.sha256}</dd>
+              <dt>BUILT FOR</dt><dd>JimOS {latest.os}</dd>
+            </dl>
+          </details>
+        </section>
+      </>
+    )}
+  </div>
+</Base>

@@ -1,0 +1,101 @@
+---
+// The directory (ADR 0022): every module the registry lists, read from it as each request comes (D1), so a publish
+// shows at once. The kinds down the side, as the docs' sidebar; a search that needs no script.
+import { env } from "cloudflare:workers";
+import Base from "../../layouts/Base.astro";
+import ModuleCard from "../../components/ModuleCard.astro";
+import Row from "../../components/Row.astro";
+import Button from "../../components/Button.astro";
+import { listModules } from "../../registry/store.ts";
+import { moduleView } from "../../registry/views.ts";
+import { KINDS, kindOf } from "../../registry/kinds.ts";
+
+export const prerender = false;
+
+const kind = Astro.url.searchParams.get("kind")?.slice(0, 32) || "";
+const q = Astro.url.searchParams.get("q")?.slice(0, 100).trim() || "";
+const all = (await listModules(env.DB)).map(moduleView);
+const shown = (await (kind || q ? listModules(env.DB, { kind: kind || undefined, q: q || undefined }) : Promise.resolve(null)))
+  ?.map(moduleView) ?? all;
+const counts = new Map<string, number>();
+for (const m of all) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
+const kinds = KINDS.filter((k) => counts.has(k.kind));
+const groups = kinds.map((k) => ({ ...k, modules: shown.filter((m) => m.kind === k.kind) })).filter((g) => g.modules.length);
+const link = (k: string) => (k ? `/modules/?kind=${k}` : "/modules/") ;
+Astro.response.headers.set("Cache-Control", "public, max-age=60");
+---
+<Base title="Modules" description="Every JimOS module: synths, drums, effects and tools for the OP-1, each a small file you install from here.">
+  <div class="mx-auto grid max-w-[1320px] grid-cols-1 gap-8 px-gutter pt-12 pb-16 min-[1001px]:grid-cols-[260px_1fr]">
+    <aside class="flex flex-col gap-0.5 min-[1001px]:sticky min-[1001px]:top-6 min-[1001px]:self-start" aria-label="Kinds of module">
+      <form method="get" action="/modules/" class="mb-4 flex" role="search">
+        {kind && <input type="hidden" name="kind" value={kind} />}
+        <label class="sr-only" for="q">Search modules</label>
+        <input id="q" name="q" value={q} placeholder="SEARCH" autocomplete="off" maxlength="100"
+          class="min-w-0 flex-1 border-2 border-line bg-black px-3 py-1.5 font-px text-px2 text-bright placeholder:text-dim focus:border-orange focus:outline-none" />
+      </form>
+      <Row name="ALL" value={String(all.length)} href={link("")} selected={!kind} data-spy="" />
+      {kinds.map((k) => <Row name={k.plural} value={String(counts.get(k.kind))} href={link(k.kind)} selected={kind === k.kind} data-spy={k.kind} />)}
+    </aside>
+
+    <div class="min-w-0">
+      <h1 class="mb-3 font-px text-px4 text-bright">{kind ? kindOf(kind).plural : "MODULES"}</h1>
+      <p class="mb-8 max-w-measure text-lg">
+        {kind ? kindOf(kind).what : "Everything a musician touches in JimOS is a module: a small file the unit loads and runs fenced off from the hardware. Read what one declares before you install it."}
+      </p>
+      {q && (
+        <div class="mb-8 flex flex-wrap items-center gap-4">
+          <span class="font-px text-px2 text-dim">{shown.length} FOR “{q.toUpperCase()}”</span>
+          <Button variant="back" href={link(kind)}>◀ CLEAR</Button>
+        </div>
+      )}
+      {groups.length === 0 && <p class="font-px text-px2 text-dim">{all.length ? "NOTHING MATCHES." : "THE REGISTRY IS EMPTY."}</p>}
+      {groups.map((g) => (
+        <section class="mb-10" aria-labelledby={`kind-${g.kind}`} data-kind={kind ? undefined : g.kind}>
+          {!kind && (
+            <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-line pb-2">
+              <h2 id={`kind-${g.kind}`} class="font-px text-px3 text-bright">{g.plural}</h2>
+              <span class="text-sm text-dim">{g.what}</span>
+            </div>
+          )}
+          <div class="grid grid-cols-1 gap-4">
+            {g.modules.map((m) => <ModuleCard m={m} />)}
+          </div>
+        </section>
+      ))}
+    </div>
+  </div>
+</Base>
+
+<script>
+  // In the whole list, the sidebar follows the reader: the kind whose section is at the top of the window is the
+  // selected row (ALL above the first). A kind's own page keeps its row selected and has nothing to follow.
+  const sections = [...document.querySelectorAll<HTMLElement>("section[data-kind]")];
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-spy]")];
+  if (sections.length) {
+    let current: string | null = null;
+    const select = (kind: string) => {
+      if (kind === current) return;
+      current = kind;
+      for (const row of rows) {
+        const on = row.dataset.spy === kind;
+        row.toggleAttribute("data-selected", on);
+        if (on) row.setAttribute("aria-current", "true");
+        else row.removeAttribute("aria-current");
+      }
+    };
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const line = window.innerHeight * 0.3;
+      let kind = "";
+      for (const s of sections) if (s.getBoundingClientRect().top <= line) kind = s.dataset.kind ?? "";
+      // At the very bottom the last section may never reach the line: it is the one being read.
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) kind = sections[sections.length - 1].dataset.kind ?? kind;
+      select(kind);
+    };
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    update();
+  }
+</script>

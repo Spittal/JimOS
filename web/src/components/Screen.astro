@@ -1,0 +1,8 @@
+---
+// One of the unit's screens, 320 x 160, shown at a whole number of pixels so it stays sharp.
+interface Props { src: string; alt: string; scale?: 1 | 2 | 3 }
+const { src, alt, scale = 2 } = Astro.props;
+---
+<figure class="m-0 w-fit max-w-full border-2 border-line bg-black">
+  <img class="pixelated block h-auto max-w-full" src={src} alt={alt} width={320 * scale} height={160 * scale} loading="lazy" decoding="async" />
+</figure>

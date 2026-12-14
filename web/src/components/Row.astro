@@ -1,0 +1,19 @@
+---
+// A list row as the unit's lists draw it: dim, or white with an orange bar when selected; a value on the right, or an
+// orange arrow when the row opens something. The selected look hangs off data-selected, so a script can move it.
+interface Props { name: string; value?: string; selected?: boolean; opens?: boolean; href?: string; mark?: boolean; depth?: number; [attr: `data-${string}`]: string }
+const { name, value, selected = false, opens = false, href, mark = false, depth = 0, ...rest } = Astro.props;
+const Tag = href ? "a" : "div";
+---
+<Tag class:list={["group relative flex items-center justify-between gap-3 py-1 pr-3 pl-5 font-px text-px2 text-dim no-underline",
+  "data-selected:bg-[#1a1a1a] data-selected:text-bright data-selected:before:absolute data-selected:before:inset-y-0",
+  "data-selected:before:left-0 data-selected:before:w-1.5 data-selected:before:bg-orange",
+  href && "hover:text-bright"]} href={href} data-selected={selected ? "" : undefined} aria-current={selected ? "true" : undefined}
+  style={depth ? `padding-left: ${20 + depth * 24}px` : undefined} {...rest}>
+  <span>{name}</span>
+  <span class="flex items-center gap-3">
+    {mark && <span class="size-1.5 bg-accent" aria-hidden="true" />}
+    {value && <span class="group-data-selected:text-white">{value}</span>}
+    {opens && <span class="font-mono text-xs text-orange" aria-hidden="true">▶</span>}
+  </span>
+</Tag>

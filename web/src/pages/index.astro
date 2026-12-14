@@ -1,0 +1,21 @@
+---
+// The front page. The splash first (the owner, 2026-12-14): the unit, and three slots under it. The instruments in
+// turn, each recording a track of the tape as it plays; the modules that aren't instruments in turn; the tape, and the
+// album it is bounced to (components/Splash.vue, src/splash/). Each module drawn as it draws itself on the unit. The
+// words are the owner's to write.
+import Base from "../layouts/Base.astro";
+import logo from "../generated/logo.svg?raw";
+import Splash from "../components/Splash.vue";
+import Features from "../components/Features.astro";
+import Install from "../components/Install.astro";
+---
+<Base title="JimOS">
+  <section class="mx-auto max-w-[1600px] px-gutter pt-14 pb-18" aria-label="JimOS">
+    <div class="mx-auto mb-6 w-[min(520px,80%)] text-bright [&>svg]:block [&>svg]:h-auto [&>svg]:w-full" set:html={logo} />
+    <p class="text-center font-px text-px3">The new Modular OS for your OP-1</p>
+    <Splash client:load />
+    <p class="pt-14 text-center font-px text-px3">Built for the next fifteen years</p>
+    <Features />
+    <Install />
+  </section>
+</Base>

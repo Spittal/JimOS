@@ -1,0 +1,39 @@
+---
+// A gear train in the unit's isometric style (modules/gears): the driver lit blue, the rest green.
+import { circle, gearOutline, prism, project, pathOf, viewBox, type Face, type Point2 } from "../lib/iso";
+
+interface Props { label?: string }
+const { label = "A train of three gears" } = Astro.props;
+
+const gears = [
+  // Centres a root-and-tip apart, so the teeth interleave: 44 + 54 over two, plus 30 + 40 over two, and so on.
+  { at: [0, 0] as Point2, teeth: 14, root: 44, tip: 54, colour: "var(--blue)" },
+  { at: [84, 0] as Point2, teeth: 10, root: 30, tip: 40, colour: "var(--green)", phase: 0.31 },
+  { at: [146, 0] as Point2, teeth: 8, root: 22, tip: 32, colour: "var(--green)", phase: 0.05 },
+];
+// Back to front: the gear nearest the camera (largest x + y) last.
+const drawn = [...gears].sort((a, b) => a.at[0] + a.at[1] - (b.at[0] + b.at[1]));
+const parts = drawn.map((g) => {
+  const faces: Face[] = prism(gearOutline(g.teeth, g.root, g.tip, g.phase ?? 0), 0, 12, g.colour, g.at);
+  const hub = pathOf(circle(g.root * 0.32).map(([x, y]) => project([x + g.at[0], y + g.at[1], 12])));
+  const spokes = [0, 1, 2].map((k) => {
+    const t = (k / 3) * 2 * Math.PI + 0.4;
+    const a = project([g.at[0] + Math.cos(t) * g.root * 0.32, g.at[1] - Math.sin(t) * g.root * 0.32, 12]);
+    const b = project([g.at[0] + Math.cos(t) * g.root * 0.8, g.at[1] - Math.sin(t) * g.root * 0.8, 12]);
+    return `M${a[0]} ${a[1]}L${b[0]} ${b[1]}`;
+  });
+  const ring = pathOf(circle(g.root * 0.8).map(([x, y]) => project([x + g.at[0], y + g.at[1], 12])));
+  return { faces, hub, spokes: spokes.join(""), ring, colour: g.colour };
+});
+const box = viewBox(parts.flatMap((p) => p.faces));
+---
+<svg class="block h-auto w-full overflow-visible" viewBox={box} role="img" aria-label={label}>
+  {parts.map((p) => (
+    <g stroke-linejoin="round">
+      {p.faces.map((f) => <path d={f.d} fill={f.fill} stroke={f.stroke} stroke-width="1.5" />)}
+      <path d={p.ring} fill="none" stroke={p.colour} stroke-width="1" opacity="0.6" />
+      <path d={p.spokes} fill="none" stroke={p.colour} stroke-width="1.5" />
+      <path d={p.hub} fill="black" stroke={p.colour} stroke-width="1.5" />
+    </g>
+  ))}
+</svg>

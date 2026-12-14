@@ -1,0 +1,97 @@
+/* jimos.biz: the unit's screen, on the web (ADR 0022). Always dark. Tailwind 4 (the owner, 2026-12-14): its theme is
+ * the screen's palette, generated from core/gfx and core/ui (src/generated/palette.css), and the site's two fonts;
+ * Tailwind's own colours are cleared so only the screen's exist. Pages style with utilities; custom CSS only where a
+ * utility can't say it. */
+@import "tailwindcss";
+@import "../generated/palette.css";
+
+@font-face {
+  font-family: "JimOS 5x7";
+  src: url("../generated/jimos-5x7.otf") format("opentype");
+  font-display: block;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-black: var(--jim-black);
+  /* The screen's roles, as core/ui names them */
+  --color-bg: var(--jim-black);
+  --color-text: var(--jim-enc-white);   /* the selected, the value being edited */
+  --color-bright: var(--jim-white);
+  --color-dim: var(--jim-grey);         /* JIM_UI_DIM: everything not selected */
+  --color-line: var(--jim-dark);        /* JIM_UI_LINE: rules and tracks */
+  --color-accent: var(--jim-yellow);    /* JIM_UI_ACCENT: the small marks */
+  --color-red: var(--jim-red);
+  /* The encoders: blue first, orange last. On the site: blue goes back, orange opens or acts. */
+  --color-blue: var(--jim-enc-blue);
+  --color-green: var(--jim-enc-green);
+  --color-white: var(--jim-enc-white);
+  --color-orange: var(--jim-enc-orange);
+  --color-track-1: var(--jim-track-0);
+  --color-track-2: var(--jim-track-1);
+  --color-track-3: var(--jim-track-2);
+  --color-track-4: var(--jim-track-3);
+  --color-track-5: var(--jim-track-4);
+  --color-track-6: var(--jim-track-5);
+  --color-track-7: var(--jim-track-6);
+  --color-track-8: var(--jim-track-7);
+
+  --font-*: initial;
+  --font-px: "JimOS 5x7", ui-monospace, monospace;               /* the unit's 5x7 */
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace; /* the owner's choice, 2026-12-14 */
+  --default-font-family: var(--font-mono);
+
+  /* The pixel font's sizes: it is 8 pixels an em, so text-pxN puts each of its pixels on N device pixels. Only these,
+   * never bold or italic (it has neither). */
+  --text-px1: 8px;
+  --text-px1--line-height: 1.5;
+  --text-px2: 16px;
+  --text-px2--line-height: 1.5;
+  --text-px3: 24px;
+  --text-px3--line-height: 1.5;
+  --text-px4: 32px;
+  --text-px4--line-height: 1.5;
+  --text-px6: 48px;
+  --text-px6--line-height: 1.5;
+  --text-px8: 64px;
+  --text-px8--line-height: 1.5;
+  --text-px12: 96px;
+  --text-px12--line-height: 1.25;
+
+  --spacing-gutter: 16px;
+  --container-measure: 68ch;
+}
+
+/* The roles as plain variables too, for SVG drawn in pages (fill="var(--blue)"). */
+:root {
+  color-scheme: dark;
+  --bg: var(--color-bg);
+  --text: var(--color-text);
+  --bright: var(--color-bright);
+  --dim: var(--color-dim);
+  --line: var(--color-line);
+  --accent: var(--color-accent);
+  --blue: var(--color-blue);
+  --green: var(--color-green);
+  --white: var(--color-white);
+  --orange: var(--color-orange);
+  --tint: 9%; /* a panel's tint: its colour, faint, on black (the synth page's cards) */
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  body { min-height: 100vh; }
+  a { color: var(--color-bright); text-decoration: underline; text-decoration-color: var(--color-orange); text-underline-offset: 3px; }
+  a:hover { color: var(--color-orange); }
+  ::selection { background: var(--color-orange); color: var(--color-bg); }
+  :focus-visible { outline: 2px solid var(--color-orange); outline-offset: 2px; }
+  code, pre, kbd { font-size: 0.9em; }
+}
+
+/* A screen's PNG, its pixels kept. */
+@utility pixelated { image-rendering: pixelated; }
