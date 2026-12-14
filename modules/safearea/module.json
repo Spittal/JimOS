@@ -10,6 +10,7 @@
   "authors": [
     "JimOS contributors"
   ],
+  "screen": "screen.png",
   "capabilities": [
     "screen",
     "screen-set"

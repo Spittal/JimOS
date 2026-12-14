@@ -117,6 +117,8 @@ COMMON_OPTIONAL = {
     "privileged_reason": "why it must, shown at install",
     "bulk_min": "the least big memory it can run with, bytes (default: the descriptor's `bulk_size`)",
     "cpu": "its measured cost: an `average` and a `worst` block (ADR 0016, section 4)",
+    "screen": "a PNG of its page, 320 x 160, in its folder: `screen.png`; shown where it is listed (a registry "
+              "requires one to publish)",
 }
 # Per type: what it is; where the core puts it (its place and keys); `keys`: the settings only this type may set, each
 # (default, what it means); the capabilities such a module typically declares; what the core calls on it.

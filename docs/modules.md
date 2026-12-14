@@ -258,6 +258,7 @@ Every `module.json` has these keys:
 | `privileged_reason` | optional | why it must, shown at install |
 | `bulk_min` | optional | the least big memory it can run with, bytes (default: the descriptor's `bulk_size`) |
 | `cpu` | optional | its measured cost: an `average` and a `worst` block (ADR 0016, section 4) |
+| `screen` | optional | a PNG of its page, 320 x 160, in its folder: `screen.png`; shown where it is listed (a registry requires one to publish) |
 
 A key that isn't here or in the module's type below is refused, by `jimos module check` and by the
 build (`mkjmod`), with the keys the type has. `jimos module info` prints a type's settings with the

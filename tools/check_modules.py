@@ -34,6 +34,7 @@ REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "li
 WARNINGS: list[str] = []  # what the last check advises against without failing (a privilege not needed)
 ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
+SCREEN = re.compile(r"^[a-z0-9][a-z0-9_-]*\.png$")  # a file in the module's folder, no path
 SPDX = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
 
 
@@ -97,6 +98,8 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
         a = m["authors"]
         if not (isinstance(a, list) and a and all(isinstance(x, str) and x.strip() for x in a)):
             bad("authors must be a list of names, at least one")
+    if "screen" in m and not (isinstance(m["screen"], str) and SCREEN.match(m["screen"])):
+        bad(f"screen {m['screen']!r} must name a PNG in the module's folder (screen.png)")
     if "cpu" in m:
         c = m["cpu"]
         if not (isinstance(c, dict) and isinstance(c.get("average"), dict) and isinstance(c.get("worst"), dict)):
@@ -174,7 +177,20 @@ def check(info_program: str | Path, folders: list[Path] | None = None) -> list[s
         problems += errors
         if manifest is not None:
             problems += check_manifest(manifest, descriptor, where)
+            if isinstance(manifest, dict) and isinstance(manifest.get("screen"), str) and SCREEN.match(manifest["screen"]):
+                problems += screen_problems(folder / manifest["screen"], where)
     return problems
+
+
+def screen_problems(path: Path, where: str) -> list[str]:
+    """A module's screen: a PNG of the unit's screen, 320 x 160, at most 512 KB (what a registry takes)."""
+    if not path.is_file():
+        return [f"{where}: screen {path.name} isn't in the module's folder"]
+    head = path.read_bytes()[:24]
+    if path.stat().st_size > 512 * 1024 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return [f"{where}: screen {path.name} isn't a PNG of at most 512 KB"]
+    size = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return [] if size == (320, 160) else [f"{where}: screen {path.name} is {size[0]} x {size[1]}; the unit's is 320 x 160"]
 
 
 def docs_problems() -> list[str]:
