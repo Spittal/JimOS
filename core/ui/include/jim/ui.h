@@ -124,6 +124,12 @@ void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui
 /* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: an orange click opens) or left (a blue click
  * goes back), in `colour`. */
 void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);
+/* Where a page of several is (the owner, 2026-12-14): a short bar for each page, the one shown white, the others dim,
+ * a blue arrow before them when a blue click goes back and an orange one after when an orange click goes on. Drawn
+ * right-aligned to x1, its top at y, 7 pixels high; nothing for one page. The page's `name` (or none) shows before
+ * them for a second after `switched_ms` (jim_ui_time() when the page changed), then fades (the owner: the picture
+ * runs under it). Records "ui.pages" ("2 of 4"). */
+void jim_ui_pages(const jim_canvas *c, int x1, int y, int count, int at, const char *name, uint32_t switched_ms);
 
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / gears") and the
  * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small

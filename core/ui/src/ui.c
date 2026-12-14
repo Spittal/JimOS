@@ -138,6 +138,47 @@ void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colou
     }
 }
 
+#define PAGE_BAR 7 /* a page's bar: 7 x 2 pixels, 3 apart */
+#define PAGE_GAP 3
+#define PAGE_NAME_MS 1000u /* the name shown, then faded */
+#define PAGE_FADE_MS 512u /* a shift, not a division (no __umulsi3_highpart on the Blackfin) */
+
+void jim_ui_pages(const jim_canvas *c, int x1, int y, int count, int at, const char *name, uint32_t switched_ms)
+{
+    if (count < 2) {
+        return;
+    }
+    at = at < 0 ? 0 : at >= count ? count - 1 : at;
+    const int bars = count * PAGE_BAR + (count - 1) * PAGE_GAP;
+    const int x0 = x1 - 4 - 4 - bars - 4 - 4; /* an arrow, a gap, the bars, a gap, an arrow */
+    const uint32_t age = jim_ui_time() - switched_ms;
+    if (name && age < PAGE_NAME_MS + PAGE_FADE_MS) {
+        jim_rgb565 colour = JIM_BLACK;
+        jim_blend(&colour, JIM_UI_TEXT,
+                  age < PAGE_NAME_MS ? 256 : (int)((PAGE_NAME_MS + PAGE_FADE_MS - age) >> 1));
+        jim_text(c, x0 - 4 - jim_text_width(1, name), y, 1, name, colour);
+        ui->icons_drawn = 1; /* the frames go on while it fades */
+    }
+    if (at > 0) {
+        jim_ui_arrow(c, x0, y, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
+    }
+    for (int i = 0; i < count; i++) {
+        const int bx = x0 + 8 + i * (PAGE_BAR + PAGE_GAP);
+        jim_fill(c, bx, y + 3, bx + PAGE_BAR, y + 5, i == at ? JIM_UI_TEXT : JIM_UI_DIM);
+    }
+    if (at + 1 < count) {
+        jim_ui_arrow(c, x1 - 4, y, 1, jim_ui_encoder_colour(JIM_ENCODER_4));
+    }
+    char text[12];
+    int n = 0;
+    text[n++] = (char)('0' + (at + 1) % 10);
+    jim_str_copy(text + n, sizeof text - (unsigned)n, " of ");
+    n += 4;
+    text[n++] = (char)('0' + count % 10);
+    text[n] = 0;
+    jim_ui_note("ui.pages", text, x0, y, x1 - x0, 7);
+}
+
 #define ROW_H 15
 
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected)

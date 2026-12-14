@@ -146,6 +146,7 @@ jim_ui_mark
 jim_ui_mark_sized
 jim_ui_meter_db
 jim_ui_note
+jim_ui_pages
 jim_ui_safe                   # becomes the screen service (ADR 0020, section 2)
 jim_ui_scope
 jim_ui_screen

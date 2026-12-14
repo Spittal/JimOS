@@ -70,6 +70,7 @@ typedef struct page {
     q15 asked_value;
     uint8_t shift;   /* held: the page's second row */
     uint8_t at;      /* the page shown */
+    uint32_t switched_ms; /* when the page last changed (jim_ui_time) */
     uint8_t reshape; /* the expression changed: the curve of its four to make and compare (background) */
     uint8_t retune;  /* the tuning changed here: to ask for (background) */
     uint8_t note;    /* the tuning page's note, 0 (C) to 11 */
@@ -324,11 +325,14 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
         p->shift = event->velocity != 0;
     } else if (event->type == JIM_EVENT_SHOWN) {
         p->at = PAGE_ENVELOPE; /* opened or left: the first page, as the guide's T2 */
+        p->switched_ms = jim_ui_time() - 0x10000u; /* opened: no name shown, only on a switch */
     } else if (event->type == JIM_EVENT_TAP) {
         if (event->param == 3u && p->at + 1u < PAGES) { /* an orange click: the next page */
             p->at++;
+            p->switched_ms = jim_ui_time(); /* its name shows a moment (jim_ui_pages) */
         } else if (event->param == 0u && p->at > 0u) { /* a blue click: back */
             p->at--;
+            p->switched_ms = jim_ui_time();
         } else if (event->param == TAP_SYNC && p->at == PAGE_PER_NOTE && p->style &&
                    JIM_VOICE_BEND_GLIDE < p->style->state->count) { /* white's click: free or synced, as the LFO's */
             const uint32_t serial = p->style->state->serial;
@@ -824,6 +828,7 @@ static JIM_COLD void visual(const void *state, const jim_canvas *c, int x0, int 
     const int cell = (x1 - x0) / JIM_ENCODER_COUNT, top = y0 + 6, bottom = y1 - 8;
     jim_ui_note("voice.layer", layers[at][shift ? 1 : 0], x0, y0, x1 - x0, y1 - y0);
     jim_ui_note("voice.page", page_names[at], x0, y0, x1 - x0, y1 - y0);
+    jim_ui_pages(c, x1 - 2, y0 + 1, PAGES, (int)at, page_names[at], p->switched_ms);
     if (at == PAGE_ENVELOPE) {
         draw_curve(c, values, x0 + 12, x1 - 12, top, bottom);
     } else if (at == PAGE_NOTES && shift) {
