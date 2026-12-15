@@ -91,7 +91,7 @@ exist today (ADR 0018; SAFETY.md S5). A file fetched by hand and dropped into `m
 - The cache is `~/.cache/jimos/modules/` on the computer, keyed by SHA-256.
 - `publish` writes into a folder; it never uploads. The folder is a registry: serve it, or send its change to a
   registry's repository.
-- The SDK's `jimos-module` gets the same `search`, `info`, `fetch`, `install` and `publish`.
+- The SDK's `jimos` gets the same `search`, `info`, `fetch`, `install` and `publish`.
 
 ## Trust, in steps
 

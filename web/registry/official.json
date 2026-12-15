@@ -1,5 +1,5 @@
 {
-  "about": "JimOS's own modules in its registry (org.jimos.*), published with the master key by `npm run registry -- official`: their folders under modules/. Each one's screen is the one its module.json names. The owner, 2026-12-14: of the synths only gears for now; toad and collage not yet.",
+  "about": "JimOS's own modules in its registry (org.jimos.*), published by `./jimos publish --official` with the token of an org.jimos member: their folders under modules/. Each one's screen is the one its module.json names. The owner, 2026-12-14: of the synths only gears for now; toad and collage not yet.",
   "modules": [
     "gears",
     "drumsynth",

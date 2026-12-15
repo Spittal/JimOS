@@ -126,7 +126,7 @@ def outside(name: str) -> Path | None:
 
 
 def sdk(args: list[str]) -> int:
-    """The module SDK's command (build/sdk/bin/jimos-module), the SDK exported first if it's missing or stale."""
+    """The module SDK's command (build/sdk/bin/jimos), the SDK exported first if it's missing or stale."""
     path = tool("jimos_sdk").ensure()
     return subprocess.run([sys.executable, "-I", str(path / "tools" / "jimos_module_sdk.py"), *args],
                           env={**os.environ, "JIMOS_MODULE_FROM": "tree"}).returncode  # its "next:" in our words
@@ -328,7 +328,7 @@ def has_toolchain() -> bool:
 
 
 def sessions(folder: Path, update: bool, names: list[str]) -> int:
-    """The folder's sessions alone, by the code the SDK's `jimos-module test` runs them with (--update-goldens)."""
+    """The folder's sessions alone, by the code the SDK's `jimos module test` runs them with (--update-goldens)."""
     build_targets("host", HOST, ["jimos-sim"])
     m = manifest(folder) or {}
     script = [sys.executable, "-I", str(ROOT / "tools" / "jimos_module_sdk.py"), "sessions", str(folder), "--sim",

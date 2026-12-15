@@ -20,7 +20,7 @@ itself adds to the manifest it hands over, and nothing ran the command. So this 
       a utility: install --target sim --store (the simulator loads it from its store as the unit does from its own:
       in its list, its page opened), remove; a mounted volume is refused, and an option nobody has
   the SDK exported with `jimos sdk export DIR` into a temporary folder
-      what it holds; DIR/bin/jimos-module new, test, build, info and push with it alone (every type's scaffold built
+      what it holds; DIR/bin/jimos module new, test, build, info and push with it alone (every type's scaffold built
       with a fresh export: `jimos sdk check`; each type played in the simulator: tests/test_module_scaffold.py)
   the tables agree: the scaffold has every type of tools/mkjmod.py's TYPES or says why not, and the scaffold's test and
   its ctest list name the same types
@@ -236,21 +236,22 @@ def installed(work: Path) -> None:
 
 def exported(work: Path, sdk: Path) -> None:
     """With the exported SDK alone: its own command, from a folder that isn't the tree."""
-    for part in ("bin/jimos-module", "sdk.json", "README", "include/jim/module.h", "include/jim/dsp/fixed.h",
+    for part in ("bin/jimos", "sdk.json", "README", "include/jim/module.h", "include/jim/dsp/fixed.h",
                  "include/jim/ui.h", "lib/exports.def", "lib/exports.list", "lib/stacks.json", "host/lib/libjim_dsp.a",
                  "test/support/test.h", "tools/mkjmod.py"):
         check((sdk / part).exists(), f"jimos sdk export: no {part}")
-    command = sdk / "bin" / "jimos-module"
+    command = sdk / "bin" / "jimos"
     fx = work / "fx"
-    run([command, "new", "fx", "--kind", "effect"], work, has="an effect called fx")
-    run([command, "test", "fx"], work, has="test_fx.c: passed")
-    run([command, "build", "fx"], work, has="the unit's:")
-    run([command, "info", fx / "build" / "com.example.fx-0.1.0.jmod"], work, has="kind           effect")
-    run([command, "push", "fx", "--modules", work / "fx-watch"], work, has="com.example.fx")
-    check((work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos-module push: nothing in the watched folder")
-    run([command, "remove", "com.example.fx", "--modules", work / "fx-watch"], work, has="out of")
-    check(not (work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos-module remove: the file is still there")
-    run([command], work, status=2, has="jimos-module new NAME")
+    run([command, "module", "new", "fx", "--kind", "effect"], work, has="an effect called fx")
+    run([command, "module", "test", "fx"], work, has="test_fx.c: passed")
+    run([command, "module", "build", "fx"], work, has="the unit's:")
+    run([command, "module", "info", fx / "build" / "com.example.fx-0.1.0.jmod"], work, has="kind           effect")
+    run([command, "module", "push", "fx", "--modules", work / "fx-watch"], work, has="com.example.fx")
+    check((work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos module push: nothing in the watched folder")
+    run([command, "module", "remove", "com.example.fx", "--modules", work / "fx-watch"], work, has="out of")
+    check(not (work / "fx-watch" / "com.example.fx.jmod").exists(), "jimos module remove: the file is still there")
+    run([command], work, status=2, has="jimos module new NAME")
+    run([command, "whoami", "--registry", "http://example.com"], work, status=1, has="plain http only")
 
 
 def tables() -> None:
@@ -269,7 +270,7 @@ def tables() -> None:
                                              f"scaffold's: {sorted(set(listed) ^ set(sdk.SCAFFOLDS))}")
     usage = sdk.__doc__ + tool("jimos_module").__doc__ + tool("jimos_sdk").README
     for kind in sdk.SCAFFOLDS:
-        check(usage.count(kind) >= 3, f"a usage text (jimos-module's, jimos module's, the SDK's README) doesn't name "
+        check(usage.count(kind) >= 3, f"a usage text (the SDK's jimos, the checkout's jimos module, the SDK's README) doesn't name "
                                       f"the type {kind}")
 
 
@@ -311,7 +312,7 @@ def held() -> int:
         work = Path(tmp).resolve()
         # first, alone: both build what they hold with cmake, and the default SDK must be whole before it is used
         check(Path(jimos("sdk", "path").strip().splitlines()[-1]) == ROOT / "build" / "sdk", "jimos sdk path")
-        jimos("sdk", "export", work / "sdk", has="bin/jimos-module builds a module anywhere")
+        jimos("sdk", "export", work / "sdk", has="bin/jimos builds a module anywhere")
         jimos("sdk", "export", "--help", cwd=work, has="What DIR holds")  # it once exported into a folder "--help"
         jimos("sdk", "export", "--fast", cwd=work, status=2, has="no option --fast")
         check(sorted(p.name for p in work.iterdir()) == ["sdk"], "jimos sdk export with an option made a folder")

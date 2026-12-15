@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""jimos-module: build, test and scaffold a JimOS module in its own folder, anywhere, with the SDK alone (ADR 0020,
-docs/modules.md). The SDK is what `jimos sdk export DIR` writes (tools/jimos_sdk.py): this script lives in DIR/tools,
-DIR/bin/jimos-module runs it. No JimOS source tree is needed.
+"""jimos: the JimOS SDK's command. Build, test and scaffold a JimOS module in its own folder, anywhere, with the SDK
+alone (ADR 0020, docs/modules.md); play it in the simulator or on the unit; publish it to the registry. The SDK is what
+`jimos sdk export DIR` writes (tools/jimos_sdk.py): this script lives in DIR/tools, DIR/bin/jimos runs it (through
+tools/jimos_sdk_command.py). No JimOS source tree is needed.
 
 usage:
-  jimos-module new NAME [--kind KIND] [DIR]
+  jimos module new NAME [--kind KIND] [DIR]
         a working module in DIR (default ./NAME): module.json, NAME.c (a descriptor, its callbacks, a line in the log
         through the log service), include/jim/engines/NAME.h, tests/test_NAME.c, CMakeLists.txt (for a JimOS tree's
         modules/). NAME: a C identifier in lower case. KIND is one of the types an author writes (docs/modules.md,
@@ -20,13 +21,13 @@ usage:
           utility              a page in settings, with no audio
           synth-expression, drum-expression   the page on T2 that shows a channel's expression and asks for changes
         A tape, a mixer and a recorder have no scaffold: start from JimOS's own (modules/tape, mixer, recorder).
-  jimos-module build DIR [--sim-only]
+  jimos module build DIR [--sim-only]
         DIR/build/: the module file for the unit (ID-VERSION.jmod: compiled with the SDK's Blackfin toolchain, linked
         and checked by mkjmod: only the SDK's exports, no hardware, the stack), and the simulator's (ID-VERSION.sim.jmod:
         a host library in the same header). module.json is checked first (ADR 0016), then the moved-state check
         (ADR 0013; the SDK's test/support/moved.c, built with the module and run): a module that fails it is refused
         before either file is written. --sim-only: the simulator's file alone.
-  jimos-module test DIR [--update-goldens] [SESSION...]
+  jimos module test DIR [--update-goldens] [SESSION...]
         each DIR/tests/test_*.c built on this computer with the module's sources, the SDK's libraries and its test
         support ("support/test.h", "support/module_host.h"...; "jim/manifest.h": JIM_MANIFEST_<FOLDER>, what its
         module.json declares), and run. Then each session DIR/tests/ui/*.jss (all, or the SESSIONs named) in the
@@ -37,34 +38,41 @@ usage:
         author's module can change what the session sees. A session whose first
         line is `boot seed none` has it alone; `boot seed bundled`: among JimOS's bundled set; any other module a
         session needs, it loads (`module load build:jmod/ID.jmod`).
-  jimos-module push DIR [--modules WATCH]
+  jimos module push DIR [--modules WATCH]
         the simulator's file into the folder the simulator watches (default: sdk.json's sim_modules, or DIR/sim-
-        modules of this SDK): `jimos-module sim`, ui, screenshot and record play it, and a running one loads it at once
-  jimos-module remove ID [--modules WATCH]
+        modules of this SDK): `jimos sim`, ui, screenshot and record play it, and a running one loads it at once
+  jimos module remove ID [--modules WATCH]
         its file out of that folder again
-  jimos-module info DIR|FILE.jmod
+  jimos module info DIR|FILE.jmod
         a module file's header (mkjmod info), or the folder's manifest
 
 The simulator (the whole of JimOS on this computer, with what `push` put in its folder):
-  jimos-module ui [--do "CMDS"]                 what is on screen as JSON, after the commands, then the log
-  jimos-module screenshot OUT.png [--bezel] [--do "CMDS"]
-  jimos-module record OUT.mp4 --do "CMDS" [--frameless]   a video with the sound (needs ffmpeg)
-  jimos-module sim [--store DIR]                commands on stdin (platform/sim/main.c's), the folder watched
+  jimos ui [--do "CMDS"]                      what is on screen as JSON, after the commands, then the log
+  jimos screenshot OUT.png [--bezel] [--do "CMDS"]
+  jimos record OUT.mp4 --do "CMDS" [--frameless]   a video with the sound (needs ffmpeg)
+  jimos sim [--store DIR]                     commands on stdin (platform/sim/main.c's), the folder watched
         CMDS: `instrument synth NAME; down c4; wait 300ms; up c4; press synth; turn enc1 5`...
 
 The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the libusb-1.0 package), running JimOS:
-  jimos-module push DIR --target device         into its RAM, now: loaded at once, gone at power-off
-  jimos-module install DIR --target device      into its storage's modules/ folder: loaded now and at every start
-  jimos-module remove ID --target device        its file out of that folder: the unit unloads it
-  jimos-module log [--once | --for SECONDS]     the unit's log (your module's lines among it)
-  jimos-module do "CMDS"                        keys and encoders: down c4, up c4, tap synth, turn enc1 5, wait 500
-  jimos-module screenshot OUT.png --target device
-  jimos-module record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"]   its screen and sound (macOS)
+  jimos module push DIR --target device       into its RAM, now: loaded at once, gone at power-off
+  jimos module install DIR --target device    into its storage's modules/ folder: loaded now and at every start
+  jimos module remove ID --target device      its file out of that folder: the unit unloads it
+  jimos log [--once | --for SECONDS]          the unit's log (your module's lines among it)
+  jimos do "CMDS"                             keys and encoders: down c4, up c4, tap synth, turn enc1 5, wait 500
+  jimos screenshot OUT.png --target device
+  jimos record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"]   its screen and sound (macOS)
         One user of the unit at a time: a claim taken by each command, kept 15 minutes (~/.cache/jimos). These are
         the developer commands to a running JimOS (SAFETY.md S5): they reach nothing else on the unit.
 
 Sources: every DIR/*.c (not tests/), headers from DIR and DIR/include. The descriptor is the one `const jim_module`
 the sources define. Exit status: 0 done, 1 a check or test failed, 2 bad usage or a build failure.
+
+The registry (jimos.biz; tools/jimos_registry.py, `jimos login --help`):
+  jimos login [--no-browser]                  this computer approved on the site, its token saved (~/.config/jimos)
+  jimos login --token                         a token you already have (for CI), on stdin
+  jimos logout | whoami                       forget the token; whose it is
+  jimos publish DIR... [--source URL]         each module folder (built: DIR/build/) to the registry
+  jimos yank|unyank ID VERSION [--reason TEXT]   a release out of the listings, or back in
 """
 from __future__ import annotations
 
@@ -92,11 +100,11 @@ def tool(name: str):
 
 
 def say(text: str) -> None:
-    print(f"jimos-module: {text}", flush=True)
+    print(f"jimos: {text}", flush=True)
 
 
 def fail(text: str, status: int = 2) -> int:
-    print(f"jimos-module: {text}", file=sys.stderr)
+    print(f"jimos: {text}", file=sys.stderr)
     return status
 
 
@@ -168,7 +176,7 @@ def build_sim(folder: Path, m: dict) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     entry = out / "entry.c"
     name = descriptor_name(folder)
-    entry.write_text(f'/* Generated by jimos-module: the library\'s module (the simulator asks for it by this name). */\n'
+    entry.write_text(f'/* Generated by jimos module build: the library\'s module (the simulator asks for it by this name). */\n'
                      f'#include "jim/module.h"\nextern const jim_module {name};\n'
                      f'const jim_module *jim_module_entry(void);\n'
                      f'const jim_module *jim_module_entry(void)\n{{\n    return &{name};\n}}\n')
@@ -211,7 +219,7 @@ def build_unit(folder: Path, m: dict) -> tuple[Path, dict]:
 def cmd_build(args: list[str]) -> int:
     names = positional(args)
     if len(names) != 1:
-        return fail("usage: jimos-module build DIR [--sim-only]")
+        return fail("usage: jimos module build DIR [--sim-only]")
     folder = Path(names[0]).resolve()
     m = manifest_of(folder)
     say(f"{m['id']} {m['version']} ({m['kind']}), from {folder}")
@@ -259,7 +267,7 @@ def test_includes(folder: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
     word = tool("mkjmod").requests_word(manifest_of(folder))
     name = re.sub(r"[^A-Z0-9]", "_", folder.name.upper())
-    (out / "manifest.h").write_text(f"/* Generated by jimos-module test: what {folder.name}'s module.json declares (for the "
+    (out / "manifest.h").write_text(f"/* Generated by jimos module test: what {folder.name}'s module.json declares (for the "
                                     f"module host's jim_host_add). */\n#ifndef JIM_MANIFEST_H\n#define JIM_MANIFEST_H\n"
                                     f"#define JIM_MANIFEST_{name} 0x{word:08X}u\n#endif\n")
     support = SDK / "test"
@@ -335,7 +343,7 @@ def run_sessions(folder: Path, sim: Path, jmod: Path, module_id: str, update: bo
 def cmd_test(args: list[str]) -> int:
     names = positional(args)
     if not names:
-        return fail("usage: jimos-module test DIR [--update-goldens] [SESSION...]")
+        return fail("usage: jimos module test DIR [--update-goldens] [SESSION...]")
     folder = Path(names[0]).resolve()
     tests = sorted((folder / "tests").glob("test_*.c"))
     sessions = sorted((folder / "tests" / "ui").glob("*.jss"))
@@ -372,7 +380,7 @@ def cmd_sessions(args: list[str]) -> int:
     names = positional(args)
     sim, jmod = option(args, "--sim"), option(args, "--jmod")
     if not names or not sim or not jmod:
-        return fail("usage: jimos-module sessions DIR --sim JIMOS-SIM --jmod FILE.jmod [--update-goldens] [SESSION...]")
+        return fail("usage: jimos module sessions DIR --sim JIMOS-SIM --jmod FILE.jmod [--update-goldens] [SESSION...]")
     folder = Path(names[0]).resolve()
     try:
         module_id = json.loads((folder / "module.json").read_text())["id"]  # checked by the tree's own build
@@ -387,7 +395,7 @@ def cmd_sessions(args: list[str]) -> int:
 def cmd_push(args: list[str]) -> int:
     names = positional(args)
     if len(names) != 1:
-        return fail("usage: jimos-module push DIR [--modules WATCH]")
+        return fail("usage: jimos module push DIR [--modules WATCH]")
     folder = Path(names[0]).resolve()
     m = manifest_of(folder)
     sim = build_sim(folder, m)
@@ -425,21 +433,21 @@ def cmd_push_any(args: list[str]) -> int:
         return cmd_push([a for a in args if a not in ("--target", "sim")])
     names = positional(args)
     if len(names) != 1:
-        return fail("usage: jimos-module push DIR --target device")
+        return fail("usage: jimos module push DIR --target device")
     return tool("jimos_module_loader").push_device(built_for_unit(Path(names[0]).resolve()), args)
 
 
 def cmd_install(args: list[str]) -> int:
     names = positional(args)
     if len(names) != 1 or target(args) != "device":
-        return fail("usage: jimos-module install DIR --target device")
+        return fail("usage: jimos module install DIR --target device")
     return tool("jimos_module_loader").install(built_for_unit(Path(names[0]).resolve()), args)
 
 
 def cmd_remove(args: list[str]) -> int:
     names = positional(args)
     if len(names) != 1:
-        return fail("usage: jimos-module remove ID [--target device] [--modules WATCH]")
+        return fail("usage: jimos module remove ID [--target device] [--modules WATCH]")
     if target(args) == "device":
         return tool("jimos_module_loader").remove(names[0], args)
     watch = Path(option(args, "--modules", CONFIG.get("sim_modules", str(SDK / "sim-modules"))))
@@ -459,7 +467,7 @@ def jimos(verb: str):
 def cmd_info(args: list[str]) -> int:
     names = positional(args)
     if len(names) != 1:
-        return fail("usage: jimos-module info DIR|FILE.jmod")
+        return fail("usage: jimos module info DIR|FILE.jmod")
     if names[0].endswith(".jmod"):
         return tool("mkjmod").main(["mkjmod", "info", names[0]])
     m = manifest_of(Path(names[0]).resolve())
@@ -475,7 +483,7 @@ def cmd_new(args: list[str]) -> int:
     if kind in NO_SCAFFOLD:
         return fail(f"no scaffold for a {kind}: {NO_SCAFFOLD[kind]} (docs/modules.md, \"The manifest by type\")")
     if not names or len(names) > 2 or kind not in SCAFFOLDS:
-        return fail(f"usage: jimos-module new NAME [--kind KIND] [DIR]\n  KIND: {', '.join(SCAFFOLDS)}")
+        return fail(f"usage: jimos module new NAME [--kind KIND] [DIR]\n  KIND: {', '.join(SCAFFOLDS)}")
     name = names[0]
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,11}", name):
         return fail("NAME: a C identifier in lower case, at most 12 characters (it is shown on screen)")
@@ -492,8 +500,8 @@ def cmd_new(args: list[str]) -> int:
         print(f"  {rel}")
     if os.environ.get("JIMOS_MODULE_FROM") == "tree":  # `jimos module new` in a JimOS checkout (tools/jimos_module.py)
         print(f"next: jimos module build {folder}    (then: jimos module push {folder} --target sim, test, install)")
-    else:  # the SDK's own command, bin/jimos-module
-        print(f"next: jimos-module build {folder}    (then: jimos-module test {folder}, jimos-module push {folder}; "
+    else:  # the SDK's own command, bin/jimos
+        print(f"next: jimos module build {folder}    (then: jimos module test {folder}, jimos module push {folder}; "
               "the unit's file is in its build/)")
     return 0
 
@@ -531,7 +539,7 @@ extern const jim_module jim_engine_{name};
     source = filled(s["source"], kind, s.get("changes", ()), name, module_id)
     test = filled(s["test"], kind, s.get("test_changes", ()), name, module_id)
     cmake = f"""# {name} (docs/modules.md): in a JimOS tree's modules/{name}/, built and tested with the rest. Outside one, the SDK
-# builds it without this file: jimos module build DIR (or the SDK's bin/jimos-module build DIR).
+# builds it without this file: jimos module build DIR (or the SDK's bin/jimos module build DIR).
 add_library(jim_engine_{name} STATIC {name}.c)
 target_include_directories(jim_engine_{name} PUBLIC include)
 target_link_libraries(jim_engine_{name} PUBLIC jim_engine_api jim_dsp jim_gfx jim_ui)

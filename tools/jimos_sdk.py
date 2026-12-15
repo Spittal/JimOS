@@ -12,7 +12,7 @@ usage:
                            and the LGPL's terms: published beside it). Then unpacked outside the tree and checked
                            as `check` does, by the oldest python3 this computer has
   jimos sdk check          the default one current; then one exported afresh into a temporary folder outside the tree,
-                           and with it alone `jimos-module new` for every type an author writes, each built for the
+                           and with it alone `jimos module new` for every type an author writes, each built for the
                            unit and its file read back (jimos check; tests/test_module_scaffold.py does the
                            simulator's half, a ctest a type); and one of this tree's modules (modules/metronome)
                            copied out beside it, built and tested there with the SDK alone: its C tests (the module
@@ -25,7 +25,8 @@ usage:
 What DIR holds:
   toolchain/                the Blackfin compiler, assembler and linker a module's build uses (GCC, binutils: their
                             licences and source in toolchain/SOURCES), from tools/bootstrap-toolchain.sh's build
-  bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
+  bin/jimos                 the SDK's command: module new|build|test|push|info, the simulator, the unit and the
+                            registry (tools/jimos_sdk_command.py, tools/jimos_module_sdk.py, tools/jimos_registry.py)
   include/jim/...           the published headers: the contract (module.h) and the libraries a module may call
                             (jim/dsp/*.h, jim/gfx.h, jim/path.h, jim/iso.h, jim/spline.h, jim/ui.h and the jim/input.h it
                             needs); no core header
@@ -37,7 +38,7 @@ What DIR holds:
                             graph
   host/lib/                 the libraries built for this computer, for a module's tests: the DSP, drawing, the UI
                             kit; the test support's runner and scenarios; and the module host with the core it hosts
-                            (libjim_module_host, libjim_module_place, libjim_os, libjim_hal_none: linked by `jimos-module test`, never
+                            (libjim_module_host, libjim_module_place, libjim_os, libjim_hal_none: linked by `jimos module test`, never
                             named by a test)
   host/sim/                 the simulator (jimos-sim), the bundled set (seed.bin) and every module of this JimOS as a
                             simulator's module file (jmod/ID.jmod): a module's sessions run here, and the module
@@ -48,9 +49,10 @@ What DIR holds:
                             hash) and its runner, module_checks.h, expression.h, transport_quiet.h, input_service.h,
                             note_runner.h,
                             signal.h (the generated test signal), module_host.h (the core around a module), and
-                            moved.c (the moved-state check `jimos-module build` runs)
+                            moved.c (the moved-state check `jimos module build` runs)
   test/include/             the engine runner and its scenarios ("jim/runtime/runner.h", "jim/scenarios.h")
-  tools/                    mkjmod.py, check_stack.py, check_modules.py, jimos_module_sdk.py
+  tools/                    mkjmod.py, check_stack.py, check_modules.py, jimos_module_sdk.py, jimos_sdk_command.py,
+                            jimos_registry.py
   sdk.json                  JimOS's version, commit and ABI, the toolchain's folder (toolchain), the C compiler
                             for tests (cc), and in an SDK exported from a checkout, the folder its `jimos sim`
                             watches
@@ -77,7 +79,7 @@ TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
 TOOLCHAIN_SRC = ROOT / ".cache" / "toolchain" / "src"
 PACKAGES = ROOT / "build" / "sdk-package"  # not build/release/: that is the unit's packages (SAFETY.md S5)
 GCC_VERSION = "14.2.0"  # tools/bootstrap-toolchain.sh's
-# What of the toolchain a module's build runs: the compiler (jimos-module build) and its cc1, assembler and headers;
+# What of the toolchain a module's build runs: the compiler (jimos module build) and its cc1, assembler and headers;
 # ld, ar and objdump (mkjmod); readelf and objdump (check_stack). Nothing else is carried.
 TOOLCHAIN_PARTS = ["bin/bfin-elf-gcc", "bin/bfin-elf-ld", "bin/bfin-elf-ar", "bin/bfin-elf-objdump",
                    "bin/bfin-elf-readelf", "bfin-elf/bin/as", f"libexec/gcc/bfin-elf/{GCC_VERSION}/cc1",
@@ -104,7 +106,8 @@ HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", 
              "jim_module_host": "tests/support/host", "jim_module_place": "tests/support/host", "jim_os": "core/os",
              "jim_hal_none": "tests/support/host"}  # the HAL with nothing behind it, for the hosted core
 TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py",
-         # the simulator's and the unit's commands (`jimos-module ui|screenshot|record|sim|log|do`, push, install
+         "jimos_sdk_command.py", "jimos_registry.py",  # bin/jimos: its verbs; the registry's (login, publish...)
+         # the simulator's and the unit's commands (`jimos ui|screenshot|record|sim|log|do`, push, install
          # and remove --target device): JimOS's own, run from the SDK
          "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_record.py", "screen_stream.py",
          "macos/usb_record.swift"]
@@ -121,16 +124,17 @@ SIM = "platform/sim"  # jimos-sim, seed.bin, jmod/*.jmod
 PROOF = ROOT / "modules" / "metronome"  # `check` copies it out: its C tests use the module host, and it has a session
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
-  bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
-                                  input, master, note, modulator, clock, utility, synth-expression,
-                                  drum-expression)
-  bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
-  bin/jimos-module test DIR       its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
-                                  simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
-  bin/jimos-module push DIR       into the simulator's folder; then ui, screenshot, record (ffmpeg), sim
-  bin/jimos-module push|install DIR --target device, log, do, screenshot --target device: the unit (libusb)
+  bin/jimos module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
+                                       input, master, note, modulator, clock, utility, synth-expression,
+                                       drum-expression)
+  bin/jimos module build DIR           DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
+  bin/jimos module test DIR            its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
+                                       simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
+  bin/jimos module push DIR            into the simulator's folder; then ui, screenshot, record (ffmpeg), sim
+  bin/jimos module push|install DIR --target device, log, do, screenshot --target device: the unit (libusb)
+  bin/jimos login, publish DIR         the module registry, jimos.biz: this computer approved, then the module
 
-`bin/jimos-module --help` has every command. It needs python3 and a C compiler for the tests (`cc`: on a Mac, xcode-select --install); the Blackfin compiler is
+`bin/jimos --help` has every command. It needs python3 and a C compiler for the tests (`cc`: on a Mac, xcode-select --install); the Blackfin compiler is
 in toolchain/.
 
 
@@ -270,9 +274,14 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
     for t in TOOLS:
         shutil.copyfile(ROOT / "tools" / t, out / "tools" / t)
     (out / "bin").mkdir()
-    launcher = out / "bin" / "jimos-module"
-    launcher.write_text('#!/bin/sh\n# The JimOS module SDK\'s command (tools/jimos_module_sdk.py)\n'
-                        'exec python3 -I "$(dirname "$0")/../tools/jimos_module_sdk.py" "$@"\n')
+    launcher = out / "bin" / "jimos"
+    # Through a link (the installer's ~/.local/bin/jimos) $0 is the link: follow it to the SDK
+    launcher.write_text('#!/bin/sh\n# The JimOS SDK\'s command (tools/jimos_sdk_command.py)\n'
+                        'here=$0\nwhile [ -L "$here" ]; do\n'
+                        '  link=$(readlink "$here")\n'
+                        '  case $link in /*) here=$link ;; *) here=$(dirname "$here")/$link ;; esac\n'
+                        'done\n'
+                        'exec python3 -I "$(dirname "$here")/../tools/jimos_sdk_command.py" "$@"\n')
     launcher.chmod(0o755)
     (out / "README").write_text(README)
     if not host_only:
@@ -288,7 +297,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
         config["host_only"] = True
     (out / "sdk.json").write_text(json.dumps(config, indent=2) + "\n")  # last: it marks the SDK whole
     n = len(tool("gen_exports").read_def())
-    say(f"{out}: JimOS {config['jimos']}, ABI {abi}, {n} exports; bin/jimos-module builds a module anywhere")
+    say(f"{out}: JimOS {config['jimos']}, ABI {abi}, {n} exports; bin/jimos builds a module anywhere")
     return 0
 
 
@@ -329,7 +338,7 @@ def ensure(out: Path = DEFAULT) -> Path:
 
 def check() -> int:
     """The SDK alone builds every type's scaffold for the unit: exported afresh into a temporary folder outside the
-    tree, then, with nothing but that folder's bin/jimos-module (and the toolchain its sdk.json names), `new` and
+    tree, then, with nothing but that folder's bin/jimos (and the toolchain its sdk.json names), `new` and
     `build` for each type, and `info` on the file `build` wrote: mkjmod's own checks of it (only the exports, no
     hardware, the stack), then its kind and its capabilities read back from its header. The types side by side. (Each
     type's own tests and its session in the simulator: tests/test_module_scaffold.py, a ctest a type.)"""
@@ -344,7 +353,7 @@ def check() -> int:
 
 
 def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
-    """`check`'s half after the SDK is in place: with nothing but `sdk`'s bin/jimos-module (in `env`: a package is
+    """`check`'s half after the SDK is in place: with nothing but `sdk`'s bin/jimos (in `env`: a package is
     proved with a stock computer's PATH), every type's scaffold built and read back, and PROOF copied out, built and
     tested, side by side, in the folder `work`."""
     from concurrent.futures import ThreadPoolExecutor
@@ -356,15 +365,15 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
         capabilities = ", ".join(scaffolds[kind]["capabilities"])
         jmod = folder / "build" / f"com.example.{name.replace('_', '-')}-0.1.0.jmod"
         for step in (["new", name, "--kind", kind, str(folder)], ["build", str(folder)], ["info", str(jmod)]):
-            done = subprocess.run([str(sdk / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+            done = subprocess.run([str(sdk / "bin" / "jimos"), "module", *step], capture_output=True, text=True,
                                   cwd=work, env=env)
             text = done.stdout + done.stderr
             if done.returncode or (step[0] == "build" and "the unit's" not in text):
-                return f"jimos-module {step[0]} ({kind}) failed:\n{text}"
+                return f"jimos module {step[0]} ({kind}) failed:\n{text}"
         said = dict(line.split(None, 1) for line in done.stdout.splitlines() if len(line.split(None, 1)) == 2)
         if (said.get("kind"), said.get("capabilities"), said.get("crc_ok"), said.get("privileged")) != \
                 (kind, capabilities, "True", "False"):
-            return f"jimos-module info ({kind}): not the file its manifest describes:\n{done.stdout}"
+            return f"jimos module info ({kind}): not the file its manifest describes:\n{done.stdout}"
         return None
 
     def copied_out() -> str | None:
@@ -375,15 +384,15 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
         folder = work / PROOF.name
         shutil.copytree(PROOF, folder, ignore=shutil.ignore_patterns("build", "*.actual.png"))
         for step in (["build", str(folder)], ["test", str(folder)]):
-            done = subprocess.run([str(sdk / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+            done = subprocess.run([str(sdk / "bin" / "jimos"), "module", *step], capture_output=True, text=True,
                                   cwd=work, env=env)
             text = done.stdout + done.stderr
             if done.returncode:
-                return f"jimos-module {step[0]} of {PROOF.name}, copied out, failed:\n{text}"
+                return f"jimos module {step[0]} of {PROOF.name}, copied out, failed:\n{text}"
         ran = [line for line in text.splitlines() if line.endswith(": passed")]
         tests = len(list((PROOF / "tests").glob("test_*.c"))) + len(list((PROOF / "tests" / "ui").glob("*.jss")))
         if len(ran) != tests or not any(".jss" in line for line in ran):
-            return f"jimos-module test of {PROOF.name}, copied out: {len(ran)} of its {tests} tests and sessions ran:\n{text}"
+            return f"jimos module test of {PROOF.name}, copied out: {len(ran)} of its {tests} tests and sessions ran:\n{text}"
         return None
 
     def drove() -> str | None:
@@ -391,18 +400,19 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
         (`ui`: its line in the log), drawn (`screenshot`), removed. Only in a package: an SDK exported from a
         checkout watches the checkout's folder, which other work uses."""
         folder = work / "driven"
-        command = str(sdk / "bin" / "jimos-module")
-        steps = [(["new", "driven", str(folder)], "a synth called driven"), (["push", str(folder)], "com.example.driven"),
+        command = str(sdk / "bin" / "jimos")
+        steps = [(["module", "new", "driven", str(folder)], "a synth called driven"),
+                 (["module", "push", str(folder)], "com.example.driven"),
                  (["ui", "--do", "instrument synth driven; down c4; wait 300ms; up c4"], "hello from driven"),
                  (["screenshot", str(work / "driven.png"), "--do", "instrument synth driven; press synth"], ""),
-                 (["remove", "com.example.driven"], "out of")]
+                 (["module", "remove", "com.example.driven"], "out of")]
         for step, wanted in steps:
             done = subprocess.run([command, *step], capture_output=True, text=True, cwd=work, env=env)
             text = done.stdout + done.stderr
             if done.returncode or wanted not in text:
-                return f"jimos-module {step[0]}, driving the simulator, failed:\n{text[-3000:]}"
+                return f"jimos {' '.join(step[:2])}, driving the simulator, failed:\n{text[-3000:]}"
         if not (work / "driven.png").exists():
-            return "jimos-module screenshot wrote no PNG"
+            return "jimos screenshot wrote no PNG"
         return None
 
     portable = "sim_modules" not in json.loads((sdk / "sdk.json").read_text())
@@ -495,7 +505,7 @@ def package() -> int:
         say(f"{archive.relative_to(ROOT)}: {archive.stat().st_size >> 20} MB, sha256 {digest}")
         say(f"{source.relative_to(ROOT)}: {source.stat().st_size >> 20} MB, the toolchain's source, published beside it")
         # Proved as a downloader has it: unpacked elsewhere, with a stock computer's PATH (on a Mac: the system's
-        # python3 and cc, nothing of Homebrew's), by the bin/jimos-module it carries
+        # python3 and cc, nothing of Homebrew's), by the bin/jimos it carries
         out = work / "unpacked"
         out.mkdir()
         with tarfile.open(archive) as tar:
@@ -515,7 +525,7 @@ def _owned(info):
 
 def check_all() -> int:
     """Every module of modules/, copied out beside an SDK exported afresh into a temporary folder outside the tree:
-    `jimos-module build` (the manifest, the moved-state check, both module files), then `jimos-module test` (its
+    `jimos module build` (the manifest, the moved-state check, both module files), then `jimos module test` (its
     tests/test_*.c, then its sessions against its goldens). A table: the module, passed or failed, what ran or the
     step that failed with its first telling line. The whole output of each failure goes to stderr after the table."""
     import tempfile
@@ -530,7 +540,7 @@ def check_all() -> int:
         shutil.copytree(src, folder, ignore=shutil.ignore_patterns("build", "*.actual.png"))
         text = ""
         for step in ("build", "test"):
-            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), step, str(folder)],
+            done = subprocess.run([str(work / "sdk" / "bin" / "jimos"), "module", step, str(folder)],
                                   capture_output=True, text=True, cwd=work)
             text = done.stdout + done.stderr
             if done.returncode:

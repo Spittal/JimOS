@@ -13,7 +13,8 @@ For docs/modules.md and AGENTS.md:
     its services table, is one of tools/mkjmod.py's CAPABILITIES; every capability there is in the guide;
   - every `--kind NAME` and every type the first page's table offers is one tools/jimos_module_sdk.py scaffolds, and
     every scaffolded type is in that table;
-  - every `jimos module VERB`, `jimos-module VERB` and `jimos sdk VERB` is a verb the command has;
+  - every `jimos module VERB` and `jimos sdk VERB` is a verb the command has, and every `jimos VERB` (a command's
+    start: at a line's start, after a backtick or ./) a verb of the checkout's ./jimos or the SDK's bin/jimos;
   - every path it names in the tree (modules/..., tools/..., docs/..., core/..., tests/..., bench/...) exists;
   - no line of the guide is over 120 characters outside a table or the generated reference.
 
@@ -37,8 +38,10 @@ PATTERN = re.compile(r"[*<]|\.\.\.")
 VERBS = {
     "jimos module": {"list", "info", "test", "check", "build", "bench", "new", "push", "install", "remove",
                      "help"},
-    "jimos-module": {"new", "build", "test", "push", "info", "install", "remove", "ui", "screenshot", "record",
-                     "sim", "log", "do"},
+    # ./jimos's verbs (tools/jimos.py) and the SDK's bin/jimos's (tools/jimos_sdk_command.py)
+    "jimos": {"check", "worktree", "bootstrap", "sim", "ui", "screenshot", "record", "watch", "test", "device",
+              "module", "sdk", "perf", "run", "log", "do", "crash", "backup", "restore", "ls", "pull", "push", "rm",
+              "clock", "login", "logout", "whoami", "publish", "yank", "unyank"},
     "jimos sdk": {"export", "path", "check", "package"},
 }
 
@@ -96,7 +99,8 @@ def main() -> int:
                 if kind not in scaffolds:
                     said(f"`--kind {kind}`: jimos module new has no such scaffold")
             for command, verbs in VERBS.items():
-                for verb in re.findall(re.escape(command) + r" ([a-z]+)\b", line):
+                start = r"(?:(?<=^)|(?<=`)|(?<=\./))" if command == "jimos" else ""
+                for verb in re.findall(start + re.escape(command) + r" ([a-z]+)\b", line):
                     if verb not in verbs:
                         said(f"`{command} {verb}`: no such verb")
             if '"capabilities"' in line and "[" in line:

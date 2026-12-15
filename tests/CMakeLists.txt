@@ -56,7 +56,7 @@ add_custom_target(jim_manifest_h DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/manifest/ji
 # One test (its shards on Blackfin): NAME from SOURCE, linking DEPS (a list), with LABELS (a list) beside `unit`.
 # Then, by name: SOURCES more files compiled in (plain C from platform/op1, a support file), INCLUDES more include
 # directories, HOST_ONLY for a test that can't run in the Blackfin simulator (megabytes of NAND in memory, libc),
-# TIMEOUT seconds (300). MODULE: a module folder's own test: what the SDK's `jimos-module test` gives one, it gets
+# TIMEOUT seconds (300). MODULE: a module folder's own test: what the SDK's `jimos module test` gives one, it gets
 # here ("jim/manifest.h"; on the host the folder of installed module files, for the module host's jim_host_install).
 function(jim_make_test name source deps shards labels)
     cmake_parse_arguments(PARSE_ARGV 5 arg "HOST_ONLY;MODULE" "TIMEOUT" "SOURCES;INCLUDES")
@@ -129,7 +129,7 @@ endforeach()
 
 
 # The moved-state check (ADR 0013; support/moved.c) of every module here: each its own test moved_<dir>, labelled
-# as the module's, on both targets. The same file `jimos module build` and the SDK's `jimos-module build` compile with
+# as the module's, on both targets. The same file `jimos module build` (a checkout's or the SDK's) compiles with
 # a module anywhere, before its module file is written.
 foreach(manifest IN LISTS jim_module_manifests)
     get_filename_component(dir ${manifest} DIRECTORY)
