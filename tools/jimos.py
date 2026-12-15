@@ -39,6 +39,12 @@ usage:
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
                                            anywhere (tools/jimos_sdk.py; docs/modules.md)
   jimos sdk package                        the SDK as a download for this computer, into build/sdk-package/
+
+  jimos login [--no-browser] | --token     this computer approved on jimos.biz (the module registry), its token saved
+                                           in ~/.config/jimos/registry.json; logout forgets it, whoami says whose
+  jimos publish DIR... | --official        module folders to the registry (--official: web/registry/official.json)
+  jimos yank|unyank ID VERSION             a release out of the registry's listings, or back (tools/jimos_registry.py;
+                                           `jimos login --help`; --registry URL for another)
   jimos run IMAGE.ldr [--target device]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
                                            S5): built and safety-checked first (refused if either fails),
@@ -133,7 +139,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# In the module SDK (tools/jimos_sdk.py) this file is DIR/tools/jimos.py beside DIR/sdk.json, run by `jimos-module`:
+# In the module SDK (tools/jimos_sdk.py) this file is DIR/tools/jimos.py beside DIR/sdk.json, run by `jimos` (bin/jimos):
 # the SDK's simulator, nothing built, and the folder sdk.json names (or DIR/sim-modules) watched
 IN_SDK = (ROOT / "sdk.json").exists()
 SIM = ROOT / "host" / "sim" / "jimos-sim" if IN_SDK else \
@@ -911,6 +917,8 @@ def main(argv: list[str]) -> int:
         return tool("worktree").main(args)
     if verb == "bootstrap":
         return subprocess.run(["bash", str(ROOT / "tools" / "bootstrap-toolchain.sh"), *args]).returncode
+    if verb in ("login", "logout", "whoami", "publish", "yank", "unyank"):  # the registry (jimos.biz)
+        return tool("jimos_registry").main([verb, *args], ROOT if (ROOT / "core").is_dir() else None)
     if verb not in ("sim", "ui", "screenshot", "record", "watch", "test", "device", "module", "sdk", "perf",
                     *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")

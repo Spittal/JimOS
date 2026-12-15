@@ -5,7 +5,7 @@
  * when it moves a source into its role's fast share (core/os/src/audio.c, CMD_MOVE); a module that breaks it would
  * keep running in slow memory on the unit (the core checks for pointers before moving), and fail here first.
  *
- * A check every module passes, wherever it lives: `jimos module build` and the SDK's `jimos-module build` compile
+ * A check every module passes, wherever it lives: `jimos module build` (a checkout's or the SDK's) compiles
  * this file with the module and run it before a module file is written (JIM_MOVED_MODULE: its descriptor's name);
  * in a JimOS tree it is also each module's test moved_<dir>, on the host and in the Blackfin simulator
  * (tests/CMakeLists.txt), so `jimos module test DIR` and jimos check run it. It asks nothing of the core: the

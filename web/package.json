@@ -11,8 +11,7 @@
     "build": "npm run gen && astro build",
     "check": "npm run gen && astro check && node --test scripts/*.test.mjs src/**/*.test.mjs",
     "db:migrate:local": "cf d1 migrations apply 260c6e47-8d4e-49f8-bec9-4e87871e35a9 --local",
-    "db:migrate": "cf d1 migrations apply 260c6e47-8d4e-49f8-bec9-4e87871e35a9",
-    "registry": "node scripts/registry.mjs"
+    "db:migrate": "cf d1 migrations apply 260c6e47-8d4e-49f8-bec9-4e87871e35a9"
   },
   "dependencies": {
     "@astrojs/cloudflare": "15.0.0",

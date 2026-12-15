@@ -3,8 +3,8 @@
 E241, E321).
 
 In a temporary folder, outside the tree: an SDK exported for the host (tools/jimos_sdk.py, from this build's libraries),
-then `jimos-module new NAME --kind KIND`, its own tests run (`jimos-module test`), the module pushed into a folder
-(`jimos-module push --modules`), and a simulator watching it: the module loads isolated, says hello through the log
+then `jimos module new NAME --kind KIND`, its own tests run (`jimos module test`), the module pushed into a folder
+(`jimos module push --modules`), and a simulator watching it: the module loads isolated, says hello through the log
 service with its id (ADR 0020's first service: isolated, so through the call's queue), is put at its type's place
 with the keys an owner would use, and does there what its type does (a synth sounds, an effect passes the sound, a
 clock clicks, an expression changes the core's setting...).
@@ -216,7 +216,7 @@ def one(host: Path, kind: str) -> int:
         for step in (["new", name, "--kind", kind, str(folder)], ["test", str(folder)],
                      ["push", str(folder), "--modules", str(watch)]):
             if subprocess.run(tool + step).returncode != 0:
-                print(f"test_module_scaffold: jimos-module {' '.join(step)} failed")
+                print(f"test_module_scaffold: jimos module {' '.join(step)} failed")
                 return 1
         script = work / "scaffold.jss"
         script.write_text(f"# the scaffold's {kind}, pushed (tests/test_module_scaffold.py)\n"

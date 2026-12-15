@@ -11,13 +11,13 @@ Find the sound and the page first, by ear and by eye; test once they settle (the
 edit, push, play:
 
 ```sh
-~/jimos-sdk/bin/jimos-module push hum --target device   # about a second: the unit swaps it in, still playing
-~/jimos-sdk/bin/jimos-module push hum                   # or the simulator, then screenshot, record, ui
+jimos module push hum --target device   # about a second: the unit swaps it in, still playing
+jimos module push hum                   # or the simulator, then screenshot, record, ui
 ```
 
 `push` builds the module and runs no tests, so the loop never waits on them. Write no golden hash or golden screen
-while the sound is still moving: each would change with every edit. When it settles, run `jimos-module test`, make
-the goldens (listen and look first), and `jimos-module build` checks the rules ("Testing" and "The rules", below).
+while the sound is still moving: each would change with every edit. When it settles, run `jimos module test`, make
+the goldens (listen and look first), and `jimos module build` checks the rules ("Testing" and "The rules", below).
 
 ## Your first module
 
@@ -25,23 +25,30 @@ Ten minutes: a module that works, tested, heard in the simulator, then running o
 by JimOS's own checks as it is written (`tools/test_module_commands.py`); one that fails for you is JimOS's bug.
 
 **1. The SDK.** A folder with everything for building a module: the published headers, the export table, the
-Blackfin compiler, the host libraries for tests, the simulator, and one command, `jimos-module`. Each JimOS release
-has one to download for each system (`jimos-sdk-VERSION-macos-arm64.tar.gz`): unpack it anywhere. It needs `python3`
-and a C compiler for the tests (on a Mac, `xcode-select --install`). Someone with a JimOS checkout makes one:
+Blackfin compiler, the host libraries for tests, the simulator, and one command, `jimos`. Each JimOS release has one
+to download for each system (`jimos-sdk-VERSION-macos-arm64.tar.gz`, beside its `.sha256`). It needs `python3` and a
+C compiler for the tests (on a Mac, `xcode-select --install`). The installer fetches the newest for your system,
+checks it, unpacks it in `~/.jimos/sdk/VERSION` and puts `jimos` in `~/.local/bin` (nothing else is written):
+
+```sh
+curl -fsSL https://jimos.biz/install | sh
+```
+
+Or unpack a download anywhere and run its `bin/jimos`. Someone with a JimOS checkout makes one:
 
 ```sh
 ./jimos sdk export ~/jimos-sdk        # or `./jimos sdk path`: build/sdk, made or refreshed as needed
 ```
 
 `jimos sdk --help` lists what it holds. From then on you need no JimOS source tree to write, test and build. A
-module is built for the JimOS it runs on: use the SDK of the release on your unit (`jimos-module --help` ends with
-it). In a checkout you need no export either: `./jimos module new|test|build|info|push` do the same for a folder
-outside `modules/`, with the checkout's own SDK.
+module is built for the JimOS it runs on: use the SDK of the release on your unit (`jimos --help` ends with it). In
+a checkout you need no export either: `./jimos module new|test|build|info|push` do the same for a folder outside
+`modules/`, with the checkout's own SDK.
 
 **2. Scaffold it.**
 
 ```sh
-~/jimos-sdk/bin/jimos-module new hum                 # a synth in ./hum  (new NAME [--kind KIND] [DIR])
+jimos module new hum   # a synth in ./hum  (new NAME [--kind KIND] [DIR])
 ```
 
 `new` writes a module that works from the first build:
@@ -77,21 +84,21 @@ JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
 **3. Test it.**
 
 ```sh
-~/jimos-sdk/bin/jimos-module test hum                # its tests, on this computer: "test_hum.c: passed"
+jimos module test hum   # its tests, on this computer: "test_hum.c: passed"
 ```
 
 **4. Hear it in the simulator.** The SDK carries the simulator: JimOS itself, built for your computer.
 
 ```sh
-~/jimos-sdk/bin/jimos-module push hum                # built as a host library, into the simulator's folder
-~/jimos-sdk/bin/jimos-module ui --do "instrument synth hum; down c4; wait 300ms"   # the log, then the screen as JSON
-~/jimos-sdk/bin/jimos-module screenshot hum.png --do "instrument synth hum; press synth"   # its page: look at it
-~/jimos-sdk/bin/jimos-module record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
-~/jimos-sdk/bin/jimos-module remove com.example.hum  # out of that folder again
+jimos module push hum                 # built as a host library, into the simulator's folder
+jimos ui --do "instrument synth hum; down c4; wait 300ms"   # the log, then the screen as JSON
+jimos screenshot hum.png --do "instrument synth hum; press synth"   # its page: look at it
+jimos record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
+jimos module remove com.example.hum   # out of that folder again
 ```
 
 - The log says `loaded com.example.hum (sim), isolated`, then your line: `com.example.hum: hello from hum`.
-- `jimos-module sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it
+- `jimos sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it
   runs: push again and the new build replaces the old at once.
 - In a checkout the same are `./jimos module push ~/hum --target sim`, `./jimos ui`, `screenshot`, `record`, `sim`.
 - `instrument synth NAME` (or `drum`; a name or an id) is the simulator's shortcut for an instrument. Any other
@@ -109,13 +116,13 @@ module costs: `jimos module bench`", below). Nothing to write for it.
 **5. Build it for the unit, and run it there.**
 
 ```sh
-~/jimos-sdk/bin/jimos-module build hum               # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
-~/jimos-sdk/bin/jimos-module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
-~/jimos-sdk/bin/jimos-module push hum --target device       # into RAM, to try it: gone at power-off
-~/jimos-sdk/bin/jimos-module log --for 10                   # "info  com.example.hum: hello from hum"
-~/jimos-sdk/bin/jimos-module screenshot unit.png --target device   # what the unit shows
-~/jimos-sdk/bin/jimos-module install hum --target device    # into the storage's modules/ folder: now and at every start
-~/jimos-sdk/bin/jimos-module remove com.example.hum --target device
+jimos module build hum                      # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
+jimos module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
+jimos module push hum --target device       # into RAM, to try it: gone at power-off
+jimos log --for 10                          # "info  com.example.hum: hello from hum"
+jimos screenshot unit.png --target device   # what the unit shows
+jimos module install hum --target device    # into the storage's modules/ folder: now and at every start
+jimos module remove com.example.hum --target device
 ```
 
 `build` checks the manifest against your descriptor, compiles for the Blackfin, links against the export table alone
@@ -124,11 +131,24 @@ first. The unit's commands need libusb (on a Mac `brew install libusb`; on Linux
 running JimOS, plugged in by USB. In a checkout: `./jimos module push ~/hum --target device`, `./jimos log`...
 
 **6. Make it yours.**
-1. Change `id` to a reverse domain you own (`com.yourname.hum`), in `module.json` and the descriptor; it is the
-   module's name forever.
+1. Change `id` to a name under your namespace: your account on jimos.biz has `biz.jimos.USERNAME`
+   (`biz.jimos.yourname.hum`), or use a reverse domain you own (`com.yourname.hum`). Set it in `module.json` and the
+   descriptor; it is the module's name forever.
 2. Rename the parameters; their names are the help.
 3. Write your sound. Need something from the OS (the tempo, the time, a file)? Declare its capability in
    `module.json` and it is in your `config` ("The services", below).
+
+**7. Publish it.** The registry at jimos.biz lists it and serves its file to every unit. Your account (sign up on
+the site) has a namespace, `biz.jimos.USERNAME`: a module whose id starts with it is yours to publish.
+
+```sh
+jimos login         # a code here and in the browser: approve this computer, signed in on jimos.biz
+jimos publish hum   # its module.json, hum/build/'s module file and the screen it names (screen.png)
+jimos yank biz.jimos.yourname.hum 0.1.0 --reason "plays too loud"   # out of the listings (unyank: back in)
+```
+
+A version is published once and never changes: publish a fix as a new version. `jimos login --token` takes a token
+made on the site's account page instead (for CI); `jimos logout` forgets the saved one.
 
 ### Privileged: what it means, and why you almost certainly don't want it
 
@@ -1426,9 +1446,9 @@ about 15 ms a frame. Read it before your first screen.
   `jim_*_service` in the config (`modules/status/tests/test_status.c` does it for each). For the transport,
   `support/transport_quiet.h` has one whose requests are taken and do nothing:
   `static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);`.
-- `jimos-module test DIR` builds each one on this computer with your sources and the SDK's host libraries, then runs it.
+- `jimos module test DIR` builds each one on this computer with your sources and the SDK's host libraries, then runs it.
 
-What a module must pass is what `jimos-module build` checks ("The rules", below), the same for every module wherever
+What a module must pass is what `jimos module build` checks ("The rules", below), the same for every module wherever
 it lives (the owner, 2026-12-12). Everything here is a tool: use the ones that help. None is asked of a module because
 of where it is kept, and JimOS's own modules are held to nothing more.
 
@@ -1614,7 +1634,7 @@ a tape beside its mixer; `modules/tape/tests/test_tape.c` calls its module itsel
 a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_module_host)`.
 
 **Sessions** are in the folder too: `tests/ui/*.jss`, their goldens beside them in `tests/ui/golden/`.
-`jimos-module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
+`jimos module test DIR` (in a tree: `./jimos module test DIR`) runs them after the C tests, in the simulator.
 - Your module is installed among **the test modules** of every kind but its own: a small module of each kind, made
   for tests (tone and tone 2 the synths, hit and hit 2 the drums, reel the tape, desk the mixer, disc the recorder,
   tick the clock, gain and gain 2 the effects, octave the note effect, ramp the modulator, feed and feed 2 the
@@ -1649,7 +1669,7 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
   modules' sessions does.
 - `--update-goldens` writes the goldens; a session's name after `DIR` runs that one. Look at every PNG it writes.
 
-**The moved-state check** (ADR 0013, docs/memory.md): `jimos-module build` builds the SDK's `test/support/moved.c`
+**The moved-state check** (ADR 0013, docs/memory.md): `jimos module build` builds the SDK's `test/support/moved.c`
 with your module and runs it before a module file is written. A module whose state can't be moved between
 `process()` calls is refused there. In a tree it is also the test `moved_<dir>`, on both targets.
 

@@ -101,6 +101,10 @@ def main(args: list[str]) -> int:
     when_changed("jimos-usb", ["tools/test_jimos_usb.py", "tools/op1_usb.py", "tools/device_lock.py",
                                "tools/jimos.py"], py, "-I", "tools/test_jimos_usb.py")
 
+    say("the registry's commands (jimos login, publish...)")
+    when_changed("registry-cli", ["tools/test_jimos_registry.py", "tools/jimos_registry.py"],
+                 py, "-I", "tools/test_jimos_registry.py")
+
     say("generated tables are current")
     tool("gen_tables", "--check")
     tool("gen_logo", "--check")

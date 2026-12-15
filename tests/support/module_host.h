@@ -49,7 +49,7 @@ int jim_host_add(const jim_module *m, uint32_t declares);
 /* Another module the test needs beside its own (a mixer's test wants a multitrack), by id: a test module
  * ("test.reel.noise": the files a session loads as build:jmod/test/ID.jmod), so no other author's module can fail
  * the test; any other id is one of the installed set. From the folder the environment's JIMOS_HOST_MODULES names (the
- * SDK's host/sim/jmod; `jimos module test` and `jimos-module test` set it). Loaded as the simulator loads a file,
+ * SDK's host/sim/jmod; `jimos module test` sets it, in a checkout or the SDK). Loaded as the simulator loads a file,
  * with its own manifest's capabilities. The module, or null (no such file, or not on the host: the Blackfin simulator
  * has no files). */
 const jim_module *jim_host_install(const char *id);
