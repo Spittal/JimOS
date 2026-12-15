@@ -7,13 +7,13 @@
 // less motion. ?only=ID: that scene alone, again and again; ?at=SECONDS: held at that moment.
 import { onBeforeUnmount, onMounted, shallowRef } from "vue";
 import { SCENES } from "@/home/splash/scenes";
-import { BEAT, PHRASE, levelAt, type Scene } from "@/home/splash/scene";
+import { levelAt, type Scene } from "@/home/splash/scene";
+import { notesOf, slot, stepTo } from "@/home/splash/slot";
 import { BINS, TAPE_VIEW, renderTape } from "@/home/splash/tape";
 import { renderAlbum } from "@/home/splash/album";
 import Unit from "@/art/Unit.vue";
 
 const TURN = 6, TAKES = 8, START = 1.2;
-const notesOf = (s: Scene) => s.notes ?? (s.drums ? BEAT : PHRASE);
 
 // A take: what an instrument plays over its turn, a level for each bin of the tape.
 const takes = new Map<Scene, Float32Array>();
@@ -21,23 +21,10 @@ const take = (s: Scene) => takes.get(s) ?? takes.set(s, Float32Array.from({ leng
   (_, b) => levelAt(notesOf(s), ((b + 0.5) / BINS) * TURN, s.drums))).get(s)!;
 const upTo = (a: Float32Array, bin: number) => a.map((v, b) => (b <= bin ? v : 0));
 
-/** One slot: its scenes in turn, `offset` seconds ahead. Gives the scene showing at a time, and its picture. */
-function slot(scenes: Scene[], offset = 0) {
-  let shown = -1, pic: ReturnType<Scene["create"]>;
-  return (time: number, dt: number) => {
-    const turn = Math.floor((time + offset) / TURN), t = time + offset - turn * TURN;
-    const scene = scenes[turn % scenes.length], notes = notesOf(scene);
-    if (turn !== shown) { shown = turn; pic = scene.create(); }
-    const held = notes.filter((n) => t >= n.at && t < n.at + n.len);
-    const svg = pic!.render({ t, dur: TURN, dt, notes, held, level: levelAt(notes, t, scene.drums) });
-    return { key: turn, t, scene, svg, held: held.map((n) => 60 + n.pitch) }; // MIDI: C4 is 60
-  };
-}
-
 function splash(only?: string | null) {
   const pick = (l: Scene[]) => (only && l.some((s) => s.id === only) ? l.filter((s) => s.id === only) : l);
   const instruments = pick(SCENES.filter((s) => s.records));
-  const a = slot(instruments), b = slot(pick(SCENES.filter((s) => !s.records)), TURN / 2);
+  const a = slot(instruments, TURN), b = slot(pick(SCENES.filter((s) => !s.records)), TURN, TURN / 2);
   return (time: number, dt: number) => {
     const one = a(time, dt), two = b(time, dt);
     // The tape: lane k holds the k-th instrument of this round; the one playing records as it goes. The ninth
@@ -63,8 +50,7 @@ function splash(only?: string | null) {
 /** A splash stepped from 0 to `t` at 30 frames a second, and its frame there. */
 function at(t: number, only?: string | null) {
   const step = splash(only);
-  for (let u = 0; u < t; u += 1 / 30) step(u, u ? 1 / 30 : 0);
-  return { step, frame: step(t, 1 / 30) };
+  return { step, frame: stepTo(step, t) };
 }
 
 const frame = shallowRef(at(START).frame);
