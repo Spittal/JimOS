@@ -4,6 +4,7 @@
  * module_host.h. The HAL is tests/support/hal_none.c (nothing behind it), but for the log: the core's last warning
  * is kept and printed when a call here is refused, so the refusal says why.
  */
+#define _GNU_SOURCE /* glibc, under -std=c17: mkstemp, mkdtemp, RTLD_NOLOAD (macOS shows them anyway) */
 #include "support/module_host.h"
 
 #include "jim/dsp/groove.h"

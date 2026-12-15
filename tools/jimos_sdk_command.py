@@ -29,6 +29,11 @@ def main(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help", "help"):
         return tool("jimos_module_sdk").main(args[:1])  # its usage names every verb, and this SDK's JimOS
     verb, rest = args[0], args[1:]
+    if verb in ("-V", "--version", "version"):  # this SDK's JimOS, its commit and module ABI (sdk.json)
+        import json
+        sdk = json.loads((HERE.parent / "sdk.json").read_text())
+        print(f"jimos {sdk['version']} ({sdk['jimos']}, module ABI {sdk['abi']})")
+        return 0
     if verb == "module":
         if rest and rest[0] in TOP:
             print(f"jimos: `jimos {rest[0]}`, not `jimos module {rest[0]}`", file=sys.stderr)

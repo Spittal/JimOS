@@ -41,7 +41,9 @@ and puts `jimos` in `~/.local/bin` (nothing else is written):
 curl -fsSL https://jimos.biz/install | sh
 ```
 
-Or unpack a download anywhere and run its `bin/jimos`. Someone with a JimOS checkout makes one:
+On Windows, use WSL2 (Ubuntu) and either of the above: the Linux SDK runs there as it does on Linux; the unit
+reaches it over USB through usbipd-win (ADR 0025). Or unpack a download anywhere and run its `bin/jimos`.
+Someone with a JimOS checkout makes one:
 
 ```sh
 ./jimos sdk export ~/jimos-sdk        # or `./jimos sdk path`: build/sdk, made or refreshed as needed

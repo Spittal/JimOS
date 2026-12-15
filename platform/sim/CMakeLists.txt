@@ -5,6 +5,9 @@
 # with the set its image carries. The probe module (probe.c) is the simulator's own test fixture, not a module.
 add_executable(jimos-sim main.c png.c probe.c store_host.c)
 target_link_libraries(jimos-sim PRIVATE jim_os)
+if(UNIX AND NOT APPLE)  # glibc: the maths (the WAV's and video's levels) and dlopen are libraries of their own
+  target_link_libraries(jimos-sim PRIVATE m ${CMAKE_DL_LIBS})
+endif()
 
 # Each module as a library the simulator opens (modules/NAME.so beside jimos-sim: `module load NAME`, `jimos module push
 # --target sim`), and as a module file (jmod/ID.jmod). Its own sources only: the core's calls (the UI kit, the DSP) are

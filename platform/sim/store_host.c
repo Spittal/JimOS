@@ -3,6 +3,7 @@
  * starts with an empty one (a new temporary directory, removed at exit) so goldens never depend on an earlier run;
  * `--store DIR` uses DIR instead and keeps it. Paths come checked by the core (core/os/src/store.c).
  */
+#define _GNU_SOURCE /* glibc, under -std=c17: mkstemp, mkdtemp, RTLD_NOLOAD (macOS shows them anyway) */
 #include "store_host.h"
 
 #include <dirent.h>
@@ -87,7 +88,7 @@ int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t nam
     unsigned n = 0;
     struct dirent *e;
     while ((e = readdir(d)) && n < 512u) {
-        char file[1100];
+        char file[sizeof path + 1 + sizeof e->d_name]; /* GCC proves it holds the whole name */
         struct stat st;
         snprintf(file, sizeof file, "%s/%s", path, e->d_name);
         if (e->d_name[0] != '.' && !stat(file, &st) && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
@@ -101,7 +102,7 @@ int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t nam
     }
     qsort(names, n, sizeof names[0], by_name);
     snprintf(name, name_max, "%s", names[index]);
-    char file[1100];
+    char file[sizeof path + 1 + sizeof names[0]];
     struct stat st;
     snprintf(file, sizeof file, "%s/%s", path, names[index]);
     const int ok = !stat(file, &st);

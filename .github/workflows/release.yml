@@ -1,0 +1,127 @@
+# The SDK's packages for a release, and the Homebrew tap (ADR 0025). Not a gate: `./jimos check` is, on this computer
+# (AGENTS.md). A release is made by hand (docs/first-flash.md): the tag `vVERSION` pushed, the unit's package attached.
+# This then builds `jimos sdk package` on each system, attaches the packages, their checksums and the toolchain's
+# source to that release, and writes the tap's formula (tools/brew_formula.py) for `brew install spittal/jimos/jimos`.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the release's tag, vVERSION"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  sdk:
+    name: sdk ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest of each kept: a package runs on that system or newer (Linux: glibc 2.35; the Mac's toolchain
+          # is built for macOS 13, tools/bootstrap-toolchain.sh)
+          - { machine: macos-arm64, runner: macos-14 }
+          - { machine: linux-x64, runner: ubuntu-22.04 }
+          - { machine: linux-arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: the tag is this tree's version
+        run: |
+          version=$(sed -n 's/^#define JIM_OS_VERSION "\(.*\)"/\1/p' core/os/include/jim/os.h)
+          test "v$version" = "$TAG" || { echo "::error::$TAG, but core/os says $version"; exit 1; }
+
+      - name: prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential ninja-build zlib1g-dev m4 xz-utils bzip2
+          cmake --version | head -1
+          python3 --version
+
+      - name: prerequisites (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja || true
+          cmake --version | head -1
+
+      - name: the toolchain, from the cache
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          # Its install, downloads and unpacked source (the package's licences come from it); not its build folders
+          path: |
+            .cache/toolchain
+            !.cache/toolchain/build-*
+          key: toolchain-${{ matrix.machine }}-${{ hashFiles('tools/bootstrap-toolchain.sh') }}
+
+      - name: the toolchain (about 15 minutes when not cached)
+        run: ./jimos bootstrap
+
+      - name: jimos sdk package
+        run: ./jimos sdk package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-${{ matrix.machine }}
+          path: build/sdk-package/
+          if-no-files-found: error
+
+  publish:
+    needs: sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l packages
+          # Made by hand with the unit's package (docs/first-flash.md); made here, as a pre-release, if not yet
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --verify-tag --prerelease --title "JimOS ${TAG#v}" \
+              --notes "The SDK: \`brew install spittal/jimos/jimos\`, or a package below."
+          gh release upload "$TAG" packages/* --clobber
+
+      - name: the tap's formula
+        env:
+          TAP_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          version=${TAG#v}
+          python3 -I tools/brew_formula.py "$version" packages > jimos.rb
+          cat jimos.rb
+          install -m 600 /dev/null "$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$TAP_KEY" > "$RUNNER_TEMP/tap_key"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:Spittal/homebrew-jimos.git tap
+          mkdir -p tap/Formula
+          cp jimos.rb tap/Formula/jimos.rb
+          cd tap
+          git config user.name "jimos release"
+          git config user.email "release@jimos.biz"
+          git add Formula/jimos.rb
+          git diff --cached --quiet && { echo "the formula is already $version"; exit 0; }
+          git commit -m "jimos $version"
+          git push origin HEAD

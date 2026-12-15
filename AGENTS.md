@@ -48,7 +48,8 @@ If a task seems to need anything else the rules cover, stop and ask.
 
 ## The gates
 
-There is no CI. These commands, run here, are the gates.
+There is no CI gate: these commands, run here, are the gates. (GitHub Actions only builds a release's SDK packages
+and the Homebrew formula, `.github/workflows/release.yml`, ADR 0025.)
 
 - **`./jimos check`, before every commit** (about 7 s warm). The core's checks, always: the safety scan,
   layering, generated tables, both builds, the core's C tests and sessions, every manifest, the export table, the

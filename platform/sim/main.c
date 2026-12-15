@@ -101,6 +101,7 @@
  * Log lines go to stderr: "[   0.000] info  os: ..." or, with --json, one JSON object per line.
  * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
  */
+#define _GNU_SOURCE /* glibc, under -std=c17: mkstemp, mkdtemp, RTLD_NOLOAD (macOS shows them anyway) */
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
