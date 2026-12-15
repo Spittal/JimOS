@@ -1,0 +1,43 @@
+---
+import "@fontsource-variable/jetbrains-mono";
+import "@/ui/global.css";
+import face from "@/generated/face.svg?raw";
+import DeviceNav from "@/device/DeviceNav.vue";
+
+interface Props { title: string; description?: string }
+const { title, description = "JimOS: an open-source firmware for the OP-1." } = Astro.props;
+const here = Astro.url.pathname;
+const nav = [
+  { href: "/modules/", label: "MODULES" },
+  { href: "/docs/", label: "DOCUMENTATION" },
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#000000" />
+    <title>{title === "JimOS" ? title : `${title} · JimOS`}</title>
+  </head>
+  <body>
+    <header class="flex items-center justify-between gap-4 border-b-2 border-line px-gutter py-3">
+      <a class="flex items-center gap-3 font-px text-px2 text-bright no-underline" href="/" aria-label="JimOS home">
+        <span class="block h-9 w-[33px] text-bright [&>svg]:block [&>svg]:size-full" set:html={face} />
+        <span class="max-[560px]:hidden">JIMOS</span>
+      </a>
+      <nav class="flex gap-3.5 font-px text-px2 min-[561px]:gap-6">
+        <DeviceNav client:load selected={here.startsWith("/device/")} />
+        {nav.map((n) => (
+          <a href={n.href} class:list={["no-underline hover:text-bright", here.startsWith(n.href)
+            ? "text-bright shadow-[inset_0_-4px_0_var(--color-orange)]" : "text-dim"]}>{n.label}</a>
+        ))}
+      </nav>
+    </header>
+    <main class="min-h-[calc(100vh-140px)]"><slot /></main>
+    <footer class="flex items-center justify-end gap-3 border-t-2 border-line px-gutter py-3 font-px text-px2 text-dim">
+      <a class="text-dim no-underline hover:text-bright" href="https://github.com/Spittal/JimOS">SOURCE</a>
+    </footer>
+  </body>
+</html>

@@ -138,7 +138,7 @@ const SCREENS = {
   "settings.png": "tests/ui/golden/settings.png",
   "modulators.png": "tests/ui/golden/m5-modulators.png",
   "help.png": "tests/ui/golden/shell-synth-help.png", // the front page's user experience
-  // One module of each type, for the front page's list of types (components/Features.astro).
+  // One module of each type, for the front page's list of types (src/home/Features.astro).
   "types/synth.png": "modules/gears/tests/ui/golden/gears-playing.png",
   "types/drum.png": "modules/drumsynth/tests/ui/golden/drumsynth-kick.png",
   "types/synth-expression.png": "modules/playstyle/tests/ui/golden/expression-mode.png",

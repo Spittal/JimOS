@@ -137,12 +137,11 @@ def main(args: list[str]) -> int:
     if shutil.which("npm"):
         if not (ROOT / "web" / "node_modules").is_dir():
             run("npm", "--prefix", "web", "ci", "--silent")
-        when_changed("web", ["web/src/pages", "web/src/components", "web/src/layouts", "web/src/lib", "web/src/styles",
-                             "web/scripts", "web/migrations", "web/package.json", "web/package-lock.json",
+        when_changed("web", ["web/src", "web/scripts", "web/migrations", "web/package.json", "web/package-lock.json",
                              "web/astro.config.mjs", "web/cloudflare.config.ts", "web/tsconfig.json", "core/gfx",
-                             "core/ui", "tools/gen_logo.py", "web/src/registry", "web/registry",
+                             "core/ui", "tools/gen_logo.py", "web/registry",
                              # the registry's checks are made from these (web/scripts/gen-registry.mjs) and held to
-                             # the loader's check and mkjmod's (web/scripts/registry.test.mjs)
+                             # the loader's check and mkjmod's (web/src/registry/registry.test.mjs)
                              "core/os/exports.def", "core/os/include/jim/modfile.h", "core/os/src/modfile.c",
                              "core/engine/include/jim/module.h", "core/os/include/jim/os.h", "tools/mkjmod.py",
                              "tools/check_modules.py"],

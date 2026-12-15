@@ -3,8 +3,8 @@
 //   POST { name, scopes, namespaces?, days? } a new token, shown once in the answer
 //   DELETE ?id=N                              revoke one
 import { env } from "cloudflare:workers";
-import { authenticate, need, newToken, SCOPES } from "../../../registry/auth.ts";
-import { body, handle, HttpError, json, sha256 } from "../../../registry/http.ts";
+import { authenticate, need, newToken, SCOPES } from "@/registry/auth.ts";
+import { body, handle, HttpError, json, sha256 } from "@/registry/http.ts";
 
 export const prerender = false;
 

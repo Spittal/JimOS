@@ -2,16 +2,16 @@
 // A module's page (ADR 0022): its screen first, what it is, what it declares (privileged loudest), how to install it,
 // and every version with its SHA-256. Read from the registry as each request comes.
 import { env } from "cloudflare:workers";
-import Base from "../../layouts/Base.astro";
-import Badge from "../../components/Badge.astro";
-import Button from "../../components/Button.astro";
-import ModuleScreen from "../../components/ModuleScreen.astro";
-import Panel from "../../components/Panel.astro";
-import ModuleInstall from "../../components/ModuleInstall.vue";
-import tables from "../../generated/registry.json";
-import { getModule } from "../../registry/store.ts";
-import { ID, moduleView, releaseView } from "../../registry/views.ts";
-import { kindOf, size } from "../../registry/kinds.ts";
+import Base from "@/ui/Base.astro";
+import Badge from "@/ui/Badge.astro";
+import Button from "@/ui/Button.astro";
+import ModuleScreen from "@/modules/ModuleScreen.astro";
+import Panel from "@/ui/Panel.astro";
+import ModuleInstall from "@/modules/ModuleInstall.vue";
+import tables from "@/generated/registry.json";
+import { getModule } from "@/registry/store.ts";
+import { ID, moduleView, releaseView } from "@/registry/views.ts";
+import { kindOf, size } from "@/registry/kinds.ts";
 
 export const prerender = false;
 

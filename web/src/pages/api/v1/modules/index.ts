@@ -1,8 +1,8 @@
 // GET /api/v1/modules[?kind=effect][&q=words]: every listed module, its newest version's listing.
 import { env } from "cloudflare:workers";
-import { handle, notModified, publicJson } from "../../../../registry/http.ts";
-import { generation, listModules } from "../../../../registry/store.ts";
-import { moduleView } from "../../../../registry/views.ts";
+import { handle, notModified, publicJson } from "@/registry/http.ts";
+import { generation, listModules } from "@/registry/store.ts";
+import { moduleView } from "@/registry/views.ts";
 
 export const prerender = false;
 

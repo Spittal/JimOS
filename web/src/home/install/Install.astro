@@ -1,0 +1,57 @@
+---
+// The install (the owner, 2026-12-14): the latest release, and how it goes on, a drawing a step (steps.ts).
+// Plain HTML: the words are the owner's to change.
+import Button from "@/ui/Button.astro";
+import { VIEW, dragOnto, ejectDisk, holdCom, plugIn, pressOne, restart } from "@/home/install/steps";
+
+// Each step as the splash's slots are drawn: the drawing, and under a rule its words, three to a row.
+const step = "flex min-w-0 flex-col gap-2 sm:gap-4";
+const caption = "border-t-2 border-line pt-1.5 font-px text-px1 text-dim sm:pt-2.5 sm:text-px2";
+const n = "text-orange";
+const art = "block h-auto w-full";
+---
+<section id="install" class="mx-auto mt-24 max-w-[1120px] text-left">
+  <h2 class="mb-2 font-px text-px6 text-bright">INSTALL</h2>
+  <p class="mb-6 max-w-measure text-sm text-dim">
+      Installing JimOS erases nothing. <br>
+      To go back, do the same steps with the original firmware.
+  </p>
+  <Button href="https://github.com/Spittal/JimOS/releases">DOWNLOAD THE LATEST RELEASE ▶</Button>
+
+  <ol class="mt-12 grid grid-cols-3 gap-x-3 gap-y-10 sm:gap-x-[clamp(16px,3vw,48px)] sm:gap-y-16">
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="A USB cable plugged into the unit's side" data-still="3" set:html={plugIn()} />
+      <figcaption class={caption}><span class={n}>1</span> PLUG IT IN</figcaption>
+    </figure></li>
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="The unit off: one hand holds COM, the other switches it on, and the boot menu shows" data-still="4.5" set:html={holdCom()} />
+      <figcaption class={caption}><span class={n}>2</span> WITH IT OFF, HOLD COM AND SWITCH IT ON</figcaption>
+    </figure></li>
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="A finger pressing 1: upload firmware" data-still="2.5" set:html={pressOne()} />
+      <figcaption class={caption}><span class={n}>3</span> PRESS 1</figcaption>
+    </figure></li>
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="On an old computer, a hand on the mouse drags the JimOS file onto the OP-1's disk" data-still="3.2" set:html={dragOnto()} />
+      <figcaption class={caption}><span class={n}>4</span> DRAG JIMOS ONTO THE OP-1</figcaption>
+    </figure></li>
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="The OP-1's disk ejected" data-still="1.4" set:html={ejectDisk()} />
+      <figcaption class={caption}><span class={n}>5</span> EJECT THE OP-1</figcaption>
+    </figure></li>
+    <li><figure class={step}>
+      <svg class={art} viewBox={VIEW} role="img" aria-label="The unit says done, is switched off and on, and JimOS starts" data-still="4" set:html={restart()} />
+      <figcaption class={caption}><span class={n}>6</span> WHEN IT SAYS DONE, SWITCH IT OFF AND ON</figcaption>
+    </figure></li>
+  </ol>
+</section>
+
+<script>
+  // Less motion asked for: each drawing held at its telling moment.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    for (const svg of document.querySelectorAll<SVGSVGElement>("svg[data-still]")) {
+      svg.pauseAnimations();
+      svg.setCurrentTime(Number(svg.dataset.still));
+    }
+  }
+</script>

@@ -1,0 +1,95 @@
+---
+// The OP-1's board as a map (src/docs/board/board.ts): the processor in the middle, each part where its bus leads, the
+// traces in the encoder colours by bus. A map, not the board's geometry; every part links to its entry below.
+import { BUS, CPU, CPU_BLOCKS, PARTS, type Bus } from "@/docs/board/board.ts";
+
+const W = 960, H = 600;
+// Where each block inside the processor leads: the part on its bus.
+const BLOCK_TO: Record<string, string> = { ppi: "display", ebiu: "sdram", nfc: "nand", "usb-otg": "usb", twi: "keys" };
+// The traces: from a block inside the processor to its parts, as right-angled runs.
+const traces: { bus: Bus; d: string }[] = [
+  { bus: "video", d: "M480 254 V120" },
+  { bus: "memory", d: "M356 267 H236 V222" },
+  { bus: "memory", d: "M356 327 H236 V332" },
+  { bus: "usb", d: "M604 267 H740 V222" },
+  { bus: "audio", d: "M604 327 H680 V306 H740" },
+  { bus: "audio", d: "M680 327 V370 H740" },
+  { bus: "audio", d: "M604 336 H660 V420 H872 V480" },
+  { bus: "i2c", d: "M480 340 V444" },
+  { bus: "i2c", d: "M104 444 H860 M104 444 V480 M224 444 V480 M328 444 V480 M432 444 V480 M536 444 V480 M640 444 V480 M744 444 V480 M840 444 V480" },
+];
+// Pin ticks along a box's long edges.
+const ticks = (x: number, y: number, w: number, h: number, step = 14) => {
+  let d = "";
+  for (let i = x + step; i < x + w - 4; i += step) d += `M${i} ${y - 6} V${y} M${i} ${y + h} V${y + h + 6} `;
+  for (let j = y + step; j < y + h - 4; j += step) d += `M${x - 6} ${j} H${x} M${x + w} ${j} H${x + w + 6} `;
+  return d;
+};
+const [cx, cy, cw, ch] = CPU.box;
+---
+<figure class="board not-prose mb-10">
+  <svg viewBox={`0 0 ${W} ${H}`} class="block h-auto w-full max-w-[960px]" role="img"
+    aria-labelledby="board-title" font-family="JimOS 5x7, ui-monospace, monospace">
+    <title id="board-title">A map of the OP-1's main board: the Blackfin processor in the middle, wired to its memory, the display, USB, the audio parts and, over I2C, the keys, LEDs, power, motion, volume knob, radio and amplifier.</title>
+
+    <!-- the board -->
+    <rect x="8" y="8" width={W - 16} height={H - 16} rx="14" fill="none" stroke="var(--line)" stroke-width="2" />
+    {[[28, 28], [W - 28, 28], [28, H - 28], [W - 28, H - 28]].map(([x, y]) => (
+      <circle cx={x} cy={y} r="7" fill="none" stroke="var(--line)" stroke-width="2" />
+    ))}
+
+    <!-- traces under the parts -->
+    {traces.map((t) => <path d={t.d} fill="none" stroke={BUS[t.bus].colour} stroke-width="2" stroke-linecap="square" />)}
+
+    <!-- the processor -->
+    <a href={`#${CPU.id}`} class="part">
+      <path d={ticks(cx, cy, cw, ch)} stroke="var(--dim)" stroke-width="2" />
+      <rect x={cx} y={cy} width={cw} height={ch} fill="var(--bg)" stroke="var(--bright)" stroke-width="2" class="edge" />
+      <text x={cx + 16} y={cy + 30} font-size="16" fill="var(--bright)">{CPU.name}</text>
+      <text x={cx + 16} y={cy + 52} font-size="16" fill="var(--dim)">{CPU.detail}</text>
+    </a>
+    {CPU_BLOCKS.map((b) => (
+      <a href={`#${BLOCK_TO[b.id] ?? b.id}`} class="part">
+        <rect x={b.box[0]} y={b.box[1]} width={b.box[2]} height={b.box[3]} fill="var(--bg)" stroke={BUS[b.bus].colour} stroke-width="2" class="edge" />
+        <text x={b.box[0] + b.box[2] / 2} y={b.box[1] + 18} font-size="16" text-anchor="middle" fill="var(--text)">{b.name}</text>
+      </a>
+    ))}
+
+    <!-- the parts -->
+    {PARTS.map((p) => {
+      const [x, y, w, h] = p.box;
+      return (
+        <a href={`#${p.id}`} class="part">
+          <rect x={x} y={y} width={w} height={h} fill="var(--bg)" stroke={BUS[p.bus].colour} stroke-width="2" class="edge"
+            stroke-dasharray={p.confidence === "inferred" ? "6 4" : undefined} />
+          <text x={x + 12} y={y + 26} font-size="16" fill="var(--bright)">{p.name}</text>
+          <text x={x + 12} y={y + h - 14} font-size="13" font-family="JetBrains Mono Variable, ui-monospace, monospace" class="detail" fill="var(--dim)">{p.detail}</text>
+        </a>
+      );
+    })}
+
+    <!-- the speaker, off the amplifier -->
+    <path d="M904 512 H914 M914 500 h8 l14 -12 v48 l-14 -12 h-8 z" fill="none" stroke="var(--orange)" stroke-width="2" />
+
+    <!-- legend -->
+    {Object.values(BUS).map((b, i) => (
+      <g transform={`translate(${40 + i * 0} ${44 + i * 22})`}>
+        <path d="M0 -5 H24" stroke={b.colour} stroke-width="2" />
+        <text x="34" y="0" font-size="16" fill="var(--dim)">{b.label}</text>
+      </g>
+    ))}
+    <g transform="translate(40 158)">
+      <rect x="0" y="-11" width="24" height="12" fill="none" stroke="var(--dim)" stroke-width="2" stroke-dasharray="6 4" />
+      <text x="34" y="0" font-size="16" fill="var(--dim)">INFERRED</text>
+    </g>
+    <text x={W - 48} y="50" font-size="16" text-anchor="end" fill="var(--dim)">A MAP, NOT TO SCALE</text>
+  </svg>
+</figure>
+
+<style>
+  .part { cursor: pointer; }
+  .part:hover .edge, .part:focus-visible .edge { stroke: var(--orange); }
+  .part:focus-visible { outline: none; }
+  text { font-family: "JimOS 5x7", ui-monospace, monospace; }
+  text.detail { font-family: "JetBrains Mono Variable", ui-monospace, monospace; }
+</style>

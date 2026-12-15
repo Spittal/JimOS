@@ -1,9 +1,9 @@
 // POST /api/v1/yank: { "id", "version", "yanked": true|false, "reason"? }. A yanked release stays downloadable by its
 // address (what was installed can be fetched again) but leaves the listings and the index.
 import { env } from "cloudflare:workers";
-import { authenticate, need } from "../../../registry/auth.ts";
-import { body, handle, HttpError, json } from "../../../registry/http.ts";
-import { yank } from "../../../registry/store.ts";
+import { authenticate, need } from "@/registry/auth.ts";
+import { body, handle, HttpError, json } from "@/registry/http.ts";
+import { yank } from "@/registry/store.ts";
 
 export const prerender = false;
 

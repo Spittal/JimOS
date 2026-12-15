@@ -2,13 +2,13 @@
 // The directory (ADR 0022): every module the registry lists, read from it as each request comes (D1), so a publish
 // shows at once. The kinds down the side, as the docs' sidebar; a search that needs no script.
 import { env } from "cloudflare:workers";
-import Base from "../../layouts/Base.astro";
-import ModuleCard from "../../components/ModuleCard.astro";
-import Row from "../../components/Row.astro";
-import Button from "../../components/Button.astro";
-import { listModules } from "../../registry/store.ts";
-import { moduleView } from "../../registry/views.ts";
-import { KINDS, kindOf } from "../../registry/kinds.ts";
+import Base from "@/ui/Base.astro";
+import ModuleCard from "@/modules/ModuleCard.astro";
+import Row from "@/ui/Row.astro";
+import Button from "@/ui/Button.astro";
+import { listModules } from "@/registry/store.ts";
+import { moduleView } from "@/registry/views.ts";
+import { KINDS, kindOf } from "@/registry/kinds.ts";
 
 export const prerender = false;
 

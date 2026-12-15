@@ -1,0 +1,29 @@
+---
+// A module in the directory (the style guide's section 7): its screen, its name and kind, what it is, what it
+// declares, and its id, version and size. The whole card opens the module's page.
+import Badge from "@/ui/Badge.astro";
+import ModuleScreen from "@/modules/ModuleScreen.astro";
+import tables from "@/generated/registry.json";
+import { kindOf, size } from "@/registry/kinds.ts";
+
+interface Props { m: { id: string; name: string; kind: string; description: string; version: string; privileged: boolean;
+  capabilities: string[]; bytes: number; screen: string | null } }
+const { m } = Astro.props;
+const k = kindOf(m.kind);
+const changing = (c: string) => tables.capabilities[c as keyof typeof tables.capabilities]?.changing;
+---
+<a href={`/modules/${m.id}/`} class="group grid grid-cols-1 gap-5 border-2 border-line p-4 text-text no-underline hover:border-orange hover:text-text min-[761px]:grid-cols-[auto_1fr] [&>figure]:self-start">
+  <ModuleScreen src={m.screen} name={m.name} colour={k.colour} />
+  <div class="flex min-w-0 flex-col gap-1.5">
+    <div class="flex items-center justify-between gap-3">
+      <span class="font-px text-px3 text-bright group-hover:text-orange">{m.name.toUpperCase()}</span>
+      <Badge kind="kind">{m.kind.toUpperCase()}</Badge>
+    </div>
+    <p class="mt-2 mb-3">{m.description}</p>
+    <div class="flex flex-wrap items-center gap-2">
+      {m.privileged && <Badge kind="privileged">PRIVILEGED</Badge>}
+      {m.capabilities.map((c) => <Badge kind={changing(c) ? "keeps" : "capability"}>{c.toUpperCase()}</Badge>)}
+    </div>
+    <p class="mt-auto pt-3 font-px text-px2 break-all text-dim">{m.id.toUpperCase()} · {m.version} · {size(m.bytes)}</p>
+  </div>
+</a>

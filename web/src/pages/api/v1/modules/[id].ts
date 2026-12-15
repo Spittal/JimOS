@@ -1,8 +1,8 @@
 // GET /api/v1/modules/<id>: a module's listing and every release, yanked ones marked.
 import { env } from "cloudflare:workers";
-import { handle, HttpError, notModified, publicJson } from "../../../../registry/http.ts";
-import { generation, getModule } from "../../../../registry/store.ts";
-import { ID, moduleView, releaseView } from "../../../../registry/views.ts";
+import { handle, HttpError, notModified, publicJson } from "@/registry/http.ts";
+import { generation, getModule } from "@/registry/store.ts";
+import { ID, moduleView, releaseView } from "@/registry/views.ts";
 
 export const prerender = false;
 

@@ -1,0 +1,39 @@
+/* The docs' Markdown. Rendered HTML can't take utilities, so this is the one place the site styles by element: the
+ * docs page in the style guide (src/pages/style.astro, "A DOCS PAGE"), carried to everything Markdown makes. Colours
+ * are the theme's (global.css). */
+@reference "../ui/global.css";
+
+.doc {
+  @apply max-w-measure;
+  overflow-wrap: break-word;
+}
+.doc > :first-child { margin-top: 0; }
+.doc h1 { @apply mb-6 font-px text-px4 text-bright; }
+.doc h2 { @apply mt-12 mb-4 border-t-2 border-line pt-6 font-px text-px3 text-bright; }
+.doc h3 { @apply mt-8 mb-3 font-px text-px2 text-text; }
+.doc h4, .doc h5, .doc h6 { @apply mt-6 mb-2 font-px text-px2 text-dim; }
+.doc :is(h1, h2, h3, h4) code { @apply bg-transparent p-0 font-mono text-[0.7em] normal-case; }
+.doc p, .doc ul, .doc ol, .doc table, .doc pre, .doc blockquote { @apply mb-4; }
+.doc ul { @apply list-none pl-5; }
+.doc ul > li { @apply relative; }
+.doc ul > li::before { content: ""; @apply absolute top-[0.7em] -left-4 size-1.5 bg-line; }
+.doc ol { @apply list-decimal pl-6 marker:font-px marker:text-dim; }
+.doc li { @apply mb-1; }
+.doc li > :is(ul, ol) { @apply mt-1 mb-2; }
+.doc strong { @apply font-semibold text-bright; }
+.doc em { @apply text-bright; }
+.doc hr { @apply my-10 border-0 border-t-2 border-line; }
+.doc code { @apply bg-[#151515] px-1.5 py-px; }
+.doc pre { @apply overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-4 text-sm leading-relaxed; }
+.doc pre code { @apply bg-transparent p-0; }
+.doc blockquote { @apply border-l-4 border-accent pl-4 text-dim; }
+.doc blockquote strong { @apply text-accent; }
+.doc img { @apply h-auto max-w-full border-2 border-line; }
+/* Tables scroll on their own, so the page never scrolls sideways. */
+.doc table { @apply block w-max max-w-full overflow-x-auto border-collapse text-sm; }
+.doc th { @apply border-b-2 border-line px-3 py-1.5 text-left font-px text-px2 font-normal text-dim; }
+.doc td { @apply border-b border-line px-3 py-1.5 align-top; }
+.doc th:first-child, .doc td:first-child { @apply pl-0; }
+/* An experiment or a decision by its number, linked: there if wanted, quiet otherwise. */
+.doc a.ref { @apply text-inherit decoration-line; }
+.doc a.ref:hover { @apply text-orange decoration-orange; }

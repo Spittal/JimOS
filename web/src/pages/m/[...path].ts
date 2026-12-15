@@ -4,8 +4,8 @@
 //   m/<id>/<version>/module.json        its manifest
 //   m/<id>/<version>/screen.png         its screen
 import { env } from "cloudflare:workers";
-import { isReady } from "../../registry/store.ts";
-import { ID, VERSION } from "../../registry/views.ts";
+import { isReady } from "@/registry/store.ts";
+import { ID, VERSION } from "@/registry/views.ts";
 
 export const prerender = false;
 

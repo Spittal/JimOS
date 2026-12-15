@@ -2,7 +2,7 @@
 // DEVICE, a module's install panel and the device page read the same state). A unit the browser was allowed to use
 // before is picked up on its own; the first time, the visitor chooses it in the browser's own prompt (connect()).
 import { computed, onMounted, reactive, ref } from "vue";
-import { FILTERS, Unit } from "./jimos.ts";
+import { FILTERS, Unit } from "@/device/jimos.ts";
 
 export type State = "unsupported" | "none" | "connecting" | "connected" | "error";
 

@@ -1,7 +1,7 @@
 // GET /api/v1/whoami: what the bearer token is: its account, scopes and namespaces. Checks a token works.
 import { env } from "cloudflare:workers";
-import { authenticate } from "../../../registry/auth.ts";
-import { handle, json } from "../../../registry/http.ts";
+import { authenticate } from "@/registry/auth.ts";
+import { handle, json } from "@/registry/http.ts";
 
 export const prerender = false;
 
