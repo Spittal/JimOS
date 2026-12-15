@@ -1,0 +1,46 @@
+---
+// Events as a table: when, who and through what, the action, what it was done to (a link to it), and its detail.
+import type { EventRow } from "./data.ts";
+import { head, row, table, when } from "./table.ts";
+
+interface Props { events: EventRow[]; filters?: boolean }
+const { events, filters = false } = Astro.props;
+const link = (e: EventRow) => {
+  if (e.target_type === "release" || e.target_type === "module") return `/admin/modules/${e.target_id.split("@")[0]}/`;
+  if (e.target_type === "user") return `/admin/users/${e.target_id}/`;
+  if (e.target_type === "namespace") return `/admin/namespaces/#${e.target_id}`;
+  return null;
+};
+const colour = (action: string) =>
+  /yank|hide|suspend|revoke|remove/.test(action) ? "text-red" : /publish|create|grant|reserve|add/.test(action) ? "text-green" : "text-text";
+const detail = (d: string | null) => {
+  if (!d) return "";
+  try {
+    return Object.entries(JSON.parse(d) as Record<string, unknown>)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) && v.length === 2 && k !== "scopes" ? `${v[0] ?? "∅"} → ${v[1] ?? "∅"}` : typeof v === "string" ? (/^[0-9a-f]{64}$/.test(v) ? v.slice(0, 12) + "…" : v) : JSON.stringify(v)}`)
+      .join(" · ");
+  } catch { return d; }
+};
+const f = (k: string, v: string) => `/admin/events/?${k}=${encodeURIComponent(v)}`;
+---
+{events.length === 0 ? <p class="font-px text-px2 text-dim">NO EVENTS.</p> : (
+  <div class="overflow-x-auto">
+    <table class:list={[table, "min-w-[900px]"]}>
+      <thead><tr class={head}><th>WHEN (UTC)</th><th>WHO</th><th>ACTION</th><th>TO</th><th>DETAIL</th></tr></thead>
+      <tbody>
+        {events.map((e) => (
+          <tr class={row}>
+            <td class="whitespace-nowrap text-dim" title={`#${e.id}${e.ray ? ` · ray ${e.ray}` : ""}${e.country ? ` · ${e.country}` : ""}`}>{when(e.at)}</td>
+            <td class="whitespace-nowrap">
+              {e.actor ? (filters ? <a href={f("actor", e.actor)}>{e.actor}</a> : e.actor) : <span class="text-dim">registry</span>}
+              <span class="block text-xs text-dim">{e.via === "api" ? (e.token_id ? `token ${e.token_id}` : "api") : e.via}{e.country ? ` · ${e.country}` : ""}</span>
+            </td>
+            <td class:list={["whitespace-nowrap", colour(e.action)]}>{filters ? <a class="text-inherit" href={f("action", e.action)}>{e.action}</a> : e.action}</td>
+            <td class="whitespace-nowrap">{link(e) ? <a href={link(e)}>{e.target_type} {e.target_id}</a> : `${e.target_type} ${e.target_id}`}</td>
+            <td class="max-w-[420px] break-words text-dim">{detail(e.detail)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)}

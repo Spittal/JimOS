@@ -8,6 +8,6 @@ export const prerender = false;
 export async function GET({ request }: { request: Request }) {
   return handle(async () => {
     const who = await authenticate(request, env);
-    return json({ login: who.login, master: who.tokenId === null, scopes: who.scopes, namespaces: who.namespaces });
+    return json({ login: who.login, scopes: who.scopes, namespaces: who.namespaces });
   });
 }

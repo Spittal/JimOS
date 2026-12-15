@@ -1,0 +1,111 @@
+---
+// /admin/users/<n>/: one account: what it may publish under, its modules and tokens, what it has done; and the admin's
+// changes to it. Each is a form that posts here and comes back.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Badge from "@/ui/Badge.astro";
+import Button from "@/ui/Button.astro";
+import EventTable from "@/admin/EventTable.astro";
+import { events, modules, setAdmin, suspend, users } from "@/admin/data.ts";
+import { done, field, guard, posted } from "@/auth/guard.ts";
+import { namespacesOf } from "@/registry/auth.ts";
+import { HttpError } from "@/registry/http.ts";
+import { listTokens, revokeToken } from "@/registry/tokens.ts";
+import { h1, h2, head, input, row, small, table, when } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const id = Number(Astro.params.id);
+let error: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    const { form, action } = post;
+    if (action === "admin.grant" || action === "admin.revoke") await setAdmin(env.DB, who, id, action === "admin.grant");
+    else if (action === "suspend" || action === "restore") await suspend(env.DB, who, id, field(form, "reason"), action === "suspend");
+    else if (action === "token.revoke") await revokeToken(env.DB, who, Number(field(form, "token")));
+    else throw new HttpError(400, "no such change");
+    return done(Astro, { "admin.grant": "Made an admin.", "admin.revoke": "No longer an admin.", suspend: "Suspended: signed out, tokens stopped.",
+      restore: "Restored.", "token.revoke": "Token revoked." }[action]!);
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const u = Number.isInteger(id) ? (await users(env.DB)).find((x) => x.id === id) : undefined;
+if (!u) return new Response("no such account\n", { status: 404 });
+const [spaces, tokens, history, all] = await Promise.all([namespacesOf(env.DB, id), listTokens(env.DB, id),
+  events(env.DB, { actor: u.login }, 50), modules(env.DB)]);
+const theirs = all.filter((m) => spaces.includes(m.namespace));
+const me = u.id === who.userId;
+const system = u.github_id === null;
+---
+<AdminLayout title={u.login} error={error}>
+  <div class="mb-6"><Button variant="back" href="/admin/users/">◀ USERS</Button></div>
+  <div class="mb-2 flex flex-wrap items-center gap-4">
+    <h1 class="font-px text-px4 text-bright">{u.login.toUpperCase()}</h1>
+    {u.is_admin === 1 && <Badge kind="keeps">ADMIN</Badge>}
+    {u.suspended_at && <Badge kind="privileged">SUSPENDED</Badge>}
+    {system && <Badge>REGISTRY</Badge>}
+  </div>
+  <dl class="mb-8 grid max-w-[640px] grid-cols-[160px_1fr] gap-x-4 gap-y-1 text-sm [&>dt]:text-dim">
+    {u.name && <><dt>NAME</dt><dd>{u.name}</dd></>}
+    <dt>GITHUB</dt><dd>{system ? "none: the registry's own account" : <a href={`https://github.com/${u.login}`}>github.com/{u.login}</a>}</dd>
+    <dt>JOINED</dt><dd>{when(u.created_at)}</dd>
+    <dt>LAST SIGN-IN</dt><dd>{when(u.signed_in_at) || "never"}</dd>
+    {u.suspended_at && <><dt>SUSPENDED</dt><dd class="text-red">{when(u.suspended_at)}: {u.suspended_reason}</dd></>}
+    <dt>NAMESPACES</dt><dd>{spaces.length ? spaces.join(", ") : "none"} <a class="ml-2" href="/admin/namespaces/">EDIT</a></dd>
+  </dl>
+
+  {!system && (
+    <section class="mb-8 flex flex-wrap items-start gap-6 border-2 border-line p-4">
+      <form method="post">
+        <input type="hidden" name="action" value={u.is_admin === 1 ? "admin.revoke" : "admin.grant"} />
+        <Button variant="quiet" disabled={u.is_admin === 1 && me}>{u.is_admin === 1 ? "TAKE ADMIN AWAY" : "MAKE ADMIN"}</Button>
+        {me && u.is_admin === 1 && <p class="mt-2 text-xs text-dim">Another admin takes yours away.</p>}
+      </form>
+      {u.suspended_at ? (
+        <form method="post"><input type="hidden" name="action" value="restore" /><Button variant="quiet">RESTORE</Button></form>
+      ) : !me && (
+        <form method="post" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="action" value="suspend" />
+          <input name="reason" required maxlength="200" placeholder="why (kept in the log)" class={input} />
+          <button class:list={[small, "border-red py-2 text-red hover:bg-red/18"]}>SUSPEND</button>
+        </form>
+      )}
+    </section>
+  )}
+
+  <h2 class={h2}>MODULES ({theirs.length})</h2>
+  {theirs.length ? theirs.map((m) => (
+    <p class="text-sm"><a href={`/admin/modules/${m.id}/`}>{m.id}</a> <span class="text-dim">{m.latest} · {m.downloads} downloads{m.hidden_at ? " · hidden" : ""}</span></p>
+  )) : <p class="font-px text-px2 text-dim">NONE.</p>}
+
+  <h2 class={h2}>TOKENS</h2>
+  {tokens.length ? (
+    <div class="overflow-x-auto">
+      <table class:list={[table, "min-w-[760px]"]}>
+        <thead><tr class={head}><th>#</th><th>NAME</th><th>SCOPES</th><th>NAMESPACES</th><th>LAST USED</th><th>EXPIRES</th><th></th></tr></thead>
+        <tbody>
+          {tokens.map((t) => (
+            <tr class:list={[row, t.revoked_at && "text-dim"]}>
+              <td>{t.id}</td><td>{t.name} <span class="text-dim">{t.hint}…</span></td><td>{t.scopes.join(", ")}</td>
+              <td>{t.namespaces?.join(", ") ?? "all"}</td><td class="text-dim">{when(t.last_used_at) || "never"}</td>
+              <td class="text-dim">{t.revoked_at ? `revoked ${when(t.revoked_at)}` : when(t.expires_at) || "never"}</td>
+              <td>{!t.revoked_at && (
+                <form method="post"><input type="hidden" name="action" value="token.revoke" /><input type="hidden" name="token" value={t.id} />
+                  <button class:list={[small, "border-red text-red hover:bg-red/18"]}>REVOKE</button></form>
+              )}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : <p class="font-px text-px2 text-dim">NONE.</p>}
+
+  <h2 class={h2}>WHAT THEY DID <a class="ml-3 font-px text-px2" href={`/admin/events/?actor=${encodeURIComponent(u.login)}`}>ALL ▶</a></h2>
+  <EventTable events={history} />
+</AdminLayout>

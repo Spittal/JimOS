@@ -1,23 +1,23 @@
 #!/usr/bin/env node
-// The registry from this computer (ADR 0022), until `jimos` logs in with GitHub (the device flow):
+// The registry from this computer (ADR 0022, ADR 0023). Sign in on the site with GitHub, make a token on /account/,
+// then:
 //
-//   npm run registry -- key                      make the master key: its SHA-256 into .dev.vars (the Worker's secret
-//                                                locally), the key itself into ~/.config/jimos/registry.json (0600)
-//   npm run registry -- whoami                   what the saved key is to the registry
+//   npm run registry -- login                    save that token (asked for, not typed on the command line) in
+//                                                ~/.config/jimos/registry.json (0600), checked with the registry first
+//   npm run registry -- whoami                   what the saved token is to the registry
 //   npm run registry -- publish DIR [--source URL]
 //                                                one module: its module.json, its newest .jmod (build/modules/, by
 //                                                `jimos module build`, or the firmware build's build/bfin-sim/jmod/)
 //                                                and the screen its module.json names (required)
-//   npm run registry -- official                 JimOS's own set (registry/official.json), skipping what's published
+//   npm run registry -- official                 JimOS's own set (registry/official.json), skipping what's published:
+//                                                a token of an org.jimos member (an admin adds members on /admin/)
 //
 //   --registry URL   default http://localhost:4321 (the dev server); plain http only for localhost
 //   JIMOS_REGISTRY_TOKEN  a token to use instead of the saved one
 //
-// On Cloudflare the master key's hash is the secret REGISTRY_ROOT_KEY_SHA256 (set it with cf; nothing here writes
-// anywhere but this computer and the registry's API).
+// Nothing here writes anywhere but this computer and the registry's API.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,7 +55,7 @@ function readCredentials() {
 
 function token() {
   const t = process.env.JIMOS_REGISTRY_TOKEN || readCredentials()[origin];
-  if (!t) fail(`no token for ${origin}: run \`npm run registry -- key\`, or set JIMOS_REGISTRY_TOKEN`);
+  if (!t) fail(`no token for ${origin}: sign in at ${origin}/account/, make a token, run \`npm run registry -- login\`; or set JIMOS_REGISTRY_TOKEN`);
   return t;
 }
 
@@ -71,21 +71,46 @@ async function api(method, path, body) {
   return { status: res.status, answer };
 }
 
-// ---- key ----
+// ---- login ----
 
-function makeKey() {
-  const key = "jimos_" + randomBytes(32).toString("base64url");
-  const hash = createHash("sha256").update(key).digest("hex");
-  const vars = join(WEB, ".dev.vars");
-  const lines = existsSync(vars) ? readFileSync(vars, "utf8").split("\n").filter((l) => l && !l.startsWith("REGISTRY_ROOT_KEY_SHA256=")) : [];
-  writeFileSync(vars, [...lines, `REGISTRY_ROOT_KEY_SHA256=${hash}`, ""].join("\n"), { mode: 0o600 });
+/** A line from the terminal, not echoed (a token is a password). */
+async function secretLine(prompt) {
+  if (!process.stdin.isTTY) {
+    let text = "";
+    for await (const chunk of process.stdin) text += chunk;
+    return text.trim();
+  }
+  process.stdout.write(prompt);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return new Promise((done) => {
+    let text = "";
+    process.stdin.on("data", (b) => {
+      for (const c of b.toString("utf8")) {
+        if (c === "\r" || c === "\n") {
+          process.stdin.setRawMode(false);
+          process.stdin.pause();
+          process.stdout.write("\n");
+          return done(text.trim());
+        }
+        if (c === "\u0003") process.exit(130);
+        text = c === "\u007f" ? text.slice(0, -1) : text + c;
+      }
+    });
+  });
+}
+
+async function login() {
+  const t = await secretLine(`a token from ${origin}/account/: `);
+  if (!/^jimos_[A-Za-z0-9_-]{43}$/.test(t)) fail("that isn't a registry token (jimos_ and 43 characters)");
+  process.env.JIMOS_REGISTRY_TOKEN = t;
+  const { status, answer } = await api("GET", "/api/v1/whoami");
+  if (status !== 200) fail(`${origin} doesn't take it: ${answer.error}`);
   mkdirSync(dirname(CREDENTIALS), { recursive: true, mode: 0o700 });
-  writeFileSync(CREDENTIALS, JSON.stringify({ ...readCredentials(), [origin]: key }, null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(CREDENTIALS, JSON.stringify({ ...readCredentials(), [origin]: t }, null, 2) + "\n", { mode: 0o600 });
   chmodSync(CREDENTIALS, 0o600);
-  console.log(`registry: a master key for ${origin}`);
-  console.log(`  its SHA-256 in web/.dev.vars (REGISTRY_ROOT_KEY_SHA256): restart the dev server to use it`);
-  console.log(`  the key in ${CREDENTIALS} (only there; the registry keeps its hash)`);
-  console.log(`  on Cloudflare, set the secret REGISTRY_ROOT_KEY_SHA256 to ${hash}`);
+  console.log(`registry: saved for ${origin} in ${CREDENTIALS}: ${answer.login}, may ${answer.scopes.join(", ")}` +
+    ` under ${answer.namespaces.join(", ") || "no namespace yet"}`);
 }
 
 // ---- publish ----
@@ -145,8 +170,8 @@ async function publishOne(dir, source) {
 // ---- the verbs ----
 
 const verb = args.shift();
-if (verb === "key") {
-  makeKey();
+if (verb === "login") {
+  await login();
 } else if (verb === "whoami") {
   const { status, answer } = await api("GET", "/api/v1/whoami");
   console.log(status, JSON.stringify(answer, null, 1));

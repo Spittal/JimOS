@@ -1,0 +1,108 @@
+---
+// /account/: the signed-in developer's own page (ADR 0023): their namespaces, their API tokens (made here, shown once;
+// revoked here), and signing out. The CLI publishes with a token from here: `npm run registry -- login`.
+import { env } from "cloudflare:workers";
+import Base from "@/ui/Base.astro";
+import Badge from "@/ui/Badge.astro";
+import Button from "@/ui/Button.astro";
+import { field, guard, posted } from "@/auth/guard.ts";
+import { HttpError } from "@/registry/http.ts";
+import { SCOPES } from "@/registry/auth.ts";
+import { createToken, listTokens, revokeToken } from "@/registry/tokens.ts";
+import { h2, head, input, row, small, table, when } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro);
+if (who instanceof Response) return who;
+let error: string | null = null, made: Awaited<ReturnType<typeof createToken>> | null = null, said: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    const { form, action } = post;
+    if (action === "token.create") {
+      const spaces = form.getAll("namespaces").map(String);
+      const days = field(form, "days", 4);
+      made = await createToken(env.DB, who, { name: field(form, "name", 60), scopes: form.getAll("scopes").map(String),
+        namespaces: spaces.length ? spaces : undefined, days: days ? Number(days) : undefined });
+    } else if (action === "token.revoke") {
+      await revokeToken(env.DB, who, Number(field(form, "token")));
+      said = "Token revoked.";
+    } else throw new HttpError(400, "no such change");
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const tokens = await listTokens(env.DB, who.userId);
+const origin = Astro.url.origin;
+---
+<Base title="Account" hidden>
+  <div class="mx-auto max-w-[1120px] px-gutter pt-12 pb-16">
+    <div class="mb-2 flex flex-wrap items-center gap-4">
+      <h1 class="font-px text-px4 text-bright">{who.login.toUpperCase()}</h1>
+      {who.admin && <Badge kind="keeps">ADMIN</Badge>}
+    </div>
+    <div class="mb-8 flex flex-wrap items-center gap-3">
+      {who.admin && <Button variant="quiet" href="/admin/">ADMIN ▶</Button>}
+      <form method="post" action="/auth/signout"><Button variant="back">SIGN OUT</Button></form>
+    </div>
+    {error && <p class="mb-6 border-2 border-red p-3 text-red" role="alert">{error}</p>}
+    {said && <p class="mb-6 border-2 border-green p-3 text-green" role="status">{said}</p>}
+
+    {made && (
+      <section class="mb-8 border-2 border-orange p-4" role="status">
+        <p class="mb-2 font-px text-px2 text-orange">YOUR NEW TOKEN: SHOWN THIS ONCE</p>
+        <pre class="mb-3 overflow-x-auto bg-[#0b0b0b] p-3 select-all"><code>{made.token}</code></pre>
+        <p class="text-sm">Save it for the CLI from a checkout of JimOS (it asks for it, and keeps it in ~/.config/jimos/, readable only by you):</p>
+        <pre class="mt-2 overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> cd web && npm run registry -- login --registry {origin}</code></pre>
+      </section>
+    )}
+
+    <h2 class={h2}>NAMESPACES</h2>
+    <p class="mb-2 max-w-measure">Module ids you may publish under:</p>
+    {who.namespaces.length ? <p>{who.namespaces.map((p) => <code class="mr-4">{p}.*</code>)}</p> : <p class="text-dim">None yet.</p>}
+
+    <h2 class={h2}>TOKENS</h2>
+    <p class="mb-4 max-w-measure">A token lets the CLI publish and yank for you. Give each machine its own, with only what it needs; the registry keeps only its SHA-256.</p>
+    {tokens.length > 0 && (
+      <div class="mb-8 overflow-x-auto">
+        <table class:list={[table, "min-w-[760px]"]}>
+          <thead><tr class={head}><th>NAME</th><th>SCOPES</th><th>NAMESPACES</th><th>MADE</th><th>LAST USED</th><th>EXPIRES</th><th></th></tr></thead>
+          <tbody>
+            {tokens.map((t) => (
+              <tr class:list={[row, t.revoked_at && "text-dim"]}>
+                <td>{t.name} <span class="text-dim">{t.hint}…</span></td><td>{t.scopes.join(", ")}</td>
+                <td>{t.namespaces?.join(", ") ?? "all of yours"}</td><td class="text-dim">{when(t.created_at).slice(0, 10)}</td>
+                <td class="text-dim">{when(t.last_used_at) || "never"}</td>
+                <td class="text-dim">{t.revoked_at ? `revoked ${when(t.revoked_at).slice(0, 10)}` : when(t.expires_at).slice(0, 10) || "never"}</td>
+                <td>{!t.revoked_at && (
+                  <form method="post"><input type="hidden" name="action" value="token.revoke" /><input type="hidden" name="token" value={t.id} />
+                    <button class:list={[small, "border-red text-red hover:bg-red/18"]}>REVOKE</button></form>
+                )}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+    <form method="post" class="flex max-w-[760px] flex-col gap-4 border-2 border-line p-4">
+      <input type="hidden" name="action" value="token.create" />
+      <p class="font-px text-px2 text-bright">A NEW TOKEN</p>
+      <label class="flex flex-col gap-1 font-px text-px2 text-dim">NAME
+        <input name="name" required maxlength="60" pattern="[\w .:@\-]{1,60}" placeholder="laptop" class={input} /></label>
+      <fieldset class="flex flex-wrap gap-4"><legend class="mb-1 font-px text-px2 text-dim">MAY</legend>
+        {SCOPES.map((s) => <label class="flex items-center gap-2"><input type="checkbox" name="scopes" value={s} checked={s !== "tokens"} />{s}</label>)}
+      </fieldset>
+      {who.namespaces.length > 1 && (
+        <fieldset class="flex flex-wrap gap-4"><legend class="mb-1 font-px text-px2 text-dim">ONLY UNDER (NONE TICKED: ALL OF YOURS)</legend>
+          {who.namespaces.map((p) => <label class="flex items-center gap-2"><input type="checkbox" name="namespaces" value={p} />{p}</label>)}
+        </fieldset>
+      )}
+      <label class="flex flex-col gap-1 font-px text-px2 text-dim">EXPIRES AFTER (DAYS, 1 TO 366; EMPTY: NEVER)
+        <input name="days" type="number" min="1" max="366" value="90" class:list={[input, "w-[120px]"]} /></label>
+      <div><Button>MAKE IT ▶</Button></div>
+    </form>
+  </div>
+</Base>

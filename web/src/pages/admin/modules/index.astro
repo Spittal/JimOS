@@ -1,0 +1,45 @@
+---
+// /admin/modules/: every module, hidden ones first, with its releases and downloads.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Badge from "@/ui/Badge.astro";
+import { modules } from "@/admin/data.ts";
+import { guard } from "@/auth/guard.ts";
+import { h1, head, input, row, table } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const q = Astro.url.searchParams.get("q")?.slice(0, 60).trim() || "";
+const list = await modules(env.DB, q);
+---
+<AdminLayout title="Modules">
+  <h1 class={h1}>MODULES</h1>
+  <form method="get" class="mb-6 flex" role="search">
+    <input name="q" value={q} placeholder="SEARCH IDS AND NAMES" class:list={[input, "w-full max-w-[420px] font-px text-px2"]} />
+  </form>
+  <div class="overflow-x-auto">
+    <table class:list={[table, "min-w-[860px]"]}>
+      <thead><tr class={head}><th>MODULE</th><th>KIND</th><th>LATEST</th><th>RELEASES</th><th>DOWNLOADS 30 D</th><th>EVER</th><th>UPDATED</th></tr></thead>
+      <tbody>
+        {list.map((m) => (
+          <tr class:list={[row, (m.hidden_at || !m.latest) && "text-dim"]}>
+            <td>
+              <a href={`/admin/modules/${m.id}/`}>{m.name}</a> <span class="text-xs text-dim">{m.id}</span>
+              {m.hidden_at && <span class="ml-2"><Badge kind="privileged">HIDDEN</Badge></span>}
+              {!m.latest && <span class="ml-2"><Badge>ALL YANKED</Badge></span>}
+              {m.privileged === 1 && <span class="ml-2"><Badge kind="privileged">PRIVILEGED</Badge></span>}
+            </td>
+            <td>{m.kind}</td>
+            <td>{m.latest ?? "–"}</td>
+            <td>{m.releases}{m.yanked ? <span class="text-dim"> ({m.yanked} yanked)</span> : ""}</td>
+            <td>{m.downloads30}</td>
+            <td>{m.downloads}</td>
+            <td class="whitespace-nowrap text-dim">{m.updated_at.slice(0, 10)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</AdminLayout>

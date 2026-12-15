@@ -1,0 +1,44 @@
+---
+// /admin/users/: every account, admins first.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Badge from "@/ui/Badge.astro";
+import { users } from "@/admin/data.ts";
+import { guard } from "@/auth/guard.ts";
+import { h1, head, input, row, table, when } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const q = Astro.url.searchParams.get("q")?.slice(0, 60).trim() || "";
+const list = await users(env.DB, q);
+---
+<AdminLayout title="Users">
+  <h1 class={h1}>USERS</h1>
+  <form method="get" class="mb-6 flex" role="search">
+    <input name="q" value={q} placeholder="SEARCH LOGINS AND NAMES" class:list={[input, "w-full max-w-[420px] font-px text-px2"]} />
+  </form>
+  <div class="overflow-x-auto">
+    <table class:list={[table, "min-w-[760px]"]}>
+      <thead><tr class={head}><th>LOGIN</th><th>NAME</th><th>MODULES</th><th>TOKENS</th><th>JOINED</th><th>LAST SIGN-IN</th></tr></thead>
+      <tbody>
+        {list.map((u) => (
+          <tr class:list={[row, u.suspended_at && "text-dim"]}>
+            <td class="whitespace-nowrap">
+              <a href={`/admin/users/${u.id}/`}>{u.login}</a>
+              {u.is_admin === 1 && <span class="ml-2"><Badge kind="keeps">ADMIN</Badge></span>}
+              {u.suspended_at && <span class="ml-2"><Badge kind="privileged">SUSPENDED</Badge></span>}
+              {u.github_id === null && <span class="ml-2"><Badge>REGISTRY</Badge></span>}
+            </td>
+            <td>{u.name}</td>
+            <td>{u.modules}</td>
+            <td>{u.tokens}</td>
+            <td class="whitespace-nowrap text-dim">{u.created_at.slice(0, 10)}</td>
+            <td class="whitespace-nowrap text-dim">{when(u.signed_in_at)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</AdminLayout>

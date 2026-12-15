@@ -1,0 +1,89 @@
+---
+// /admin/namespaces/: the id prefixes and who may publish under them: an owner and members. A GitHub account's own
+// (io.github.<login>) is made at its first sign-in; the rest an admin reserves here.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Badge from "@/ui/Badge.astro";
+import Button from "@/ui/Button.astro";
+import { member, namespaces, reserve, transfer } from "@/admin/data.ts";
+import { done, field, guard, posted } from "@/auth/guard.ts";
+import { HttpError } from "@/registry/http.ts";
+import { h1, h2, head, input, row, small, table, when } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+let error: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    const { form, action } = post;
+    const prefix = field(form, "prefix", 100).toLowerCase(), login = field(form, "login", 60);
+    if (action === "reserve") await reserve(env.DB, who, prefix, login);
+    else if (action === "transfer") await transfer(env.DB, who, prefix, login);
+    else if (action === "member.add" || action === "member.remove") await member(env.DB, who, prefix, login, action === "member.add");
+    else throw new HttpError(400, "no such change");
+    return done(Astro, `${prefix}: ${{ reserve: "reserved", transfer: "now owned by " + login, "member.add": login + " may publish under it",
+      "member.remove": login + " no longer may" }[action]}.`);
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const list = await namespaces(env.DB);
+---
+<AdminLayout title="Namespaces" error={error}>
+  <h1 class={h1}>NAMESPACES</h1>
+  <p class="mb-6 max-w-measure">A module's id starts with its namespace. Its owner and its members may publish and yank under it;
+    an account's tokens may be narrowed to some of its namespaces.</p>
+  <div class="overflow-x-auto">
+    <table class:list={[table, "min-w-[900px]"]}>
+      <thead><tr class={head}><th>NAMESPACE</th><th>OWNER</th><th>MEMBERS</th><th>MODULES</th><th>SINCE</th></tr></thead>
+      <tbody>
+        {list.map((n) => {
+          const members = JSON.parse(n.members) as string[];
+          return (
+            <tr class={row} id={n.prefix}>
+              <td class="whitespace-nowrap">{n.prefix} <span class="ml-1"><Badge>{n.verified_by.toUpperCase()}</Badge></span></td>
+              <td>
+                <a href={`/admin/users/${n.owner_id}/`}>{n.owner}</a>
+                <form method="post" class="mt-1 flex gap-1">
+                  <input type="hidden" name="action" value="transfer" /><input type="hidden" name="prefix" value={n.prefix} />
+                  <input name="login" required placeholder="new owner's login" class:list={[input, "w-[150px] py-0.5"]} />
+                  <button class:list={[small, "border-white text-white hover:bg-white/18"]}>GIVE</button>
+                </form>
+              </td>
+              <td>
+                {members.map((login) => (
+                  <form method="post" class="flex items-center gap-2">
+                    <input type="hidden" name="action" value="member.remove" /><input type="hidden" name="prefix" value={n.prefix} />
+                    <input type="hidden" name="login" value={login} />
+                    <span>{login}</span><button class="cursor-pointer text-xs text-red" aria-label={`remove ${login}`}>REMOVE</button>
+                  </form>
+                ))}
+                <form method="post" class="mt-1 flex gap-1">
+                  <input type="hidden" name="action" value="member.add" /><input type="hidden" name="prefix" value={n.prefix} />
+                  <input name="login" required placeholder="a login" class:list={[input, "w-[150px] py-0.5"]} />
+                  <button class:list={[small, "border-white text-white hover:bg-white/18"]}>ADD</button>
+                </form>
+              </td>
+              <td>{n.modules}</td>
+              <td class="whitespace-nowrap text-dim">{when(n.created_at).slice(0, 10)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class={h2}>RESERVE ONE</h2>
+  <form method="post" class="flex flex-wrap items-end gap-3">
+    <input type="hidden" name="action" value="reserve" />
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">NAMESPACE<input name="prefix" required placeholder="org.example" class={input} /></label>
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">OWNER<input name="login" required placeholder="their GitHub login" class={input} /></label>
+    <Button>RESERVE ▶</Button>
+  </form>
+  <p class="mt-2 text-sm text-dim">The owner signs in once first. For a domain's namespace, check they hold the domain.</p>
+</AdminLayout>

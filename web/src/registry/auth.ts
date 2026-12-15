@@ -1,12 +1,11 @@
-// Who is asking (ADR 0022). For now two kinds of key, both bearer tokens of the same form, `jimos_` and 43 base64url
-// characters (256 random bits):
-//   - the master key: the registry's own account (`jimos`, which owns org.jimos). Only its SHA-256 is anywhere the
-//     registry can read: the Worker secret REGISTRY_ROOT_KEY_SHA256 (locally, web/.dev.vars). Rotated by changing the
-//     secret; made by `npm run registry -- key`.
-//   - an API token: made with the master key (or a token allowed to make tokens), for one user, with scopes and
-//     optionally narrower namespaces; kept in D1 as its SHA-256 only, shown once when made.
-// GitHub sign-in (OAuth, the device flow for the CLI) will make users and their io.github.<login> namespaces; tokens
-// then belong to them. Nothing here uses a cookie, so no request can be forged from another site.
+// Who is asking (ADR 0022, ADR 0023). Two ways in, one principal:
+//   - an API token, `jimos_` and 43 base64url characters (256 random bits), for the CLI: made on /account/ by a
+//     signed-in developer (or by another token with the tokens scope), with scopes and optionally narrower namespaces;
+//     kept in D1 as its SHA-256 only, shown once when made. Sent as `Authorization: Bearer`, never a cookie.
+//   - a signed-in browser (src/auth/): a GitHub account, for /account/ and /admin/. Its forms are checked for their
+//     origin (src/auth/guard.ts); the admin's powers are only there, never a token's.
+// There is no master key: the Cloudflare account is the way back in (migrations/0003).
+import { origin } from "./events.ts";
 import { HttpError, sha256 } from "./http.ts";
 
 export const SCOPES = ["publish", "yank", "tokens"] as const;
@@ -15,9 +14,13 @@ export type Scope = (typeof SCOPES)[number];
 export interface Principal {
   userId: number;
   login: string;
-  tokenId: number | null; // null: the master key
+  admin: boolean;
+  tokenId: number | null; // null: a signed-in browser
+  via: "api" | "web";
   scopes: Scope[];
   namespaces: string[]; // the prefixes it may publish under
+  ray: string | null;
+  country: string | null;
 }
 
 const TOKEN = /^jimos_[A-Za-z0-9_-]{43}$/;
@@ -27,14 +30,19 @@ export function newToken(): string {
   return "jimos_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function equal(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
+interface TokenRow {
+  id: number; user_id: number; login: string; is_admin: number; scopes: string; namespaces: string | null;
+  last_used_at: string | null;
 }
 
-interface TokenRow { id: number; user_id: number; login: string; scopes: string; namespaces: string | null; last_used_at: string | null }
+/** The prefixes an account may publish under: those it owns and those it is a member of. */
+export async function namespacesOf(db: D1Database, userId: number): Promise<string[]> {
+  const rows = await db.prepare(
+    `SELECT prefix FROM namespaces WHERE owner_id = ?1 UNION SELECT prefix FROM namespace_members WHERE user_id = ?1
+     ORDER BY prefix`,
+  ).bind(userId).all<{ prefix: string }>();
+  return rows.results.map((r) => r.prefix);
+}
 
 /** The principal a request's bearer token names, or an HttpError 401. */
 export async function authenticate(request: Request, env: Env): Promise<Principal> {
@@ -43,25 +51,21 @@ export async function authenticate(request: Request, env: Env): Promise<Principa
   if (!TOKEN.test(token)) throw new HttpError(401, "a registry token is needed (Authorization: Bearer jimos_...)");
   const hash = await sha256(token);
   const db = env.DB;
-  const root = (env as unknown as { REGISTRY_ROOT_KEY_SHA256?: string }).REGISTRY_ROOT_KEY_SHA256?.trim().toLowerCase();
-  if (root && /^[0-9a-f]{64}$/.test(root) && equal(hash, root)) {
-    const owned = await db.prepare("SELECT prefix FROM namespaces WHERE owner_id = 1").all<{ prefix: string }>();
-    return { userId: 1, login: "jimos", tokenId: null, scopes: [...SCOPES], namespaces: owned.results.map((r) => r.prefix) };
-  }
   const now = new Date().toISOString();
   const row = await db.prepare(
-    `SELECT t.id, t.user_id, u.login, t.scopes, t.namespaces, t.last_used_at FROM tokens t JOIN users u ON u.id = t.user_id
-     WHERE t.hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`,
+    `SELECT t.id, t.user_id, u.login, u.is_admin, t.scopes, t.namespaces, t.last_used_at FROM tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?) AND u.suspended_at IS NULL`,
   ).bind(hash, now).first<TokenRow>();
   if (!row) throw new HttpError(401, "that token isn't one the registry knows, or it was revoked or has expired");
-  const owned = await db.prepare("SELECT prefix FROM namespaces WHERE owner_id = ?").bind(row.user_id).all<{ prefix: string }>();
   const narrowed: string[] | null = row.namespaces ? JSON.parse(row.namespaces) : null;
-  const namespaces = owned.results.map((r) => r.prefix).filter((p) => !narrowed || narrowed.includes(p));
+  const namespaces = (await namespacesOf(db, row.user_id)).filter((p) => !narrowed || narrowed.includes(p));
   // When it was last used, to the hour: one write an hour at most, not one a request.
   if (!row.last_used_at || Date.parse(row.last_used_at) < Date.now() - 3600_000) {
     await db.prepare("UPDATE tokens SET last_used_at = ? WHERE id = ?").bind(now, row.id).run();
   }
-  return { userId: row.user_id, login: row.login, tokenId: row.id, scopes: JSON.parse(row.scopes), namespaces };
+  return { userId: row.user_id, login: row.login, admin: row.is_admin === 1, tokenId: row.id, via: "api",
+    scopes: JSON.parse(row.scopes), namespaces, ...origin(request) };
 }
 
 export function need(who: Principal, scope: Scope): void {

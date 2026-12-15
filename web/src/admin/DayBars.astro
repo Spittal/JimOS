@@ -1,0 +1,25 @@
+---
+// One count a day for the last thirty days, as bars: a single series, so no legend; its name and total above, the
+// first and last day below; each bar's day and count on hover. The table view is the events page.
+interface Props { name: string; days: { day: string; n: number }[]; colour: "blue" | "green" | "orange" }
+const { name, days, colour } = Astro.props;
+const max = Math.max(1, ...days.map((d) => d.n));
+const total = days.reduce((a, d) => a + d.n, 0);
+const W = 600, H = 120, gap = 2, bw = W / days.length;
+---
+<figure class="min-w-0 border-t-4 border-(--c) bg-[color-mix(in_srgb,var(--c)_var(--tint),black)] px-3.5 pt-3 pb-3" style={`--c: var(--${colour})`}>
+  <figcaption class="mb-2 flex items-baseline justify-between gap-3">
+    <span class="font-px text-px2 text-dim">{name}</span>
+    <span class="font-px text-px2 text-bright">{total}</span>
+  </figcaption>
+  <svg viewBox={`0 0 ${W} ${H}`} class="block h-[120px] w-full" preserveAspectRatio="none" role="img" aria-label={`${name}: ${total} in the last 30 days`}>
+    <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} stroke="var(--line)" stroke-width="1" />
+    {days.map((d, i) => (
+      <g>
+        <rect x={i * bw} y="0" width={bw} height={H} fill="transparent"><title>{d.day}: {d.n}</title></rect>
+        {d.n > 0 && <rect x={i * bw + gap / 2} y={H - (d.n / max) * (H - 4)} width={bw - gap} height={(d.n / max) * (H - 4)} fill="var(--c)" pointer-events="none" />}
+      </g>
+    ))}
+  </svg>
+  <div class="mt-1 flex justify-between text-xs text-dim"><span>{days[0]?.day}</span><span>most in a day: {total ? max : 0}</span><span>{days.at(-1)?.day}</span></div>
+</figure>

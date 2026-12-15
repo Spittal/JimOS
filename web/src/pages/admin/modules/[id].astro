@@ -1,0 +1,145 @@
+---
+// /admin/modules/<id>/: one module as the admin sees it: hidden or shown, its listing's source, every release with its
+// downloads, yank and restore; and everything that happened to it. A release's file is never changed or removed: a
+// bad one is yanked, a module that shouldn't be listed is hidden.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Badge from "@/ui/Badge.astro";
+import Button from "@/ui/Button.astro";
+import EventTable from "@/admin/EventTable.astro";
+import ModuleScreen from "@/modules/ModuleScreen.astro";
+import { editSource, events, hide, moduleRow, releaseDownloads } from "@/admin/data.ts";
+import { done, field, guard, posted } from "@/auth/guard.ts";
+import { HttpError } from "@/registry/http.ts";
+import { fileUrl, yank } from "@/registry/store.ts";
+import { ID } from "@/registry/views.ts";
+import { kindOf, size } from "@/registry/kinds.ts";
+import { h2, head, input, row, small, table, when } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const id = Astro.params.id ?? "";
+if (!ID.test(id)) return new Response("no such module\n", { status: 404 });
+let error: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    const { form, action } = post;
+    let said: string;
+    if (action === "hide" || action === "show") {
+      await hide(env.DB, who, id, action === "hide", field(form, "reason"));
+      said = action === "hide" ? "Hidden from the listings and the index." : "Shown again.";
+    } else if (action === "source") {
+      await editSource(env.DB, who, id, field(form, "source", 400));
+      said = "Source saved.";
+    } else if (action === "yank" || action === "unyank") {
+      const reason = field(form, "reason");
+      if (action === "yank" && !reason) throw new HttpError(400, "say why: the reason shows on the module's page and in the log");
+      await yank(env, who, id, field(form, "version", 20), action === "yank", reason || undefined);
+      said = action === "yank" ? "Yanked." : "Restored.";
+    } else throw new HttpError(400, "no such change");
+    return done(Astro, said);
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const m = await moduleRow(env.DB, id);
+if (!m) return new Response("no such module\n", { status: 404 });
+const [releases, counts, history] = await Promise.all([
+  env.DB.prepare(`SELECT r.version, r.yanked, r.yanked_reason, r.published_at, r.bytes, r.sha256, r.file_key, r.screen_key,
+                   r.privileged, u.login AS publisher, u.id AS publisher_id, r.token_id
+                  FROM releases r JOIN users u ON u.id = r.published_by WHERE r.module_id = ? AND r.state = 'ready'
+                  ORDER BY r.version_key DESC`).bind(id).all<{ version: string; yanked: number; yanked_reason: string | null;
+    published_at: string; bytes: number; sha256: string; file_key: string; screen_key: string | null; privileged: number;
+    publisher: string; publisher_id: number; token_id: number | null }>().then((r) => r.results),
+  releaseDownloads(env.DB, id),
+  events(env.DB, { target: id }, 50),
+]);
+const screen = releases.find((r) => r.screen_key)?.screen_key ?? null;
+const k = kindOf(m.kind);
+---
+<AdminLayout title={m.name} error={error}>
+  <div class="mb-6"><Button variant="back" href="/admin/modules/">◀ MODULES</Button></div>
+  <section class="mb-8 grid grid-cols-1 gap-6 min-[1001px]:grid-cols-[auto_1fr]">
+    <ModuleScreen src={screen ? fileUrl(screen) : null} name={m.name} colour={k.colour} scale={1} />
+    <div class="flex min-w-0 flex-col gap-2">
+      <div class="flex flex-wrap items-center gap-3">
+        <h1 class="font-px text-px4 text-bright">{m.name.toUpperCase()}</h1>
+        <Badge kind="kind">{m.kind.toUpperCase()}</Badge>
+        {m.hidden_at && <Badge kind="privileged">HIDDEN</Badge>}
+        {m.privileged === 1 && <Badge kind="privileged">PRIVILEGED</Badge>}
+      </div>
+      <p class="font-px text-px2 break-all text-dim">{m.id.toUpperCase()}</p>
+      <dl class="grid grid-cols-[160px_1fr] gap-x-4 gap-y-1 text-sm [&>dt]:text-dim">
+        <dt>NAMESPACE</dt><dd><a href={`/admin/namespaces/#${m.namespace}`}>{m.namespace}</a></dd>
+        <dt>FIRST PUBLISHED</dt><dd>{when(m.created_at)}</dd>
+        <dt>DOWNLOADS</dt><dd>{m.downloads30} in 30 days, {m.downloads} ever</dd>
+        {m.hidden_at && <><dt>HIDDEN</dt><dd class="text-red">{when(m.hidden_at)}: {m.hidden_reason}</dd></>}
+      </dl>
+      {m.latest && !m.hidden_at && <p><a href={`/modules/${m.id}/`}>ITS PUBLIC PAGE ▶</a></p>}
+    </div>
+  </section>
+
+  <section class="mb-8 flex flex-col gap-4 border-2 border-line p-4">
+    {m.hidden_at ? (
+      <form method="post" class="flex flex-wrap items-center gap-3">
+        <input type="hidden" name="action" value="show" />
+        <Button variant="quiet">SHOW IT AGAIN</Button>
+        <span class="text-sm text-dim">Back in the listings and the index.</span>
+      </form>
+    ) : (
+      <form method="post" class="flex flex-wrap items-center gap-2">
+        <input type="hidden" name="action" value="hide" />
+        <input name="reason" required maxlength="200" placeholder="why (kept in the log)" class:list={[input, "w-[320px]"]} />
+        <button class:list={[small, "border-red py-2 text-red hover:bg-red/18"]}>HIDE</button>
+        <span class="text-sm text-dim">Out of every listing and the index; its files stay downloadable by their address.</span>
+      </form>
+    )}
+    <form method="post" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="action" value="source" />
+      <label class="font-px text-px2 text-dim" for="source">SOURCE</label>
+      <input id="source" name="source" type="url" value={m.source ?? ""} maxlength="300" placeholder="https://…" class:list={[input, "w-[420px] max-w-full"]} />
+      <Button variant="quiet">SAVE</Button>
+    </form>
+  </section>
+
+  <h2 class={h2}>RELEASES</h2>
+  <div class="overflow-x-auto">
+    <table class:list={[table, "min-w-[900px]"]}>
+      <thead><tr class={head}><th>VERSION</th><th>PUBLISHED</th><th>BY</th><th>SIZE</th><th>DOWNLOADS</th><th>SHA-256</th><th></th></tr></thead>
+      <tbody>
+        {releases.map((r) => (
+          <tr class:list={[row, r.yanked && "text-dim"]}>
+            <td class="whitespace-nowrap font-px text-px2">{r.version}{r.yanked === 1 && <span class="ml-2"><Badge>YANKED</Badge></span>}
+              {r.yanked_reason && <span class="block font-mono text-xs text-dim">{r.yanked_reason}</span>}</td>
+            <td class="whitespace-nowrap">{when(r.published_at)}</td>
+            <td><a href={`/admin/users/${r.publisher_id}/`}>{r.publisher}</a>{r.token_id && <span class="text-xs text-dim"> token {r.token_id}</span>}</td>
+            <td>{size(r.bytes)}</td>
+            <td>{counts.get(r.version) ?? 0}</td>
+            <td><a href={fileUrl(r.file_key)} title={r.sha256}><code>{r.sha256.slice(0, 12)}…</code></a></td>
+            <td>
+              <form method="post" class="flex items-center gap-2">
+                <input type="hidden" name="version" value={r.version} />
+                {r.yanked ? (
+                  <><input type="hidden" name="action" value="unyank" />
+                  <button class:list={[small, "border-white text-white hover:bg-white/18"]}>RESTORE</button></>
+                ) : (
+                  <><input type="hidden" name="action" value="yank" />
+                  <input name="reason" required maxlength="200" placeholder="why" class:list={[input, "w-[160px] py-0.5"]} />
+                  <button class:list={[small, "border-red text-red hover:bg-red/18"]}>YANK</button></>
+                )}
+              </form>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class={h2}>WHAT HAPPENED TO IT <a class="ml-3 font-px text-px2" href={`/admin/events/?target=${encodeURIComponent(m.id)}`}>ALL ▶</a></h2>
+  <EventTable events={history} />
+</AdminLayout>

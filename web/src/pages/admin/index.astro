@@ -1,0 +1,62 @@
+---
+// /admin/: the registry at a glance (ADR 0023). Admins only; everyone else gets a 404.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import DayBars from "@/admin/DayBars.astro";
+import EventTable from "@/admin/EventTable.astro";
+import Panel from "@/ui/Panel.astro";
+import Row from "@/ui/Row.astro";
+import { events, stats } from "@/admin/data.ts";
+import { guard } from "@/auth/guard.ts";
+import { h1, h2 } from "@/admin/table.ts";
+import { kindOf } from "@/registry/kinds.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const [s, recent] = await Promise.all([stats(env.DB), events(env.DB, {}, 20)]);
+---
+<AdminLayout title="Overview">
+  <h1 class={h1}>OVERVIEW</h1>
+  <div class="grid grid-cols-2 gap-2 min-[761px]:grid-cols-4">
+    <Panel name="MODULES" value={String(s.modules - s.hidden)} colour="blue" />
+    <Panel name="RELEASES" value={String(s.releases)} colour="green" />
+    <Panel name="DEVELOPERS" value={String(s.users)} colour="white" />
+    <Panel name="DOWNLOADS, 30 DAYS" value={String(s.downloads30)} colour="orange" />
+  </div>
+  <dl class="mt-4 grid grid-cols-2 gap-x-6 gap-y-1 text-sm min-[761px]:grid-cols-4 [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dt]:text-dim">
+    <div><dt>hidden modules</dt><dd>{s.hidden}</dd></div>
+    <div><dt>yanked releases</dt><dd>{s.yanked}</dd></div>
+    <div><dt>privileged releases</dt><dd>{s.privileged}</dd></div>
+    <div><dt>namespaces</dt><dd>{s.namespaces}</dd></div>
+    <div><dt>admins</dt><dd>{s.admins}</dd></div>
+    <div><dt>suspended</dt><dd>{s.suspended}</dd></div>
+    <div><dt>signed in, 30 days</dt><dd>{s.signedIn30}</dd></div>
+    <div><dt>live tokens</dt><dd>{s.tokens}</dd></div>
+    <div><dt>publishes, 7 days</dt><dd>{s.publishes7}</dd></div>
+    <div><dt>publishes, 30 days</dt><dd>{s.publishes30}</dd></div>
+    <div><dt>downloads, 7 days</dt><dd>{s.downloads7}</dd></div>
+    <div><dt>downloads, ever</dt><dd>{s.downloadsAll}</dd></div>
+  </dl>
+
+  <div class="mt-8 grid grid-cols-1 gap-2 min-[1001px]:grid-cols-2">
+    <DayBars name="DOWNLOADS A DAY" colour="orange" days={s.perDay.map((d) => ({ day: d.day, n: d.downloads }))} />
+    <DayBars name="PUBLISHES A DAY" colour="green" days={s.perDay.map((d) => ({ day: d.day, n: d.publishes }))} />
+  </div>
+
+  <div class="grid grid-cols-1 gap-8 min-[1001px]:grid-cols-2">
+    <section>
+      <h2 class={h2}>BY KIND</h2>
+      {s.byKind.map((k) => <Row name={kindOf(k.kind).plural} value={String(k.n)} href={`/modules/?kind=${k.kind}`} />)}
+    </section>
+    <section>
+      <h2 class={h2}>MOST DOWNLOADED, 30 DAYS</h2>
+      {s.topDownloads.length ? s.topDownloads.map((m) => <Row name={m.module_id} value={String(m.n)} href={`/admin/modules/${m.module_id}/`} />)
+        : <p class="font-px text-px2 text-dim">NONE YET.</p>}
+    </section>
+  </div>
+
+  <h2 class={h2}>LATEST EVENTS <a class="ml-3 font-px text-px2" href="/admin/events/">ALL ▶</a></h2>
+  <EventTable events={recent} />
+</AdminLayout>

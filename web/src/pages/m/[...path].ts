@@ -3,7 +3,8 @@
 //   m/<id>/<version>/abi<N>/<id>.jmod   the module file (a download)
 //   m/<id>/<version>/module.json        its manifest
 //   m/<id>/<version>/screen.png         its screen
-import { env } from "cloudflare:workers";
+// A module file's download is counted, a release a day (D1's downloads; after the answer, so it never slows one).
+import { env, waitUntil } from "cloudflare:workers";
 import { isReady } from "@/registry/store.ts";
 import { ID, VERSION } from "@/registry/views.ts";
 
@@ -23,6 +24,13 @@ function parse(path: string): { id: string; version: string } | null {
   return null;
 }
 
+function count(id: string, version: string) {
+  const day = new Date().toISOString().slice(0, 10);
+  waitUntil(env.DB.prepare(`INSERT INTO downloads (module_id, version, day, count) VALUES (?, ?, ?, 1)
+    ON CONFLICT (module_id, version, day) DO UPDATE SET count = count + 1`).bind(id, version, day).run()
+    .catch((e) => console.error("downloads:", e)));
+}
+
 const missing = () => new Response("not found\n", { status: 404, headers: { ...HEADERS, "Content-Type": "text/plain" } });
 
 export async function GET({ request, params }: { request: Request; params: { path?: string } }) {
@@ -35,6 +43,7 @@ export async function GET({ request, params }: { request: Request; params: { pat
   if (hit) {
     const etag = hit.headers.get("ETag");
     if (etag && request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: etag } });
+    if (path.endsWith(".jmod")) count(what.id, what.version);
     return hit;
   }
   if (!(await isReady(env.DB, what.id, what.version))) return missing();
@@ -46,6 +55,7 @@ export async function GET({ request, params }: { request: Request; params: { pat
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   if (path.endsWith(".jmod")) headers.set("Content-Disposition", `attachment; filename="${what.id}-${what.version}.jmod"`);
   if (request.headers.get("If-None-Match") === object.httpEtag) return new Response(null, { status: 304, headers });
+  if (path.endsWith(".jmod")) count(what.id, what.version);
   const response = new Response(object.body, { headers });
   if (cache) await cache.put(cacheKey, response.clone());
   return response;

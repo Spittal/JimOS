@@ -4,8 +4,8 @@ import "@/ui/global.css";
 import face from "@/generated/face.svg?raw";
 import DeviceNav from "@/device/DeviceNav.vue";
 
-interface Props { title: string; description?: string }
-const { title, description = "JimOS: an open-source firmware for the OP-1." } = Astro.props;
+interface Props { title: string; description?: string; hidden?: boolean }
+const { title, description = "JimOS: an open-source firmware for the OP-1.", hidden = false } = Astro.props;
 const here = Astro.url.pathname;
 const nav = [
   { href: "/modules/", label: "MODULES" },
@@ -19,6 +19,7 @@ const nav = [
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="theme-color" content="#000000" />
+    {hidden && <meta name="robots" content="noindex" />}
     <title>{title === "JimOS" ? title : `${title} · JimOS`}</title>
   </head>
   <body>
@@ -36,8 +37,26 @@ const nav = [
       </nav>
     </header>
     <main class="min-h-[calc(100vh-140px)]"><slot /></main>
-    <footer class="flex items-center justify-end gap-3 border-t-2 border-line px-gutter py-3 font-px text-px2 text-dim">
+    <footer class="flex items-center justify-end gap-6 border-t-2 border-line px-gutter py-3 font-px text-px2 text-dim">
+      <a class="text-dim no-underline hover:text-bright" href="/admin/" data-admin hidden>ADMIN</a>
+      <a class="text-dim no-underline hover:text-bright" href="/auth/signin" data-account>SIGN IN</a>
       <a class="text-dim no-underline hover:text-bright" href="https://github.com/Spittal/JimOS">SOURCE</a>
     </footer>
+    <script is:inline>
+      // Who is signed in, from the cookie that holds nothing secret (src/auth/session.ts): every page is the same for
+      // everyone, cached, so the footer learns it here. It opens nothing; the pages behind it check the session.
+      (() => {
+        const who = document.cookie.split("; ").find((c) => c.startsWith("jimos_who="))?.slice(10);
+        const account = document.querySelector("[data-account]");
+        if (!who) {
+          account.href = "/auth/signin?next=" + encodeURIComponent(location.pathname + location.search);
+          return;
+        }
+        const [login, role] = decodeURIComponent(who).split(":");
+        account.textContent = login.toUpperCase();
+        account.href = "/account/";
+        if (role === "admin") document.querySelector("[data-admin]").hidden = false;
+      })();
+    </script>
   </body>
 </html>

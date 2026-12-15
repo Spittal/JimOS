@@ -1,0 +1,54 @@
+---
+// /admin/events/: the whole log, newest first, fifty at a time; narrowed by action (or a kind of action: "release."),
+// by who did it, by what it was done to.
+import { env } from "cloudflare:workers";
+import AdminLayout from "@/admin/AdminLayout.astro";
+import Button from "@/ui/Button.astro";
+import EventTable from "@/admin/EventTable.astro";
+import { actionsSeen, events, EVENTS_PAGE } from "@/admin/data.ts";
+import { guard } from "@/auth/guard.ts";
+import { h1, input } from "@/admin/table.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro, "admin");
+if (who instanceof Response) return who;
+const p = Astro.url.searchParams;
+const action = p.get("action")?.slice(0, 60) || "";
+const actor = p.get("actor")?.slice(0, 60) || "";
+const target = p.get("target")?.slice(0, 120) || "";
+const before = Number(p.get("before")) || undefined;
+const [rows, actions] = await Promise.all([events(env.DB, { action, actor, target, before }, EVENTS_PAGE + 1), actionsSeen(env.DB)]);
+const more = rows.length > EVENTS_PAGE;
+const shown = rows.slice(0, EVENTS_PAGE);
+const kinds = [...new Set(actions.map((a) => a.split(".")[0] + "."))];
+const keep = (extra: Record<string, string>) => {
+  const q = new URLSearchParams({ ...(action && { action }), ...(actor && { actor }), ...(target && { target }), ...extra });
+  return `/admin/events/?${q}`;
+};
+---
+<AdminLayout title="Events">
+  <h1 class={h1}>EVENTS</h1>
+  <form method="get" class="mb-6 flex flex-wrap items-end gap-3">
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">ACTION
+      <select name="action" class={input}>
+        <option value="">every action</option>
+        {kinds.map((k) => <option value={k} selected={action === k}>{k}*</option>)}
+        {actions.map((a) => <option value={a} selected={action === a}>{a}</option>)}
+      </select>
+    </label>
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">WHO
+      <input name="actor" value={actor} placeholder="a login" class={input} />
+    </label>
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">TO
+      <input name="target" value={target} placeholder="a module id, a user's number" class={input} />
+    </label>
+    <Button>FILTER ▶</Button>
+    {(action || actor || target) && <Button variant="back" href="/admin/events/">◀ CLEAR</Button>}
+  </form>
+  <EventTable events={shown} filters />
+  <div class="mt-6 flex gap-3">
+    {before && <Button variant="back" href={keep({})}>◀ NEWEST</Button>}
+    {more && <Button variant="quiet" href={keep({ before: String(shown.at(-1)!.id) })}>OLDER ▶</Button>}
+  </div>
+</AdminLayout>

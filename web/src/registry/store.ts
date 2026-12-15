@@ -6,6 +6,7 @@
 // listed or served. A failure between claim and ready removes what it wrote; a claim left by a crash expires.
 import tables from "../generated/registry.json" with { type: "json" };
 import type { Principal } from "./auth.ts";
+import { event } from "./events.ts";
 import { HttpError, sha256 } from "./http.ts";
 import type { Jmod } from "./jmod.ts";
 import type { Manifest } from "./manifest.ts";
@@ -51,7 +52,7 @@ export async function generation(db: D1Database): Promise<number> {
 
 /** Every listed module (one with a ready, unyanked release), by kind then name; `kind` and `q` narrow it. */
 export async function listModules(db: D1Database, filter: { kind?: string; q?: string } = {}): Promise<ModuleRow[]> {
-  const where = ["latest IS NOT NULL"];
+  const where = ["latest IS NOT NULL", "hidden_at IS NULL"];
   const args: string[] = [];
   if (filter.kind) {
     where.push("kind = ?");
@@ -72,10 +73,11 @@ export async function listModules(db: D1Database, filter: { kind?: string; q?: s
   return rows.results;
 }
 
-export async function getModule(db: D1Database, id: string): Promise<{ module: ModuleRow; releases: ReleaseRow[] } | null> {
+/** A listed module and its ready releases (a hidden one too when `hidden` says so: the admin's view). */
+export async function getModule(db: D1Database, id: string, hidden = false): Promise<{ module: ModuleRow; releases: ReleaseRow[] } | null> {
   const [m, r] = await db.batch([
     db.prepare(`SELECT id, name, kind, description, latest, privileged, capabilities, bytes, screen, source, updated_at
-                FROM modules WHERE id = ? AND latest IS NOT NULL`).bind(id),
+                FROM modules WHERE id = ? AND latest IS NOT NULL ${hidden ? "" : "AND hidden_at IS NULL"}`).bind(id),
     db.prepare(`SELECT r.*, u.login AS publisher FROM releases r JOIN users u ON u.id = r.published_by
                 WHERE r.module_id = ? AND r.state = 'ready' ORDER BY r.version_key DESC`).bind(id),
   ]);
@@ -83,11 +85,12 @@ export async function getModule(db: D1Database, id: string): Promise<{ module: M
   return module ? { module, releases: r.results as ReleaseRow[] } : null;
 }
 
-/** Every ready release of every module, for the static index. */
+/** Every ready release of every shown module, for the static index. */
 export async function allReleases(db: D1Database): Promise<ReleaseRow[]> {
   const rows = await db.prepare(
     `SELECT r.*, u.login AS publisher FROM releases r JOIN users u ON u.id = r.published_by
-     WHERE r.state = 'ready' ORDER BY r.module_id, r.version_key DESC`,
+     JOIN modules m ON m.id = r.module_id
+     WHERE r.state = 'ready' AND m.hidden_at IS NULL ORDER BY r.module_id, r.version_key DESC`,
   ).all<ReleaseRow>();
   return rows.results;
 }
@@ -100,12 +103,13 @@ export async function isReady(db: D1Database, id: string, version: string): Prom
 }
 
 /** The statements that move a module's listing to its newest ready, unyanked release (or unlist it). */
-function relist(db: D1Database, id: string): D1PreparedStatement[] {
+export function relist(db: D1Database, id: string): D1PreparedStatement[] {
   return [
     db.prepare("UPDATE modules SET latest = NULL WHERE id = ?").bind(id),
     db.prepare(
       `UPDATE modules SET latest = r.version, name = r.name, kind = r.kind, description = r.description,
-         privileged = r.privileged, capabilities = r.capabilities, bytes = r.bytes, source = r.source,
+         privileged = r.privileged, capabilities = r.capabilities, bytes = r.bytes,
+         source = COALESCE(modules.source_override, r.source),
          screen = COALESCE(r.screen_key, (SELECT screen_key FROM releases WHERE module_id = ?1 AND state = 'ready'
                                             AND screen_key IS NOT NULL ORDER BY version_key DESC LIMIT 1)),
          updated_at = ${NOW}
@@ -117,9 +121,9 @@ function relist(db: D1Database, id: string): D1PreparedStatement[] {
   ];
 }
 
-function event(db: D1Database, who: Principal, action: string, subject: string, detail?: unknown) {
-  return db.prepare("INSERT INTO events (user_id, token_id, action, subject, detail) VALUES (?, ?, ?, ?, ?)")
-    .bind(who.userId, who.tokenId, action, subject, detail === undefined ? null : JSON.stringify(detail));
+/** May this principal change this module? Those who may publish under its namespace; an admin, signed in. */
+export function mayChange(who: Principal, namespace: string): boolean {
+  return who.namespaces.includes(namespace) || (who.admin && who.via === "web");
 }
 
 export interface Upload {
@@ -134,8 +138,11 @@ export interface Upload {
 export async function publish(env: Env, who: Principal, u: Upload) {
   const db = env.DB, r2 = env.FILES;
   const { file, manifest: m } = u;
-  const owner = await db.prepare("SELECT owner_id FROM modules WHERE id = ?").bind(file.id).first<{ owner_id: number }>();
-  if (owner && owner.owner_id !== who.userId) throw new HttpError(403, `${file.id} belongs to another account`);
+  // An existing module is published to by whoever may publish under its namespace (its owner and members).
+  const existing = await db.prepare("SELECT namespace FROM modules WHERE id = ?").bind(file.id).first<{ namespace: string }>();
+  if (existing && !who.namespaces.includes(existing.namespace)) {
+    throw new HttpError(403, `${file.id} is in ${existing.namespace}, which this token may not publish under`);
+  }
 
   const k = keys(file.id, file.version, file.abi);
   const digest = await sha256(u.jmod);
@@ -149,7 +156,7 @@ export async function publish(env: Env, who: Principal, u: Upload) {
   try {
     await db.batch([
       db.prepare(`INSERT INTO modules (id, namespace, owner_id, name, kind, description) VALUES (?, ?, ?, ?, ?, ?)
-                  ON CONFLICT(id) DO NOTHING`).bind(file.id, u.namespace, who.userId, file.name, file.kind, m.description),
+                  ON CONFLICT(id) DO NOTHING`).bind(file.id, existing?.namespace ?? u.namespace, who.userId, file.name, file.kind, m.description),
       db.prepare(
         `INSERT INTO releases (module_id, version, version_key, abi, os, name, kind, description, license, authors,
            privileged, privileged_reason, capabilities, imports, bytes, block, state_size, bulk_size, sha256, crc,
@@ -181,7 +188,7 @@ export async function publish(env: Env, who: Principal, u: Upload) {
       db.prepare("UPDATE releases SET state = 'ready', published_at = " + NOW + " WHERE module_id = ? AND version = ?")
         .bind(file.id, file.version),
       ...relist(db, file.id),
-      event(db, who, "publish", `${file.id}@${file.version}`, { sha256: digest, bytes: file.bytes }),
+      event(db, who, "release.publish", ["release", `${file.id}@${file.version}`], { sha256: digest, bytes: file.bytes }),
     ]);
   } catch (e) {
     await Promise.allSettled(written.map((key) => r2.delete(key)));
@@ -198,15 +205,16 @@ export async function publish(env: Env, who: Principal, u: Upload) {
 export async function yank(env: Env, who: Principal, id: string, version: string, yanked: boolean, reason?: string) {
   const db = env.DB;
   const row = await db.prepare(
-    `SELECT m.owner_id FROM releases r JOIN modules m ON m.id = r.module_id
+    `SELECT m.namespace, r.yanked FROM releases r JOIN modules m ON m.id = r.module_id
      WHERE r.module_id = ? AND r.version = ? AND r.state = 'ready'`,
-  ).bind(id, version).first<{ owner_id: number }>();
+  ).bind(id, version).first<{ namespace: string; yanked: number }>();
   if (!row) throw new HttpError(404, `no release ${id} ${version}`);
-  if (row.owner_id !== who.userId) throw new HttpError(403, `${id} belongs to another account`);
+  if (!mayChange(who, row.namespace)) throw new HttpError(403, `${id} is in ${row.namespace}, which this token may not change`);
+  if ((row.yanked === 1) === yanked) return; // already so: nothing changed, nothing logged
   await db.batch([
     db.prepare("UPDATE releases SET yanked = ?, yanked_reason = ? WHERE module_id = ? AND version = ?")
       .bind(yanked ? 1 : 0, yanked ? reason ?? null : null, id, version),
     ...relist(db, id),
-    event(db, who, yanked ? "yank" : "unyank", `${id}@${version}`, reason ? { reason } : undefined),
+    event(db, who, yanked ? "release.yank" : "release.unyank", ["release", `${id}@${version}`], reason ? { reason } : undefined),
   ]);
 }

@@ -1,0 +1,32 @@
+---
+// /admin/'s frame (ADR 0023): the sections down the side, as the modules page's kinds; what was just done, or what
+// went wrong, at the top.
+import Base from "@/ui/Base.astro";
+import Row from "@/ui/Row.astro";
+
+interface Props { title: string; error?: string | null }
+const { title, error } = Astro.props;
+const here = Astro.url.pathname;
+const done = Astro.url.searchParams.get("done")?.slice(0, 200);
+const sections = [
+  { href: "/admin/", name: "OVERVIEW" },
+  { href: "/admin/events/", name: "EVENTS" },
+  { href: "/admin/modules/", name: "MODULES" },
+  { href: "/admin/users/", name: "USERS" },
+  { href: "/admin/namespaces/", name: "NAMESPACES" },
+];
+const selected = (href: string) => (href === "/admin/" ? here === href : here.startsWith(href));
+---
+<Base title={`${title} · Admin`} hidden>
+  <div class="mx-auto grid max-w-[1320px] grid-cols-1 gap-8 px-gutter pt-12 pb-16 min-[1001px]:grid-cols-[220px_1fr]">
+    <aside class="flex flex-col gap-0.5 min-[1001px]:sticky min-[1001px]:top-6 min-[1001px]:self-start" aria-label="Admin">
+      <p class="mb-3 pl-5 font-px text-px2 text-orange">ADMIN</p>
+      {sections.map((s) => <Row name={s.name} href={s.href} selected={selected(s.href)} />)}
+    </aside>
+    <div class="min-w-0">
+      {error && <p class="mb-6 border-2 border-red p-3 text-red" role="alert">{error}</p>}
+      {!error && done && <p class="mb-6 border-2 border-green p-3 text-green" role="status">{done}</p>}
+      <slot />
+    </div>
+  </div>
+</Base>

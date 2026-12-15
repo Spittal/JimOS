@@ -16,9 +16,11 @@ export default defineConfig({
     env: {
       DB: bindings.d1({ name: "jimos-registry", id: DB_ID }),
       FILES: bindings.r2({ name: "jimos-files" }),
-      // The registry's master key, as its SHA-256 (src/registry/auth.ts): locally in .dev.vars, written by
-      // `npm run registry -- key`; on Cloudflare a secret. Unset, there is no master key.
-      REGISTRY_ROOT_KEY_SHA256: bindings.secret(),
+      // Sign in with GitHub (src/auth/, ADR 0023): a GitHub OAuth app's id and secret, one app for jimos.biz and one
+      // for localhost:4321 (an app has one callback). Locally in .dev.vars; on Cloudflare, secrets. Unset, nobody
+      // can sign in, and the rest of the site works.
+      GITHUB_CLIENT_ID: bindings.secret(),
+      GITHUB_CLIENT_SECRET: bindings.secret(),
     },
   },
 });
