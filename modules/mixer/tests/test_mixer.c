@@ -182,6 +182,12 @@ static void test_beside_a_multitrack(void)
         return;
     }
     CHECK_EQ_I(jim_host_put(reel, 0), 0);
+    const jim_module *feed = jim_host_install("test.feed"); /* the input is heard only through an input module */
+    CHECK(feed != 0);
+    if (!feed) {
+        return;
+    }
+    CHECK_EQ_I(jim_host_put(feed, 0), 0);
     CHECK_EQ_I(jim_host_add(&jim_engine_mixer, JIM_MANIFEST_MIXER), 0);
     CHECK_EQ_I(jim_host_put(&jim_engine_mixer, 0), 0);
     jim_host_press("mic"); /* the input heard with the channels: the live sound the tracks are mixed over */

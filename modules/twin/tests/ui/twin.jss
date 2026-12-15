@@ -79,7 +79,7 @@ turn enc4 1                                  # 3/4 -> full
 turn enc2 -5                                 # softer
 expect ui twin.note == f4
 expect ui twin.gate == full
-expect ui twin.velocity == 107
+expect ui twin.velocity == 83
 press enc3                                   # shift + white's click: a rest
 expect ui twin.note == rest
 press enc3                                   # and a note again

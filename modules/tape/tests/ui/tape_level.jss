@@ -7,12 +7,12 @@ press tape
 wait 1s                           # the tape's table is read from the storage first (E303)
 down c4                     # the keyboard plays in every mode
 wait 300ms
-expect ui tape.meter == 45      # the test synth's square at full velocity
+expect ui tape.meter == 41      # the test synth's square at the keys' velocity, 100
 expect ui tape.gain == 0          # the record level in dB (the owner: the number alone), its mark on the meter's scale
 expect screen golden/tape-level.png
 turn enc4 -50               # the record level down: the meter falls with it
 wait 300ms
-expect ui tape.meter == 33
+expect ui tape.meter == 29
 expect ui tape.gain == -6
 expect ui tape.gain_shown == yes  # turned: its number by the meter for a second
 expect screen golden/tape-level-turned.png
