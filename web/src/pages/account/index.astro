@@ -117,7 +117,9 @@ const qr = enrolling ? renderSVG(otpauthUrl(enrolling, me.login), { border: 2, w
     <h2 class={h2}>THE CLI</h2>
     <p class="mb-2 max-w-measure">Sign the <code>jimos</code> command in from your terminal: it opens this site to approve it, and keeps its token in
       <code>~/.config/jimos/</code>, readable only by you.</p>
-    <pre class="mb-4 max-w-[760px] overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> jimos login</code></pre>
+    <pre class="mb-2 max-w-[760px] overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> jimos login</code></pre>
+    <p class="mb-4 max-w-measure text-sm">No <code>jimos</code> yet? <code>brew install spittal/jimos/jimos</code> on an Apple silicon Mac or Linux,
+      or <code>curl -fsSL https://jimos.biz/install | sh</code>; on Windows, either in WSL2. The <a href="/docs/modules/">module guide</a> has the rest.</p>
 
     <h2 class={h2}>TOKENS</h2>
     <p class="mb-4 max-w-measure">A token lets the CLI publish and yank for you. Give each machine its own, with only what it needs; the registry keeps only its SHA-256.</p>
