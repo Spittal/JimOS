@@ -358,6 +358,9 @@ def prove(sdk: Path, work: Path, env: dict | None = None) -> int:
     tested, side by side, in the folder `work`."""
     from concurrent.futures import ThreadPoolExecutor
     scaffolds = tool("jimos_module_sdk").SCAFFOLDS
+    # Not signed in to the registry: the scaffolds' ids are com.example's, whoever runs this (jimos module new)
+    env = {**(env if env is not None else os.environ), "JIMOS_CONFIG_HOME": str(work / ".jimos-config")}
+    env.pop("JIMOS_REGISTRY_TOKEN", None)
 
     def one(kind: str) -> str | None:
         folder = work / kind

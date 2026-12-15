@@ -95,7 +95,7 @@ class Registry:
                          ("" if self.origin == DEFAULT else f" --registry {self.origin}"))
         return t
 
-    def call(self, method: str, path: str, body: dict | None = None, auth: bool = True) -> tuple[int, dict]:
+    def call(self, method: str, path: str, body: dict | None = None, auth: bool = True, timeout: float = 120) -> tuple[int, dict]:
         data = None if body is None else json.dumps(body).encode()
         headers = {"User-Agent": "jimos-cli", "Accept": "application/json"}
         if data is not None:
@@ -104,7 +104,7 @@ class Registry:
             headers["Authorization"] = f"Bearer {self.saved_token()}"
         req = urllib.request.Request(self.origin + path, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=120) as res:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
                 status, text = res.status, res.read()
         except urllib.error.HTTPError as e:
             status, text = e.code, e.read()
@@ -206,6 +206,25 @@ def whoami(reg: Registry) -> int:
         raise Failed(f"{reg.origin}: {answer['error']}")
     print(f"{reg.origin}: {describe(answer)}")
     return 0
+
+
+def identity(timeout: float = 3.0) -> tuple[str, str] | None:
+    """Who this computer is signed in as, for `jimos module new`: (login, the namespace a new module goes under: the
+    account's own, biz.jimos.<login>, before any other), or None when not signed in or the registry doesn't answer in
+    time. Never raises: a new module is made either way."""
+    try:
+        reg = Registry(origin_of(os.environ.get("JIMOS_REGISTRY") or DEFAULT))
+        if not (os.environ.get("JIMOS_REGISTRY_TOKEN") or read_credentials().get(reg.origin)):
+            return None
+        status, answer = reg.call("GET", "/api/v1/whoami", timeout=timeout)
+        spaces = [p for p in answer.get("namespaces") or [] if isinstance(p, str)]
+        login = answer.get("login")
+        if status != 200 or not isinstance(login, str) or not spaces:
+            return None
+        own = [p for p in spaces if p == f"biz.jimos.{login}"]
+        return login, (own or spaces)[0]
+    except (Failed, OSError, ValueError):
+        return None
 
 
 # ---- publish ----

@@ -26,9 +26,16 @@ by JimOS's own checks as it is written (`tools/test_module_commands.py`); one th
 
 **1. The SDK.** A folder with everything for building a module: the published headers, the export table, the
 Blackfin compiler, the host libraries for tests, the simulator, and one command, `jimos`. Each JimOS release has one
-to download for each system (`jimos-sdk-VERSION-macos-arm64.tar.gz`, beside its `.sha256`). It needs `python3` and a
-C compiler for the tests (on a Mac, `xcode-select --install`). The installer fetches the newest for your system,
-checks it, unpacks it in `~/.jimos/sdk/VERSION` and puts `jimos` in `~/.local/bin` (nothing else is written):
+to download for each system (`jimos-sdk-VERSION-macos-arm64.tar.gz`, `-linux-x64`, `-linux-arm64`, beside its
+`.sha256`). It needs `python3` and a C compiler for the tests (on a Mac, `xcode-select --install`). On a Mac (Apple
+silicon) or Linux with Homebrew:
+
+```sh
+brew install spittal/jimos/jimos
+```
+
+Without Homebrew, the installer fetches the newest for your system, checks it, unpacks it in `~/.jimos/sdk/VERSION`
+and puts `jimos` in `~/.local/bin` (nothing else is written):
 
 ```sh
 curl -fsSL https://jimos.biz/install | sh
@@ -48,10 +55,12 @@ a checkout you need no export either: `./jimos module new|test|build|info|push` 
 **2. Scaffold it.**
 
 ```sh
-jimos module new hum   # a synth in ./hum  (new NAME [--kind KIND] [DIR])
+jimos module new hum   # a synth in ./hum  (new NAME [--kind KIND] [--namespace PREFIX] [DIR])
 ```
 
-`new` writes a module that works from the first build:
+Its id is your namespace's when you're signed in (`jimos login`, step 7): `biz.jimos.USERNAME.hum`, publishable as
+it is. Signed out it is `com.example.hum`, as below: change it before publishing (`id` in `module.json` and the
+descriptor), or make it again signed in. `new` writes a module that works from the first build:
 - `module.json`, the manifest ("module.json", below);
 - `hum.c`: the descriptor and its callbacks. A synth is a polyBLEP saw through a state-variable lowpass, shaped by an
   ADSR, with four parameters (cutoff, resonance, release, level), a picture through `visual`, the cutoff as a note

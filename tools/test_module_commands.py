@@ -42,12 +42,17 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+# Not signed in to the registry: `jimos module new` gives com.example ids, whoever runs this
+os.environ["JIMOS_CONFIG_HOME"] = tempfile.mkdtemp(prefix="jimos-config-")
+os.environ.pop("JIMOS_REGISTRY_TOKEN", None)
 
 ROOT = Path(__file__).resolve().parent.parent
 JIMOS = [sys.executable, "-I", str(ROOT / "tools" / "jimos.py")]

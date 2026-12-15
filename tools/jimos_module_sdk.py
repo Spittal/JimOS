@@ -127,7 +127,7 @@ def option(args: list[str], name: str, default: str | None = None) -> str | None
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {option(args, o) for o in ("--kind", "--modules", "--sim", "--jmod", "--target")}
+    values = {option(args, o) for o in ("--kind", "--namespace", "--modules", "--sim", "--jmod", "--target")}
     return [a for a in args if not a.startswith("--") and a not in values]
 
 
@@ -483,19 +483,26 @@ def cmd_new(args: list[str]) -> int:
     if kind in NO_SCAFFOLD:
         return fail(f"no scaffold for a {kind}: {NO_SCAFFOLD[kind]} (docs/modules.md, \"The manifest by type\")")
     if not names or len(names) > 2 or kind not in SCAFFOLDS:
-        return fail(f"usage: jimos module new NAME [--kind KIND] [DIR]\n  KIND: {', '.join(SCAFFOLDS)}")
+        return fail(f"usage: jimos module new NAME [--kind KIND] [--namespace PREFIX] [DIR]\n  KIND: {', '.join(SCAFFOLDS)}")
     name = names[0]
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,11}", name):
         return fail("NAME: a C identifier in lower case, at most 12 characters (it is shown on screen)")
     folder = Path(names[1] if len(names) == 2 else name).resolve()
     if folder.exists() and any(folder.iterdir()):
         return fail(f"{folder} exists and isn't empty")
-    files = scaffold(name, kind)
+    # Its id under the signed-in account's namespace (biz.jimos.<login>, `jimos login`), so it can be published as
+    # it is; --namespace picks another; not signed in, com.example, to change before publishing.
+    prefix = option(args, "--namespace", None)
+    who = None if prefix else tool("jimos_registry").identity()
+    if prefix and not re.fullmatch(r"[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+", prefix):
+        return fail("--namespace: a reverse-DNS prefix, like biz.jimos.you or com.example")
+    prefix = prefix or (who[1] if who else "com.example")
+    files = scaffold(name, kind, prefix, who[0] if who else "you")
     for rel, text in files.items():
         path = folder / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    say(f"{'an' if kind[0] in 'aeio' else 'a'} {kind} called {name} in {folder}:")
+    say(f"{'an' if kind[0] in 'aeio' else 'a'} {kind} called {name} ({prefix}.{name.replace('_', '-')}) in {folder}:")
     for rel in files:
         print(f"  {rel}")
     if os.environ.get("JIMOS_MODULE_FROM") == "tree":  # `jimos module new` in a JimOS checkout (tools/jimos_module.py)
@@ -516,13 +523,13 @@ def filled(template: str, kind: str, changes: tuple, name: str, module_id: str) 
     return template.replace("NAME_UPPER", name.upper()).replace("NAME_ID", module_id).replace("NAME", name)
 
 
-def scaffold(name: str, kind: str) -> dict[str, str]:
+def scaffold(name: str, kind: str, prefix: str = "com.example", author: str = "you") -> dict[str, str]:
     upper = name.upper()
     s = SCAFFOLDS[kind]
-    module_id = f"com.example.{name.replace('_', '-')}"
+    module_id = f"{prefix}.{name.replace('_', '-')}"
     manifest = {
         "schema": 1, "id": module_id, "version": "0.1.0", "kind": kind, "abi": CONFIG.get("abi", 1), "name": name,
-        "description": s["about"], "license": "MIT", "authors": ["you"], "capabilities": list(s["capabilities"]),
+        "description": s["about"], "license": "MIT", "authors": [author], "capabilities": list(s["capabilities"]),
     }
     params = ", ".join(f"{upper}_PARAM_{p}" for p in s["params"])
     enum = f"\nenum {{ {params} }}; /* its parameters: the encoders, blue first */\n" if params else ""

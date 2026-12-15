@@ -15,10 +15,15 @@ clock clicks, an expression changes the core's setting...).
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# Not signed in to the registry: `jimos module new` gives com.example ids, whoever runs this
+os.environ["JIMOS_CONFIG_HOME"] = tempfile.mkdtemp(prefix="jimos-config-")
+os.environ.pop("JIMOS_REGISTRY_TOKEN", None)
 
 ROOT = Path(__file__).resolve().parent.parent
 

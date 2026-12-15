@@ -233,6 +233,14 @@ def main() -> int:
         status, text = run(["yank", "biz.jimos.alice.hum", *r])
         check(status == 1 and "yank ID VERSION" in text, f"yank without a version: {text!r}")
 
+        # identity (jimos module new): the account's own namespace first; None when signed out or no answer
+        os.environ["JIMOS_REGISTRY"] = url
+        check(reg.identity() == ("alice", "biz.jimos.alice"), f"identity: {reg.identity()}")
+        os.environ["JIMOS_REGISTRY"] = "http://127.0.0.1:9"  # nothing listens there
+        check(reg.identity(timeout=1) is None, "identity with no registry answering")
+        del os.environ["JIMOS_REGISTRY"]
+        check(reg.identity() is None, "identity signed out of the default registry")
+
         # JIMOS_REGISTRY_TOKEN over the saved one; logout forgets this registry's token alone
         os.environ["JIMOS_REGISTRY_TOKEN"] = "jimos_" + "Z" * 43
         status, text = run(["whoami", *r])
