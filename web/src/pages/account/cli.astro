@@ -1,0 +1,64 @@
+---
+// /account/cli?code=ABCD-EFGH: `jimos login` waiting for its answer (src/auth/cli.ts). The person checks the code is
+// the one their terminal shows, then approves (the CLI gets a token: publish and yank, their namespaces, a year) or
+// denies. A confirmed email is needed first.
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Field from "@/auth/Field.astro";
+import Button from "@/ui/Button.astro";
+import { answerGrant, grantByCode } from "@/auth/cli.ts";
+import { normalUserCode } from "@/auth/checks.ts";
+import { field, guard, posted } from "@/auth/guard.ts";
+import { HttpError } from "@/registry/http.ts";
+
+export const prerender = false;
+
+const who = await guard(Astro);
+if (who instanceof Response) return who;
+let error: string | null = null, said: string | null = null;
+let code = normalUserCode(Astro.url.searchParams.get("code") ?? "");
+try {
+  const post = await posted(Astro);
+  if (post) {
+    code = normalUserCode(field(post.form, "code", 12));
+    if (!code) throw new HttpError(400, "a code is eight letters, as the terminal shows it");
+    if (post.action === "approve" || post.action === "deny") {
+      if (post.action === "approve" && !who.verified) throw new HttpError(403, "confirm your email first (your account page sends the link)");
+      await answerGrant(env.DB, who, code, post.action === "approve");
+      said = post.action === "approve" ? "Approved. Your terminal has its token: you can close this page." : "Denied. Nothing was given.";
+    }
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const grant = code && !said ? await grantByCode(env.DB, code) : null;
+const open = grant && !grant.approved_at && !grant.denied_at && Date.parse(grant.expires_at) > Date.now();
+if (code && !said && !open && !error) error = "That code isn't waiting: it expired or was answered. Run jimos login again.";
+---
+<Card title="Sign in the CLI" error={error} said={said}>
+  {!said && (open ? (
+    <form method="post">
+      <p class="mb-4">A computer asks to publish and yank modules as <strong class="text-bright">{who.login}</strong>:</p>
+      <dl class="mb-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 border-2 border-line p-4">
+        <dt class="font-px text-px2 text-dim">CODE</dt><dd class="font-px text-px3 text-orange">{grant!.user_code}</dd>
+        <dt class="font-px text-px2 text-dim">COMPUTER</dt><dd>{grant!.name}</dd>
+        <dt class="font-px text-px2 text-dim">FOR</dt><dd>{who.namespaces.map((p) => `${p}.*`).join(", ") || "no namespaces yet"}, a year</dd>
+      </dl>
+      <p class="mb-6 text-sm">Only approve if the code matches your terminal and you just ran <code>jimos login</code>.</p>
+      <input type="hidden" name="code" value={grant!.user_code} />
+      <div class="flex gap-3">
+        <Button name="action" value="approve">APPROVE ▶</Button>
+        <Button variant="back" name="action" value="deny">DENY</Button>
+      </div>
+    </form>
+  ) : (
+    <form method="post">
+      <p class="mb-4">Enter the code <code>jimos login</code> printed.</p>
+      <Field label="Code" name="code" required maxlength={12} autocomplete="off" autofocus />
+      <Button name="action" value="look">NEXT ▶</Button>
+    </form>
+  ))}
+  {said && <Button variant="quiet" href="/account/">YOUR ACCOUNT ▶</Button>}
+</Card>

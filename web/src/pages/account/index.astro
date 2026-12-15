@@ -1,6 +1,7 @@
 ---
-// /account/: the signed-in developer's own page (ADR 0023): their namespaces, their API tokens (made here, shown once;
-// revoked here), and signing out. The CLI publishes with a token from here: `npm run registry -- login`.
+// /account/: the signed-in developer's own page (ADR 0023, ADR 0024): their email (confirmed or not), their namespaces,
+// their API tokens (`jimos login` makes one; or made here, shown once; revoked here), their password, the second factor
+// (TOTP: anyone may turn it on; an admin's powers need it), and signing out.
 import { env } from "cloudflare:workers";
 import Base from "@/ui/Base.astro";
 import Badge from "@/ui/Badge.astro";
@@ -10,17 +11,25 @@ import { HttpError } from "@/registry/http.ts";
 import { SCOPES } from "@/registry/auth.ts";
 import { createToken, listTokens, revokeToken } from "@/registry/tokens.ts";
 import { h2, head, input, row, small, table, when } from "@/admin/table.ts";
+import { account, changeEmail, changePassword, sendVerify, totpBegin, totpConfirm, totpOff } from "@/auth/accounts.ts";
+import { otpauthUrl } from "@/auth/totp.ts";
+import { renderSVG } from "uqr";
 
 export const prerender = false;
 
 const who = await guard(Astro);
 if (who instanceof Response) return who;
-let error: string | null = null, made: Awaited<ReturnType<typeof createToken>> | null = null, said: string | null = null;
+let error: string | null = Astro.url.searchParams.get("error")?.slice(0, 200) ?? null;
+let said: string | null = Astro.url.searchParams.get("done")?.slice(0, 200) ?? null;
+let made: Awaited<ReturnType<typeof createToken>> | null = null, enrolling: string | null = null;
+const db = env.DB, request = Astro.request;
 try {
   const post = await posted(Astro);
   if (post) {
     const { form, action } = post;
+    const password = (name: string) => String(form.get(name) ?? "").slice(0, 200);
     if (action === "token.create") {
+      if (!who.verified) throw new HttpError(403, "confirm your email first: then tokens, publishing and the CLI");
       const spaces = form.getAll("namespaces").map(String);
       const days = field(form, "days", 4);
       made = await createToken(env.DB, who, { name: field(form, "name", 60), scopes: form.getAll("scopes").map(String),
@@ -28,6 +37,25 @@ try {
     } else if (action === "token.revoke") {
       await revokeToken(env.DB, who, Number(field(form, "token")));
       said = "Token revoked.";
+    } else if (action === "email.resend") {
+      const u = await account(db, who.userId);
+      if (!u?.email || u.email_verified_at) throw new HttpError(400, "there's nothing to confirm");
+      await sendVerify(db, { id: u.id, login: u.login, email: u.email }, Astro.url.origin);
+      said = "Sent: the link works for a day.";
+    } else if (action === "email.change") {
+      await changeEmail(db, request, who.userId, password("password"), field(form, "email", 254));
+      said = "Changed: confirm the new address with the link sent to it.";
+    } else if (action === "password.change") {
+      await changePassword(db, request, who.userId, password("current"), password("password"), who.sessionHash);
+      said = "Password changed. Your other browsers are signed out.";
+    } else if (action === "totp.begin") {
+      enrolling = await totpBegin(db, who.userId);
+    } else if (action === "totp.confirm") {
+      await totpConfirm(db, request, who.userId, field(form, "code", 12));
+      said = who.adminWantsTotp ? "The second factor is on. Sign in again for your admin powers." : "The second factor is on.";
+    } else if (action === "totp.off") {
+      await totpOff(db, request, who.userId, password("password"), field(form, "code", 12));
+      said = "The second factor is off.";
     } else throw new HttpError(400, "no such change");
   }
 } catch (e) {
@@ -36,13 +64,15 @@ try {
   error = e.message;
 }
 const tokens = await listTokens(env.DB, who.userId);
-const origin = Astro.url.origin;
+const me = (await account(db, who.userId))!;
+if (!enrolling && me.totp_secret && !me.totp_at && (Astro.response.status ?? 200) >= 400) enrolling = me.totp_secret; // a wrong code: still setting up
+const qr = enrolling ? renderSVG(otpauthUrl(enrolling, me.login), { border: 2, whiteColor: "#ffffff", blackColor: "#000000" }) : "";
 ---
 <Base title="Account" hidden>
   <div class="mx-auto max-w-[1120px] px-gutter pt-12 pb-16">
     <div class="mb-2 flex flex-wrap items-center gap-4">
       <h1 class="font-px text-px4 text-bright">{who.login.toUpperCase()}</h1>
-      {who.admin && <Badge kind="keeps">ADMIN</Badge>}
+      {(who.admin || who.adminWantsTotp) && <Badge kind="keeps">ADMIN</Badge>}
     </div>
     <div class="mb-8 flex flex-wrap items-center gap-3">
       {who.admin && <Button variant="quiet" href="/admin/">ADMIN ▶</Button>}
@@ -55,14 +85,39 @@ const origin = Astro.url.origin;
       <section class="mb-8 border-2 border-orange p-4" role="status">
         <p class="mb-2 font-px text-px2 text-orange">YOUR NEW TOKEN: SHOWN THIS ONCE</p>
         <pre class="mb-3 overflow-x-auto bg-[#0b0b0b] p-3 select-all"><code>{made.token}</code></pre>
-        <p class="text-sm">Save it for the CLI from a checkout of JimOS (it asks for it, and keeps it in ~/.config/jimos/, readable only by you):</p>
-        <pre class="mt-2 overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> cd web && npm run registry -- login --registry {origin}</code></pre>
+        <p class="text-sm">For CI, or a computer without a browser: give it to the CLI on its standard input.</p>
+        <pre class="mt-2 overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> jimos login --token &lt; token.txt</code></pre>
       </section>
     )}
+
+    <h2 class={h2}>EMAIL</h2>
+    {me.email_verified_at ? (
+      <p class="mb-4"><code>{me.email}</code> <span class="text-green">· confirmed</span></p>
+    ) : (
+      <div class="mb-4 flex flex-wrap items-center gap-4">
+        <p><code>{me.email ?? "none"}</code> <span class="text-orange">· not confirmed yet: publishing, tokens and the CLI wait for it</span></p>
+        {me.email && <form method="post"><input type="hidden" name="action" value="email.resend" />
+          <button class:list={[small, "border-white text-white hover:bg-white/18"]}>SEND THE LINK AGAIN</button></form>}
+      </div>
+    )}
+    <details class="mb-2 max-w-[760px]">
+      <summary class="cursor-pointer text-sm text-dim">Change it</summary>
+      <form method="post" class="mt-3 flex flex-wrap items-end gap-3">
+        <input type="hidden" name="action" value="email.change" />
+        <label class="flex flex-col gap-1 font-px text-px2 text-dim">NEW EMAIL<input name="email" type="email" required maxlength="254" autocomplete="email" class={input} /></label>
+        <label class="flex flex-col gap-1 font-px text-px2 text-dim">PASSWORD<input name="password" type="password" required autocomplete="current-password" class={input} /></label>
+        <Button variant="quiet">CHANGE</Button>
+      </form>
+    </details>
 
     <h2 class={h2}>NAMESPACES</h2>
     <p class="mb-2 max-w-measure">Module ids you may publish under:</p>
     {who.namespaces.length ? <p>{who.namespaces.map((p) => <code class="mr-4">{p}.*</code>)}</p> : <p class="text-dim">None yet.</p>}
+
+    <h2 class={h2}>THE CLI</h2>
+    <p class="mb-2 max-w-measure">Sign the <code>jimos</code> command in from your terminal: it opens this site to approve it, and keeps its token in
+      <code>~/.config/jimos/</code>, readable only by you.</p>
+    <pre class="mb-4 max-w-[760px] overflow-x-auto border-l-4 border-line bg-[#0b0b0b] p-3"><code><span class="text-orange">$</span> jimos login</code></pre>
 
     <h2 class={h2}>TOKENS</h2>
     <p class="mb-4 max-w-measure">A token lets the CLI publish and yank for you. Give each machine its own, with only what it needs; the registry keeps only its SHA-256.</p>
@@ -87,7 +142,7 @@ const origin = Astro.url.origin;
         </table>
       </div>
     )}
-    <form method="post" class="flex max-w-[760px] flex-col gap-4 border-2 border-line p-4">
+    {who.verified && <form method="post" class="flex max-w-[760px] flex-col gap-4 border-2 border-line p-4">
       <input type="hidden" name="action" value="token.create" />
       <p class="font-px text-px2 text-bright">A NEW TOKEN</p>
       <label class="flex flex-col gap-1 font-px text-px2 text-dim">NAME
@@ -103,6 +158,52 @@ const origin = Astro.url.origin;
       <label class="flex flex-col gap-1 font-px text-px2 text-dim">EXPIRES AFTER (DAYS, 1 TO 366; EMPTY: NEVER)
         <input name="days" type="number" min="1" max="366" value="90" class:list={[input, "w-[120px]"]} /></label>
       <div><Button>MAKE IT ▶</Button></div>
+    </form>}
+
+    <h2 class={h2}>PASSWORD</h2>
+    <form method="post" class="flex max-w-[760px] flex-wrap items-end gap-3">
+      <input type="hidden" name="action" value="password.change" />
+      <input type="text" name="username" value={me.login} autocomplete="username" hidden />
+      <label class="flex flex-col gap-1 font-px text-px2 text-dim">CURRENT<input name="current" type="password" required autocomplete="current-password" class={input} /></label>
+      <label class="flex flex-col gap-1 font-px text-px2 text-dim">NEW (10+ CHARACTERS)<input name="password" type="password" required minlength="10" maxlength="200" autocomplete="new-password" class={input} /></label>
+      <Button variant="quiet">CHANGE</Button>
     </form>
+
+    <h2 class={h2} id="security">SECOND FACTOR</h2>
+    {me.totp_at ? (
+      <>
+        <p class="mb-4 max-w-measure"><span class="text-green">On</span> since {when(me.totp_at).slice(0, 10)}: signing in asks for a code from your authenticator app.</p>
+        <details class="max-w-[760px]">
+          <summary class="cursor-pointer text-sm text-dim">Turn it off</summary>
+          <form method="post" class="mt-3 flex flex-wrap items-end gap-3">
+            <input type="hidden" name="action" value="totp.off" />
+            <label class="flex flex-col gap-1 font-px text-px2 text-dim">PASSWORD<input name="password" type="password" required autocomplete="current-password" class={input} /></label>
+            <label class="flex flex-col gap-1 font-px text-px2 text-dim">CODE<input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" class:list={[input, "w-[120px]"]} /></label>
+            <Button variant="back">TURN OFF</Button>
+          </form>
+          {who.admin && <p class="mt-2 text-sm text-orange">Off, your admin powers stop until it's on again.</p>}
+        </details>
+      </>
+    ) : enrolling ? (
+      <form method="post" class="flex max-w-[760px] flex-col gap-4 border-2 border-orange p-4">
+        <input type="hidden" name="action" value="totp.confirm" />
+        <p>Scan this with an authenticator app, or type the key in, then enter the code it shows.</p>
+        <div class="flex flex-wrap items-start gap-6">
+          <div class="w-[180px] [&>svg]:block [&>svg]:h-auto [&>svg]:w-full" set:html={qr} />
+          <div class="flex flex-col gap-3">
+            <p class="font-px text-px2 text-dim">KEY</p>
+            <code class="break-all select-all">{enrolling.match(/.{1,4}/g)!.join(" ")}</code>
+            <label class="flex flex-col gap-1 font-px text-px2 text-dim">CODE<input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" class:list={[input, "w-[140px]"]} /></label>
+            <div><Button>TURN ON ▶</Button></div>
+          </div>
+        </div>
+      </form>
+    ) : (
+      <div class="flex max-w-[760px] flex-wrap items-center gap-4">
+        <p class="max-w-measure">{who.adminWantsTotp ? <span class="text-orange">You're an admin: your powers work once this is on.</span>
+          : "A code from an authenticator app, asked for when you sign in."}</p>
+        <form method="post"><input type="hidden" name="action" value="totp.begin" /><Button variant="quiet">SET IT UP</Button></form>
+      </div>
+    )}
   </div>
 </Base>

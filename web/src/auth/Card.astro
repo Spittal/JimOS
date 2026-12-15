@@ -1,0 +1,16 @@
+---
+// The account pages' frame (sign in, sign up, reset, the CLI's approval): a narrow column, a title, what went wrong
+// or what was done, then the form.
+import Base from "@/ui/Base.astro";
+
+interface Props { title: string; error?: string | null; said?: string | null }
+const { title, error, said } = Astro.props;
+---
+<Base title={title} hidden>
+  <div class="mx-auto max-w-[440px] px-gutter pt-16 pb-20">
+    <h1 class="mb-6 font-px text-px4 text-bright">{title.toUpperCase()}</h1>
+    {error && <p class="mb-6 border-2 border-red p-3 text-red" role="alert">{error}</p>}
+    {said && <p class="mb-6 border-2 border-green p-3 text-green" role="status">{said}</p>}
+    <slot />
+  </div>
+</Base>

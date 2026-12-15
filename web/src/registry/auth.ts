@@ -2,13 +2,17 @@
 //   - an API token, `jimos_` and 43 base64url characters (256 random bits), for the CLI: made on /account/ by a
 //     signed-in developer (or by another token with the tokens scope), with scopes and optionally narrower namespaces;
 //     kept in D1 as its SHA-256 only, shown once when made. Sent as `Authorization: Bearer`, never a cookie.
-//   - a signed-in browser (src/auth/): a GitHub account, for /account/ and /admin/. Its forms are checked for their
-//     origin (src/auth/guard.ts); the admin's powers are only there, never a token's.
+//   - a signed-in browser (src/auth/): an account's username and password (and its second factor), for /account/ and
+//     /admin/. Its forms are checked for their origin (src/auth/guard.ts); the admin's powers are only there, never a
+//     token's. The CLI gets its token through one (`jimos login`, src/auth/cli.ts).
 // There is no master key: the Cloudflare account is the way back in (migrations/0003).
 import { origin } from "./events.ts";
 import { HttpError, sha256 } from "./http.ts";
 
 export const SCOPES = ["publish", "yank", "tokens"] as const;
+
+/** The registry's own account: owns org.jimos, and nobody signs in as it. */
+export const SYSTEM_ID = 1;
 export type Scope = (typeof SCOPES)[number];
 
 export interface Principal {

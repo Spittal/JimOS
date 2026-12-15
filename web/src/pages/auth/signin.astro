@@ -1,0 +1,81 @@
+---
+// /auth/signin[?next=/path]: a username (or email) and password, a person's check, then (when the account has it) the
+// second factor's code. Ten tries a minute for an address and for a username (src/auth/limits.ts).
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Field from "@/auth/Field.astro";
+import Turnstile from "@/auth/Turnstile.astro";
+import Button from "@/ui/Button.astro";
+import { account, checkSignIn, signedIn, totpOk } from "@/auth/accounts.ts";
+import { safeNext } from "@/auth/checks.ts";
+import { field, posted } from "@/auth/guard.ts";
+import { human } from "@/auth/human.ts";
+import { ipOf, limit } from "@/auth/limits.ts";
+import { sessionOf, startSession } from "@/auth/session.ts";
+import { HttpError } from "@/registry/http.ts";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Frame-Options", "DENY");
+
+const { request, cookies } = Astro;
+const next = safeNext(Astro.url.searchParams.get("next"));
+let error: string | null = null, step: "password" | "totp" = "password", name = "";
+try {
+  const post = await posted(Astro);
+  if (!post && (await sessionOf(env.DB, request, cookies))) return Astro.redirect(next, 303);
+  if (post?.action === "totp") {
+    step = "totp";
+    const pending = await sessionOf(env.DB, request, cookies, "totp");
+    if (!pending) { step = "password"; throw new HttpError(410, "that took too long: sign in again"); }
+    await limit(`totp:${pending.userId}`);
+    const u = await account(env.DB, pending.userId);
+    if (!u || !(await totpOk(env.DB, u, field(post.form, "code", 12)))) throw new HttpError(403, "that code isn't right");
+    await env.DB.prepare("DELETE FROM sessions WHERE hash = ?").bind(pending.sessionHash).run();
+    await startSession(env.DB, cookies, { id: u.id, login: u.login, admin: u.is_admin === 1 });
+    await signedIn(env.DB, request, u);
+    return Astro.redirect(next, 303);
+  }
+  if (post) {
+    name = field(post.form, "name", 254);
+    await limit(`signin:${ipOf(request)}`, `signin:${name.toLowerCase()}`);
+    if (!(await human(post.form, request))) throw new HttpError(400, "the check that you're a person didn't pass: try again");
+    const r = await checkSignIn(env.DB, name, String(post.form.get("password") ?? ""));
+    if (!r.ok) throw new HttpError(403, r.why);
+    const u = r.account;
+    if (u.totp_at) {
+      await startSession(env.DB, cookies, { id: u.id, login: u.login, admin: false }, "totp");
+      step = "totp";
+    } else {
+      await startSession(env.DB, cookies, { id: u.id, login: u.login, admin: false }); // an admin's powers need TOTP
+      await signedIn(env.DB, request, u);
+      return Astro.redirect(next, 303);
+    }
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+---
+<Card title="Sign in" error={error}>
+  {step === "password" ? (
+    <form method="post">
+      <Field label="Username or email" name="name" value={name} autocomplete="username" required maxlength={254} autofocus />
+      <Field label="Password" name="password" type="password" autocomplete="current-password" required maxlength={200} />
+      <Turnstile />
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <Button>SIGN IN ▶</Button>
+        <a class="text-sm text-dim" href="/auth/forgot">Forgot the password?</a>
+      </div>
+      <p class="mt-10 text-sm text-dim">No account? <a href={`/auth/signup?next=${encodeURIComponent(next)}`}>Make one</a>: it's free, and it's how you publish modules.</p>
+    </form>
+  ) : (
+    <form method="post">
+      <p class="mb-4">Enter the six-digit code from your authenticator app.</p>
+      <Field label="Code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9 ]{6,7}" maxlength={7} autofocus />
+      <Button name="action" value="totp">CONTINUE ▶</Button>
+      <p class="mt-10 text-sm text-dim">Lost the app? An admin can turn the second factor off for you.</p>
+    </form>
+  )}
+</Card>

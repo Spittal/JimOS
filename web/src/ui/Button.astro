@@ -1,7 +1,7 @@
 ---
 // Orange acts (the fourth encoder: the one that opens and confirms); white is the quiet choice; blue goes back.
-interface Props { variant?: "act" | "quiet" | "back"; href?: string; disabled?: boolean }
-const { variant = "act", href, disabled = false } = Astro.props;
+interface Props { variant?: "act" | "quiet" | "back"; href?: string; disabled?: boolean; name?: string; value?: string; type?: "submit" | "button" }
+const { variant = "act", href, disabled = false, ...rest } = Astro.props;
 const Tag = href ? "a" : "button";
 const look = disabled ? "border-dim text-dim cursor-not-allowed" : {
   act: "border-orange bg-orange text-bg hover:border-bright hover:bg-bright",
@@ -10,4 +10,4 @@ const look = disabled ? "border-dim text-dim cursor-not-allowed" : {
 }[variant];
 ---
 <Tag class:list={["inline-flex cursor-pointer items-center gap-2.5 border-2 px-4 py-2 font-px text-px2 no-underline", look]}
-  href={href} disabled={disabled}><slot /></Tag>
+  href={href} disabled={disabled} {...rest}><slot /></Tag>

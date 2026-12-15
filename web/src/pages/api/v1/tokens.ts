@@ -1,4 +1,4 @@
-// The account's API tokens (the tokens scope). Most are made on /account/, signed in with GitHub.
+// The account's API tokens (the tokens scope). Most are made by `jimos login` or on /account/.
 //   GET                                       the tokens: name, hint, scopes, dates; never a token itself
 //   POST { name, scopes, namespaces?, days? } a new token, shown once in the answer
 //   DELETE ?id=N                              revoke one

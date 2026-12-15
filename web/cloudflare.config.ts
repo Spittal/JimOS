@@ -16,11 +16,15 @@ export default defineConfig({
     env: {
       DB: bindings.d1({ name: "jimos-registry", id: DB_ID }),
       FILES: bindings.r2({ name: "jimos-files" }),
-      // Sign in with GitHub (src/auth/, ADR 0023): a GitHub OAuth app's id and secret, one app for jimos.biz and one
-      // for localhost:4321 (an app has one callback). Locally in .dev.vars; on Cloudflare, secrets. Unset, nobody
-      // can sign in, and the rest of the site works.
-      GITHUB_CLIENT_ID: bindings.secret(),
-      GITHUB_CLIENT_SECRET: bindings.secret(),
+      // Accounts (src/auth/, ADR 0024). Email from accounts@jimos.biz: confirming an address, resetting a password.
+      EMAIL: bindings.sendEmail({ allowedSenderAddresses: ["accounts@jimos.biz"] }),
+      // Signing up, signing in, a reset asked for, a CLI starting a login: at most 10 a minute for each key (an
+      // address, a username), counted by each Cloudflare location (src/auth/limits.ts).
+      RATE_AUTH: bindings.rateLimit({ namespace: "1001", simple: { limit: 10, period: 60 } }),
+      // Turnstile on sign-up, sign-in and reset requests: the widget jimos-web (its site key is public; its secret
+      // isn't). Locally, Cloudflare's test keys that always pass (src/auth/human.ts).
+      TURNSTILE_SITE_KEY: bindings.text("0x4AAAAAAGxQAp98kPbkeeuu"),
+      TURNSTILE_SECRET: bindings.secret(),
     },
   },
 });

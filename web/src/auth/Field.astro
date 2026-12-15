@@ -1,0 +1,11 @@
+---
+// A labelled input on the account pages.
+import type { HTMLAttributes } from "astro/types";
+type Props = HTMLAttributes<"input"> & { label: string; name: string; hint?: string };
+const { label, hint, ...attrs } = Astro.props;
+---
+<label class="mb-4 flex flex-col gap-1.5">
+  <span class="font-px text-px2 text-dim">{label.toUpperCase()}</span>
+  <input class="border-2 border-line bg-black px-3 py-2 text-bright placeholder:text-dim focus:border-orange focus:outline-none" {...attrs} />
+  {hint && <span class="text-sm text-dim">{hint}</span>}
+</label>

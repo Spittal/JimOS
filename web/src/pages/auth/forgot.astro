@@ -1,0 +1,42 @@
+---
+// /auth/forgot: a reset link to an account's confirmed address. The answer is the same whether there is one or not.
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Field from "@/auth/Field.astro";
+import Turnstile from "@/auth/Turnstile.astro";
+import Button from "@/ui/Button.astro";
+import { requestReset } from "@/auth/accounts.ts";
+import { field, posted } from "@/auth/guard.ts";
+import { human } from "@/auth/human.ts";
+import { ipOf, limit } from "@/auth/limits.ts";
+import { HttpError } from "@/registry/http.ts";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+
+let error: string | null = null, said: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    const email = field(post.form, "email", 254);
+    await limit(`forgot:${ipOf(Astro.request)}`, `forgot:${email.toLowerCase()}`);
+    if (!(await human(post.form, Astro.request))) throw new HttpError(400, "the check that you're a person didn't pass: try again");
+    await requestReset(env.DB, Astro.request, email);
+    said = "If that address belongs to an account (and is confirmed), a link to reset its password is on its way. It works for an hour.";
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+---
+<Card title="Reset the password" error={error} said={said}>
+  {!said && (
+    <form method="post">
+      <Field label="Your account's email" name="email" type="email" autocomplete="email" required maxlength={254} autofocus />
+      <Turnstile />
+      <Button>SEND THE LINK ▶</Button>
+    </form>
+  )}
+  <p class="mt-10 text-sm text-dim"><a href="/auth/signin">Back to signing in</a></p>
+</Card>

@@ -1,6 +1,6 @@
 // What /admin/ reads and changes (ADR 0023). Every change is the admin's, signed in, and writes its event in the same
 // batch; the log itself is never changed. Nothing here deletes a module, a release or an account.
-import type { Principal } from "../registry/auth.ts";
+import { SYSTEM_ID, type Principal } from "../registry/auth.ts";
 import { event, type Action } from "../registry/events.ts";
 import { HttpError } from "../registry/http.ts";
 import { ID } from "../registry/views.ts";
@@ -25,7 +25,7 @@ export async function stats(db: D1Database): Promise<Stats> {
   const one = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
   const r = await db.batch([
     one(`SELECT count(*) AS users, sum(is_admin) AS admins, sum(suspended_at IS NOT NULL) AS suspended,
-           sum(signed_in_at >= ?) AS signedIn30 FROM users WHERE github_id IS NOT NULL`, d30),
+           sum(signed_in_at >= ?) AS signedIn30 FROM users WHERE id != ${SYSTEM_ID}`, d30),
     one(`SELECT count(*) AS modules, sum(hidden_at IS NOT NULL) AS hidden FROM modules WHERE latest IS NOT NULL`),
     one(`SELECT kind, count(*) AS n FROM modules WHERE latest IS NOT NULL AND hidden_at IS NULL GROUP BY kind ORDER BY n DESC, kind`),
     one(`SELECT count(*) AS releases, sum(yanked) AS yanked, sum(privileged) AS privileged FROM releases WHERE state = 'ready'`),
@@ -92,7 +92,8 @@ export async function actionsSeen(db: D1Database): Promise<string[]> {
 // ---- accounts ----
 
 export interface UserRow {
-  id: number; github_id: number | null; login: string; name: string | null; is_admin: number; created_at: string;
+  id: number; login: string; name: string | null; email: string | null; email_verified_at: string | null;
+  totp_at: string | null; is_admin: number; created_at: string;
   signed_in_at: string | null; suspended_at: string | null; suspended_reason: string | null;
   modules: number; tokens: number;
 }
@@ -100,11 +101,12 @@ export interface UserRow {
 export async function users(db: D1Database, q = ""): Promise<UserRow[]> {
   const like = `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
   const rows = await db.prepare(
-    `SELECT u.*, (SELECT count(*) FROM modules m WHERE m.namespace IN
+    `SELECT u.id, u.login, u.name, u.email, u.email_verified_at, u.totp_at, u.is_admin, u.created_at, u.signed_in_at,
+       u.suspended_at, u.suspended_reason, (SELECT count(*) FROM modules m WHERE m.namespace IN
         (SELECT prefix FROM namespaces WHERE owner_id = u.id UNION SELECT prefix FROM namespace_members WHERE user_id = u.id))
         AS modules,
        (SELECT count(*) FROM tokens t WHERE t.user_id = u.id AND t.revoked_at IS NULL) AS tokens
-     FROM users u WHERE u.login LIKE ?1 ESCAPE '\\' OR u.name LIKE ?1 ESCAPE '\\' ORDER BY u.is_admin DESC, u.login`,
+     FROM users u WHERE u.login LIKE ?1 ESCAPE '\\' OR u.name LIKE ?1 ESCAPE '\\' OR u.email LIKE ?1 ESCAPE '\\' ORDER BY u.is_admin DESC, u.login`,
   ).bind(like).all<UserRow>();
   return rows.results;
 }
@@ -114,10 +116,10 @@ export async function user(db: D1Database, login: string): Promise<UserRow | nul
 }
 
 async function target(db: D1Database, userId: number) {
-  const u = await db.prepare("SELECT id, login, is_admin, suspended_at, github_id FROM users WHERE id = ?").bind(userId)
-    .first<{ id: number; login: string; is_admin: number; suspended_at: string | null; github_id: number | null }>();
+  const u = await db.prepare("SELECT id, login, is_admin, suspended_at, totp_at FROM users WHERE id = ?").bind(userId)
+    .first<{ id: number; login: string; is_admin: number; suspended_at: string | null; totp_at: string | null }>();
   if (!u) throw new HttpError(404, "no such account");
-  if (u.github_id === null) throw new HttpError(400, "the registry's own account isn't one anyone signs in as");
+  if (u.id === SYSTEM_ID) throw new HttpError(400, "the registry's own account isn't one anyone signs in as");
   return u;
 }
 
@@ -143,6 +145,19 @@ export async function suspend(db: D1Database, who: Principal, userId: number, re
       .bind(suspended ? reason : null, u.id),
     endSessionsOf(db, u.id),
     event(db, who, suspended ? "user.suspend" : "user.restore", ["user", u.id], { login: u.login, ...(reason ? { reason } : {}) }),
+  ]);
+}
+
+/** Turn off someone's second factor: they lost the app. They sign in with the password alone, then turn it on again. */
+export async function clearTotp(db: D1Database, who: Principal, userId: number, reason: string) {
+  const u = await target(db, userId);
+  if (!u.totp_at) return;
+  if (u.id === who.userId) throw new HttpError(400, "another admin turns yours off: you can't lock yourself out here");
+  if (!reason) throw new HttpError(400, "say why: the reason is kept in the log");
+  await db.batch([
+    db.prepare("UPDATE users SET totp_at = NULL, totp_secret = NULL, totp_step = NULL WHERE id = ?").bind(u.id),
+    endSessionsOf(db, u.id),
+    event(db, who, "user.totp.clear", ["user", u.id], { login: u.login, reason }),
   ]);
 }
 

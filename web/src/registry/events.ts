@@ -1,4 +1,4 @@
-// The registry's log (ADR 0023; migrations/0003's comment has the vocabulary): one row a change, in the same D1 batch
+// The registry's log (ADR 0023, ADR 0024; migrations/0003's comment has the vocabulary, 0004 adds accounts' own): one row a change, in the same D1 batch
 // as the change, so a change without its event can't happen. Never updated or deleted (triggers refuse it).
 import type { Principal } from "./auth.ts";
 
@@ -6,6 +6,9 @@ export const ACTIONS = [
   "release.publish", "release.yank", "release.unyank",
   "module.hide", "module.show", "module.edit",
   "user.create", "user.signin", "user.signout", "user.admin.grant", "user.admin.revoke", "user.suspend", "user.restore",
+  "user.email.verify", "user.email.change", "user.password.change", "user.password.reset",
+  "user.totp.enable", "user.totp.disable", "user.totp.clear",
+  "cli.approve", "cli.deny",
   "token.create", "token.revoke",
   "namespace.reserve", "namespace.transfer", "namespace.member.add", "namespace.member.remove",
 ] as const;

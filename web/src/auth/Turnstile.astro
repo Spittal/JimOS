@@ -1,0 +1,6 @@
+---
+// Turnstile's check, in a form (src/auth/human.ts reads its answer).
+import { siteKey } from "./human.ts";
+---
+<div class="cf-turnstile mb-4 min-h-[65px]" data-sitekey={siteKey()} data-theme="dark"></div>
+<script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>

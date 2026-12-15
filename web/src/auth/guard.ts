@@ -5,10 +5,9 @@
 // on on-demand pages, and this one: a change is made only when the request says it came from this site's own page.
 import type { AstroGlobal } from "astro";
 import { env } from "cloudflare:workers";
-import type { Principal } from "../registry/auth.ts";
 import { HttpError } from "../registry/http.ts";
 import { sameSite } from "./checks.ts";
-import { sessionOf } from "./session.ts";
+import { sessionOf, type WebPrincipal } from "./session.ts";
 
 export { sameSite };
 
@@ -18,13 +17,17 @@ export function signInUrl(url: URL): string {
   return `/auth/signin?next=${encodeURIComponent(url.pathname + url.search)}`;
 }
 
-/** The signed-in principal; or a redirect to sign in; or, for an admin page and someone who isn't, a 404. */
-export async function guard(ctx: Ctx, need: "user" | "admin" = "user"): Promise<Principal | Response> {
+/** The signed-in principal; or a redirect to sign in; or, for an admin page and someone who isn't, a 404 (and an
+ * admin without the second factor, to /account/ to turn it on). */
+export async function guard(ctx: Ctx, need: "user" | "admin" = "user"): Promise<WebPrincipal | Response> {
   ctx.response.headers.set("Cache-Control", "no-store");
   ctx.response.headers.set("X-Frame-Options", "DENY");
   ctx.response.headers.set("Referrer-Policy", "same-origin");
   const who = await sessionOf(env.DB, ctx.request, ctx.cookies);
   if (!who) return ctx.redirect(signInUrl(ctx.url), 303);
+  if (need === "admin" && who.adminWantsTotp) {
+    return ctx.redirect(`/account/?error=${encodeURIComponent("Turn on the second factor: an admin's powers need it.")}#security`, 303);
+  }
   if (need === "admin" && !who.admin) return new Response("not found\n", { status: 404, headers: { "Content-Type": "text/plain" } });
   return who;
 }

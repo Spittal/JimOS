@@ -1,6 +1,6 @@
 ---
-// /admin/namespaces/: the id prefixes and who may publish under them: an owner and members. A GitHub account's own
-// (io.github.<login>) is made at its first sign-in; the rest an admin reserves here.
+// /admin/namespaces/: the id prefixes and who may publish under them: an owner and members. An account's own
+// (biz.jimos.<username>) is made at sign-up; the rest an admin reserves here.
 import { env } from "cloudflare:workers";
 import AdminLayout from "@/admin/AdminLayout.astro";
 import Badge from "@/ui/Badge.astro";
@@ -82,7 +82,7 @@ const list = await namespaces(env.DB);
   <form method="post" class="flex flex-wrap items-end gap-3">
     <input type="hidden" name="action" value="reserve" />
     <label class="flex flex-col gap-1 font-px text-px2 text-dim">NAMESPACE<input name="prefix" required placeholder="org.example" class={input} /></label>
-    <label class="flex flex-col gap-1 font-px text-px2 text-dim">OWNER<input name="login" required placeholder="their GitHub login" class={input} /></label>
+    <label class="flex flex-col gap-1 font-px text-px2 text-dim">OWNER<input name="login" required placeholder="their username" class={input} /></label>
     <Button>RESERVE ▶</Button>
   </form>
   <p class="mt-2 text-sm text-dim">The owner signs in once first. For a domain's namespace, check they hold the domain.</p>

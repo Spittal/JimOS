@@ -1,5 +1,6 @@
 ---
 // /admin/users/: every account, admins first.
+import { SYSTEM_ID } from "@/registry/auth.ts";
 import { env } from "cloudflare:workers";
 import AdminLayout from "@/admin/AdminLayout.astro";
 import Badge from "@/ui/Badge.astro";
@@ -17,11 +18,11 @@ const list = await users(env.DB, q);
 <AdminLayout title="Users">
   <h1 class={h1}>USERS</h1>
   <form method="get" class="mb-6 flex" role="search">
-    <input name="q" value={q} placeholder="SEARCH LOGINS AND NAMES" class:list={[input, "w-full max-w-[420px] font-px text-px2"]} />
+    <input name="q" value={q} placeholder="SEARCH LOGINS AND EMAILS" class:list={[input, "w-full max-w-[420px] font-px text-px2"]} />
   </form>
   <div class="overflow-x-auto">
     <table class:list={[table, "min-w-[760px]"]}>
-      <thead><tr class={head}><th>LOGIN</th><th>NAME</th><th>MODULES</th><th>TOKENS</th><th>JOINED</th><th>LAST SIGN-IN</th></tr></thead>
+      <thead><tr class={head}><th>LOGIN</th><th>EMAIL</th><th>MODULES</th><th>TOKENS</th><th>JOINED</th><th>LAST SIGN-IN</th></tr></thead>
       <tbody>
         {list.map((u) => (
           <tr class:list={[row, u.suspended_at && "text-dim"]}>
@@ -29,9 +30,9 @@ const list = await users(env.DB, q);
               <a href={`/admin/users/${u.id}/`}>{u.login}</a>
               {u.is_admin === 1 && <span class="ml-2"><Badge kind="keeps">ADMIN</Badge></span>}
               {u.suspended_at && <span class="ml-2"><Badge kind="privileged">SUSPENDED</Badge></span>}
-              {u.github_id === null && <span class="ml-2"><Badge>REGISTRY</Badge></span>}
+              {u.id === SYSTEM_ID && <span class="ml-2"><Badge>REGISTRY</Badge></span>}
             </td>
-            <td>{u.name}</td>
+            <td>{u.email}{u.email && !u.email_verified_at && <span class="text-dim"> · unconfirmed</span>}</td>
             <td>{u.modules}</td>
             <td>{u.tokens}</td>
             <td class="whitespace-nowrap text-dim">{u.created_at.slice(0, 10)}</td>

@@ -1,0 +1,42 @@
+---
+// /auth/reset?token=: the emailed link's form: a new password. Every browser of the account signs in again.
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Field from "@/auth/Field.astro";
+import Button from "@/ui/Button.astro";
+import { linkGood, resetPassword } from "@/auth/accounts.ts";
+import { posted } from "@/auth/guard.ts";
+import { HttpError } from "@/registry/http.ts";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+
+const token = Astro.url.searchParams.get("token") ?? "";
+let error: string | null = null, said: string | null = null;
+try {
+  const post = await posted(Astro);
+  if (post) {
+    await resetPassword(env.DB, Astro.request, token, String(post.form.get("password") ?? ""));
+    said = "Your password is changed. Sign in with it.";
+  } else if (!(await linkGood(env.DB, token, "reset"))) {
+    throw new HttpError(410, "that link is used or too old: ask for another");
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+const open = !said && Astro.response.status !== 410;
+---
+<Card title="A new password" error={error} said={said}>
+  {open && (
+    <form method="post">
+      <Field label="New password" name="password" type="password" autocomplete="new-password" required minlength={10} maxlength={200}
+        autofocus hint="At least 10 characters. A long phrase is best." />
+      <Button>SET IT ▶</Button>
+    </form>
+  )}
+  {said && <Button href="/auth/signin">SIGN IN ▶</Button>}
+  {Astro.response.status === 410 && <Button href="/auth/forgot">ASK FOR ANOTHER ▶</Button>}
+</Card>

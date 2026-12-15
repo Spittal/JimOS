@@ -6,12 +6,12 @@ import AdminLayout from "@/admin/AdminLayout.astro";
 import Badge from "@/ui/Badge.astro";
 import Button from "@/ui/Button.astro";
 import EventTable from "@/admin/EventTable.astro";
-import { events, modules, setAdmin, suspend, users } from "@/admin/data.ts";
+import { clearTotp, events, modules, setAdmin, suspend, users } from "@/admin/data.ts";
 import { done, field, guard, posted } from "@/auth/guard.ts";
-import { namespacesOf } from "@/registry/auth.ts";
+import { namespacesOf, SYSTEM_ID } from "@/registry/auth.ts";
 import { HttpError } from "@/registry/http.ts";
 import { listTokens, revokeToken } from "@/registry/tokens.ts";
-import { h1, h2, head, input, row, small, table, when } from "@/admin/table.ts";
+import { h2, head, input, row, small, table, when } from "@/admin/table.ts";
 
 export const prerender = false;
 
@@ -26,9 +26,11 @@ try {
     if (action === "admin.grant" || action === "admin.revoke") await setAdmin(env.DB, who, id, action === "admin.grant");
     else if (action === "suspend" || action === "restore") await suspend(env.DB, who, id, field(form, "reason"), action === "suspend");
     else if (action === "token.revoke") await revokeToken(env.DB, who, Number(field(form, "token")));
+    else if (action === "totp.clear") await clearTotp(env.DB, who, id, field(form, "reason"));
     else throw new HttpError(400, "no such change");
     return done(Astro, { "admin.grant": "Made an admin.", "admin.revoke": "No longer an admin.", suspend: "Suspended: signed out, tokens stopped.",
-      restore: "Restored.", "token.revoke": "Token revoked." }[action]!);
+      restore: "Restored.", "token.revoke": "Token revoked.",
+      "totp.clear": "Second factor off: they sign in with the password, then turn it on again." }[action]!);
   }
 } catch (e) {
   if (!(e instanceof HttpError)) throw e;
@@ -41,7 +43,7 @@ const [spaces, tokens, history, all] = await Promise.all([namespacesOf(env.DB, i
   events(env.DB, { actor: u.login }, 50), modules(env.DB)]);
 const theirs = all.filter((m) => spaces.includes(m.namespace));
 const me = u.id === who.userId;
-const system = u.github_id === null;
+const system = u.id === SYSTEM_ID;
 ---
 <AdminLayout title={u.login} error={error}>
   <div class="mb-6"><Button variant="back" href="/admin/users/">◀ USERS</Button></div>
@@ -53,7 +55,8 @@ const system = u.github_id === null;
   </div>
   <dl class="mb-8 grid max-w-[640px] grid-cols-[160px_1fr] gap-x-4 gap-y-1 text-sm [&>dt]:text-dim">
     {u.name && <><dt>NAME</dt><dd>{u.name}</dd></>}
-    <dt>GITHUB</dt><dd>{system ? "none: the registry's own account" : <a href={`https://github.com/${u.login}`}>github.com/{u.login}</a>}</dd>
+    <dt>EMAIL</dt><dd>{system ? "none: the registry's own account" : u.email ? <>{u.email} <span class="text-dim">{u.email_verified_at ? "· confirmed" : "· unconfirmed"}</span></> : "none"}</dd>
+    <dt>SECOND FACTOR</dt><dd>{u.totp_at ? `on since ${when(u.totp_at).slice(0, 10)}` : "off"}{u.is_admin === 1 && !u.totp_at && <span class="text-orange"> · their admin powers wait for it</span>}</dd>
     <dt>JOINED</dt><dd>{when(u.created_at)}</dd>
     <dt>LAST SIGN-IN</dt><dd>{when(u.signed_in_at) || "never"}</dd>
     {u.suspended_at && <><dt>SUSPENDED</dt><dd class="text-red">{when(u.suspended_at)}: {u.suspended_reason}</dd></>}
@@ -67,6 +70,13 @@ const system = u.github_id === null;
         <Button variant="quiet" disabled={u.is_admin === 1 && me}>{u.is_admin === 1 ? "TAKE ADMIN AWAY" : "MAKE ADMIN"}</Button>
         {me && u.is_admin === 1 && <p class="mt-2 text-xs text-dim">Another admin takes yours away.</p>}
       </form>
+      {u.totp_at && !me && (
+        <form method="post" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="action" value="totp.clear" />
+          <input name="reason" required maxlength="200" placeholder="why (they lost the app?)" class={input} />
+          <button class:list={[small, "border-white py-2 text-white hover:bg-white/18"]}>TURN THEIR SECOND FACTOR OFF</button>
+        </form>
+      )}
       {u.suspended_at ? (
         <form method="post"><input type="hidden" name="action" value="restore" /><Button variant="quiet">RESTORE</Button></form>
       ) : !me && (

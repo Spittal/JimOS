@@ -1,0 +1,52 @@
+---
+// /auth/signup: a username, an email and a password; the account and its namespace (biz.jimos.<username>) are made at
+// once, signed in, and a link to confirm the address is sent (publishing waits for it).
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Field from "@/auth/Field.astro";
+import Turnstile from "@/auth/Turnstile.astro";
+import Button from "@/ui/Button.astro";
+import { signUp } from "@/auth/accounts.ts";
+import { safeNext } from "@/auth/checks.ts";
+import { field, posted } from "@/auth/guard.ts";
+import { human } from "@/auth/human.ts";
+import { ipOf, limit } from "@/auth/limits.ts";
+import { startSession } from "@/auth/session.ts";
+import { HttpError } from "@/registry/http.ts";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Frame-Options", "DENY");
+
+const next = safeNext(Astro.url.searchParams.get("next"));
+let error: string | null = null, username = "", email = "";
+try {
+  const post = await posted(Astro);
+  if (post) {
+    username = field(post.form, "username", 32).toLowerCase();
+    email = field(post.form, "email", 254);
+    await limit(`signup:${ipOf(Astro.request)}`);
+    if (!(await human(post.form, Astro.request))) throw new HttpError(400, "the check that you're a person didn't pass: try again");
+    const u = await signUp(env.DB, Astro.request, { username, email, password: String(post.form.get("password") ?? "") });
+    await startSession(env.DB, Astro.cookies, u);
+    return Astro.redirect(`/account/?done=${encodeURIComponent("Welcome! Check your email for the link that confirms it.")}`, 303);
+  }
+} catch (e) {
+  if (!(e instanceof HttpError)) throw e;
+  Astro.response.status = e.status;
+  error = e.message;
+}
+---
+<Card title="Make an account" error={error}>
+  <form method="post">
+    <Field label="Username" name="username" value={username} autocomplete="username" required minlength={3} maxlength={32}
+      pattern="[a-z0-9][a-z0-9\-]{1,30}[a-z0-9]" autofocus hint="Lower-case letters, digits and hyphens. Your modules' ids start with biz.jimos.<username>." />
+    <Field label="Email" name="email" type="email" value={email} autocomplete="email" required maxlength={254}
+      hint="For confirming it's you and resetting the password. Never shown, never shared." />
+    <Field label="Password" name="password" type="password" autocomplete="new-password" required minlength={10} maxlength={200}
+      hint="At least 10 characters. A long phrase is best." />
+    <Turnstile />
+    <Button>MAKE IT ▶</Button>
+    <p class="mt-10 text-sm text-dim">Have one? <a href={`/auth/signin?next=${encodeURIComponent(next)}`}>Sign in</a>.</p>
+  </form>
+</Card>

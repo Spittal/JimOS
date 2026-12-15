@@ -1,0 +1,18 @@
+---
+// /auth/verify?token=: the link in the sign-up email (or a changed address's) confirms the address, once.
+import { env } from "cloudflare:workers";
+import Card from "@/auth/Card.astro";
+import Button from "@/ui/Button.astro";
+import { verifyEmail } from "@/auth/accounts.ts";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+
+const login = await verifyEmail(env.DB, Astro.request, Astro.url.searchParams.get("token") ?? "");
+if (!login) Astro.response.status = 410;
+---
+<Card title="Email" said={login ? `Confirmed: ${login}'s address is checked.` : null}
+  error={login ? null : "That link is used, too old, or for an address the account no longer has. Send another from your account page."}>
+  <Button href="/account/">YOUR ACCOUNT ▶</Button>
+</Card>
