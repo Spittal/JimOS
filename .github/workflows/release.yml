@@ -31,7 +31,7 @@ jobs:
         include:
           # The oldest of each kept: a package runs on that system or newer (Linux: glibc 2.35; the Mac's toolchain
           # is built for macOS 13, tools/bootstrap-toolchain.sh)
-          - { machine: macos-arm64, runner: macos-14 }
+          - { machine: macos-arm64, runner: macos-15 }
           - { machine: linux-x64, runner: ubuntu-22.04 }
           - { machine: linux-arm64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
