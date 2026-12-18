@@ -36,7 +36,42 @@ def load() -> ctypes.CDLL:
                 return ctypes.CDLL(path)
             except OSError:
                 pass
-    sys.exit("libusb-1.0 not found (brew install libusb)")
+    sys.exit("libusb-1.0 not found (macOS: brew install libusb; Linux and WSL2: sudo apt install libusb-1.0-0)")
+
+
+# Linux opens a USB device for root only unless a udev rule says otherwise. This one: the JimOS device (its
+# manufacturer string too, as 1209:0001 is pid.codes' shared test id), for the user at the seat (uaccess) and the
+# plugdev group (WSL2 has no seat; Ubuntu's first user is in plugdev).
+UDEV_RULE = (f'SUBSYSTEM=="usb", ATTR{{idVendor}}=="{VENDOR:04x}", ATTR{{idProduct}}=="{PRODUCT:04x}", '
+             'ATTR{manufacturer}=="JimOS", MODE="0660", GROUP="plugdev", TAG+="uaccess"')
+UDEV_FILE = "/etc/udev/rules.d/70-jimos.rules"
+
+
+def linux_hint() -> str:
+    """Why a unit isn't opened, on Linux and WSL2: on the bus but not ours to open (the udev rule), or not on the bus
+    (in WSL2: not attached by usbipd). Nothing elsewhere."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    on_bus = False
+    for dev in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            if ((dev / "idVendor").read_text().strip(), (dev / "idProduct").read_text().strip()) == \
+                    (f"{VENDOR:04x}", f"{PRODUCT:04x}"):
+                on_bus = True
+        except OSError:
+            pass
+    if on_bus:
+        return (f"\nThe unit is on USB, but this user may not open it: add the udev rule, once, then replug it:\n"
+                f"  echo '{UDEV_RULE}' | sudo tee {UDEV_FILE}\n"
+                f"  sudo udevadm control --reload-rules && sudo udevadm trigger")
+    try:
+        wsl = "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        wsl = False
+    if wsl:
+        return ("\nIn WSL2 the unit is reached through usbipd-win: in Windows' PowerShell, `usbipd list`, then "
+                "`usbipd attach --wsl --auto-attach --busid BUSID` (docs/modules.md, Windows)")
+    return ""
 
 
 class Device:
@@ -56,7 +91,7 @@ class Device:
             sys.exit("libusb_init failed")
         self.handle = lib.libusb_open_device_with_vid_pid(self.ctx, VENDOR, PRODUCT)
         if not self.handle:
-            sys.exit(f"no JimOS device ({VENDOR:04x}:{PRODUCT:04x}) found")
+            sys.exit(f"no JimOS device ({VENDOR:04x}:{PRODUCT:04x}) found" + linux_hint())
 
     def speed(self) -> str:
         """The speed the bus negotiated with the unit: "high", "full", "low", "super" or "unknown" (reads only)."""

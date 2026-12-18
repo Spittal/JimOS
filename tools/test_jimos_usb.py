@@ -469,5 +469,30 @@ old_image = bytes((0, 7)) + b"o" * 61  # before E266 a reply held 61 characters 
 check(loader.reply_text(lambda request, at: check(False, "an older image asked twice") or b"", old_image) == "o" * 61,
       "module push, an older image's answer")
 
+# Linux and WSL2: why a unit isn't opened (op1_usb.linux_hint), against a fake /sys and /proc/version.
+usb = load("op1_usb")
+real_path, real_platform = usb.Path, usb.sys.platform
+with tempfile.TemporaryDirectory() as root:
+    def under_root(p: str = "", *rest) -> Path:
+        return real_path(root) / str(p).lstrip("/")
+    usb.Path = under_root
+    usb.sys = types.SimpleNamespace(**{**vars(sys), "platform": "linux"})
+    (real_path(root) / "proc").mkdir()
+    (real_path(root) / "proc/version").write_text("Linux version 6.8.0-generic")
+    check(usb.linux_hint() == "", "linux, no unit: nothing to add")
+    unit = real_path(root) / "sys/bus/usb/devices/1-2"
+    unit.mkdir(parents=True)
+    (unit / "idVendor").write_text("1209\n")
+    (unit / "idProduct").write_text("0001\n")
+    hint = usb.linux_hint()
+    check("sudo tee /etc/udev/rules.d/70-jimos.rules" in hint and 'ATTR{manufacturer}=="JimOS"' in hint,
+          f"linux, the unit on the bus: the udev rule: {hint!r}")
+    (unit / "idProduct").write_text("0002\n")
+    (real_path(root) / "proc/version").write_text("Linux version 6.6.87.2-microsoft-standard-WSL2")
+    check("usbipd attach --wsl" in usb.linux_hint(), "WSL2, no unit: usbipd")
+    usb.sys = types.SimpleNamespace(**{**vars(sys), "platform": "darwin"})
+    check(usb.linux_hint() == "", "macOS: nothing to add")
+usb.Path, usb.sys = real_path, sys
+
 print(f"jimos usb: {failures} failures")
 sys.exit(1 if failures else 0)

@@ -41,8 +41,33 @@ and puts `jimos` in `~/.local/bin` (nothing else is written):
 curl -fsSL https://jimos.biz/install | sh
 ```
 
-On Windows, use WSL2 (Ubuntu) and either of the above: the Linux SDK runs there as it does on Linux; the unit
-reaches it over USB through usbipd-win (ADR 0025). Or unpack a download anywhere and run its `bin/jimos`.
+Or unpack a download anywhere and run its `bin/jimos`.
+
+**On Linux,** first `sudo apt install build-essential python3 libusb-1.0-0` (or your distribution's packages). Linux
+lets only root open a USB device until a udev rule says otherwise. Add JimOS's rule once, then replug the unit:
+
+```sh
+sudo tee /etc/udev/rules.d/70-jimos.rules <<'EOF'
+SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", ATTR{manufacturer}=="JimOS", \
+  MODE="0660", GROUP="plugdev", TAG+="uaccess"
+EOF
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+`jimos` prints the rule when it sees the unit but may not open it. The rule gives the unit to the user at the
+computer (`uaccess`) and to the `plugdev` group.
+
+**On Windows,** use WSL2 (ADR 0025): the Linux SDK runs there as it does on Linux.
+1. In PowerShell as administrator: `wsl --install -d Ubuntu`, then restart. Then, in Ubuntu, everything under
+   "On Linux" above, and either install command. Keep your modules in Ubuntu's home (`~/`), not under `/mnt/c`.
+2. The unit reaches WSL2 through usbipd-win. In PowerShell: `winget install usbipd`, once. With the unit plugged in
+   and running JimOS, `usbipd list` shows it (1209:0001); as administrator, `usbipd bind --busid BUSID`, once.
+3. Each session: `usbipd attach --wsl --auto-attach --busid BUSID`, left running in its window. The unit leaves USB
+   and comes back whenever it restarts (`jimos run`, a crash, switching it off and on), and `--auto-attach` hands
+   it to WSL2 again each time.
+
+`jimos` in WSL2 says so when the unit isn't attached. A native Windows SDK is planned (ADR 0025), not made.
+
 Someone with a JimOS checkout makes one:
 
 ```sh
@@ -138,7 +163,7 @@ jimos module remove com.example.hum --target device
 
 `build` checks the manifest against your descriptor, compiles for the Blackfin, links against the export table alone
 and measures the stack; it refuses with the reason ("The rules", below). `push` and `install` build the folder
-first. The unit's commands need libusb (on a Mac `brew install libusb`; on Linux the libusb-1.0 package) and a unit
+first. The unit's commands need libusb (on a Mac `brew install libusb`; on Linux and WSL2 step 1's) and a unit
 running JimOS, plugged in by USB. In a checkout: `./jimos module push ~/hum --target device`, `./jimos log`...
 
 **6. Make it yours.**
