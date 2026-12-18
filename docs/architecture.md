@@ -146,6 +146,15 @@ because stalls are invisible here: run it on the unit in a real workload and rea
 `jimos perf capture` (E373). Today's one kernel is the FFT's stages
 (`core/dsp/src/bfin/fft_pass.S`).
 
+Hand-written assembly also keeps rules that a script checks (`tools/check_asm.py`, in `jimos check` and
+`jimos module build`; issue #118). Each routine declares itself in a comment
+(`@jim-asm symbol=... stack=... reference=... test=...`) and has a C reference that a test compares it with, bit for
+bit, in the Blackfin simulator. On every path to `RTS` it leaves R4-R7, P3-P5, FP and RETS as it found them, every
+`L` register zero, no hardware loop armed, and `ASTAT`'s rounding mode unchanged. It uses no system instructions,
+registers or memory-mapped register constants, moves SP only by push, pop, `LINK` and `SP += constant` (never past
+its declared stack), and keeps to `.text` and `.rodata`. The system code (`crt0.S`, `crash_entry.S`,
+`isolate_entry.S`) is exempt by path.
+
 ## Decisions
 
 Recorded as [GitHub issues labelled `decision`](https://github.com/Spittal/JimOS/issues?q=label%3Adecision), titled

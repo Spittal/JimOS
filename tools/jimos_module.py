@@ -386,7 +386,9 @@ def cmd_build(args: list[str]) -> int:
     say("the stack's worst case with it (issue #34)")
     if run([sys.executable, "-I", str(ROOT / "tools" / "check_stack.py"), str(BFIN)], quiet=False) != 0:
         return 1
-    # The assembly rules (issue #118) join here once their checker exists.
+    say("hand-written assembly's rules (issue #118)")
+    if run([sys.executable, "-I", str(ROOT / "tools" / "check_asm.py"), str(folder)], quiet=False) != 0:
+        return 1
     m = manifest(folder)
     d = descriptors()[folder.name]
     OUT.mkdir(parents=True, exist_ok=True)

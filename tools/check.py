@@ -3,9 +3,9 @@
 
   jimos check            before every commit: the core's checks, always, and anything else only when what it reads
                          changed since it last passed (tools/check_changed.py).
-                         Always: the safety scan, layering, the generated tables, the Mac build, the core's C tests and
-                         sessions (on the test modules), every manifest against its module, the Blackfin build, the
-                         export table, the L1 budget, the stack.
+                         Always: the safety scan, layering, the assembly rules, the generated tables, the Mac build,
+                         the core's C tests and sessions (on the test modules), every manifest against its module, the
+                         Blackfin build, the export table, the L1 budget, the stack.
                          When changed: a module's own tests and sessions (its folder), the scaffold's tests and the SDK
                          alone (the tools, the core, the simulator), the safety scanner's self-test and the unit's
                          claim's tests (their tools), the module author's commands, the website (web/).
@@ -94,6 +94,10 @@ def main(args: list[str]) -> int:
 
     say("module layering (docs/architecture.md)")
     tool("check_layers")
+
+    say("hand-written assembly's rules (issue #118)")
+    when_changed("asm-self-test", ["tools/check_asm.py", "tests/asm"], py, "-I", "tools/check_asm.py", "--self-test")
+    tool("check_asm")
 
     say("the unit's claim (docs/parallel.md)")
     when_changed("device-lock", ["tools/test_device_lock.py", "tools/device_lock.py", "tools/jimos.py"],
