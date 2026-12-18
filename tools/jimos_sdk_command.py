@@ -50,5 +50,13 @@ def main(args: list[str]) -> int:
     return 2
 
 
+# A compiler's search paths from the environment: the Blackfin compiler obeys them too, and a Mac's headers in them
+# break the unit's build (Homebrew's test sets CPATH to the macOS SDK's, E425). The SDK's builds name their own.
+COMPILER_PATHS = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH",
+                  "GCC_EXEC_PREFIX", "COMPILER_PATH")
+
 if __name__ == "__main__":
+    import os
+    for name in COMPILER_PATHS:
+        os.environ.pop(name, None)
     sys.exit(main(sys.argv[1:]))

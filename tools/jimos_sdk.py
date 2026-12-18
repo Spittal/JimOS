@@ -513,7 +513,13 @@ def package() -> int:
         out.mkdir()
         with tarfile.open(archive) as tar:
             tar.extractall(out, filter="data")
-        env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(work), "TMPDIR": str(work)}
+        # A compiler's search paths set as Homebrew's test sets them (CPATH, the macOS SDK's headers): the SDK must
+        # drop them, or the Blackfin compiler takes a host's stdint.h (E425). A decoy that fails if it is ever read.
+        decoy = work / "host-include"
+        decoy.mkdir()
+        (decoy / "stdint.h").write_text('#error "a host header from CPATH reached the compiler (E425)"\n')
+        env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(work), "TMPDIR": str(work),
+               "CPATH": str(decoy), "C_INCLUDE_PATH": str(decoy)}
         python = subprocess.run(["python3", "--version"], capture_output=True, text=True, env=env).stdout.strip()
         say(f"proving the package unpacked in {out}, with {python} and PATH {env['PATH']}")
         return prove(out / name, out, env)
