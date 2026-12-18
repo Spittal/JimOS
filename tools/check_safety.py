@@ -36,7 +36,7 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
 # owner's approval after the first write, E115, 2026-12-03; ADR 0011).
 NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
 NAND_WRITE_IMAGES = re.compile(r"^set\(JIM_OS_NAND_SOURCES ")
-# S3 (the owner's approval, 2026-12-03, docs/further-reading/plans/m6-storage.md): read-only NAND code. It may touch the controller
+# S3 (the owner's approval, 2026-12-03, issue #51): read-only NAND code. It may touch the controller
 # but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
 # the controller's data-write or page-control registers.
 NAND_READ_ONLY_FILES = ("platform/op1/src/nand_read.c",)
