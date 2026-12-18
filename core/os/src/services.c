@@ -1411,7 +1411,7 @@ JIM_COLD static void output_step(uint32_t now_ms)
     jim_output_status *o = &jim_service_output;
     o->speaker = jim_signal_get(JIM_SIGNAL_SPEAKER) != 0;
     o->cable = jacks > 0 && (jacks & JIM_JACK_OUT);
-    o->usb_input = jim_signal_get(JIM_SIGNAL_USB_OUT) == JIM_USB_OUT_INPUT;
+    o->usb_input = jim_signal_get(JIM_SIGNAL_USB_OUT) != 0;
     if ((int32_t)(now_ms - sv.output_next) < 0) {
         return;
     }

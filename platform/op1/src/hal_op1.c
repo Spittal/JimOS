@@ -675,7 +675,7 @@ int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *b
 
 int jim_hal_usb_out(jim_usb_out what)
 {
-    jim_op1_audio_usb_out((int)what); /* E187, issue #92: the render streams the master, the input or the tape */
+    jim_op1_audio_usb_out_input(what == JIM_USB_OUT_INPUT); /* E187: the render streams the input, or the master */
     return 0;
 }
 

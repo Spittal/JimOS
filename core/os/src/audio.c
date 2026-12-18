@@ -636,14 +636,6 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
     in_frames = left && right ? frames : 0u;
 }
 
-static q31 *tap_left, *tap_right; /* issue #92: the tap after the tape, or null */
-
-void jim_os_audio_tap(q31 *left, q31 *right)
-{
-    tap_left = left && right ? left : 0;
-    tap_right = left && right ? right : 0;
-}
-
 /* ---- the main loop's side ----
  * JIM_COLD: this half of the file runs from the main loop only, so on the unit it lives in SDRAM (E95); the audio path
  * (apply, run, channel, jim_os_audio) stays in L1. */
@@ -2964,12 +2956,6 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         multitrack(l, r, n);
         if (__builtin_expect(metered, 0)) {
             levels_of_tracks(n);
-        }
-        if (__builtin_expect(tap_left != 0, 0)) { /* issue #92: the tape's sound, for the platform to stream */
-            for (uint32_t i = 0; i < n; i++) {
-                tap_left[done + i] = l[i];
-                tap_right[done + i] = r[i];
-            }
         }
         if (__builtin_expect(sending, 0)) {
             sends_return(l, r, n); /* E357: the send effects' sound, before the master's */

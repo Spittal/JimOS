@@ -39,7 +39,6 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 /* The screensaver's wait is a setting now (the owner, 2026-12-01): these, 10 min at start (2026-12-02); 0 never. */
 static const uint32_t timeouts_ms[] = { 10000u, 30000u, 60000u, 120000u, 300000u, 600000u, 0u };
 static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", "never" };
-static const char *const usb_out_names[] = { "master", "input", "tape" }; /* by jim_usb_out (E187, #92) */
 #define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
 #define TIMEOUT_START 5 /* 10 min (the owner, 2026-12-02) */
 static void send_param(jim_unit unit, unsigned place, int e);
@@ -62,7 +61,7 @@ static void switch_mode(int mode);
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
 #define SETTINGS 5 /* rows on the settings page */
-#define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master, the input or the tape (E187, #92) */
+#define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
 #define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
 #define UTILITY_STATE_MAX 4096u /* the open utility's state, at most (MAIN_LOOP_DATA: SDRAM on the unit) */
@@ -105,7 +104,7 @@ static struct {
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
-    int usb_out;         /* E187, issue #92: what a computer hears over USB audio, a jim_usb_out */
+    int usb_out_input;   /* E187: a computer hears the input over USB audio, not the master */
     int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -1566,7 +1565,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         jim_ui_row rows[SETTINGS + 8] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
-            { "usb out", usb_out_names[os.usb_out], { 0, 0, 0 } },
+            { "usb out", os.usb_out_input ? "input" : "master", { 0, 0, 0 } },
             { "storage", "", { 0, 0, 0 } },
             { "utilities", "", { 0, 0, 0 } },
         };
@@ -2047,7 +2046,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.setting = 0;
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
-    os.usb_out = JIM_USB_OUT_MASTER;
+    os.usb_out_input = 0;
     os.frames = 0;
     os.input_choice = 0;
     jim_services_init(now_ms); /* ADR 0020 */
@@ -2363,13 +2362,10 @@ static int settings_input(const jim_input *event)
             jim_hal_log(JIM_LOG_INFO, "settings", os.force_simple ? "force simple synth view: on"
                                                                     : "force simple synth view: off");
         } else if (event->id == JIM_ENCODER_3 && os.setting == ROW_USB_OUT) {
-            os.usb_out = clamp(os.usb_out + event->delta, JIM_USB_OUT_MASTER, JIM_USB_OUT_TAPE);
-            jim_hal_usb_out((jim_usb_out)os.usb_out);
-            jim_signal_set(JIM_SIGNAL_USB_OUT, os.usb_out); /* E247: the output service's state follows */
-            char line[24];
-            jim_str_copy(line, sizeof line, "usb out: ");
-            jim_str_append(line, sizeof line, usb_out_names[os.usb_out]);
-            jim_hal_log(JIM_LOG_INFO, "settings", line);
+            os.usb_out_input = event->delta > 0;
+            jim_hal_usb_out(os.usb_out_input ? JIM_USB_OUT_INPUT : JIM_USB_OUT_MASTER);
+            jim_signal_set(JIM_SIGNAL_USB_OUT, os.usb_out_input); /* E247: the output service's state follows */
+            jim_hal_log(JIM_LOG_INFO, "settings", os.usb_out_input ? "usb out: input" : "usb out: master");
         }
         return 1; /* every encoder belongs to the page while it is open */
     }

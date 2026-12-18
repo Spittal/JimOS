@@ -116,9 +116,8 @@ int jim_hal_jacks(void);
  * output jack). 0, or -1 if the platform has no speaker to switch. Main loop only. */
 int jim_hal_speaker(int on);
 /* M7 (E187): what a computer hears from the unit over USB audio: the master (as the album records it, before the
- * volume knob), the input (as the core hears it) or the tape (issue #92: the core's tap after it, jim_os_audio_tap).
- * 0, or -1 if the platform has no USB audio. Main loop. */
-typedef enum { JIM_USB_OUT_MASTER, JIM_USB_OUT_INPUT, JIM_USB_OUT_TAPE } jim_usb_out;
+ * volume knob) or the input (as the core hears it). 0, or -1 if the platform has no USB audio. Main loop. */
+typedef enum { JIM_USB_OUT_MASTER, JIM_USB_OUT_INPUT } jim_usb_out;
 int jim_hal_usb_out(jim_usb_out what);
 /* M7: the input's gain in half-dB steps (-48 to +80: -24 to +40 dB), for whichever source is in (kept across a source
  * change), applied before the core hears the input: on the OP-1 the codec's analog stage as near as it goes (the line
