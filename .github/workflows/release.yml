@@ -12,6 +12,10 @@ on:
       tag:
         description: "the release's tag, vVERSION"
         required: true
+      publish:
+        description: "attach the packages and push the formula (off: build and check only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -36,7 +40,7 @@ jobs:
           - { machine: linux-arm64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
 
@@ -61,7 +65,7 @@ jobs:
 
       - name: the toolchain, from the cache
         id: toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           # Its install, downloads and unpacked source (the package's licences come from it); not its build folders
           path: |
@@ -75,7 +79,7 @@ jobs:
       - name: jimos sdk package
         run: ./jimos sdk package
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-${{ matrix.machine }}
           path: build/sdk-package/
@@ -85,16 +89,22 @@ jobs:
     needs: sdk
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: packages
           merge-multiple: true
 
+      - name: the tap's formula, written
+        run: |
+          python3 -I tools/brew_formula.py "${TAG#v}" packages > jimos.rb
+          cat jimos.rb
+
       - name: attach to the release
+        if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -105,13 +115,12 @@ jobs:
               --notes "The SDK: \`brew install spittal/jimos/jimos\`, or a package below."
           gh release upload "$TAG" packages/* --clobber
 
-      - name: the tap's formula
+      - name: the tap's formula, pushed
+        if: github.event_name == 'push' || inputs.publish
         env:
           TAP_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
           version=${TAG#v}
-          python3 -I tools/brew_formula.py "$version" packages > jimos.rb
-          cat jimos.rb
           install -m 600 /dev/null "$RUNNER_TEMP/tap_key"
           printf '%s\n' "$TAP_KEY" > "$RUNNER_TEMP/tap_key"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
