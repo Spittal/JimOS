@@ -64,6 +64,7 @@ typedef struct {
     volatile uint8_t dead;
     uint8_t reported, closing, open;
     uint8_t sends; /* E357: it was given the sends: its process() gets the buses lent in its exchange */
+    uint8_t usb_out; /* issue #124: it was given the USB out: chosen, its process() gets the streams the same way */
     jim_isolate_end end;
     char id[65], name[JIM_NAME_MAX + 1u];
 } rec_t;
@@ -379,17 +380,39 @@ static int run(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int 
 #define FN(f) ((const void *)(uintptr_t)(f))
 #define P(x) ((uintptr_t)(x))
 
+/* E357, issue #124: what the audio path lends a process() call, by number: the sends' buses, then the USB out's
+ * streams. The core's buffer (null: not lent to this call), and where its copy in the exchange is lent. */
+#define LENDS (2u * JIM_SENDS + 2u * JIM_USB_OUT_PAIRS)
+static inline q31 *lend_from(unsigned b, int sends, int usb_on)
+{
+    return b < 2u * JIM_SENDS ? (sends ? (&jim_service_sends.bus[0][0])[b] : 0)
+                              : (usb_on ? (&jim_service_usb_out.stream[0][0])[b - 2u * JIM_SENDS] : 0);
+}
+static inline q31 **lend_to(unsigned b)
+{
+    return b < 2u * JIM_SENDS ? &(&jim_service_sends_lent.bus[0][0])[b]
+                              : &(&jim_service_usb_out_lent.stream[0][0])[b - 2u * JIM_SENDS];
+}
+
 void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r,
                           uint32_t frames)
 {
     rec_t *r = find(m);
     exchange_t x = begin(r, 1);
     /* E357: a module given the sends, while they are lent: each bus with an effect after the two sides, copied in
-     * (what was sent before it) and back (with what it added) */
-    q31 *const *bus = &jim_service_sends.bus[0][0];
+     * (what was sent before it) and back (with what it added). Issue #124: the USB out's streams the same way, after
+     * them, while it is the chosen sender. */
+    const int sends = r && r->sends && jim_service_sends.lent;
+    const int usb_on = r && r->usb_out && jim_service_usb_out.lent;
     unsigned buses = 0;
-    for (unsigned b = 0; r && r->sends && jim_service_sends.lent && b < 2u * JIM_SENDS; b++) {
-        buses += bus[b] != 0;
+#pragma GCC unroll 1 /* here and below: a dozen copies of the body would only crowd the instruction cache */
+    for (unsigned b = 0; (sends || usb_on) && b < LENDS; b++) {
+        buses += lend_from(b, sends, usb_on) != 0;
+    }
+    if (buses) { /* nothing lent (all but a send's or the chosen sender's call): SDRAM untouched */
+        jim_service_sends_lent.lent = (uint8_t)sends;
+        jim_service_usb_out_lent.lent = (uint8_t)usb_on;
+        jim_service_usb_out_lent.pairs = jim_service_usb_out.pairs;
     }
     /* E374: without buses (all but a send effect) the division is a shift, not libgcc's routine every call */
     const uint32_t room = buses ? (x.bytes - AFTER_QUEUE) / ((2u + buses) * sizeof(q31)) : (x.bytes - AFTER_QUEUE) >> 3;
@@ -397,16 +420,15 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
     for (uint32_t done = 0; done < frames;) {
         const uint32_t n = frames - done < room ? frames - done : room;
         q31 *xr = xl + n;
-        if (buses) {
-            q31 *at = xr + n;
-            for (unsigned b = 0; b < 2u * JIM_SENDS; b++) {
-                (&jim_service_sends_lent.bus[0][0])[b] = bus[b] ? at : 0;
-                if (bus[b]) {
-                    copy_words(at, bus[b] + done, n);
-                    at += n;
-                }
+        q31 *at = xr + n;
+#pragma GCC unroll 1
+        for (unsigned b = 0; buses && b < LENDS; b++) {
+            q31 *const f = lend_from(b, sends, usb_on);
+            *lend_to(b) = f ? at : 0;
+            if (f) {
+                copy_words(at, f + done, n);
+                at += n;
             }
-            jim_service_sends_lent.lent = 1;
         }
         const q31 *il = in_l ? in_l + done : 0, *ir = in_r ? in_r + done : 0;
         if (il && il == out_l + done) { /* in place: its input copied in too */
@@ -421,9 +443,11 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         if (r && run(r, FN(m->process), a, 6, 1, 0) == 0) {
             copy_words(out_l + done, xl, n);
             copy_words(out_r + done, xr, n);
-            for (unsigned b = 0; buses && b < 2u * JIM_SENDS; b++) {
-                if (bus[b]) {
-                    copy_words(bus[b] + done, (&jim_service_sends_lent.bus[0][0])[b], n);
+#pragma GCC unroll 1
+            for (unsigned b = 0; buses && b < LENDS; b++) {
+                q31 *const f = lend_from(b, sends, usb_on);
+                if (f) {
+                    copy_words(f + done, *lend_to(b), n);
                 }
             }
         } else { /* dead: bypassed (an effect's input passed, a source silent) */
@@ -434,7 +458,10 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         }
         done += n;
     }
-    jim_service_sends_lent.lent = 0;
+    if (buses) {
+        jim_service_usb_out_lent.lent = 0;
+        jim_service_sends_lent.lent = 0;
+    }
     end(&x);
 }
 
@@ -487,6 +514,7 @@ JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_modu
     rec_t *r = find(m);
     if (r) {
         r->sends = config && config->sends;
+        r->usb_out = config && config->usb_out;
     }
     exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(config) };

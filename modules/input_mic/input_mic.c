@@ -22,6 +22,7 @@ typedef struct input_mic {
     const jim_input_service *input; /* the input service: route, gain, monitoring */
     int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
     uint32_t gain_hold; /* frames left before following the state again (0: following it) */
+    const jim_usb_out_status *usb_out; /* issue #124: what a computer hears, when "usb out" chooses this; or null */
 } input_mic;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -29,6 +30,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     input_mic *s = state;
     jim_scope_init(&s->scope, SCOPE_FRAMES);
     s->input = config->input;
+    s->usb_out = config->usb_out ? config->usb_out->state : 0;
     s->gain_want = s->input ? s->input->state->gain_half_db : 0;
     s->gain_hold = 0;
     (void)jim_input_route(s->input, JIM_ROUTE_MIC);
@@ -58,6 +60,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
+    (void)jim_usb_out_add(s->usb_out, 0, out_left, out_right, frames); /* issue #124: sent while chosen */
     if (s->input) { /* the gain to count from: the state's, once a request has landed (or had its time) */
         const int16_t now = s->input->state->gain_half_db;
         s->gain_hold = now == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;

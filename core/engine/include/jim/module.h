@@ -613,8 +613,7 @@ static inline int jim_input_take(const jim_input_service *input, int32_t id)
 typedef struct jim_output_status {
     uint8_t speaker;   /* the built-in speaker plays (off while a cable is in the output jack) */
     uint8_t cable;     /* a cable is in the output jack */
-    uint8_t usb_input; /* a computer hears the input over USB audio, not the master */
-    uint8_t padding;   /* 0 */
+    uint8_t padding[2]; /* 0 (what a computer hears: the usb-out service, issue #124) */
     int16_t volume;    /* the volume knob, 0 (down) to 1000 (up); -1: the platform reads none */
     int16_t load;      /* the audio path's share of its time over the last second, per mille; -1: not measured here.
                         * Not signalled. */
@@ -1013,6 +1012,41 @@ typedef struct jim_sends_service {
     const jim_sends_status *state;
 } jim_sends_service;
 
+/* USB out (capability "usb-out"; issue #124): what a computer hears from the unit over USB audio. The master is the
+ * core's own stream and the one at start; settings' "usb out" may choose instead a placed module that declares this
+ * capability (by its name), whose streams the computer then hears in the master's place. A module chosen is lent the
+ * streams in its process(); the core zeroes them at each chunk's start, so what nobody adds is silence.
+ *   lent    inside process() only: 1 while this module is chosen and the streams take what it sends; 0 otherwise
+ *           (and in the main loop): send nothing then
+ *   pairs   the stereo pairs the computer takes now, 1 to JIM_USB_OUT_PAIRS (1: the stereo interface)
+ *   stream  inside process() only, while lent: [pair][side], each the call's `frames` long; null at and past `pairs`.
+ *           Add with saturation (q31_add_sat, jim_usb_out_add); never overwrite
+ * Read only but for the streams; there are no requests. Keep `config->usb_out->state` in your state at init. */
+#define JIM_USB_OUT_PAIRS 4u
+typedef struct jim_usb_out_status {
+    uint8_t lent;
+    uint8_t pairs;
+    uint8_t padding[2]; /* 0 */
+    q31 *stream[JIM_USB_OUT_PAIRS][2];
+} jim_usb_out_status;
+typedef struct jim_usb_out_service {
+    const jim_usb_out_status *state;
+} jim_usb_out_service;
+/* Inside process(): adds `left`/`right` (`frames` of them, the call's) into pair `pair` while lent; 1 if sent. */
+static inline int jim_usb_out_add(const jim_usb_out_status *s, uint32_t pair, const q31 *left, const q31 *right,
+                                  uint32_t frames)
+{
+    if (!s || !s->lent || pair >= s->pairs || pair >= JIM_USB_OUT_PAIRS || !s->stream[pair][0]) {
+        return 0;
+    }
+    q31 *l = s->stream[pair][0], *r = s->stream[pair][1];
+    for (uint32_t i = 0; i < frames; i++) {
+        l[i] = q31_add_sat(l[i], left[i]);
+        r[i] = q31_add_sat(r[i], right[i]);
+    }
+    return 1;
+}
+
 /* MIDI (capability "midi"; ADR 0020, E313): what arrives over USB MIDI, as the core took it, and messages sent out
  * over it. The core plays the notes that arrive (the instrument the keyboard plays, at the velocity sent) and applies
  * a pitch bend to that channel's instrument; this service is for everything else, and for a module that wants to
@@ -1248,6 +1282,7 @@ typedef struct jim_module_config {
     const jim_sends_service *sends;           /* the two send buses to the master's send effects ("sends") */
     const jim_tracks_service *tracks;         /* the multitrack's tracks ("tracks") */
     const jim_album_service *album;           /* a recorder's ring over a long recording ("album") */
+    const jim_usb_out_service *usb_out;       /* what a computer hears over USB audio, when chosen ("usb-out") */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

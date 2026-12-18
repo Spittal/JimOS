@@ -99,6 +99,12 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
  * the mic key has the input on (tape.md T8), the input channel is heard with the others, so the tape records it. */
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 
+/* Issue #124: the platform's buffers for what a computer hears over USB audio, `pairs` stereo pairs (streams[2p] the
+ * left, streams[2p + 1] the right), each as long as the block; null or 0: none. Each jim_os_audio call fills them
+ * with what the chosen module sends (jim_os_usb_out), silence where it sends nothing, and leaves them alone while the
+ * master is chosen. Set from the same context as jim_os_audio, before it. */
+void jim_os_audio_usb(q31 *const *streams, uint32_t pairs);
+
 /*
  * The slot graph (ADR 0008, issue #36). Units: three channels (synth, drum, input), the tape, the
  * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's
@@ -236,6 +242,10 @@ int jim_os_is_off(jim_unit unit, unsigned place);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
 unsigned jim_os_chain_length(jim_unit unit);
 const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);
+/* Issue #124: what a computer hears: the module at `place` of `unit`, lent the usb-out service's streams from the next
+ * chunk on, or the master (unit JIM_UNITS). Main loop. 0, or -1 if the platform gave no buffers (nothing is sent). The
+ * caller tells the platform (jim_hal_usb_out) and checks a module chosen is still the one placed. */
+int jim_os_usb_out(jim_unit unit, unsigned place);
 /* A slot's share of the audio time over the last second, per mille (0 where the platform has no cycle counter), and
  * all of them together. */
 uint32_t jim_os_cpu(jim_unit unit, unsigned place);

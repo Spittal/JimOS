@@ -61,7 +61,7 @@ static void switch_mode(int mode);
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
 #define SETTINGS 5 /* rows on the settings page */
-#define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
+#define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or a module that sends (issue #124) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
 #define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
 #define UTILITY_STATE_MAX 4096u /* the open utility's state, at most (MAIN_LOOP_DATA: SDRAM on the unit) */
@@ -104,7 +104,10 @@ static struct {
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
-    int usb_out_input;   /* E187: a computer hears the input over USB audio, not the master */
+    /* issue #124: what a computer hears over USB audio: the module at usb_out_place of usb_out_unit (null: the master) */
+    const jim_module *usb_out_module;
+    jim_unit usb_out_unit;
+    unsigned usb_out_place;
     int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -1385,6 +1388,60 @@ static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
     jim_ui_big(c, &p, popup_text.label);
 }
 
+/* Issue #124: the places whose module declares "usb-out" (what a computer may hear in the master's place), in the
+ * graph's order: each unit's source, effects, then the rest. Up to `max`. */
+JIM_COLD static unsigned usb_senders(jim_unit *units, unsigned *places, unsigned max)
+{
+    unsigned n = 0;
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        for (unsigned p = 0; p < JIM_PLACES && n < max; p++) {
+            const jim_module *m = jim_os_slot_module((jim_unit)u, p);
+            if (m && (jim_os_module_capabilities(m) & JIM_MODFILE_CAP_USB_OUT)) {
+                units[n] = (jim_unit)u;
+                places[n++] = p;
+            }
+        }
+    }
+    return n;
+}
+
+/* Issue #124: a computer hears the module at `place` of `unit` (`m`, which is placed there), or the master (null). */
+JIM_COLD static void usb_out_choose(const jim_module *m, jim_unit unit, unsigned place, const char *why)
+{
+    os.usb_out_module = m;
+    os.usb_out_unit = unit;
+    os.usb_out_place = place;
+    (void)jim_os_usb_out(m ? unit : JIM_UNITS, place);
+    jim_hal_usb_out(m ? JIM_USB_OUT_MODULE : JIM_USB_OUT_MASTER);
+    char line[48];
+    jim_str_copy(line, (int)sizeof line, "usb out: ");
+    jim_str_append(line, (int)sizeof line, m ? m->name : "master");
+    jim_str_append(line, (int)sizeof line, why);
+    jim_hal_log(JIM_LOG_INFO, "settings", line);
+}
+
+/* Issue #124: turning settings' "usb out": master, then each sender (usb_senders), a step a turn. */
+JIM_COLD static void usb_out_turn(int32_t delta)
+{
+    jim_unit units[8];
+    unsigned places[8];
+    const unsigned n = usb_senders(units, places, 8u);
+    int at = 0; /* 0 the master, k the k-th sender */
+    for (unsigned i = 0; os.usb_out_module && i < n; i++) {
+        at = units[i] == os.usb_out_unit && places[i] == os.usb_out_place ? (int)i + 1 : at;
+    }
+    const int was = at;
+    at = clamp(at + (delta > 0 ? 1 : delta < 0 ? -1 : 0), 0, (int)n);
+    if (at == was) {
+        return; /* at an end of the list: nothing changes, nothing logged */
+    }
+    if (at == 0) {
+        usb_out_choose(0, JIM_UNITS, 0, "");
+    } else {
+        usb_out_choose(jim_os_slot_module(units[at - 1], places[at - 1]), units[at - 1], places[at - 1], "");
+    }
+}
+
 /* The modules with settings (the owner 2026-12-04: "module settings exposed through the settings
  * page"): each unit's source slot's module that declares some, after the settings page's own rows. Up to `max`. */
 static unsigned setting_modules(jim_unit *units, unsigned max)
@@ -1565,7 +1622,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         jim_ui_row rows[SETTINGS + 8] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
-            { "usb out", os.usb_out_input ? "input" : "master", { 0, 0, 0 } },
+            { "usb out", os.usb_out_module ? os.usb_out_module->name : "master", { 0, 0, 0 } },
             { "storage", "", { 0, 0, 0 } },
             { "utilities", "", { 0, 0, 0 } },
         };
@@ -2046,7 +2103,8 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.setting = 0;
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
-    os.usb_out_input = 0;
+    os.usb_out_module = 0;
+    (void)jim_os_usb_out(JIM_UNITS, 0); /* issue #124: the master at start */
     os.frames = 0;
     os.input_choice = 0;
     jim_services_init(now_ms); /* ADR 0020 */
@@ -2362,10 +2420,7 @@ static int settings_input(const jim_input *event)
             jim_hal_log(JIM_LOG_INFO, "settings", os.force_simple ? "force simple synth view: on"
                                                                     : "force simple synth view: off");
         } else if (event->id == JIM_ENCODER_3 && os.setting == ROW_USB_OUT) {
-            os.usb_out_input = event->delta > 0;
-            jim_hal_usb_out(os.usb_out_input ? JIM_USB_OUT_INPUT : JIM_USB_OUT_MASTER);
-            jim_signal_set(JIM_SIGNAL_USB_OUT, os.usb_out_input); /* E247: the output service's state follows */
-            jim_hal_log(JIM_LOG_INFO, "settings", os.usb_out_input ? "usb out: input" : "usb out: master");
+            usb_out_turn(event->delta);
         }
         return 1; /* every encoder belongs to the page while it is open */
     }
@@ -3432,6 +3487,9 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_os_pass_mark("live");
+    if (os.usb_out_module && jim_os_slot_module(os.usb_out_unit, os.usb_out_place) != os.usb_out_module) {
+        usb_out_choose(0, JIM_UNITS, 0, " (the sender left its place)"); /* issue #124 */
+    }
     jim_log_tick(now_ms); /* ADR 0020: module lines the audio path queued */
     splash_tick(now_ms);
     if (os.standby) {

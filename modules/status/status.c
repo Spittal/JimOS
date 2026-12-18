@@ -207,7 +207,6 @@ JIM_COLD static void output_rows(const status_state *s, const jim_canvas *c, int
         number(text, (o->volume + 5) / 10);
         jim_str_append(text, sizeof text, " %");
     }
-    jim_str_append(text, sizeof text, o->usb_input ? "  usb: input" : "");
     row(c, x, y, "output", text, JIM_UI_TEXT);
     level_row(c, x, y + ROW_H, "status.output_level", o->peak);
     text[0] = 0;

@@ -205,13 +205,13 @@ static void the_output(void)
     CHECK(shows("status.output", "speaker")); /* a platform that reads no knob: no volume shown */
     CHECK(shows("status.output_level", "silent"));
     CHECK(shows("status.load", "not measured"));
-    output = (jim_output_status){ .speaker = 0, .cable = 1, .usb_input = 1, .volume = 504, .load = 127, .peak = 0x4000 };
-    CHECK(shows("status.output", "speaker off  cable  volume 50 %  usb: input"));
+    output = (jim_output_status){ .speaker = 0, .cable = 1, .volume = 504, .load = 127, .peak = 0x4000 };
+    CHECK(shows("status.output", "speaker off  cable  volume 50 %"));
     CHECK(shows("status.output_level", "-6 dB"));
     CHECK(shows("status.load", "12.7 %"));
     output.volume = 1000;
     output.load = 5;
-    CHECK(shows("status.output", "speaker off  cable  volume 100 %  usb: input"));
+    CHECK(shows("status.output", "speaker off  cable  volume 100 %"));
     CHECK(shows("status.load", "0.5 %"));
     CHECK(shows("status.input", "none"));
     CHECK(jim_engine_status.animating(state));

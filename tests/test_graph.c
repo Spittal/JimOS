@@ -1633,6 +1633,104 @@ static void test_master_route(void)
     block();
 }
 
+/* Issue #124: the USB out. A module that declares "usb-out" adds into the streams only while settings choose its place;
+ * the core zeroes them each chunk, so what it doesn't send is silence; with the master chosen they are left alone (the
+ * platform streams the master). A source split at its note effect's notes sends each part where it belongs. */
+typedef struct {
+    const jim_usb_out_status *usb;
+    q31 calls;
+} send_state;
+static void send_init(void *state, const jim_module_config *config)
+{
+    send_state *s = state;
+    s->usb = config && config->usb_out ? config->usb_out->state : 0;
+    s->calls = 0;
+}
+static void send_process(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    send_state *s = state;
+    s->calls++; /* without an input: this call's number, so each part of a split chunk is told apart */
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = il ? il[i] : s->calls;
+        or_[i] = ir ? ir[i] : -s->calls;
+    }
+    (void)jim_usb_out_add(s->usb, 0, ol, or_, n);
+}
+static void send_event(void *state, const jim_event *e)
+{
+    (void)state;
+    (void)e;
+}
+static const jim_module send_synth = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.send", .name = "send",
+    .state_size = sizeof(send_state), .state_align = _Alignof(send_state),
+    .params = { { "a", 0 } },
+    .init = send_init, .handle_event = send_event, .process = send_process,
+};
+static const jim_module send_input = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT, .id = "test.send.input", .name = "send input",
+    .state_size = sizeof(send_state), .state_align = _Alignof(send_state),
+    .params = { { "a", 0 } },
+    .init = send_init, .handle_event = send_event, .process = send_process,
+};
+
+static void test_usb_out(void)
+{
+    static q31 usb_l[256], usb_r[256], in_l[256], in_r[256];
+    q31 *const streams[2] = { usb_l, usb_r };
+    fresh();
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_SYNTH, 0), -1); /* no buffers from the platform: nothing is sent */
+    jim_os_audio_usb(streams, 1);
+    CHECK_EQ_I(jim_os_module_declare(&send_synth, JIM_MODFILE_CAP_USB_OUT), 0);
+    CHECK_EQ_I(jim_os_module_declare(&send_input, JIM_MODFILE_CAP_USB_OUT), 0);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &send_synth, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &note_seq), 0); /* splits it at frame 10 */
+    for (uint32_t i = 0; i < 256; i++) {
+        usb_l[i] = usb_r[i] = 0x55;
+        in_l[i] = (q31)(i + 1) * 1000;
+        in_r[i] = -(q31)(i + 1) * 1000;
+    }
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0); /* the master: the buffers aren't touched */
+    block();
+    CHECK_EQ_I(usb_l[0], 0x55);
+    CHECK_EQ_I(usb_r[255], 0x55);
+
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_SYNTH, 0), 0);
+    jim_os_audio(left, right, 64);
+    const q31 first = usb_l[0];
+    CHECK(first > 0);
+    CHECK_EQ_I(usb_l[9], first);       /* the part before the note */
+    CHECK_EQ_I(usb_l[10], first + 1);  /* the part after it, at its own frames */
+    CHECK_EQ_I(usb_l[63], first + 1);
+    CHECK_EQ_I(usb_r[10], -(first + 1));
+    CHECK_EQ_I(usb_l[64], 0x55);       /* past the block: untouched */
+
+    /* the input's module chosen: the synth sends nothing now, though it asks to */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, &send_input), 0);
+    jim_os_audio_in(in_l, in_r, 256);
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_INPUT, 0), 0);
+    block();
+    int same = 1;
+    for (uint32_t i = 0; i < 256; i++) {
+        same &= usb_l[i] == in_l[i] && usb_r[i] == in_r[i];
+    }
+    CHECK(same);
+
+    /* a place chosen that sends nothing: silence */
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_DRUM, 0), 0);
+    block();
+    CHECK_EQ_I(usb_l[0], 0);
+    CHECK_EQ_I(usb_r[255], 0);
+
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0);
+    jim_os_audio_in(0, 0, 0);
+    jim_os_audio_usb(0, 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, 0), 0);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    block();
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -1656,6 +1754,7 @@ int main(void)
     RUN(test_input_gain);
     RUN(test_input_level_module);
     RUN(test_master_route);
+    RUN(test_usb_out);
 #if !defined(__bfin__) /* an isolated call without the platform's ops has its exchange only on the host (isolate.c) */
     RUN(test_unloaded_isolated_requests);
 #endif

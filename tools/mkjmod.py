@@ -89,7 +89,7 @@ CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "in
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
                 "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000,
                 "tracks": 0x400000, "expression": 0x800000, "album": 0x1000000, "midi": 0x2000000,
-                "sends": 0x4000000, "levels": 0x8000000}
+                "sends": 0x4000000, "levels": 0x8000000, "usb-out": 0x10000000}
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.

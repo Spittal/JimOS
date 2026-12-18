@@ -12,6 +12,7 @@
   ],
   "screen": "screen.png",
   "capabilities": [
-    "input"
+    "input",
+    "usb-out"
   ]
 }

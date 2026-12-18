@@ -62,6 +62,9 @@ static q31 in_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), in_righ
     __attribute__((section(".l1b")));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
+/* Issue #124: what a module sends a computer (the core fills them while one is chosen), in L1 as the render's own */
+static q31 usb_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), usb_right[JIM_OP1_AUDIO_HALF]
+    __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
 static volatile uint32_t heard; /* E85: the loudest sample of the mix before the volume (both channels, Q31: dBFS) */
 /* E65: the volume knob's gain (Q15), and the gain the last render ended at: each render ramps from one to the other
@@ -69,7 +72,7 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
 static volatile int32_t gain_target;
 static int32_t gain_now;
 static volatile int usb_input; /* E186: the input is the computer's sound over USB, not the codec's */
-static volatile int usb_out_input; /* E187: the computer hears the input, not the master */
+static volatile int usb_out_module; /* issue #124: the computer hears what a module sends, not the master */
 static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
@@ -130,8 +133,8 @@ static void render(uint32_t half)
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
 #endif
-    if (usb_out_input) { /* E187: the input as the core heard it (silence if none came) */
-        jim_op1_usb_audio_put(in_left, in_right, JIM_OP1_AUDIO_HALF);
+    if (usb_out_module) { /* issue #124: what the chosen module sent (silence where it sent nothing) */
+        jim_op1_usb_audio_put(usb_left, usb_right, JIM_OP1_AUDIO_HALF);
     } else {
         jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
     }
@@ -186,6 +189,8 @@ void jim_op1_audio_start(void)
     for (uint32_t i = 0; i < WORDS; i++) {
         ring[i] = 0;
     }
+    q31 *const usb[2] = { usb_left, usb_right };
+    jim_os_audio_usb(usb, 1u); /* issue #124: before the render's interrupt runs, so from its context's view */
     SPORT0_TCR1 = 0;
     MMR16(DMA4(CONFIG)) = 0;
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
@@ -315,7 +320,7 @@ void jim_op1_audio_input_usb(int on)
     usb_input = on;
 }
 
-void jim_op1_audio_usb_out_input(int on)
+void jim_op1_audio_usb_out_module(int on)
 {
-    usb_out_input = on;
+    usb_out_module = on;
 }

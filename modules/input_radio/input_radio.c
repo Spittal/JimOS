@@ -31,6 +31,7 @@ typedef struct input_radio {
     uint16_t freq_want; /* the frequency to count from, the same way */
     uint32_t gain_hold, freq_hold; /* frames left before following the state again (0: following it) */
     uint8_t seeking;               /* the last request was a seek (the top row says "seeking" while busy) */
+    const jim_usb_out_status *usb_out; /* issue #124: what a computer hears, when "usb out" chooses this; or null */
 } input_radio;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -38,6 +39,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     input_radio *s = state;
     jim_scope_init(&s->scope, SCOPE_FRAMES);
     s->input = config->input;
+    s->usb_out = config->usb_out ? config->usb_out->state : 0;
     s->gain_want = s->input ? s->input->state->gain_half_db : 0;
     s->radio = config->radio;
     s->freq_want = s->radio && s->radio->state->freq ? s->radio->state->freq : (uint16_t)JIM_INPUT_RADIO_START;
@@ -105,6 +107,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
+    (void)jim_usb_out_add(s->usb_out, 0, out_left, out_right, frames); /* issue #124: sent while chosen */
     if (s->input) { /* what to count from: the state's, once a request has landed (or had its time) */
         const int16_t gain = s->input->state->gain_half_db;
         s->gain_hold = gain == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;

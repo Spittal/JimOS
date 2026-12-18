@@ -1075,16 +1075,13 @@ static void output_follows_the_signals_and_the_platform(void)
     const jim_output_status *o = &jim_service_output;
     CHECK_EQ_I(o->speaker, 1); /* the speaker plays until a cable says otherwise */
     CHECK_EQ_I(o->cable, 0);
-    CHECK_EQ_I(o->usb_input, 0);
     CHECK_EQ_I(o->volume, -1); /* no knob read here */
     CHECK_EQ_I(o->load, -1);   /* no cycle counter */
     jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_OUT); /* os.c: a cable in the output jack, the speaker off */
     jim_signal_set(JIM_SIGNAL_SPEAKER, 0);
-    jim_signal_set(JIM_SIGNAL_USB_OUT, 1);
     jim_services_tick(10);
     CHECK_EQ_I(o->cable, 1);
     CHECK_EQ_I(o->speaker, 0);
-    CHECK_EQ_I(o->usb_input, 1);
     jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_IN);
     jim_signal_set(JIM_SIGNAL_SPEAKER, 1);
     jim_services_tick(20);
@@ -2184,6 +2181,24 @@ static void sends_only_with_the_capability(void)
     CHECK(c.sends == 0); /* isolating gives nothing that wasn't given */
 }
 
+/* issue #124: the USB out's streams to a module that declares "usb-out"; isolated, the copy its call's exchange holds */
+static void usb_out_only_with_the_capability(void)
+{
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_USB_OUT;
+    jim_services_config(&hum, &c);
+    CHECK(c.usb_out == 0);
+    CHECK_EQ_I(jim_usb_out_add(0, 0, 0, 0, 0), 0); /* the helper takes a null state */
+    caps = JIM_MODFILE_CAP_USB_OUT;
+    jim_services_config(&hum, &c);
+    CHECK(c.usb_out != 0 && c.usb_out->state == &jim_service_usb_out);
+    jim_services_isolated(&hum, &c);
+    CHECK(c.usb_out != 0 && c.usb_out->state == &jim_service_usb_out_lent);
+    c.usb_out = 0;
+    jim_services_isolated(&hum, &c);
+    CHECK(c.usb_out == 0); /* isolating gives nothing that wasn't given */
+}
+
 static void midi_only_with_the_capability(void)
 {
     midi_fresh();
@@ -2523,6 +2538,7 @@ int main(void)
 {
     RUN(midi_only_with_the_capability);
     RUN(sends_only_with_the_capability);
+    RUN(usb_out_only_with_the_capability);
     RUN(album_name_is_the_recorders);
     RUN(album_tell_is_the_recorders);
     RUN(midi_every_kind_round_trips);

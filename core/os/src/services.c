@@ -57,6 +57,8 @@ jim_transport_status jim_service_transport; /* E257: the audio path's, published
 jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
 /* E357: the send buses, read by the modules that send, a few times a chunk */
 jim_sends_status jim_service_sends MAIN_LOOP_DATA, jim_service_sends_lent MAIN_LOOP_DATA;
+/* issue #124: the USB out's streams, lent by the audio path to the chosen module (audio.c); isolated, its exchange's */
+jim_usb_out_status jim_service_usb_out MAIN_LOOP_DATA, jim_service_usb_out_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
 /* E356: written once a chunk by the audio path, read by a modulator a chunk: in the write-back page, as the tracks' */
 jim_levels_status jim_service_levels MAIN_LOOP_DATA;
@@ -593,6 +595,8 @@ static const jim_tracks_service multitrack_table = { &jim_service_tracks, 0, 0, 
 /* E357: the sends; isolated, the buses its call's exchange holds (isolate.c) */
 static const jim_sends_service sends_table = { &jim_service_sends };
 static const jim_sends_service iso_sends_table = { &jim_service_sends_lent };
+static const jim_usb_out_service usb_out_table = { &jim_service_usb_out }; /* issue #124 */
+static const jim_usb_out_service iso_usb_out_table = { &jim_service_usb_out_lent };
 static const jim_tracks_service multitrack_song_table = { &jim_service_tracks, &jim_service_song, song_fetch, song_keep,
                                                           song_commit, song_table, tracks_link };
 static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent, 0, 0, 0, 0, 0, iso_tracks_link };
@@ -1174,6 +1178,7 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
      * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */
     config->midi = caps & JIM_MODFILE_CAP_MIDI ? &midi_table : 0;
     config->sends = caps & JIM_MODFILE_CAP_SENDS ? &sends_table : 0; /* E357 */
+    config->usb_out = caps & JIM_MODFILE_CAP_USB_OUT ? &usb_out_table : 0; /* issue #124 */
     /* E356: the live sound's and the tracks' levels, measured from the first module given them (as the master's) */
     config->levels = caps & JIM_MODFILE_CAP_LEVELS ? &levels_table : 0;
     if (config->levels) {
@@ -1202,6 +1207,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->expression = config->expression ? &iso_expression_tables[config->expression->state->channel] : 0;
     config->midi = config->midi ? &iso_midi_table : 0;
     config->sends = config->sends ? &iso_sends_table : 0;
+    config->usb_out = config->usb_out ? &iso_usb_out_table : 0;
     config->album = config->album ? &iso_album_table : 0; /* E360: its name asked through the call's queue */
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
@@ -1402,7 +1408,7 @@ JIM_COLD static void input_step(void)
     jim_service_input.cable = jacks > 0 && (jacks & JIM_JACK_IN);
 }
 
-/* E247: the output service's state: the speaker, the jack and what USB carries from their signals; the volume knob and
+/* E247: the output service's state: the speaker and the jack from their signals; the volume knob and
  * the load meter asked ten times a second. The knob's position is a signal (it moves when a hand moves it); the load
  * and the peak are not. */
 JIM_COLD static void output_step(uint32_t now_ms)
@@ -1411,7 +1417,6 @@ JIM_COLD static void output_step(uint32_t now_ms)
     jim_output_status *o = &jim_service_output;
     o->speaker = jim_signal_get(JIM_SIGNAL_SPEAKER) != 0;
     o->cable = jacks > 0 && (jacks & JIM_JACK_OUT);
-    o->usb_input = jim_signal_get(JIM_SIGNAL_USB_OUT) != 0;
     if ((int32_t)(now_ms - sv.output_next) < 0) {
         return;
     }

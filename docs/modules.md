@@ -242,7 +242,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi`, `sends` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi`, `sends`, `levels`, `usb_out` | the services, each null without its capability ("The services", below) |
 
 ## module.json
 
@@ -609,7 +609,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
 | `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock is its own capability: `time-set`) |
 | `config->time_set` | `time-set` | none | `jim_time_set(set, year, month, day, hour, minute, second)` |
-| `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, its own capability) |
+| `config->output` | `output` | `speaker`, `cable`, `volume`, `load`, `peak` | none |
 | `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
 | `config->transport` | `transport` | `clock` (`tick`, `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`, `changed_by`, `groove`; the table's `who` | `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove` |
 | `config->screen` | `screen` | `width`, `height`, `safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes` | none |
@@ -623,6 +623,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory; `name`, `named`: a name typed in the core's entry, or a recording read back's (E360, E362); `frames`, `given`: the length of the recording in storage, when the core gives it | `jim_album_name`: the core's entry, lent; `jim_album_tell`: your name, for the WAV |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
+| `config->usb_out` | `usb-out` | `lent`, `pairs`, `stream[pair][side]`: what a computer hears while settings' "usb out" chooses you, inside `process()` | none: add into a stream (`jim_usb_out_add`) |
 | `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
@@ -759,7 +760,6 @@ const uint32_t level = s->output ? s->output->state->peak : 0;   /* the master's
 
 - `state->speaker` is 1 while the built-in speaker plays; `state->cable` is 1 with a cable in the output jack (the
   core turns the speaker off then).
-- `state->usb_input` is 1 when a computer hears the input over USB audio and not the master (the setting "usb out").
 - `state->volume` is the volume knob, 0 (down) to 1000 (up), or -1 on a platform that reads none. What the knob does
   to the sound is the platform's: the core's sound is the same at any position.
 - `state->peak` is the master's level, 0 to 32767: what leaves the core (after the master's effects, the click and
@@ -990,6 +990,21 @@ null when its send has no effect: skip it and spend nothing. The core zeroes the
 the channels, the tape and the mixer run; a module running later (a master effect, the recorder) finds `lent` 0.
 Isolated, the buses are lent in your call's exchange and copied back. The mixer is the example: post-fader, post-pan,
 blue and green on its page.
+
+**`usb-out`**: what a computer hears over USB audio (issue #124). The master is the core's own stream and the one at
+start; settings' "usb out" lists, after it, every placed module that declares `usb-out`, by its name, and the one
+chosen is heard in the master's place. Not saved: master again at each start, and when the module chosen leaves its
+place. While you are chosen, `config->usb_out->state->lent` is 1 inside your `process()`: add what the computer should
+hear into `stream[pair][0]` and `stream[pair][1]` (each the call's `frames` long; `pairs` of them, 1 on the stereo
+interface), with `q31_add_sat` or `jim_usb_out_add(state, pair, left, right, frames)`. The core zeroes them each chunk,
+so what you don't send is silence. Isolated, the streams are lent in your call's exchange and copied back. The input
+modules (mic, line in, fm radio) are the example: each sends what it gives the input channel, so a computer records
+the input with the unit as its audio interface.
+
+```c
+s->usb_out = config->usb_out ? config->usb_out->state : 0;          /* in init */
+(void)jim_usb_out_add(s->usb_out, 0, out_left, out_right, frames);  /* in process(): sent only while chosen */
+```
 
 **`midi`**: USB MIDI (E313). What arrives from a keyboard or a computer, as the core took it, and messages sent out.
 

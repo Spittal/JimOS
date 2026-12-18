@@ -24,14 +24,17 @@ expect ui list.value == 10 s
 turn enc4 1
 expect ui list.selected == force simple synth view
 expect ui list.value == off
-turn enc4 1                     # E187: what a computer hears over USB audio
+turn enc4 1                     # issue #124: what a computer hears over USB audio: the master, or a module that sends
 expect ui list.selected == usb out
 expect ui list.value == master
-turn enc3 1
-expect ui list.value == input
-expect log usb out: input
+turn enc3 1                     # the input's module, the one placed that declares "usb-out"
+expect ui list.value == feed
+expect log usb out: feed
+turn enc3 1                     # the last of the list: it stays
+expect ui list.value == feed
 turn enc3 -1
 expect ui list.value == master
+expect log usb out: master
 turn enc4 2
 expect ui list.selected == utilities   # the utilities (ABI 7 amendment, the owner, 2026-12-07)
 expect ui list.value == >             # it opens something: the orange arrow

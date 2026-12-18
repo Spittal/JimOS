@@ -636,6 +636,23 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
     in_frames = left && right ? frames : 0u;
 }
 
+/* Issue #124: the USB out. The platform's buffers for what a computer hears (jim_os_audio_usb), and the place chosen
+ * to fill them (jim_os_usb_out) as unit << 5 | place, or USB_MASTER: the platform streams the master. */
+#define USB_MASTER 0xFFu
+static q31 *usb_streams[2u * JIM_USB_OUT_PAIRS];
+static uint32_t usb_pairs;
+static volatile uint8_t usb_chosen = USB_MASTER;
+static uint8_t usb_lend = USB_MASTER; /* the chunk's: the place lent the streams in run(), or USB_MASTER */
+
+JIM_COLD void jim_os_audio_usb(q31 *const *streams, uint32_t pairs) /* once, at start */
+{
+    usb_pairs = streams && pairs ? (pairs < JIM_USB_OUT_PAIRS ? pairs : JIM_USB_OUT_PAIRS) : 0u;
+    for (uint32_t k = 0; k < 2u * JIM_USB_OUT_PAIRS; k++) {
+        usb_streams[k] = k < 2u * usb_pairs ? streams[k] : 0;
+    }
+    usb_pairs = usb_streams[0] && usb_streams[1] ? usb_pairs : 0u;
+}
+
 /* ---- the main loop's side ----
  * JIM_COLD: this half of the file runs from the main loop only, so on the unit it lives in SDRAM (E95); the audio path
  * (apply, run, channel, jim_os_audio) stays in L1. */
@@ -2282,6 +2299,16 @@ JIM_COLD unsigned jim_os_chain_length(jim_unit unit)
     return (unsigned)unit < JIM_UNITS ? view_lengths[unit] : 0u;
 }
 
+JIM_COLD int jim_os_usb_out(jim_unit unit, unsigned place)
+{
+    if ((unsigned)unit >= JIM_UNITS || place >= PLACES) {
+        usb_chosen = USB_MASTER; /* issue #124: the master */
+        return 0;
+    }
+    usb_chosen = (uint8_t)((unsigned)unit << 5 | place);
+    return usb_pairs ? 0 : -1;
+}
+
 JIM_COLD const jim_module *jim_os_slot_module(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place < PLACES ? view[unit][place].module : 0;
@@ -2706,8 +2733,47 @@ static void apply(uint32_t t)
 static void run(unsigned unit, unsigned place, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
     const uint32_t t0 = jim_hal_cycles();
+    const int lend = (unit << 5 | place) == usb_lend; /* issue #124: the chosen sender, lent its streams */
+    if (__builtin_expect(lend, 0)) {
+        jim_service_usb_out.lent = 1;
+    }
     jim_module_call_process(graph[unit][place].module, graph[unit][place].state, il, ir, ol, or_, n); /* modules.h */
+    if (__builtin_expect(lend, 0)) {
+        jim_service_usb_out.lent = 0;
+    }
     cycles_now[unit][place] += jim_hal_cycles() - t0;
+}
+
+/* What is lent for a chunk (the sends' buses, the USB out's streams) moved `by` frames: a source's process split at
+ * its note effect's notes writes each part where it belongs. Only for a chunk split so: in SDRAM, through the cache, as
+ * an isolated module's calls are (L1's code bank has no room). */
+__attribute__((noinline)) JIM_COLD static void lent_shift(int32_t by)
+{
+    q31 **at = &jim_service_sends.bus[0][0];
+    for (unsigned b = 0; b < 2u * JIM_SENDS; b++) {
+        at[b] = at[b] ? at[b] + by : 0;
+    }
+    at = &jim_service_usb_out.stream[0][0];
+    for (unsigned b = 0; b < 2u * JIM_USB_OUT_PAIRS; b++) {
+        at[b] = at[b] ? at[b] + by : 0;
+    }
+}
+
+/* Issue #124: the chunk's USB out begins (`done` frames into the block, `n` long): the chosen place's streams, each
+ * zeroed, its part of the platform's buffers; or none, and the platform streams the master. Only while a module is
+ * chosen: in SDRAM, as lent_shift. */
+__attribute__((noinline)) JIM_COLD static void usb_begin(uint32_t done, uint32_t n)
+{
+    const uint8_t chosen = usb_chosen;
+    usb_lend = usb_pairs ? chosen : USB_MASTER;
+    jim_service_usb_out.pairs = (uint8_t)usb_pairs;
+    for (uint32_t k = 0; k < 2u * JIM_USB_OUT_PAIRS; k++) {
+        q31 *s = usb_lend != USB_MASTER && usb_streams[k] ? usb_streams[k] + done : 0;
+        (&jim_service_usb_out.stream[0][0])[k] = s;
+        for (uint32_t i = 0; s && i < n; i++) {
+            s[i] = 0;
+        }
+    }
 }
 
 /* A channel's source into `l`/`r` (n frames, `done` into the block), the note effect's notes delivered at their frames
@@ -2732,7 +2798,13 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
             uint32_t f = ev[i].frame < n ? ev[i].frame : n;
             f = f < at ? at : f;
             if (f > at) {
+                if (at) {
+                    lent_shift((int32_t)at);
+                }
                 run(unit, 0, il ? il + at : 0, ir ? ir + at : 0, l + at, r + at, f - at);
+                if (at) {
+                    lent_shift(-(int32_t)at);
+                }
                 at = f;
             }
             jim_module_call_event(src->module, src->state, &ev[i]);
@@ -2740,7 +2812,13 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
         }
     }
     if (at < n) {
+        if (at) {
+            lent_shift((int32_t)at);
+        }
         run(unit, 0, il ? il + at : 0, ir ? ir + at : 0, l + at, r + at, n - at);
+        if (at) {
+            lent_shift(-(int32_t)at);
+        }
     }
 }
 
@@ -2909,6 +2987,9 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         q31 *l = left + done, *r = right + done;
         reduce_and_publish(); /* ADR 0012: the actions posted, then the state modules read during this chunk */
         modulate(n);
+        if (__builtin_expect(usb_chosen != USB_MASTER || usb_lend != USB_MASTER, 0)) {
+            usb_begin(done, n); /* issue #124: the chosen module's streams, before anything runs */
+        }
         /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or
          * the platform's input as it comes */
         const q31 *il = in_frames >= done + n ? in_left + done : 0, *ir = il ? in_right + done : 0;

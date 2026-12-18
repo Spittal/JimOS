@@ -13,6 +13,7 @@
   "screen": "screen.png",
   "capabilities": [
     "radio",
-    "input"
+    "input",
+    "usb-out"
   ]
 }

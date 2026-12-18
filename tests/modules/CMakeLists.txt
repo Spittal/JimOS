@@ -27,9 +27,9 @@ set(JIM_TEST_MODULES
     "gain5|gain|effect||test.gain5|gain 5|"
     "octave|octave|note||test.octave|octave|"
     "ramp|ramp|modulator||test.ramp|ramp|"
-    "feed|feed|input|input|test.feed|feed|"
-    "feed2|feed|input|input|test.feed2|feed 2|TEST_ROUTE=JIM_ROUTE_LINE"
-    "feed3|feed|input|input|test.feed3|feed 3|"
+    "feed|feed|input|input,usb-out|test.feed|feed|"
+    "feed2|feed|input|input,usb-out|test.feed2|feed 2|TEST_ROUTE=JIM_ROUTE_LINE"
+    "feed3|feed|input|input,usb-out|test.feed3|feed 3|"
     "reel|reel|tape|transport,tracks|test.reel|reel|"
     "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
     "reel_hum|reel|tape|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
