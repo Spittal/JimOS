@@ -12,6 +12,9 @@
     "modules/input_line/input_line.c post": [
       "core/os/src/audio.c:post"
     ],
+    "modules/input_master/input_master.c post": [
+      "core/os/src/audio.c:post"
+    ],
     "modules/input_mic/input_mic.c post": [
       "core/os/src/audio.c:post"
     ],

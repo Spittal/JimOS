@@ -2753,7 +2753,8 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
     int heard = 1;
     if (unit == JIM_UNIT_INPUT) { /* heard only through an input module: with none installed, nothing (the owner,
                                    * 2026-12-12: the bare mic was heard with no input installed) */
-        heard = work.input.monitor && il && graph[JIM_UNIT_INPUT][0].module;
+        heard = work.input.monitor && il && graph[JIM_UNIT_INPUT][0].module &&
+                work.input.route != JIM_ROUTE_MASTER; /* issue #84: never the master into itself */
         for (uint32_t i = 0; heard && i < n; i++) {
             l[i] = il[i];
             r[i] = ir[i];
@@ -2895,6 +2896,12 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         tail = t + 1u;
     }
     static q31 tmp_left[CHUNK], tmp_right[CHUNK], input_left[CHUNK], input_right[CHUNK];
+    /* issue #84: the master, CHUNK frames back (a ring: a chunk reads its frames, then writes the master over them),
+     * for the input's route JIM_ROUTE_MASTER; emptied when the route comes to it, so nothing old is heard. In SDRAM
+     * (L1 bank A has no room for its 512 bytes): touched only while the route is the master, a frame at a time */
+    static q31 back_left[CHUNK] MAIN_LOOP_DATA, back_right[CHUNK] MAIN_LOOP_DATA;
+    static uint32_t back_at;
+    static int was_back;
     const int metered = levels_metered; /* E356: read once a block */
     uint32_t done = 0;
     while (done < frames) {
@@ -2905,6 +2912,19 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or
          * the platform's input as it comes */
         const q31 *il = in_frames >= done + n ? in_left + done : 0, *ir = il ? in_right + done : 0;
+        const int back = work.input.route == JIM_ROUTE_MASTER;
+        if (__builtin_expect(back, 0)) { /* issue #84: the master as the platform's input */
+            for (uint32_t k = 0; !was_back && k < CHUNK; k++) {
+                back_left[k] = back_right[k] = 0;
+            }
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t k = (back_at + i) & (CHUNK - 1u);
+                input_left[i] = back_left[k];
+                input_right[i] = back_right[k];
+            }
+            il = input_left; /* the input module runs in place over it */
+            ir = input_right;
+        }
         if (graph[JIM_UNIT_INPUT][0].module) {
             run(JIM_UNIT_INPUT, 0, il, ir, input_left, input_right, n);
             il = input_left;
@@ -2955,6 +2975,15 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         if (graph[JIM_UNIT_RECORDER][0].module) { /* the recorder hears the master and adds its playback */
             run(JIM_UNIT_RECORDER, 0, l, r, l, r, n);
         }
+        if (__builtin_expect(back, 0)) { /* issue #84: what is heard, without the click, for a later chunk's input */
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t k = (back_at + i) & (CHUNK - 1u);
+                back_left[k] = l[i];
+                back_right[k] = r[i];
+            }
+            back_at = (back_at + n) & (CHUNK - 1u);
+        }
+        was_back = back;
         /* the click, to every output (the owner, ADR 0009), after the recorder: it never reaches a recording (E333,
          * the owner's decision 3 of 2026-12-10) */
         if (graph[JIM_UNIT_CLOCK][0].module) {

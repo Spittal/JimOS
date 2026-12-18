@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.input.master",
+  "version": "1.0.0",
+  "kind": "input",
+  "abi": 1,
+  "name": "master",
+  "description": "The master: what the unit plays, into the input channel, so a sampler samples it. Never monitored.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "screen": "screen.png",
+  "capabilities": [
+    "input"
+  ]
+}

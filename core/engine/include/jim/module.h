@@ -206,15 +206,19 @@ typedef struct jim_clock {
 } jim_clock;
 
 /* The platform's inputs (the input service: config.input). Every input is a module (JIM_MODULE_INPUT: the mic, the
- * line in, a computer's sound over USB, the FM radio, the sample library), and the route is the platform's input it
- * hears: the module asks for it (jim_input_route) at init and when its page is shown; a module that makes its own sound
- * (the library) is JIM_ROUTE_NONE. */
+ * line in, a computer's sound over USB, the FM radio, the master, the sample library), and the route is the platform's
+ * input it hears: the module asks for it (jim_input_route) at init and when its page is shown; a module that makes its
+ * own sound (the library) is JIM_ROUTE_NONE. */
 #define JIM_ROUTE_NONE 0u  /* the module makes the input (the library): no platform input */
 #define JIM_ROUTE_MIC 1u   /* the built-in mic */
 #define JIM_ROUTE_LINE 2u  /* the line input jack */
 #define JIM_ROUTE_RADIO 3u /* the FM receiver (the radio service: config.radio) */
 #define JIM_ROUTE_USB 4u   /* a computer's sound over USB audio */
-#define JIM_ROUTES 5u
+/* The master (issue #84; the output into the input): what is heard, after the master's effects and the recorder,
+ * before the click, 64 frames (1.5 ms) late, so a sampler samples the unit itself. The input channel is never heard
+ * while on it (it would hear itself, louder each time round); the gain does nothing to it. */
+#define JIM_ROUTE_MASTER 5u
+#define JIM_ROUTES 6u
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
 /* What a request answers when the core can't carry it out inside the call: it needs the core's own hands and stack

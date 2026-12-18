@@ -1099,15 +1099,16 @@ static __attribute__((noinline)) int source_in_place(void)
 }
 
 /* E212 (ADR 0017): the input's route, as the state has it, switches the platform's input. None (the library makes its
- * own sound) selects the mic, so the radio powers down. A platform without the input asked for (no USB audio) gets
+ * own sound) and the master (the core's own, issue #84) select the mic, so the radio powers down. A platform without the input asked for (no USB audio) gets
  * the first input module back; the radio, selected, is tuned again where it was. */
 static void input_route_effect(int32_t now, int32_t was)
 {
     (void)was;
-    static const uint8_t sound_in[JIM_ROUTES] = { JIM_SOUND_IN_MIC, JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE,
-                                                  JIM_SOUND_IN_RADIO, JIM_SOUND_IN_USB };
+    static const uint8_t sound_in[JIM_ROUTES] = { JIM_SOUND_IN_MIC, JIM_SOUND_IN_MIC,   JIM_SOUND_IN_LINE,
+                                                  JIM_SOUND_IN_RADIO, JIM_SOUND_IN_USB, JIM_SOUND_IN_MIC };
     const uint32_t r = (uint32_t)now < JIM_ROUTES ? (uint32_t)now : JIM_ROUTE_NONE;
-    if (jim_hal_sound_in_select((jim_sound_in)sound_in[r]) != 0 && r != JIM_ROUTE_NONE && r != JIM_ROUTE_MIC) {
+    if (jim_hal_sound_in_select((jim_sound_in)sound_in[r]) != 0 && r != JIM_ROUTE_NONE && r != JIM_ROUTE_MIC &&
+        r != JIM_ROUTE_MASTER) {
         jim_hal_log(JIM_LOG_WARN, "os", "no such input here: the first input");
         (void)jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
         (void)use_source(0);

@@ -169,7 +169,7 @@ JIM_COLD static void level_row(const jim_canvas *c, int x, int y, const char *na
 
 JIM_COLD static void input_rows(const status_state *s, const jim_canvas *c, int x, int y)
 {
-    static const char *const routes[JIM_ROUTES] = { "a module's", "mic", "line in", "fm radio", "usb" };
+    static const char *const routes[JIM_ROUTES] = { "a module's", "mic", "line in", "fm radio", "usb", "master" };
     char text[TEXT_MAX];
     if (!s->input) {
         row(c, x, y, "input", "none", JIM_UI_DIM);

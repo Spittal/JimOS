@@ -731,7 +731,8 @@ s->input = config->input;                               /* in init */
 jim_input_gain(s->input, 12);                           /* +6 dB asked; s->input->state->gain_applied follows */
 ```
 
-- `state->route` is a `JIM_ROUTE_*`: `MIC`, `LINE`, `RADIO`, `USB`, or `NONE` when an input module makes the sound
+- `state->route` is a `JIM_ROUTE_*`: `MIC`, `LINE`, `RADIO`, `USB`, `MASTER` (what the unit plays, a chunk late; the
+  input channel is never heard on it), or `NONE` when an input module makes the sound
   itself (the library). `jim_input_route(input, JIM_ROUTE_LINE)` asks for one; anything else is refused. An input
   module asks for its route at `init` and when its page is shown (`JIM_EVENT_SHOWN`).
 - `state->gain_half_db` is the gain asked for, -48 to +80 (-24 to +40 dB), and `state->gain_applied` what the

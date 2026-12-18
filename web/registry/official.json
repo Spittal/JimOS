@@ -25,6 +25,7 @@
     "input_mic",
     "input_line",
     "input_usb",
+    "input_master",
     "input_radio",
     "library",
     "lfo",

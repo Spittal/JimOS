@@ -68,6 +68,7 @@ add_subdirectory(modules/library)   # the sample library's input module (ADR 000
 add_subdirectory(modules/input_mic)   # E212: the inputs as modules: the mic, the line in, a computer's sound, the radio
 add_subdirectory(modules/input_line)
 add_subdirectory(modules/input_usb)
+add_subdirectory(modules/input_master)
 add_subdirectory(modules/input_radio)
 add_subdirectory(modules/endless)   # note effects: the sequencers (M5, m5-time.md)
 add_subdirectory(modules/arp)
@@ -89,7 +90,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 set(JIM_BUNDLED_MODULES
     gears bricks sampler belt toad collage fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
-    input_mic input_line input_usb input_radio library lfo value tape recorder safearea stack clock mixer metronome)
+    input_mic input_line input_usb input_master input_radio library lfo value tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

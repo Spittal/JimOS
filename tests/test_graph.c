@@ -1604,6 +1604,35 @@ static void test_roles_big(void)
     CHECK(!jim_mem_share_busy_big(JIM_MEM_ALBUM));
 }
 
+/* Issue #84: the master as the input (JIM_ROUTE_MASTER): what is heard, a chunk (64 frames) later, so a sampler hears
+ * the unit itself. A source echoing its input, then +P on the master: each chunk is the one before plus P. The input
+ * channel, monitored, is never heard on it (it would add the master to itself); off it, the platform's input again; back
+ * on it, nothing old is heard (the ring starts empty). */
+static void test_master_route(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_os_module_declare(&source_hearing, JIM_MODFILE_CAP_INPUT), 0);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_hearing, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, &input_through), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_plus), 0);
+    jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 1);
+    jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_MASTER);
+    CHECK_EQ_I(block(), 4 * P); /* four chunks: P, 2P, 3P, 4P */
+    CHECK_EQ_I(left[63], P);
+    CHECK_EQ_I(left[64], 2 * P);
+    CHECK_EQ_I(block(), 8 * P);
+    jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_MIC); /* the platform's (none here): silence */
+    CHECK_EQ_I(block(), P);
+    jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_MASTER);
+    CHECK_EQ_I(block(), 4 * P); /* from silence again */
+    jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_MIC);
+    jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, 0);
+    jim_os_remove(JIM_UNIT_MASTER, 1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, 0), 0);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    block();
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -1626,6 +1655,7 @@ int main(void)
     RUN(test_levels);
     RUN(test_input_gain);
     RUN(test_input_level_module);
+    RUN(test_master_route);
 #if !defined(__bfin__) /* an isolated call without the platform's ops has its exchange only on the host (isolate.c) */
     RUN(test_unloaded_isolated_requests);
 #endif
