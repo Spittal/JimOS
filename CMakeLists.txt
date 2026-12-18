@@ -48,7 +48,7 @@ add_subdirectory(modules/bricks)  # the FM synth: four operators as bricks
 add_subdirectory(modules/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(modules/drive)   # effects: the drive (M4.3)
 add_subdirectory(modules/eq)
-add_subdirectory(modules/delay)   # M5: the delay and the reverb (docs/further-reading/plans/m5-effects.md)
+add_subdirectory(modules/delay)   # M5: the delay and the reverb (issue #38)
 add_subdirectory(modules/reverb)
 add_subdirectory(modules/opto)     # the optical leveller and the multimode filter (E19x-optofilter)
 add_subdirectory(modules/filter)

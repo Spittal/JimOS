@@ -1,5 +1,5 @@
 /*
- * Disk mode's disk (docs/further-reading/plans/disk-mode.md): the filesystem's files (yaffs_fs.h) as a FAT16 volume a computer mounts
+ * Disk mode's disk (issue #53): the filesystem's files (yaffs_fs.h) as a FAT16 volume a computer mounts
  * over USB mass storage, made up when disk mode starts. Portable C, tested on the host like the filesystem.
  *
  * The volume: a boot sector, two FATs and the root directory in memory (as the computer last wrote them); then the

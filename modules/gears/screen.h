@@ -1,4 +1,4 @@
-/* Gears' screen (docs/further-reading/plans/engine-series.md, tools/mockups/engines.html): what it shows, and the drawing. Private
+/* Gears' screen (issue #49, tools/mockups/engines.html): what it shows, and the drawing. Private
  * to the engine: gears.c fills a picture from its state and draws it. */
 #ifndef GEARS_SCREEN_H
 #define GEARS_SCREEN_H

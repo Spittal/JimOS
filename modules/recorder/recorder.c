@@ -1,5 +1,5 @@
 /*
- * The recorder (docs/further-reading/plans/m5-mix.md, ADR 0009): one recording of the master, after its effects, and its playback.
+ * The recorder (issue #39, ADR 0009): one recording of the master, after its effects, and its playback.
  * Kind JIM_MODULE_RECORDER, in the recorder slot, after the master's effects; on the COM key, as the OP-1's album is
  * (guide v2.2, 13.1, p. 39). The owner (ADR 0009): one simple recording, no sides.
  *

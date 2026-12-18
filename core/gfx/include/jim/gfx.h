@@ -69,7 +69,7 @@ void jim_blend(jim_rgb565 *pixel, jim_rgb565 colour, int alpha);
 void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x, int y, int w, int h);
 
 /*
- * A frame written down once and played into any number of canvases (docs/further-reading/plans/display.md, E164): a screen is drawn
+ * A frame written down once and played into any number of canvases (issue #31, E164): a screen is drawn
  * in one call into jim_list_canvas()'s canvas, which holds no pixels; the unit then plays the list into each of its
  * strips (a small canvas in fast memory), where a call costs its pixels in that strip and little else. Played into a
  * canvas, a list leaves the pixels the calls themselves would have. When the words run out `overflow` is set and the

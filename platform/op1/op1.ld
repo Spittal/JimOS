@@ -110,7 +110,7 @@ SECTIONS
         *yaffs_fs.c.obj(.text .text.*)
         *store_nand.c.obj(.text .text.*)
         *store_usb.c.obj(.text .text.*) /* the files over USB */
-        *disk.c.obj(.text .text.*) /* disk mode (docs/further-reading/plans/disk-mode.md): main loop only */
+        *disk.c.obj(.text .text.*) /* disk mode (issue #53): main loop only */
         *disk_scsi.c.obj(.text .text.*)
         *disk_mode.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)

@@ -1,4 +1,4 @@
-/* Fabric: a wavetable synth, eight voices, stereo (docs/further-reading/plans/engine-series.md). */
+/* Fabric: a wavetable synth, eight voices, stereo (issue #49). */
 #ifndef JIM_ENGINES_FABRIC_H
 #define JIM_ENGINES_FABRIC_H
 

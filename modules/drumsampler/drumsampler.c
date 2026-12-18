@@ -1,5 +1,5 @@
 /*
- * The drum sampler (M5, docs/further-reading/plans/m5-sampler.md; the OP-1 guide v2.2: the drum sampler, pp. 13-14; shift's fine in
+ * The drum sampler (M5, issue #42; the OP-1 guide v2.2: the drum sampler, pp. 13-14; shift's fine in
  * and out points and orange's two meanings, p.46; sampling, pp. 37-38).
  *
  *   memory   bulk: the recording, 16-bit mono (24 s and a guard sample), then a peak byte per 256 frames (drawing, and
@@ -911,7 +911,7 @@ static JIM_COLD unsigned sensitivity_of(const drumsampler *s)
     return (s->sensitivity >= 1u && s->sensitivity <= SENSITIVITIES ? s->sensitivity : SENSITIVITY_DEFAULT) - 1u;
 }
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"); the parameters are the page
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"); the parameters are the page
  * shown's (`controls`), the kit's those of the key played last: "-7 st", "0.12 s", "gate", "<- back", "80%". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
@@ -1105,7 +1105,7 @@ static JIM_COLD void empty_visual(const jim_canvas *c, int x0, int y0, int x1, i
     jim_text(c, x + 28, cy - JIM_GLYPH_H / 2, 1, change, JIM_UI_DIM);
 }
 
-/* The page's picture, over the encoders' blocks (the kit's page, docs/further-reading/plans/ui-kit.md, "Blocks"): the recording (or,
+/* The page's picture, over the encoders' blocks (the kit's page, issue #30, "Blocks"): the recording (or,
  * while an in or out point is turned, the part of it around that: E162), the key's part bright, its in point green and
  * out point white, the playheads; under it the 24 keys, the edited one yellow, sounding ones lit. The sampling and cut
  * pages draw their own. Records "drumsampler.page", the view, and each value the blocks show ("drumsampler.in"). */

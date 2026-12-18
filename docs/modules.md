@@ -1451,7 +1451,7 @@ typedef struct jim_tuning {
 
 ## Drawing
 
-The core draws a module's page in one of two ways (docs/further-reading/plans/ui-kit.md, "Blocks").
+The core draws a module's page in one of two ways ([issue #30](https://github.com/Spittal/JimOS/issues/30), "Blocks").
 
 - **Without `draw()`**, the page is the UI kit's blocks, one for each encoder. You can add two things:
   - `visual(state, canvas, x0, y0, x1, y1)` draws a picture in the top half.

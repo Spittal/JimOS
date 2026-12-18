@@ -1,5 +1,5 @@
 /*
- * The clock's tick counting (ADR 0009; docs/further-reading/plans/m5-time.md): what the audio path keeps so every module reads one
+ * The clock's tick counting (ADR 0009; issue #43): what the audio path keeps so every module reads one
  * tempo (jim_clock, jim/module.h). 96 ticks a beat (JIM_PPQN).
  *
  * The counter keeps the position inside the current tick exactly, in Q16 frames, and a tick lasts

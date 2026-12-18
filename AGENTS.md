@@ -42,7 +42,7 @@ If a task seems to need anything else the rules cover, stop and ask.
 |---|---|---|---|
 | Writing or changing a module | its folder | docs/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
 | Changing the core | `core/`, `tests/` | docs/architecture.md | `./jimos check --device` |
-| Drawing a screen, UI | the simulator | docs/drawing.md, docs/further-reading/plans/ui-kit.md | sessions and their goldens |
+| Drawing a screen, UI | the simulator | docs/drawing.md, issue #30 | sessions and their goldens |
 | Changing a driver | `platform/op1` | SAFETY.md, the chip's manual | the above, then the unit |
 | At a milestone or a release | | docs/first-flash.md | `./jimos check --all` |
 
@@ -169,7 +169,7 @@ Good to know before you write one (docs/modules.md has the rest):
 - **Audio first, the screen a close second** (principle 7): audio is never late; after that the screen gets what it
   needs to run steadily at the panel's 42 a second. Measure before giving either the win.
 - **UI decisions follow the OP-1's established conventions** (the owner, 2026-12-03): read the OP-1 guide
-  (`local/datasheets/`) first; the JimOS way only where the owner chose it (docs/further-reading/plans/ui-kit.md).
+  (`local/datasheets/`) first; the JimOS way only where the owner chose it (issue #30).
 - **Build and check in the simulator first:** write or extend a session, run it, look at the screenshots. The core's
   sessions are in `tests/ui/` and start with `boot seed tests`; `./jimos test --update-goldens NAME` makes a golden
   (a module's: `./jimos module test DIR --update-goldens`). Draw with the UI kit (`jim/ui.h`) so what is drawn is
@@ -208,7 +208,11 @@ With the unit (set `JIMOS_AGENT`; one holder at a time):
 
 - Further reading (docs/further-reading/): written by AI agents, kept for reference, not shown on the docs site.
   - Experiments and measured results: its `experiments/`, one file an entry (`E276.md`). Log new ones there, numbered.
-  - Plans: its `plans/` (roadmap.md says how they fit; modules-equal.md is the latest).
+- **Project tracking is GitHub's** (the owner, 2026-12-18): the roadmap is the milestones, the work is issues, labelled by
+  area (`area: core`, `area: hardware`...); `needs decision` waits on the owner. `gh issue list -m "1.0.0"`,
+  `gh issue list -l "area: hardware"`. No plan files in the repo: a plan is an issue's body or comments. File an
+  issue for work that outlasts a session or someone else might take; close it from the commit (`Fixes #NN`). The
+  old plans and the roadmap are closed issues, each linking its text as it last stood.
 - Decisions: GitHub issues labelled `decision` (`gh issue list -l decision -s all`), titled `ADR NNNN: ...`;
   ADR NNNN is issue #NNNN, so a new decision's title takes its issue's number.
 - Memory by role: docs/memory.md. Hardware notes: docs/hardware/.

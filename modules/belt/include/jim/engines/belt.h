@@ -1,4 +1,4 @@
-/* Belt: a granular synth, eight voices, stereo, reading a sample from the library (docs/further-reading/plans/engine-series.md). */
+/* Belt: a granular synth, eight voices, stereo, reading a sample from the library (issue #49). */
 #ifndef JIM_ENGINES_BELT_H
 #define JIM_ENGINES_BELT_H
 

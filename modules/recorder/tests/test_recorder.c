@@ -1,5 +1,5 @@
 /*
- * The recorder (docs/further-reading/plans/m5-mix.md, ADR 0009) through its module ABI: what it records plays back sample for
+ * The recorder (issue #39, ADR 0009) through its module ABI: what it records plays back sample for
  * sample over the master; recording passes the master through untouched, overwrites the last recording, stops when
  * the memory is full; bulk_used is 0 while recording; the playhead moves; trim and level; save and load; the same
  * bits whatever the block size.

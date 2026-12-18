@@ -1,4 +1,4 @@
-# The mixer (docs/further-reading/plans/m5-mix.md, ADR 0009): the multitrack's tracks at their levels and pans, and the live sound,
+# The mixer (issue #39, ADR 0009): the multitrack's tracks at their levels and pans, and the live sound,
 # into stereo. Kind JIM_MODULE_MIXER; it draws its own screen (the UI kit).
 add_library(jim_engine_mixer STATIC mixer.c gains.c)
 target_include_directories(jim_engine_mixer PUBLIC include)

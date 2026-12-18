@@ -1,4 +1,4 @@
-# Disk mode (docs/further-reading/plans/disk-mode.md; the OP-1 guide v2.2, §13.5, p. 40: DISK is T3 in COM mode): T3 on the settings'
+# Disk mode (issue #53; the OP-1 guide v2.2, §13.5, p. 40: DISK is T3 in COM mode): T3 on the settings'
 # storage page puts the storage's files on a computer as a disk. Its page takes every key: notes play nothing. The
 # simulator has no USB: the computer never comes, so the page waits for one, and a mode key leaves at once (with a
 # computer that hasn't ejected, a mode key asks first; on the unit, E159).

@@ -1,5 +1,5 @@
 /*
- * The envelope as a curve (docs/further-reading/plans/expression.md, decision 1; E292): level over time while a key is held, a point
+ * The envelope as a curve (issue #47, decision 1; E292): level over time while a key is held, a point
  * where it waits for the release, level over time after it. The synth channel's expression holds one (the expression
  * service, jim/module.h); an expression module makes it from any maths it likes, off the audio path, and the shared
  * voice (jim/dsp/voice.h) plays it back, a step every control tick (JIM_CURVE_TICK frames, 1378.125 a second).

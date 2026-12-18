@@ -1,5 +1,5 @@
 /*
- * The mixer (docs/further-reading/plans/m5-mix.md, ADR 0009): the multitrack's tracks, each at its level and pan, plus the live sound,
+ * The mixer (issue #39, ADR 0009): the multitrack's tracks, each at its level and pan, plus the live sound,
  * into one stereo signal. Kind JIM_MODULE_MIXER, in the mixer slot between the multitrack and the master.
  *
  * One track at a time (the owner, 2026-12-04): the number keys 1-8 choose it, left and right step through them (T1-T4

@@ -1,5 +1,5 @@
 /*
- * The sampler (M5, docs/further-reading/plans/m5-sampler.md): recording from a synthetic input through the sampling page, playing it
+ * The sampler (M5, issue #42): recording from a synthetic input through the sampling page, playing it
  * across the keyboard, the region, loops, reverse, tune, save and load, the screen, and a golden hash of a whole
  * session (recording included) the same at every block size.
  *

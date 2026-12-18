@@ -1,5 +1,5 @@
 /*
- * The delay (M5, docs/further-reading/plans/m5-effects.md): a stereo delay whose time glides like tape.
+ * The delay (M5, issue #38): a stereo delay whose time glides like tape.
  *
  * Per frame, for each side (x the input, silence if the slot has none):
  *

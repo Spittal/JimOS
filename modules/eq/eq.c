@@ -449,7 +449,7 @@ static JIM_COLD void mix_text(const eq_state *s, char *out, int max)
     jim_str_append(out, max, "%");
 }
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"): a band's "+3.5 dB" (its
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"): a band's "+3.5 dB" (its
  * gauge where the band stands, flat in the middle), the dry/wet's "100%". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {

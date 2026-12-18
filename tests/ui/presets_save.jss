@@ -1,4 +1,4 @@
-# Saving and deleting presets (docs/further-reading/plans/m5-presets.md; the owner: save new and delete, automatic names). The
+# Saving and deleting presets (issue #41; the owner: save new and delete, automatic names). The
 # presets column ends with "save new preset" for the engine in play; an orange click there saves the sound as it was
 # when the browser opened (auditioning on the way doesn't change what is saved), after asking for a name (E355: the
 # text entry, prefilled with "<engine> NN"; another orange click keeps it; tests/ui/text_entry.jss types one), into

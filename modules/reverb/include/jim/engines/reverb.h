@@ -4,7 +4,7 @@
 
 #include "jim/module.h"
 
-/* Its parameters, the encoders' order (docs/further-reading/plans/m5-effects.md). */
+/* Its parameters, the encoders' order (issue #38). */
 enum {
     JIM_REVERB_PARAM_SIZE,     /* blue: the lines' lengths, x0.25 (0) to x1 (max), gliding */
     JIM_REVERB_PARAM_DECAY,    /* green: the time to -60 dB, 0.2 s (0) to 12 s (max), exponential */

@@ -5,7 +5,7 @@
  * big-endian), rising while charging and falling while the unit runs from the battery.
  *
  * The percentage is an ESTIMATE (E67), from constants not yet checked against the data sheet or the unit (the
- * follow-up: docs/further-reading/plans/m3-hardware-baseline.md, 3.10b):
+ * follow-up: issue #28, 3.10b):
  *   - the prescaler M = 2^(control bits 5-3): 16 for the stock firmware's 0xE0;
  *   - a count is 0.085 mAh x (50 mOhm / R_sense) x M / 128, R_sense taken as 50 mOhm (the data sheet's example);
  *   - full is the count's top, 0xFFFF (the stock firmware charges up to it, then rescales: Opus's notes);

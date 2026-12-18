@@ -130,26 +130,12 @@ always yours to add.
 | **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/` with its tests, its sessions (`modules/<name>/tests/ui/`) and its plan | no: hands device checks to Platform |
 
 Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
-target), `docs/further-reading/experiments/` (your own entries), and `docs/further-reading/plans/` (your lane's plan).
+target), `docs/further-reading/experiments/` (your own entries), and your lane's GitHub issue (its plan).
 
-## The order (2026-12-02)
+## What to work on
 
-**Phase 1: foundations, three lanes at once.** These are the critical path. Modules wait on them.
-- **Platform** (this thread):
-  - code space: the instruction cache and code in SDRAM, measured against the video underrun (M4.5's
-    prerequisite);
-  - interrupt-driven I2C (M3.7);
-  - per-module CPU meters (M4.4).
-- **Core / ABI:** the tempo service, the slot chain and the effect slot (M4.2, M4.3). **The ABI freeze** ends
-  this phase: `module.h` is versioned, and later changes need the Core lane and the owner.
-- **Tooling:** the module file format and loading modules in the simulator (M4.5's host side), then `jimos new`
-  and `jimos dev` (M4.8).
-
-**Phase 2: modules, one agent each,** after the freeze. Several run at once (4–5 is reasonable): drum voice,
-sequencer, LFO and modulation, drive, the mic input module (M4.7). They work in the simulator; Platform runs their
-device checks.
-
-**Later, gated by the owner:** storage (NAND, SAFETY.md), so a tape survives power-off.
+The open issues and milestones on GitHub (`gh issue list -m MILESTONE`, `-l "area: ..."`). Take one, say so in
+it, and close it from the commit that finishes it (`Fixes #NN`).
 
 ## The experiment log
 
@@ -163,7 +149,7 @@ If a push fails because someone reserved the same number, take the next one.
 ## Budgets
 
 The unit's limits are shared: L1 code (48 KB plus 16 KB), L1 data, the audio CPU (late 0 is the bar) and
-main-loop time (smooth frames). [system-budget.md](further-reading/plans/system-budget.md) has the overall split between audio,
+main-loop time (smooth frames). [issue #33](https://github.com/Spittal/JimOS/issues/33) has the overall split between audio,
 UI and the rest.
 
 **Today (E95).** L1 code holds 21.9 of 48 KB: the audio path only. Everything else, about 37.5 KB, is in SDRAM

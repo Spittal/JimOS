@@ -1,4 +1,4 @@
-# The drum sampler (M5, docs/further-reading/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
+# The drum sampler (M5, issue #42) in drum mode: chosen at run time with a sample from the library,
 # cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
 # orange the sensitivity, an orange click applies, a blue click leaves as it was); then sampling itself.
 # Run: jimos module test drumsampler. Goldens: golden/drumsampler-*.png, looked at before committing.

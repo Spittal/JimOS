@@ -1,5 +1,5 @@
 /*
- * Gears: a subtractive synth with a backlash distortion (E154; docs/further-reading/plans/engine-series.md). It replaces Sub, the
+ * Gears: a subtractive synth with a backlash distortion (E154; issue #49). It replaces Sub, the
  * M1 reference voice, whose voice it grew from.
  *
  * Per voice:

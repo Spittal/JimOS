@@ -406,7 +406,7 @@ static void test_power_cut(void)
     test_print("\n");
 }
 
-/* Renames and moves (disk mode's commit, docs/further-reading/plans/disk-mode.md): a file, a directory with what is in it, a file over
+/* Renames and moves (disk mode's commit, issue #53): a file, a directory with what is in it, a file over
  * another; refusals; all of it after a remount; then power cuts at every flash operation of a rename over a file: the
  * old pair or the new, never neither, nothing left over. And a directory made empty. */
 static void test_rename(void)

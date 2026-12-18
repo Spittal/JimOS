@@ -1,6 +1,6 @@
 /*
  * jimos-sim: JimOS on this computer, headless, with a virtual clock
- * (docs/further-reading/plans/developer-experience.md). The same core as the device, behind
+ * (issue #29). The same core as the device, behind
  * jim/hal.h. A session is a script of commands, from a file or stdin, one per
  * line; it runs in milliseconds and gives the same pixels every time.
  *

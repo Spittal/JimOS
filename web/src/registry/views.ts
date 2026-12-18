@@ -1,5 +1,5 @@
 // The registry's records as the world sees them: the API's JSON and the static index's
-// (docs/further-reading/plans/module-registry.md's index.json, so the CLI's search, fetch and install read jimos.biz or any mirror).
+// (issue #58's index.json, so the CLI's search, fetch and install read jimos.biz or any mirror).
 import tables from "../generated/registry.json" with { type: "json" };
 import { fileUrl, type ModuleRow, type ReleaseRow } from "./store.ts";
 

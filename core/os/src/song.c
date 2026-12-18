@@ -1,5 +1,5 @@
 /*
- * The song on the storage (song.h; E302; docs/further-reading/plans/tape.md, "The six-minute tape: the design").
+ * The song on the storage (song.h; E302; issue #48, "The six-minute tape: the design").
  *
  * Files: tape/NN/CCCC, chunk number CCCC in hex (four digits) in the folder of its high byte NN (two digits), so no
  * folder has more than 256 names; and tape/table. Each written whole through the store (jim/hal.h: afterwards the

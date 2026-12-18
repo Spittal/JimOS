@@ -406,7 +406,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
 }
 
-/* ---- presets (ADR 0009; docs/further-reading/plans/m5-presets.md) ----
+/* ---- presets (ADR 0009; issue #41) ----
  * The kit is the module's state for a sound: 24 keys x 8 controls, each a little-endian 16-bit value (key by key, in
  * control order): 384 bytes, state version 1. The voices and the key being edited are not saved. */
 
@@ -634,7 +634,7 @@ static JIM_COLD void control_text(char *out, int max, unsigned control, int32_t 
 static const char *const control_names[CONTROLS] = { "pitch", "decay", "sweep", "noise",
                                                      "colour", "shape", "choke", "drive" };
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"): the key played last's
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"): the key played last's
  * control, "50 hz", "450 ms", "group 1". The controls are endless (they edit that key), so this is their value. */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {

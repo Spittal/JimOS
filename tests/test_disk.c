@@ -1,4 +1,4 @@
-/* Disk mode's disk (platform/op1/src/disk.c, docs/further-reading/plans/disk-mode.md) over the filesystem on a NAND in memory. Host
+/* Disk mode's disk (platform/op1/src/disk.c, issue #53) over the filesystem on a NAND in memory. Host
  * only.
  *   the volume as a computer reads it: a FAT16 boot sector, the files under their names (long names, characters FAT
  *     can't hold, names differing only in case), their contents; TE-BOOT's files and the filesystem's own never shown;

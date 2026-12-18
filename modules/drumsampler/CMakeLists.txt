@@ -1,4 +1,4 @@
-# The drum sampler (M5, docs/further-reading/plans/m5-sampler.md): one recording, each of the 24 drum keys playing its own part. A
+# The drum sampler (M5, issue #42): one recording, each of the 24 drum keys playing its own part. A
 # drum-kind module for the drum slot that hears the input (the capability "input"); it draws its own screen (the UI kit).
 add_library(jim_engine_drumsampler STATIC drumsampler.c)
 target_include_directories(jim_engine_drumsampler PUBLIC include)

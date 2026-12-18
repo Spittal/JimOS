@@ -1,4 +1,4 @@
-/* Disk mode's disk (disk.h, docs/further-reading/plans/disk-mode.md). Portable C over the filesystem's calls; main loop only. The FAT
+/* Disk mode's disk (disk.h, issue #53). Portable C over the filesystem's calls; main loop only. The FAT
  * layout follows Microsoft's FAT specification (the "FAT: General Overview of On-Disk Format", 1.03): the BPB, the
  * FAT16 entry values, long-name entries and their checksum, the short-name rules. */
 #include "disk.h"

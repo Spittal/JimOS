@@ -1,5 +1,5 @@
 /*
- * A frame as a list of drawing calls (jim/gfx.h, docs/further-reading/plans/display.md, E164). Each call is a run of 16-bit words:
+ * A frame as a list of drawing calls (jim/gfx.h, issue #31, E164). Each call is a run of 16-bit words:
  * the kind, how many words, the rows it can touch (so a canvas that holds none of them skips it with two
  * comparisons), then what the call was given. A canvas narrower than the screen (a module's own clip) is written as
  * a call of its own when it changes.

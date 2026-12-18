@@ -1,5 +1,5 @@
 /*
- * The core's state and its reducer (ADR 0012; docs/further-reading/plans/core-state.md). Private to the core since E257: modules read
+ * The core's state and its reducer (ADR 0012; issue #56). Private to the core since E257: modules read
  * the services' states and ask through their tables (ADR 0020; services.c), which post the actions here.
  *
  * jim_state_reduce is the one place the shared state changes: a pure function of the state and an action, run by the

@@ -1,5 +1,5 @@
 /*
- * The drum sampler (M5, docs/further-reading/plans/m5-sampler.md): a recording cut into 24 parts, each key its own; the per-key
+ * The drum sampler (M5, issue #42): a recording cut into 24 parts, each key its own; the per-key
  * controls (pitch, in and out, direction, play mode, level); cut at hits and its page (E162); the zoom (E162); save and
  * load; the screen; and a golden hash
  * of a session (recording included) the same at every block size.

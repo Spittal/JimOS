@@ -169,7 +169,7 @@ def main(args: list[str]) -> int:
         tool("test_module_commands", *([] if device else ["--if-changed"]))
         say("L1 budget (docs/memory.md)")
         tool("check_l1", "build/bfin-sim/platform/op1/jimos-os.elf")
-        say("The stack's worst case (docs/further-reading/plans/audio-stack.md)")
+        say("The stack's worst case (issue #34)")
         tool("check_stack", "build/bfin-sim")
     else:
         print("no Blackfin toolchain (jimos bootstrap): skipped")

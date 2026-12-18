@@ -1,5 +1,5 @@
 /*
- * The reverb (M5, docs/further-reading/plans/m5-effects.md): a four-line feedback delay network (Jot's FDN) mixed by a Hadamard
+ * The reverb (M5, issue #38): a four-line feedback delay network (Jot's FDN) mixed by a Hadamard
  * matrix, after a pre-delay and four allpass diffusers in series. A room to a hall.
  *
  *   m      (left + right) / 2, then a one-pole highpass (low cut)

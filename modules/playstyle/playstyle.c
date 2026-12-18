@@ -789,7 +789,7 @@ static JIM_COLD int gauge_of(const page *p, unsigned setting, q15 value)
     return (int)(v * 1000 / Q15_MAX);
 }
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"): "4.8 ms", "70%", "mono",
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"): "4.8 ms", "70%", "mono",
  * "lowest", "440.0 hz". The parameters are the page shown's (`controls`). */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {

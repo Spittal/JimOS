@@ -1,5 +1,5 @@
 /*
- * Endless: the OP-1's quick step sequencer (the guide 7.3-7.4, p. 16-17; docs/further-reading/plans/m5-time.md), a note effect.
+ * Endless: the OP-1's quick step sequencer (the guide 7.3-7.4, p. 16-17; issue #43), a note effect.
  *
  * Recording: hold shift and play: each key stores a step, and keys pressed together store a chord on one step (up to
  * four notes; the owner, 2026-12-03): the step moves on when every key is let go. With a key still held, > makes the
@@ -590,7 +590,7 @@ static JIM_COLD int place_of(uint32_t i, uint32_t n)
     return n > 1u ? (int)(i * 1000u / (n - 1u)) : 0;
 }
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"), from the state: "1/16",
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"), from the state: "1/16",
  * "65%", "x...", "on"; shift's "5 of 13" (the step played, which the crank moves), "transpose", "3" (the pattern's
  * turn), "forward". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)

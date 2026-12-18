@@ -1,4 +1,4 @@
-# Endless (M5, docs/further-reading/plans/m5-time.md): the OP-1's quick step sequencer, a note effect (JIM_MODULE_NOTE). It
+# Endless (M5, issue #43): the OP-1's quick step sequencer, a note effect (JIM_MODULE_NOTE). It
 # draws its own page (the UI kit).
 add_library(jim_engine_endless STATIC endless.c)
 target_include_directories(jim_engine_endless PUBLIC include)

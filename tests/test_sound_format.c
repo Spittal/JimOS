@@ -1,4 +1,4 @@
-/* The JimOS sound file (core/os/src/sound.h, docs/further-reading/plans/m5-presets.md): exact bytes, round trips of every factory
+/* The JimOS sound file (core/os/src/sound.h, issue #41): exact bytes, round trips of every factory
  * preset, and every way a file is refused. */
 #include "modules.h" /* tests/modules: the core's test synth and drum, each with factory presets */
 #include "jim/hal.h"

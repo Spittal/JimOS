@@ -1,4 +1,4 @@
-/* The song on the storage (core/os/src/song.c; E302; docs/further-reading/plans/tape.md, "The six-minute tape: the design") over the
+/* The song on the storage (core/os/src/song.c; E302; issue #48, "The six-minute tape: the design") over the
  * unit's storage (platform/op1/src/store_nand.c, yaffs_fs.c) on a NAND in memory (support/nand_ram.c): chunks and the
  * table kept, read back after a restart, in steps of a few KB; what the storage hasn't reads as silence; the chunks a
  * table drops are removed after it; a power cut at every flash operation of a new table leaves the old song or the

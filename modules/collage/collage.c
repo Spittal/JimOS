@@ -1,5 +1,5 @@
 /*
- * Collage: an oscillator cluster (docs/further-reading/plans/engine-series.md). Each note plays up to eight band-limited oscillators,
+ * Collage: an oscillator cluster (issue #49). Each note plays up to eight band-limited oscillators,
  * detuned apart, each drifting on its own, optionally on the notes of a chord.
  *
  * Parameters (the series plan): count, spread, moves, energy; with shift: width, chord, brightness, drift rate.

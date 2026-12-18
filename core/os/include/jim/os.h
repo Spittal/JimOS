@@ -100,7 +100,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 
 /*
- * The slot graph (ADR 0008, docs/further-reading/plans/signal-flow.md). Units: three channels (synth, drum, input), the tape, the
+ * The slot graph (ADR 0008, issue #36). Units: three channels (synth, drum, input), the tape, the
  * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's
  * place 0 is the master's (a JIM_MODULE_MASTER: mixer mode's T2, E300, E332; empty unless the owner
  * chooses one), its places 1..n its effects. Each block: every active channel (source, then its inserts), summed; the

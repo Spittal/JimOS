@@ -1,4 +1,4 @@
-# Sounds 1-8 (docs/further-reading/plans/m5-presets.md; ADR 0009: the number keys are the shell's in synth and drum modes). Each
+# Sounds 1-8 (issue #41; ADR 0009: the number keys are the shell's in synth and drum modes). Each
 # channel has eight sounds; a number key picks one, keeping the one in play with its edits and its effects. A sound
 # never picked starts as one of the channel's factory presets in order (sound 2 the first). Shift + a number key: that
 # sound, in the browser (as stock). The breadcrumb shows the sound's number when it isn't 1. Run: jimos test.

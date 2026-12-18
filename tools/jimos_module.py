@@ -383,10 +383,10 @@ def cmd_build(args: list[str]) -> int:
         return usage_exit("the Blackfin build needs its toolchain (jimos bootstrap)")
     say(f"modules/{folder.name}: {library} for the Blackfin, and the image it is built into")
     build_targets("bfin-sim", BFIN, [library, "jimos-os-empty"])  # mkjmod measures the stack against it
-    say("the stack's worst case with it (docs/further-reading/plans/audio-stack.md)")
+    say("the stack's worst case with it (issue #34)")
     if run([sys.executable, "-I", str(ROOT / "tools" / "check_stack.py"), str(BFIN)], quiet=False) != 0:
         return 1
-    # The assembly rules (docs/further-reading/plans/assembly-rules.md) join here once their checker exists.
+    # The assembly rules (issue #118) join here once their checker exists.
     m = manifest(folder)
     d = descriptors()[folder.name]
     OUT.mkdir(parents=True, exist_ok=True)

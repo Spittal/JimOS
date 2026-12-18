@@ -1,5 +1,5 @@
 /*
- * Toad: a formant synth (docs/further-reading/plans/engine-series.md). A source (the vocal folds: a pulse, a saw or noise) through three
+ * Toad: a formant synth (issue #49). A source (the vocal folds: a pulse, a saw or noise) through three
  * band-pass filters in parallel, the formants, whose places make a vowel.
  *
  * Parameters (the plan's, the owner 2026-12-06): vowel, murk, buzz, size; with shift: talk, glide, source, vibrato.

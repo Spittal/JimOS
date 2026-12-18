@@ -1,5 +1,5 @@
 /*
- * Disk mode's SCSI commands (docs/further-reading/plans/disk-mode.md): what a computer's mass storage driver sends over bulk-only
+ * Disk mode's SCSI commands (issue #53): what a computer's mass storage driver sends over bulk-only
  * transport (usb.c carries them), answered from the disk (disk.h). Portable C, tested on the host. The command set a
  * removable direct-access device needs (SPC-2, SBC-2): INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY (10),
  * READ FORMAT CAPACITIES, MODE SENSE (6, 10), READ (10), WRITE (10), VERIFY (10), SYNCHRONIZE CACHE (10), PREVENT

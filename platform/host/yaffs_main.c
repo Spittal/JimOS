@@ -231,7 +231,7 @@ int main(int argc, char **argv)
             ok = ok && put(argv[3], argv[4]) == 0;
         } else if (!strcmp(verb, "rm") && argc == 4) {
             ok = ok && jim_fs_remove(&fs, argv[3]) == 0 && flush() == 0;
-        } else if (!strcmp(verb, "mv") && argc == 5) { /* disk mode's rename (docs/further-reading/plans/disk-mode.md) */
+        } else if (!strcmp(verb, "mv") && argc == 5) { /* disk mode's rename (issue #53) */
             ok = ok && jim_fs_rename(&fs, argv[3], argv[4]) == 0 && flush() == 0;
         } else if (!strcmp(verb, "mkdir") && argc == 4) {
             ok = ok && jim_fs_mkdir(&fs, argv[3]) == 0 && flush() == 0;

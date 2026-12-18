@@ -30,7 +30,7 @@ well-sourced community docs), **inferred** (our reasoning; treat with care).
    XTEA-decrypts (32 rounds, key from OTP) the blocks flagged
    `CALLBACK|INDIRECT`: TE's L1 blocks. Plaintext blocks are loaded as they
    are. *verified in op1emu (E6): a plaintext JimOS image at block 4 runs
-   bit-exact. Not yet on hardware.*
+   bit-exact; on the unit, every installed release since (a cold boot: E411).*
 
    The same file is also in the YAFFS2 filesystem as `/yaffs2/OP1_vdk.ldr`:
    TE-BOOT's installer unpacks the whole package there and writes the boot

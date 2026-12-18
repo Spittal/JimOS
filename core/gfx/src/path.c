@@ -1,5 +1,5 @@
 /*
- * Paths (jim/path.h, docs/further-reading/plans/svg.md, E158 and E165): an exact-area anti-aliased filler and a stroker, in integers.
+ * Paths (jim/path.h, issue #32, E158 and E165): an exact-area anti-aliased filler and a stroker, in integers.
  *
  * The filler is the signed-area accumulation font rasterizers use: each edge adds, to every pixel cell it crosses,
  * its signed height there times the share of the cell to the right of it; a running sum along a row then gives each

@@ -1,4 +1,4 @@
-/* Toad: a formant synth, eight voices, stereo: a voice through its vowels (docs/further-reading/plans/engine-series.md). */
+/* Toad: a formant synth, eight voices, stereo: a voice through its vowels (issue #49). */
 #ifndef JIM_ENGINES_TOAD_H
 #define JIM_ENGINES_TOAD_H
 

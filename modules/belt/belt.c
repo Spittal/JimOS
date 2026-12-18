@@ -1,5 +1,5 @@
 /*
- * Belt: a granular synth (docs/further-reading/plans/engine-series.md). A sample from the library (as the sampler takes one: the host
+ * Belt: a granular synth (issue #49). A sample from the library (as the sampler takes one: the host
  * fills big memory with it, then load()) is read by grains: short windowed pieces, a new one every half a grain's
  * size, each from the position, at the note's pitch. C4 plays the sample as it is.
  *

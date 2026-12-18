@@ -1,5 +1,5 @@
 /*
- * The sampler (M5, docs/further-reading/plans/m5-sampler.md; the OP-1 guide v2.2's synth sampler, pp. 13-14, and sampling, pp. 37-38).
+ * The sampler (M5, issue #42; the OP-1 guide v2.2's synth sampler, pp. 13-14, and sampling, pp. 37-38).
  *
  *   memory   bulk: the recording, 16-bit mono (12 s and a guard sample), then a peak byte per 256 frames (drawing)
  *   voices   the shared voice (jim/dsp/voice.h; the expression service; E161): T2's envelope, play mode, glide, unison and
@@ -806,7 +806,7 @@ static JIM_COLD void tune_text(const sampler *s, char *text, int max)
     }
 }
 
-/* A block's words and gauge (the core's standard page: docs/further-reading/plans/ui-kit.md, "Blocks"); the parameters are the page
+/* A block's words and gauge (the core's standard page: issue #30, "Blocks"); the parameters are the page
  * shown's (`controls`): "0.41 s", "ping-pong", "-5", "-51 db". */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
@@ -938,7 +938,7 @@ static JIM_COLD void empty_visual(const jim_canvas *c, int x0, int y0, int x1, i
     jim_text(c, x + 28, cy - JIM_GLYPH_H / 2, 1, change, JIM_UI_DIM);
 }
 
-/* The page's picture, over the encoders' blocks (the kit's page, docs/further-reading/plans/ui-kit.md, "Blocks"): the recording, or
+/* The page's picture, over the encoders' blocks (the kit's page, issue #30, "Blocks"): the recording, or
  * the part the auto-zoom shows, its region bright, the rest dim; the region's ends blue and green, the loop's start
  * white under it, the playheads; the sampling page's level and time. Records "sampler.page", the view, and each
  * value the blocks show ("sampler.start": "0.41 s"). */
