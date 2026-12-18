@@ -99,6 +99,13 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
  * the mic key has the input on (tape.md T8), the input channel is heard with the others, so the tape records it. */
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 
+/* The tap after the tape (issue #92, E187): where each jim_os_audio call also writes, frame for frame, the sound after
+ * the multitrack and the mixer (the tape's mix, with the live sound it lets through), before the sends, the master's
+ * effects, the recorder and the click; for the platform to stream (USB out: the tape). As long as the block; null: not
+ * written. Set from the same context as jim_os_audio, before it. It may be the buffers given jim_os_audio_in: each
+ * chunk's input is read before its tap is written. */
+void jim_os_audio_tap(q31 *left, q31 *right);
+
 /*
  * The slot graph (ADR 0008, issue #36). Units: three channels (synth, drum, input), the tape, the
  * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's

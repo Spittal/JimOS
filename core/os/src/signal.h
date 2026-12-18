@@ -37,7 +37,7 @@ typedef enum {
     JIM_SIGNAL_POWER,        /* E244, E277: the power service's other facts: low | USB cable power << 1 | a computer << 2 */
     JIM_SIGNAL_TIME,         /* E245: the time service's state to the minute: minute of the day | day << 11 | month << 16
                               * | (year - 2000) << 20 | set << 28 (the seconds aren't signalled) */
-    JIM_SIGNAL_USB_OUT,      /* E247: 1 a computer hears the input over USB audio, 0 the master (the setting) */
+    JIM_SIGNAL_USB_OUT,      /* E247: what a computer hears over USB audio, a jim_usb_out (the setting) */
     JIM_SIGNAL_VOLUME,       /* E247: the volume knob, 0-1000, -1 none (the output service's) */
     JIM_SIGNAL_SCREEN,       /* E258: the safe area (the screen service's): the pixels hidden left | top << 8 |
                               * right << 16 | bottom << 24 */

@@ -69,7 +69,7 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
 static volatile int32_t gain_target;
 static int32_t gain_now;
 static volatile int usb_input; /* E186: the input is the computer's sound over USB, not the codec's */
-static volatile int usb_out_input; /* E187: the computer hears the input, not the master */
+static volatile int usb_out; /* E187, issue #92: what the computer hears, a jim_usb_out */
 static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
@@ -126,11 +126,14 @@ static void render(uint32_t half)
         in_peak = top;
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
+    const int streamed = usb_out;
+    /* issue #92: the tape's sound written over the input's buffers, each chunk after its input was read */
+    jim_os_audio_tap(streamed == JIM_USB_OUT_TAPE ? in_left : 0, streamed == JIM_USB_OUT_TAPE ? in_right : 0);
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
 #endif
-    if (usb_out_input) { /* E187: the input as the core heard it (silence if none came) */
+    if (streamed != JIM_USB_OUT_MASTER) { /* E187: the input as the core heard it (none: silence), or the tape */
         jim_op1_usb_audio_put(in_left, in_right, JIM_OP1_AUDIO_HALF);
     } else {
         jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
@@ -315,7 +318,7 @@ void jim_op1_audio_input_usb(int on)
     usb_input = on;
 }
 
-void jim_op1_audio_usb_out_input(int on)
+void jim_op1_audio_usb_out(int what)
 {
-    usb_out_input = on;
+    usb_out = what;
 }

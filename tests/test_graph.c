@@ -652,6 +652,25 @@ static void test_mixer_recorder_clock(void)
     CHECK(seen_clock != 0);
     CHECK_EQ_I(block(), 500 + 50 + 3); /* the click: every output */
     CHECK_EQ_I(recorded_peak, 500);    /* E333: after the recorder, so a recording made with the click on has none */
+    /* issue #92: the tap after the tape (USB out: the tape): the mixer's sound, before the master's effects, the
+     * recorder's playback and the click; here over the block's input buffers, read before it is written */
+    static q31 tap_l[256], tap_r[256];
+    for (int i = 0; i < 256; i++) {
+        tap_l[i] = tap_r[i] = 9;
+    }
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_plus), 0);
+    jim_os_audio_in(tap_l, tap_r, 256);
+    jim_os_audio_tap(tap_l, tap_r);
+    CHECK_EQ_I(block(), 500 + P + 50 + 3);
+    CHECK_EQ_I(tap_l[0], 500);
+    CHECK_EQ_I(tap_l[255], 500);
+    CHECK_EQ_I(tap_r[255], 0); /* this mixer mixes the tracks to the left alone */
+    jim_os_audio_tap(0, 0);
+    jim_os_audio_in(0, 0, 0);
+    tap_l[0] = 1;
+    block();
+    CHECK_EQ_I(tap_l[0], 1); /* none: not written */
+    jim_os_remove(JIM_UNIT_MASTER, 1);
     jim_audio_collect(); /* the main loop: the tempo the state was asked for, followed */
     block();
     const uint32_t fpt = seen_clock->frames_per_tick_q16;

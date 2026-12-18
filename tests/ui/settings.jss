@@ -30,7 +30,12 @@ expect ui list.value == master
 turn enc3 1
 expect ui list.value == input
 expect log usb out: input
-turn enc3 -1
+turn enc3 1                     # issue #92: the tape, the core's tap after it
+expect ui list.value == tape
+expect log usb out: tape
+turn enc3 1
+expect ui list.value == tape
+turn enc3 -2
 expect ui list.value == master
 turn enc4 2
 expect ui list.selected == utilities   # the utilities (ABI 7 amendment, the owner, 2026-12-07)
