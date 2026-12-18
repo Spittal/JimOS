@@ -1861,11 +1861,23 @@ static void draw_scene(const jim_canvas *c)
     } else {
         draw_blocks(c, stack);
     }
+    static const jim_module *origin_of MAIN_LOOP_DATA; /* issue #104: whose `origin` line is read, while help is up */
+    static char origin[JIM_UI_VALUE_MAX + 24] MAIN_LOOP_DATA;
+    if (!os.help) {
+        origin_of = 0; /* read again at the next opening: an install may have changed it */
+    }
     if (os.help) { /* the help conventions (issue #30): the module's controls, then its notes */
         static jim_ui_hint hints[40] MAIN_LOOP_DATA; /* not on the stack: a module's draw() runs in this function's
                                                       * frame too (E170), on the unit's 4 KB stack */
         const jim_controls k = controls_of(module, pg.state);
-        int n = module_hints(&k, hints, 38);
+        int n = module_hints(&k, hints, 37);
+        if (origin_of != module) { /* its version and where its file came from: read once, as help opens */
+            jim_os_module_origin(module, origin, (int)sizeof origin);
+            origin_of = module;
+        }
+        if (origin[0]) {
+            hints[n++] = jim_ui_note_hint(origin);
+        }
         for (int i = 0; stack == STACK_MODS && i < n; i++) { /* a modulator's white and orange: the host's target */
             if (hints[i].encoder >= JIM_ENCODER_3 && !hints[i].press && !hints[i].text) {
                 hints[i].text = hints[i].encoder == JIM_ENCODER_3 ? "target" : "its parameter";

@@ -41,6 +41,8 @@
 #define SEED_MAGIC 0x4445534Au /* "JSED": tools/mkseed.py */
 #define SEED_HEAD 32u
 #define RECORD_PATH "system/seeded"
+#define SOURCES_PATH "system/sources" /* issue #104: where each installed file came from, by its installer */
+enum { FROM_LINKED, FROM_DISK, FROM_IMAGE, FROM_PUSHED }; /* a loaded module's way in (loaded_t.from) */
 #define RECORD_MAX (320u + SEED_MAX * (JIM_MODFILE_ID_MAX + 24u)) /* the record's text: a line an entry */
 
 typedef struct {
@@ -56,6 +58,7 @@ typedef struct {
     uint32_t caps;      /* ADR 0020: what its file's manifest declares: the capabilities (JIM_MODFILE_CAP_*:
                          * declared is given) */
     uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
+    uint8_t from;   /* how it came (FROM_*): its help says (issue #104) */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
 } loaded_t;
@@ -380,6 +383,7 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     l->caps = mods.entering == m ? mods.entering_caps : 0u;
     l->version = mods.entering == m ? mods.entering_version : 0u;
     l->disk = path != 0;
+    l->from = (uint8_t)(path ? FROM_DISK : origin && jim_str_equal(origin, "image") ? FROM_IMAGE : FROM_PUSHED);
     l->seen = 1;
     if (!stands_in) {
         jim_str_copy(l->path, (int)sizeof l->path, path ? path : "");
@@ -524,6 +528,10 @@ JIM_COLD int jim_os_module_add(const jim_module *m, const char *origin, void *ha
         set_why(why, max, m ? reason : "no module");
         say(JIM_LOG_WARN, m && m->id ? m->id : "a module", " refused: ", m ? reason : "none");
         return -1;
+    }
+    loaded_t *l = find(m->id);
+    if (l) {
+        l->from = FROM_LINKED; /* no file: its help has no version line */
     }
     return 0;
 }
@@ -752,6 +760,77 @@ JIM_COLD static int record_find(const char *id)
         }
     }
     return -1;
+}
+
+/* Issue #104: where module `m`'s file came from, for its help: its version, then "from " what system/sources says
+ * its installer was (the registry's name, "this computer"), for this very file (its id and CRC: one replaced since,
+ * in disk mode, isn't the file the line was written for); else "bundled with JimOS" for one the seed rules wrote and
+ * nobody has replaced (system/seeded), or one loaded from the image; "in RAM only" for one pushed. Nothing known:
+ * the version alone. Empty for a module no file brought (linked in). The file is read now: call it when help opens,
+ * not every frame. Uses the seed record's buffer (the seed rules ran at the start; they read the record again). */
+JIM_COLD void jim_os_module_origin(const jim_module *m, char *out, int max)
+{
+    out[0] = 0;
+    const loaded_t *l = 0;
+    for (unsigned i = 0; i < mods.count && !l; i++) {
+        l = mods.loaded[i].m == m ? &mods.loaded[i] : 0;
+    }
+    if (!l || l->from == FROM_LINKED || !m->id || max < 2) {
+        return;
+    }
+    jim_str_copy(out, max, "version ");
+    for (int part = 2; part >= 0; part--) {
+        char n[4];
+        jim_decimal(n, (int32_t)((l->version >> (8 * part)) & 255u));
+        jim_str_append(out, max, n);
+        jim_str_append(out, max, part ? "." : "");
+    }
+    if (l->from == FROM_IMAGE) {
+        jim_str_append(out, max, ", bundled with JimOS");
+        return;
+    }
+    if (l->from == FROM_PUSHED) {
+        jim_str_append(out, max, ", in RAM only (pushed)");
+        return;
+    }
+    const int32_t n = jim_hal_store_read(SOURCES_PATH, 0, record_text, RECORD_MAX - 1u);
+    record_text[n > 0 ? n : 0] = 0;
+    for (const char *line = record_text; *line;) { /* "ID VERSION CRC FROM...", one a line; '#' a comment */
+        const char *end = line;
+        while (*end && *end != '\n') {
+            end++;
+        }
+        unsigned k = 0;
+        while (line + k < end && line[k] != ' ' && m->id[k] && line[k] == m->id[k]) {
+            k++;
+        }
+        if (line[0] != '#' && !m->id[k] && line + k < end && line[k] == ' ') {
+            const char *at = line + k;
+            (void)jim_version_at(&at);
+            if (hex_at(&at) == l->crc) {
+                while (at < end && *at == ' ') {
+                    at++;
+                }
+                if (at < end) {
+                    char from[33];
+                    unsigned f = 0;
+                    for (; at + f < end && f + 1u < sizeof from && at[f] >= ' ' && at[f] <= '~'; f++) {
+                        from[f] = at[f];
+                    }
+                    from[f] = 0;
+                    jim_str_append(out, max, ", from ");
+                    jim_str_append(out, max, from);
+                    return;
+                }
+            }
+        }
+        line = *end ? end + 1 : end;
+    }
+    record_read();
+    const int r = record_find(m->id);
+    if (r >= 0 && rec.e[r].crc == l->crc) {
+        jim_str_append(out, max, ", bundled with JimOS");
+    }
 }
 
 JIM_COLD static void record_write(void)

@@ -23,6 +23,8 @@ export interface Installed { file: string; size: number; id: string; name: strin
 export class Refused extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const SOURCES = "system/sources"; // issue #104: written by installers, read by a module's help on the unit
+const SOURCES_HEAD = "# where each module file in modules/ came from, by its installer: id, version, CRC, from (issue #104)\n";
 const u32 = (b: Uint8Array, at: number) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
 const le32 = (v: number) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
 
@@ -240,10 +242,34 @@ export class Unit {
     }));
   }
 
-  /** Into the modules folder: it loads now, and at every start. */
-  install(id: string, jmod: Uint8Array, progress?: (done: number, of: number) => void): Promise<void> {
+  /** Into the modules folder: it loads now, and at every start. `from`: where it came from, as the module's help on
+   * the unit says it (system/sources, issue #104): this registry's name. */
+  async install(id: string, jmod: Uint8Array, progress?: (done: number, of: number) => void,
+                from = location.hostname): Promise<void> {
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(id)) throw new Refused("an odd id");
-    return this.push(`modules/${id}.jmod`, jmod, progress);
+    await this.push(`modules/${id}.jmod`, jmod, progress);
+    const version = u32(jmod, 48);
+    await this.noteSource(id, `${id} ${version >>> 16}.${(version >>> 8) & 255}.${version & 255} ` +
+      `${u32(jmod, 12).toString(16).padStart(8, "0")} ${from.replace(/[^ -~]/g, "")}`);
+  }
+
+  /** system/sources (issue #104) with `id`'s line replaced by `line` (null: taken out), every other kept: what a
+   * module's help on the unit says of where its file came from, checked there against the file's CRC. A failure is
+   * passed over: the module is installed (or removed) all the same; its help just doesn't say. */
+  async noteSource(id: string, line: string | null): Promise<void> {
+    try {
+      let old = "";
+      try {
+        old = new TextDecoder().decode(await this.pull(SOURCES));
+      } catch {
+        // none yet
+      }
+      const kept = old.split("\n").filter((l) => l.trim() && !l.startsWith("#") && l.split(" ", 1)[0] !== id);
+      const text = SOURCES_HEAD + [...kept, ...(line ? [line] : [])].map((l) => `${l}\n`).join("");
+      await this.push(SOURCES, new TextEncoder().encode(text));
+    } catch {
+      // the help won't say where it came from; nothing else depends on it
+    }
   }
 
   /** Into RAM only, now (gone at power-off): the file staged in request 4's chunks, then request 15; what the unit said. */

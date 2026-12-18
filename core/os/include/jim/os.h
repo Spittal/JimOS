@@ -329,6 +329,10 @@ uint32_t jim_os_module_declared(const jim_module *m);
 int jim_os_module_declare(const jim_module *m, uint32_t requests);
 /* The version of the loaded module `m`'s file (major << 16 | minor << 8 | patch); 0 for one that isn't a file. */
 uint32_t jim_os_module_version(const jim_module *m);
+/* Issue #104: `m`'s version and where its file came from, as a line for its help ("version 1.2.0, from jimos.biz"),
+ * from system/sources (its installer's line for this file: "ID VERSION CRC FROM", the CRC its header's), the seed
+ * record, or how it was loaded. Empty for a module no file brought. Reads the storage: once, as help opens. */
+void jim_os_module_origin(const jim_module *m, char *out, int max);
 
 
 

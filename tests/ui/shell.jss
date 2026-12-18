@@ -35,11 +35,11 @@ down help
 expect ui help == synth / tone              # its controls, left to right (ui-kit.md help conventions)
 expect ui hint.0 == blue turn: level | shift: width   # a control's shift variant on its line
 expect ui hint.3 == orange turn: drift
-expect ui hint.5 == 1: sound | shift: list  # E104: the T keys along the bottom, as numbers, shift below
-expect ui hint.6 == 2: style | shift: list  # E283: the expression's page; shift: the expressions installed
-expect ui hint.7 == 3: effects | shift: list
-expect ui hint.8 == 4: mods | shift: list
-expect ui help.scroll == 0/1                # the module's note follows: help scrolls (orange), opening at its top
+expect ui hint.6 == 1: sound | shift: list  # E104: the T keys along the bottom, as numbers, shift below
+expect ui hint.7 == 2: style | shift: list  # E283: the expression's page; shift: the expressions installed
+expect ui hint.8 == 3: effects | shift: list
+expect ui hint.9 == 4: mods | shift: list
+expect ui help.scroll == 0/2                # the module's note and its version follow: help scrolls (orange)
 expect screen golden/shell-synth-help.png
 up help
 press tape

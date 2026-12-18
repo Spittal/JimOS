@@ -265,6 +265,11 @@ def install_sim(name: str, args: list[str]) -> int:
     info = info_of(sim)
     show_declares(info, reason_of(args))
     target = placed(sim, Path(store) / FOLDER, module_id)
+    sources = not_a_volume(Path(store) / "system") / "sources"
+    sources.parent.mkdir(parents=True, exist_ok=True)
+    blob = sim.read_bytes()
+    sources.write_bytes(sources_with(sources.read_bytes() if sources.exists() else None, module_id,
+                                     source_line(blob, info, "this computer")))
     say(f"{target}: {module_id} {info['version']} installed: `jimos sim --store {store}` loads it at every start (one "
         "running loads it within a second or two)")
     return 0
@@ -341,6 +346,34 @@ def files_on(store) -> list[tuple[str, int]]:
     return [(f"{FOLDER}/{name}", size) for name, size, d in store.list(FOLDER) if not d and name.endswith(".jmod")]
 
 
+SOURCES = "system/sources"  # issue #104: where each installed file came from, read by a module's help on the unit
+SOURCES_HEAD = "# where each module file in modules/ came from, by its installer: id, version, CRC, from (issue #104)\n"
+
+
+def sources_with(old: bytes | None, module_id: str, line: str | None) -> bytes:
+    """system/sources with `module_id`'s line replaced by `line` (None: taken out), every other line kept."""
+    kept = [ln for ln in (old or b"").decode("utf-8", "replace").splitlines()
+            if ln.strip() and not ln.startswith("#") and ln.split(" ", 1)[0] != module_id]
+    return (SOURCES_HEAD + "".join(f"{ln}\n" for ln in kept + ([line] if line else []))).encode()
+
+
+def source_line(blob: bytes, info: dict, origin: str) -> str:
+    """The file's line: its id, version and CRC (its header's, bytes 12..15: what the unit checks it by) and origin."""
+    return f"{info['id']} {info['version']} {int.from_bytes(blob[12:16], 'little'):08x} {origin}"
+
+
+def note_source(store, module_id: str, line: str | None) -> None:
+    """system/sources brought up to date on the unit; a failure is said and passed over (the module is installed)."""
+    try:
+        try:
+            old = store.pull(SOURCES)
+        except OSError:
+            old = None
+        store.push(SOURCES, sources_with(old, module_id, line))
+    except OSError as e:
+        say(f"{SOURCES} not updated ({e}): the module's help won't say where it came from")
+
+
 def install(path: Path, args: list[str]) -> int:
     blob = path.read_bytes()
     info = info_of(path)
@@ -360,6 +393,7 @@ def install(path: Path, args: list[str]) -> int:
         store.push(target, blob)
     except OSError as e:
         return fail(f"install: {e}", 1)
+    note_source(store, info["id"], source_line(blob, info, "this computer"))
     how = "PRIVILEGED (outside isolation)" if info["privileged"] else "isolated"
     say(f"{target}: {info['id']} {info['version']} installed, {how}: the unit loads it now, and at every start")
     return 0
@@ -371,6 +405,7 @@ def remove(module_id: str, args: list[str]) -> int:
         path = f"{FOLDER}/{module_id}.jmod"
         if store.command(path, tool("jimos").REMOVE):
             return fail(f"remove: {path}: refused", 1)
+        note_source(store, module_id, None)
         say(f"{path} removed: the unit unloads it")
         return 0
     return fail(f"remove: no {module_id}.jmod in the unit's modules folder", 1)

@@ -82,6 +82,7 @@ const remove = () => {
   if (!confirmRemove.value) return void (confirmRemove.value = true);
   return run("REMOVING", async () => {
     await unit.link!.remove(onUnit.value!.file);
+    await unit.link!.noteSource(p.id, null);
     said.value = `${p.name.toUpperCase()} REMOVED FROM YOUR OP-1.`;
     unit.changed++;
   });

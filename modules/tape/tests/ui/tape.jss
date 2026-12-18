@@ -51,27 +51,27 @@ expect ui tape.time == 0:00.6
 down help
 wait 100ms
 expect ui help == multitrack / tape
-expect ui help.scroll == 0/21
+expect ui help.scroll == 0/22
 expect ui hint.20 == 1: track 1 | shift: 5
 expect ui hint.0 == blue turn: scrub | shift: slide take
 expect ui hint.2 == green click: count in | shift: loop overdub
 expect ui hint.4 == orange turn: rec level | shift: zoom
 turn enc4 9
 wait 100ms
-expect ui help.scroll == 9/21
+expect ui help.scroll == 9/22
 expect ui hint.11 == in: loop in
 expect ui hint.13 == loop: loop on/off | shift: loop the take
 expect ui hint.12 == out: loop out
 turn enc4 20
 wait 100ms
-expect ui help.scroll == 21/21
+expect ui help.scroll == 22/22
 expect ui hint.23 == 4: track 4 | shift: 8
-expect ui hint.25 == playing: hold rec to record
+expect ui hint.29 == version 1.0.0, bundled with JimOS  # issue #104: its version and where its file came from (the seed rules wrote it)
 expect ui hint.27 == hold a track key, press its pair's:    # E353: two keys link a stereo pair
 expect ui hint.28 == a stereo pair (1-2, 3-4, 5-6, 7-8)
 up help
 expect ui tape.time == 0:00.6               # blue scrolled the help, not the tape
 down help
 wait 100ms
-expect ui help.scroll == 0/21               # help opens at its top
+expect ui help.scroll == 0/22               # help opens at its top
 up help

@@ -229,6 +229,9 @@ if(JIM_TARGET STREQUAL "host")
     # sessions on one store
     add_test(NAME ui_live_empty COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/empty/run.sh $<TARGET_FILE:jimos-sim>)
     set_tests_properties(ui_live_empty PROPERTIES LABELS ui TIMEOUT 120)
+    # Where an installed module came from (issue #104): system/sources written between two sessions, read by help
+    add_test(NAME ui_live_sources COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/sources/run.sh $<TARGET_FILE:jimos-sim>)
+    set_tests_properties(ui_live_sources PROPERTIES LABELS ui TIMEOUT 120)
     # One order for modules: the same modules installed in three orders (two payloads, the folder) give the same
     # lists and the same filled places
     add_test(NAME ui_order COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/order/run.sh $<TARGET_FILE:jimos-sim>)
