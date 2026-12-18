@@ -181,8 +181,12 @@ int jim_os_note_is_on(jim_unit channel);
 /* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter
  * `param` of the module at (target, place) (-1: none). Its base is what that parameter's screen shows; each chunk the
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
- * target is dropped. 0, or -1. */
+ * target in the modulator's own unit is dropped. A target in another unit's place (the master's modulators aim at
+ * the channels': issue #91) that is empty, or emptied, is kept as missing: no route meanwhile, its place held still
+ * (saved as it is), and live again once a module arrives there. 0, or -1. */
 int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param);
+/* 1 if modulator `mod`'s target is missing (its place in another unit empty: jim_os_route). */
+int jim_os_route_missing(jim_unit unit, unsigned mod);
 /* A live module's load() given `data` (copied) from the audio path between process() calls: only a module with
  * a multitrack or a mixer (jim_os_live_loadable: kept across restarts). 0, or -1 (not such a module, too big, or busy). */
 #define JIM_STATE_LIVE_MAX 256u

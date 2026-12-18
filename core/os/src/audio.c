@@ -200,9 +200,11 @@ typedef struct {
 } route_t;
 static route_t routes[4][JIM_MODS_MAX];
 /* The main loop's copy of the targets, following places as the audio path's do (follow_places): what a sound saves
- * (jim_os_route_of). `to` as above. */
+ * (jim_os_route_of). `to` as above. `missing` (issue #91): a link into another unit's place (the master's modulators
+ * aim at the channels') whose place is empty: kept, saved and shown, its audio route off and its place held still,
+ * until a module arrives there (links_revive). */
 static struct {
-    uint8_t unit, place, to;
+    uint8_t unit, place, to, missing;
 } view_routes[4][JIM_MODS_MAX] MAIN_LOOP_DATA;
 static uint8_t modulators_in; /* how many modulators the graph holds: none, no pass */
 static uint32_t in_frames;
@@ -1047,7 +1049,7 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
     }
     for (unsigned r = 0; r < 4u; r++) {
         for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
-            view_routes[r][k].to = 0;
+            view_routes[r][k].to = view_routes[r][k].missing = 0;
         }
     }
     for (unsigned k = 0; k < LIVE_LOADS; k++) {
@@ -1429,19 +1431,35 @@ JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, 
     records[unit][place].sample_sum = loaded ? sum_of(view[unit][place].bulk, used_now(unit, place)) : 0u;
 }
 
-/* The main loop's targets follow a chain's change as the audio path's do (follow_places, below). */
+JIM_COLD static void links_revive(unsigned unit, unsigned place);
+JIM_COLD static void links_lose(unsigned unit, unsigned place);
+
+/* The unit whose modulators route index `r` holds (route_index's inverse). */
+JIM_COLD static unsigned route_unit(unsigned r)
+{
+    return r < 3u ? r : (unsigned)JIM_UNIT_MASTER;
+}
+
+/* The main loop's targets follow a chain's change as the audio path's do (follow_places, below). A link into another
+ * unit's place that is removed goes missing instead of away (the audio path drops its route all the same); a missing
+ * link holds its place still. */
 JIM_COLD static void view_follow(unsigned unit, unsigned place, unsigned other, int how)
 {
     for (unsigned r = 0; r < 4u; r++) {
         for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
             uint8_t *at = &view_routes[r][k].place;
-            if (!view_routes[r][k].to || view_routes[r][k].unit != unit || *at == 0 || *at > JIM_CHAIN_MAX) {
+            if (!view_routes[r][k].to || view_routes[r][k].missing || view_routes[r][k].unit != unit || *at == 0 ||
+                *at > JIM_CHAIN_MAX) {
                 continue;
             }
             if (how > 0 && *at >= place) {
                 (*at)++;
             } else if (how < 0 && *at == place) {
-                view_routes[r][k].to = 0;
+                if (route_unit(r) != unit) {
+                    view_routes[r][k].missing = 1;
+                } else {
+                    view_routes[r][k].to = 0;
+                }
             } else if (how < 0 && *at > place) {
                 (*at)--;
             } else if (how == 0 && (*at == place || *at == other)) {
@@ -1512,6 +1530,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     push(CMD_INSERT, unit, place, 0, e, state);
     view_follow(unit, place, 0, +1);
     send_values(unit, place, values); /* it starts where its screen does */
+    links_revive(unit, place);
     char line[64];
     jim_str_copy(line, sizeof line, "added ");
     jim_str_append(line, sizeof line, e->name);
@@ -2020,7 +2039,7 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
         push(CMD_ROUTE, unit, place, &none, 0, 0); /* a new modulator starts without a target */
         const int r = unit <= JIM_UNIT_INPUT ? (int)unit : unit == JIM_UNIT_MASTER ? 3 : -1;
         if (r >= 0) {
-            view_routes[r][place - JIM_MOD_PLACE].to = 0;
+            view_routes[r][place - JIM_MOD_PLACE].to = view_routes[r][place - JIM_MOD_PLACE].missing = 0;
         }
     }
     pending[slot].mark = head;
@@ -2037,6 +2056,9 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
         starting_values(unit, place, e);
         record(unit, place, bulk_bytes, sample, loaded);
         send_values(unit, place, values);
+        links_revive(unit, place);
+    } else {
+        links_lose(unit, place);
     }
     char line[64];
     jim_str_copy(line, sizeof line, place == 0 ? "source: " : "put: ");
@@ -2055,9 +2077,24 @@ JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned
 {
     const int r = route_index((unsigned)unit);
     if (r < 0 || mod >= JIM_MODS_MAX || queue_full() ||
-        (param >= 0 && ((unsigned)target >= JIM_UNITS || place >= JIM_NOTE_PLACE || param >= (int)JIM_PARAM_COUNT ||
-                        !view[target][place].module))) {
+        (param >= 0 && ((unsigned)target >= JIM_UNITS || place >= JIM_NOTE_PLACE || param >= (int)JIM_PARAM_COUNT))) {
         return -1;
+    }
+    if (param >= 0 && !view[target][place].module) {
+        if (target == unit) {
+            return -1; /* its own unit's empty place: nothing to aim at */
+        }
+        /* another unit's place, empty (a sound that aims there loaded before the place's own, or the place's module
+         * gone): kept as missing, its audio route off, until a module arrives there */
+        const jim_event none = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
+        if (push(CMD_ROUTE, unit, JIM_MOD_PLACE + mod, &none, 0, 0) != 0) {
+            return -1;
+        }
+        view_routes[r][mod].unit = (uint8_t)target;
+        view_routes[r][mod].place = (uint8_t)place;
+        view_routes[r][mod].to = (uint8_t)(param + 1);
+        view_routes[r][mod].missing = 1;
+        return 0;
     }
     /* the base: the value the target's screen shows now */
     const jim_module *t = param >= 0 ? view[target][place].module : 0;
@@ -2070,7 +2107,43 @@ JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned
     view_routes[r][mod].unit = (uint8_t)target;
     view_routes[r][mod].place = (uint8_t)place;
     view_routes[r][mod].to = (uint8_t)(param >= 0 ? param + 1 : 0);
+    view_routes[r][mod].missing = 0;
     return 0;
+}
+
+JIM_COLD int jim_os_route_missing(jim_unit unit, unsigned mod)
+{
+    const int r = route_index((unsigned)unit);
+    return r >= 0 && mod < JIM_MODS_MAX && view_routes[r][mod].to && view_routes[r][mod].missing;
+}
+
+/* A module arrived at `unit`'s `place`: the links missing there are live again, onto it (issue #91). */
+JIM_COLD static void links_revive(unsigned unit, unsigned place)
+{
+    for (unsigned r = 0; r < 4u; r++) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            if (view_routes[r][k].to && view_routes[r][k].missing && view_routes[r][k].unit == unit &&
+                view_routes[r][k].place == place) {
+                (void)jim_os_route((jim_unit)route_unit(r), k, (jim_unit)unit, place, view_routes[r][k].to - 1);
+            }
+        }
+    }
+}
+
+/* `unit`'s `place` emptied: the links into it from another unit's modulators go missing, their audio routes off. */
+JIM_COLD static void links_lose(unsigned unit, unsigned place)
+{
+    for (unsigned r = 0; r < 4u; r++) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            if (view_routes[r][k].to && !view_routes[r][k].missing && view_routes[r][k].unit == unit &&
+                view_routes[r][k].place == place && route_unit(r) != unit) {
+                const jim_event none = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
+                if (push(CMD_ROUTE, route_unit(r), JIM_MOD_PLACE + k, &none, 0, 0) == 0) {
+                    view_routes[r][k].missing = 1;
+                }
+            }
+        }
+    }
 }
 
 JIM_COLD int jim_os_load_live(jim_unit unit, unsigned place, const void *data, uint32_t bytes, uint16_t version)

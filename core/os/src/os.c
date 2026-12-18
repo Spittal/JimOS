@@ -1261,7 +1261,9 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
         const unsigned k = place - JIM_MOD_PLACE;
         sync_target(unit, k);
         const jim_module *t = jim_os_slot_module((jim_unit)os.target[unit][k].unit, os.target[unit][k].place);
-        value = t && movable(t, os.target[unit][k].param) ? t->params[os.target[unit][k].param].name : "no target";
+        value = jim_os_route_missing(unit, k) ? "missing"
+                : t && movable(t, os.target[unit][k].param) ? t->params[os.target[unit][k].param].name
+                                                            : "no target";
     }
     jim_ui_row row = { m ? m->name : "", value, { 0, 0, 0 } };
     for (unsigned k = 0; k < 3u; k++) {
@@ -1472,7 +1474,8 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, int stack
         const uint16_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
         const int ok = t && movable(t, os.target[u][mk].param);
         const int tp = ok ? os.target[u][mk].param : 0;
-        blocks[2] = (jim_ui_block){ "target", ok ? t->name : "none", JIM_UI_GAUGE_NONE, 0, 0, 0, "block.enc3" };
+        const char *none = jim_os_route_missing(u, mk) ? "missing" : "none"; /* issue #91: its place is empty */
+        blocks[2] = (jim_ui_block){ "target", ok ? t->name : none, JIM_UI_GAUGE_NONE, 0, 0, 0, "block.enc3" };
         blocks[3] = (jim_ui_block){ "param", ok ? t->params[tp].name : "none", ok && tv ? JIM_UI_GAUGE_BAR
                                                                                       : JIM_UI_GAUGE_NONE,
                                     (int16_t)(ok && tv ? tv[tp] : 0), VALUE_MAX, 0, "block.enc4" };

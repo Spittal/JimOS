@@ -869,6 +869,67 @@ static void test_modulation(void)
     jim_os_remove(JIM_UNIT_SYNTH, 1);
 }
 
+/* Issue #91: a master modulator's link into a channel's place is kept when the place empties (a sound loaded there,
+ * or loaded before the channel's own): missing, no route meanwhile, its place held still; live again once a module
+ * arrives there. A link within its own unit is still dropped with its target. */
+static void test_missing_link(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, JIM_MOD_PLACE, &modulator), 0);
+    const int16_t v[JIM_PARAM_COUNT] = { 2000, -1, -1, -1, -1, -1, -1, -1 };
+    jim_os_set_values(JIM_UNIT_MASTER, JIM_MOD_PLACE, v);
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_MASTER, 0, JIM_UNIT_SYNTH, 1, 0), 0); /* the master's, onto the synth's +1000 */
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 0);
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300);
+
+    jim_os_remove(JIM_UNIT_SYNTH, 1); /* the synth's sound changes: its effect goes */
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 1);
+    jim_unit target;
+    unsigned place;
+    int param;
+    CHECK_EQ_I(jim_os_route_of(JIM_UNIT_MASTER, 0, &target, &place, &param), 0); /* kept: a save keeps it */
+    CHECK_EQ_I(target, JIM_UNIT_SYNTH);
+    CHECK_EQ_I(place, 1);
+    CHECK_EQ_I(param, 0);
+    block();
+    CHECK_EQ_I(block(), 300);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0); /* a module arrives at its place: live again */
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 0);
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300);
+
+    /* aimed at a place not yet filled (the master's sound loaded before the synth's): kept, missing; a module
+     * arriving elsewhere doesn't take it, nor does one sliding into its place */
+    jim_os_remove(JIM_UNIT_SYNTH, 1);
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_MASTER, 0, JIM_UNIT_SYNTH, 2, 0), 0);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 1);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_times2), 0);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 1);
+    CHECK_EQ_I(jim_os_route_of(JIM_UNIT_MASTER, 0, &target, &place, &param), 0);
+    CHECK_EQ_I(place, 2); /* held still: missing links don't follow */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 2, &fx_plus), 0);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 0);
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300); /* the +1000, now at place 2, moved by the master's +2000 again */
+
+    /* within its own unit an empty place is nothing to aim at, and a removed target is dropped, as before */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &modulator), 0);
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_SYNTH, 0, JIM_UNIT_SYNTH, 3, 0), -1);
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_SYNTH, 0, JIM_UNIT_SYNTH, 2, 0), 0);
+    jim_os_remove(JIM_UNIT_SYNTH, 2);
+    CHECK_EQ_I(jim_os_route_of(JIM_UNIT_SYNTH, 0, &target, &place, &param), -1);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_SYNTH, 0), 0);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 1); /* and the master's went missing again */
+
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, JIM_MOD_PLACE, 0), 0);
+    CHECK_EQ_I(jim_os_route_missing(JIM_UNIT_MASTER, 0), 0); /* its modulator gone: nothing left to miss */
+    jim_os_remove(JIM_UNIT_SYNTH, 1);
+}
+
 /* E324 (ADR 0020, section 4: controls without placeholders): what a type doesn't need may be absent. A control with
  * no name is unused: it is sent no value. A note effect and a modulator have no audio, so no process(); what does
  * their work (notes, modulate) they must have. A name that is given must fit the screen. */
@@ -1559,6 +1620,7 @@ int main(void)
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);
+    RUN(test_missing_link);
     RUN(test_absent);
     RUN(test_motion);
     RUN(test_levels);
