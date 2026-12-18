@@ -5,13 +5,14 @@
   "kind": "clock",
   "abi": 1,
   "name": "tempo",
-  "description": "The tempo page: the tempo every module reads, the meter, the groove and the click; tap the tempo.",
+  "description": "The tempo page: the tempo every module reads, the meter, the groove and the click; tap the tempo; send or follow MIDI clock.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
   ],
   "screen": "screen.png",
   "capabilities": [
-    "transport"
+    "transport",
+    "midi"
   ]
 }

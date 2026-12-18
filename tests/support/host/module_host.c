@@ -324,6 +324,16 @@ void jim_host_note(uint8_t note, uint8_t velocity)
     jim_os_midi(velocity ? 0x90 : 0x80, note, velocity);
 }
 
+void jim_host_midi(uint8_t status, uint8_t data1, uint8_t data2)
+{
+    jim_os_midi(status, data1, data2);
+}
+
+int jim_host_midi_out(uint8_t message[3])
+{
+    return jim_os_midi_out(message);
+}
+
 void jim_host_input(const q31 *left, const q31 *right, uint32_t frames)
 {
     input_given = 1;

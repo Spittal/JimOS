@@ -276,6 +276,107 @@ static void test_page(void)
     CHECK(shows("metronome.click", "click off"));
 }
 
+/* Issue #73: sync. The parameter as the core sends the i-th of three choices. */
+static void sync_to(uint32_t i)
+{
+    const jim_event e = PARAM(0, JIM_METRONOME_PARAM_SYNC, (q15)(i * Q15_MAX / 2u));
+    jim_host_event(&jim_engine_metronome, &e);
+    jim_host_run(0, 0, 64, 64);
+}
+
+/* What went out since the last call: how many clocks, and the last message that wasn't one (0: none). */
+static uint32_t sent(uint8_t *other)
+{
+    uint8_t m[3];
+    uint32_t clocks = 0;
+    *other = 0;
+    while (jim_host_midi_out(m)) {
+        if (m[0] == 0xF8) {
+            clocks++;
+        } else {
+            *other = m[0];
+        }
+    }
+    return clocks;
+}
+
+/* Send: start at the song's start, then 24 clocks a beat while running (120 BPM: a beat is 22,050 frames), stop; free
+ * sends nothing. */
+static void test_send(void)
+{
+    const script nothing = { 0, 0 };
+    run_on(&nothing, 64, 64, 0);
+    sync_to(JIM_METRONOME_SYNC_SEND);
+    uint8_t other;
+    CHECK_EQ_I(sent(&other), 0);
+    jim_host_press("play");
+    uint32_t clocks = sent(&other);
+    CHECK_EQ_I(other, 0xFA);
+    for (uint32_t i = 0; i < 40u; i++) { /* four beats, less the press's four blocks; the platform takes them a pass */
+        jim_host_run(0, 0, 2205u - (i == 0 ? 256u : 0u), 64);
+        clocks += sent(&other);
+        CHECK_EQ_I(other, 0);
+    }
+    CHECK(clocks >= 95u && clocks <= 96u);
+    jim_host_press("stop");
+    jim_host_run(0, 0, 22050, 64);
+    CHECK(sent(&other) <= 1u);
+    CHECK_EQ_I(other, 0xFC);
+    sync_to(JIM_METRONOME_SYNC_FREE);
+    jim_host_press("play");
+    jim_host_run(0, 0, 22050, 64);
+    CHECK_EQ_I(sent(&other), 0);
+    CHECK_EQ_I(other, 0);
+    jim_host_press("stop");
+}
+
+/* Clocks at `bpm_x100` (frames apart, as the core takes them: before a block of 64) for `beats`. */
+static void clocks_for(uint32_t frames_apart, uint32_t beats)
+{
+    for (uint32_t i = 0; i < beats * 24u; i++) {
+        jim_host_midi(0xF8, 0, 0);
+        jim_host_run(0, 0, frames_apart, 64);
+    }
+}
+
+/* Follow: start runs the transport from the next clock at the song's start; the tempo the clocks' (125 BPM: 882
+ * frames a clock); the transport's tick where the clocks count it; the page says "ext" and the tempo can't be turned;
+ * stop stops it; song position moves it, continue runs it on from there; another tempo is followed. */
+static void test_follow(void)
+{
+    const script nothing = { 0, 0 };
+    run_on(&nothing, 64, 64, 1);
+    sync_to(JIM_METRONOME_SYNC_FOLLOW);
+    jim_host_midi(0xFA, 0, 0);
+    jim_host_run(0, 0, 882, 64);
+    CHECK_EQ_I(landed()->clock.running, 0); /* from the next clock */
+    clocks_for(882, 16);
+    const jim_transport_status *t = jim_host_transport();
+    CHECK_EQ_I(t->clock.running, 1);
+    CHECK(t->tempo_x100 >= 12450 && t->tempo_x100 <= 12550);
+    const int32_t at = (int32_t)t->clock.tick - (int32_t)(16u * JIM_PPQN); /* 384 clocks in, the 385th's 882 later */
+    CHECK(at >= 0 && at <= 12);
+    CHECK(shows("metronome.sync", "ext"));
+    jim_host_turn("enc1", 10);
+    clocks_for(882, 1);
+    CHECK(jim_host_transport()->tempo_x100 <= 12550);
+    jim_host_midi(0xFC, 0, 0);
+    CHECK_EQ_I(landed()->clock.running, 0);
+    jim_host_midi(0xF2, 64, 0); /* the 64th sixteenth: bar 5, tick 1536 */
+    jim_host_midi(0xFB, 0, 0);
+    jim_host_run(0, 0, 882, 64);
+    clocks_for(882, 4);
+    t = jim_host_transport();
+    CHECK_EQ_I(t->clock.running, 1);
+    const int32_t on = (int32_t)t->clock.tick - (int32_t)(1536u + 4u * JIM_PPQN);
+    CHECK(on >= -4 && on <= 12);
+    clocks_for(1102, 12); /* 100 BPM: 1,102.5 frames a clock */
+    t = jim_host_transport();
+    CHECK(t->tempo_x100 >= 9950 && t->tempo_x100 <= 10050);
+    jim_host_midi(0xFC, 0, 0);
+    (void)landed();
+}
+
 int main(void)
 {
     RUN(test_tempo);
@@ -284,5 +385,7 @@ int main(void)
     RUN(test_click_toggle);
     RUN(test_groove);
     RUN(test_page);
+    RUN(test_send);
+    RUN(test_follow);
     return test_summary();
 }

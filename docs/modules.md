@@ -1649,6 +1649,7 @@ the test's process, with no hardware. The test never includes a header of the co
 | `jim_host_event(m, &event)` | an event for it, at the next block's start |
 | `jim_host_key`, `jim_host_press`, `jim_host_turn` | the unit's keys and encoders, by name |
 | `jim_host_note(note, velocity)` | a note, as MIDI brings one |
+| `jim_host_midi(status, data1, data2)`, `jim_host_midi_out(message)` | any MIDI message in; what went out, oldest first |
 | `jim_host_input(left, right, frames)` | the platform's input from the next block on |
 | `jim_host_run(left, right, frames, block)` | the core's output, the main loop's pass after each block |
 | `jim_host_locate(frames)` | the song moved there: the beat falls where the test expects it |

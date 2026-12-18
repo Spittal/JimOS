@@ -78,6 +78,12 @@ void jim_host_turn(const char *encoder, int detents);
  * pressed). velocity 0: the note's end. */
 void jim_host_note(uint8_t note, uint8_t velocity);
 
+/* Any MIDI message from outside, as USB MIDI brings it (its status and two data bytes, 0 for those it hasn't): what
+ * the midi service's readers see, taken before the next block. And what goes out (the keyboard's notes, then what
+ * modules asked to send), oldest first: 1 and its three bytes, or 0 when nothing waits. Issue #73. */
+void jim_host_midi(uint8_t status, uint8_t data1, uint8_t data2);
+int jim_host_midi_out(uint8_t message[3]);
+
 /* The platform's input from the next block on: `frames` of it (the buffers stay the test's), then silence. Null:
  * silence now. */
 void jim_host_input(const q31 *left, const q31 *right, uint32_t frames);

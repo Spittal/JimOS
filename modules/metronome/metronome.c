@@ -19,6 +19,17 @@
  * Groove (the owner, 2026-12-05; ADR 0014): white turns the song's groove amount (the middle none), shift + white
  * picks the groove. The page asks the core (SET_GROOVE); the core keeps the groove in its state and every sequencer
  * reads it there (jim/dsp/groove.h). The page draws the core's table, so it shows what the sequencers will play.
+ *
+ * Sync (issue #73; the guide, 10.4-10.6), shift + green: free, send or follow, over USB MIDI (the midi service).
+ *   send    while the transport runs, a clock every 4 ticks (24 a quarter note) from the audio path, on the tick's
+ *           chunk; start when it starts at the song's start, continue elsewhere, stop when it stops. The core sends
+ *           them in its main loop, so each goes out up to a pass late.
+ *   follow  start: the song's start, the transport running from the next clock (MIDI's rule: that clock is the first
+ *           beat); continue: running from the next clock where it is; stop; song position: there. The tempo is the
+ *           last four beats' clocks' average (a message's time is the block the core took it in), steered each beat
+ *           by how far the transport's tick is from the clocks' count: half of the gap made up over the next beat,
+ *           a gap of over half a beat jumped. Turning or tapping the tempo does nothing while clocks come ("ext" on the
+ *           page); with none for 0.5 s the tempo stays where it was. Nothing is sent while following.
  */
 #include "jim/engines/metronome.h"
 
@@ -37,8 +48,10 @@
 #define DECAY 2141041050                /* 0.997 a frame, Q31: 7.5 ms; 40 ms on it is down 46 dB */
 #define METERS 6u
 #define CLICK_NOTE 84u                  /* C6; the bar's first an octave up */
+#define CLOCK_TICKS (JIM_PPQN / 24u)    /* ticks a MIDI clock: 4 */
 
 static const char *const meter_names[METERS + 1] = { "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", 0 };
+static const char *const sync_names[JIM_METRONOME_SYNCS + 1] = { "free", "send", "follow", 0 };
 
 typedef struct metronome_state {
     const jim_transport_service *ts;    /* the transport service (ADR 0020): its requests */
@@ -70,6 +83,28 @@ typedef struct metronome_state {
     volatile uint8_t tap_pending; /* a tap for idle() to turn into a tempo */
     uint8_t shift;           /* shift held: the blocks show the shift layer (the UI kit's page) */
     jim_tick_reader reader;
+    /* sync (issue #73) */
+    const jim_midi_service *midi;
+    jim_midi_reader in;
+    uint8_t sync;            /* JIM_METRONOME_SYNC_* */
+    uint8_t sent_running;    /* send: running, as last sent */
+    uint8_t start_next;      /* follow: start or continue taken: running from the next clock */
+    uint8_t playing;         /* follow: running by the clock: its clocks count the song's position */
+    uint8_t beats_held;      /* follow: beat_at's beats held */
+    uint8_t heard;           /* follow: a clock has come (last_clock holds it) */
+    uint8_t pulse;           /* follow: clocks into the beat, 0-23, for the tempo (counted stopped too) */
+    uint32_t block_now;      /* the midi service's `now` at this block, and the frames of it done before this call */
+    uint32_t into;
+    uint32_t last_clock;     /* follow: the frame of the last clock */
+    uint32_t clocks;         /* follow: clocks since the song's start, while playing */
+    uint32_t beat_at[JIM_METRONOME_SYNC_BEATS + 1]; /* follow: frames of the last beats' first clocks, newest first */
+    /* follow: a beat for idle() to steer by, written by the audio path only while idle() isn't reading it (its flag
+     * clear): the frames of the last `beats` beats; on the song's count, the tick the clocks say, the transport's
+     * tick at the chunk, how long ago the clock came and a tick's frames then (0: not on the count) */
+    volatile uint8_t steer_pending, locate_pending;
+    uint32_t span, beats;
+    uint32_t want_tick, seen_tick, seen_age, seen_fpt_q16;
+    uint32_t locate_tick;
 } metronome_state;
 
 /* The song's groove (the core's, ADR 0014): this page asks for it, the sequencers play it. What was asked is kept, as
@@ -112,6 +147,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->level = 16384;
     s->increment = jim_note_to_increment(CLICK_NOTE);
     s->accent_increment = jim_note_to_increment(CLICK_NOTE + 12u);
+    s->midi = config ? config->midi : NULL;
+    jim_midi_open(&s->in, s->midi);
 }
 
 /* A tap (the tempo key on its page): the interval since the last goes in; idle() works out the tempo (a division:
@@ -136,10 +173,55 @@ static void tap(metronome_state *s)
     s->tapped = 1;
 }
 
+/* A tick's frames at rate 1 (the transport's grid, Q16), for locate: tick x grid >> 16 in 32 bits (a module has no
+ * 64-bit multiply), the grid's fraction by the tick's halves. */
+static JIM_COLD uint32_t tick_frames(const metronome_state *s, uint32_t tick)
+{
+    jim_transport_status now;
+    jim_transport_read(s->ts, &now);
+    const uint32_t whole = now.grid_q16 >> 16, part = now.grid_q16 & 0xFFFFu;
+    return tick * whole + (tick >> 16) * part + (((tick & 0xFFFFu) * part + 32768u) >> 16);
+}
+
+/* Following (issue #73): the song's position moved, and each beat the tempo steered. Main loop. */
+static JIM_COLD void follow_idle(metronome_state *s)
+{
+    if (s->locate_pending) {
+        const uint32_t tick = s->locate_tick;
+        s->locate_pending = 0;
+        (void)jim_transport_locate(s->ts, tick_frames(s, tick));
+    }
+    if (!s->steer_pending) {
+        return;
+    }
+    const uint32_t span = s->span, beats = s->beats, want = s->want_tick, seen = s->seen_tick, age = s->seen_age;
+    const uint32_t fpt = s->seen_fpt_q16;
+    s->steer_pending = 0; /* read: the audio path may write the next */
+    if (!span || !beats) {
+        return;
+    }
+    int32_t bpm = (int32_t)((FRAMES_X100_A_MINUTE * beats + span / 2u) / span); /* beats <= 4: under 2^31 */
+    if (fpt && age < 32768u) { /* where the transport was when the beat's clock came, against where the clocks say */
+        const uint32_t back = (age << 16) / fpt;
+        const int32_t gap = (int32_t)(want - (seen - back)); /* ticks: more, the transport is behind */
+        if (gap > (int32_t)JIM_PPQN / 2 || gap < -(int32_t)JIM_PPQN / 2) {
+            (void)jim_transport_locate(s->ts, tick_frames(s, want + back));
+        } else {
+            bpm += bpm * gap / (int32_t)(2u * JIM_PPQN); /* half of it over the next beat; under 2^21 */
+        }
+    }
+    if (bpm != (int32_t)s->bpm_x100) {
+        set_bpm(s, bpm);
+    }
+}
+
 /* The tapped tempo: 264,600,000 x count / the intervals' sum, to a whole BPM. Main loop. */
 static JIM_COLD void idle(void *state)
 {
     metronome_state *s = state;
+    if (s->sync == JIM_METRONOME_SYNC_FOLLOW) {
+        follow_idle(s);
+    }
     if (!s->tap_pending) {
         return;
     }
@@ -157,11 +239,21 @@ static JIM_COLD void idle(void *state)
     set_bpm(s, (int32_t)(bpm * 100u));
 }
 
+/* Following a clock that comes: the tempo is the clock's, not the page's. */
+static int clocked(const metronome_state *s)
+{
+    return s->sync == JIM_METRONOME_SYNC_FOLLOW && s->heard && s->in.state &&
+           s->in.state->now - s->last_clock < JIM_METRONOME_SYNC_GAP;
+}
+
 static void handle_event(void *state, const jim_event *e)
 {
     metronome_state *s = state;
     switch (e->type) {
     case JIM_EVENT_TURN:
+        if (clocked(s)) {
+            break;
+        }
         if (e->param == JIM_METRONOME_PARAM_TEMPO) {
             set_bpm(s, (int32_t)s->bpm_x100 + 100 * (int32_t)e->value);
         } else if (e->param == JIM_METRONOME_PARAM_FINE) {
@@ -180,6 +272,10 @@ static void handle_event(void *state, const jim_event *e)
             set_groove(s, s->groove_type, amount >> 14);
         } else if (e->param == JIM_METRONOME_PARAM_GROOVE_TYPE) {
             set_groove(s, choice(e->value, JIM_GROOVE_TYPES), s->groove_amount);
+        } else if (e->param == JIM_METRONOME_PARAM_SYNC) {
+            s->sync = (uint8_t)choice(e->value, JIM_METRONOME_SYNCS);
+            s->sent_running = running(s); /* sending from now: nothing for what already was */
+            s->start_next = s->playing = s->beats_held = s->heard = 0;
         }
         break;
     case JIM_EVENT_TAP:
@@ -195,7 +291,7 @@ static void handle_event(void *state, const jim_event *e)
         if (!e->velocity) {
             break;
         }
-        if (e->param == JIM_MKEY_MODE) {
+        if (e->param == JIM_MKEY_MODE && !clocked(s)) {
             tap(s);
         }
         break;
@@ -222,11 +318,111 @@ static uint8_t bar_place(metronome_state *s, uint32_t tick)
     return s->bar_beat;
 }
 
+/* A clock followed: the tempo's beats (counted stopped too, gaps starting again), and while playing, the song's count,
+ * each beat's place handed to idle() to steer by. `age`: frames since it came. */
+static void follow_clock(metronome_state *s, uint32_t frame, uint32_t age)
+{
+    const jim_clock *c = s->clock;
+    if (s->heard && frame - s->last_clock > JIM_METRONOME_SYNC_GAP) {
+        s->beats_held = 0; /* the clock stopped a while: measure again */
+        s->pulse = 0;
+    }
+    s->heard = 1;
+    s->last_clock = frame;
+    int counted = 0; /* on the song's count, the transport running by it */
+    if (s->start_next) { /* the first beat: running from here (the transport from the next chunk) */
+        s->start_next = 0;
+        s->playing = 1;
+        s->pulse = (uint8_t)(s->clocks % 24u); /* the beats in step with the song's count */
+        (void)jim_transport_start(s->ts);
+    } else if (s->playing) {
+        s->clocks++;
+        counted = c != NULL;
+    }
+    if (s->pulse == 0u) {
+        for (uint32_t i = JIM_METRONOME_SYNC_BEATS; i > 0; i--) {
+            s->beat_at[i] = s->beat_at[i - 1u];
+        }
+        s->beat_at[0] = frame;
+        s->beats_held = (uint8_t)(s->beats_held < JIM_METRONOME_SYNC_BEATS + 1u ? s->beats_held + 1u : s->beats_held);
+        if (!s->steer_pending) {
+            s->beats = s->beats_held - 1u;
+            s->span = s->beat_at[0] - s->beat_at[s->beats];
+            s->want_tick = s->clocks * CLOCK_TICKS;
+            s->seen_tick = counted ? c->tick : 0u;
+            s->seen_age = age;
+            s->seen_fpt_q16 = counted ? c->frames_per_tick_q16 : 0u;
+            s->steer_pending = 1;
+        }
+    }
+    s->pulse = (uint8_t)(s->pulse + 1u < 24u ? s->pulse + 1u : 0u);
+}
+
+/* What came over MIDI since the last call: followed, or (free, send) passed over so the reader keeps up. */
+static void midi_in(metronome_state *s, uint32_t frames)
+{
+    const jim_midi_status *st = s->in.state;
+    if (!st) {
+        return;
+    }
+    if (st->now != s->block_now) { /* a new block: this call is its start */
+        s->block_now = st->now;
+        s->into = 0;
+    }
+    const uint32_t here = s->block_now + s->into;
+    s->into += frames;
+    jim_midi_message m;
+    while (jim_midi_read(&s->in, &m)) {
+        if (s->sync != JIM_METRONOME_SYNC_FOLLOW) {
+            continue;
+        }
+        switch (m.kind) {
+        case JIM_MIDI_CLOCK:
+            follow_clock(s, m.frame, here - m.frame);
+            break;
+        case JIM_MIDI_START:
+            s->beats_held = 0; /* a pause before any of these is no beat: the tempo measured again */
+            s->clocks = 0;
+            s->start_next = 1;
+            s->playing = 0;
+            (void)jim_transport_locate(s->ts, 0);
+            break;
+        case JIM_MIDI_CONTINUE:
+            s->beats_held = 0;
+            s->start_next = 1;
+            s->playing = 0;
+            break;
+        case JIM_MIDI_STOP:
+            s->beats_held = 0;
+            s->start_next = s->playing = 0;
+            (void)jim_transport_stop(s->ts);
+            break;
+        case JIM_MIDI_SONG_POSITION: /* sixteenths: 6 clocks, 24 ticks each */
+            s->clocks = (uint32_t)m.bend * 6u;
+            s->beats_held = 0;
+            if (!s->locate_pending) {
+                s->locate_tick = (uint32_t)m.bend * 24u;
+                s->locate_pending = 1;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                     uint32_t frames)
 {
     (void)in_left, (void)in_right;
     metronome_state *s = state;
+    midi_in(s, frames);
+    const int send = s->sync == JIM_METRONOME_SYNC_SEND;
+    if (send && running(s) != s->sent_running) { /* start (at the song's start), continue, or stop */
+        s->sent_running = (uint8_t)running(s);
+        (void)jim_midi_send(s->midi, !s->sent_running ? JIM_MIDI_STOP
+                                     : s->clock->tick < CLOCK_TICKS ? JIM_MIDI_START : JIM_MIDI_CONTINUE, 0, 0, 0);
+    }
     uint32_t ticks[4], at[4];
     const jim_clock *c = s->clock;
     if (s->shared) { /* what the state says now: the tempo asked for (by anyone) and the meter */
@@ -247,6 +443,9 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     uint32_t start[4], n = 0;
     uint8_t accent[4];
     for (uint32_t t = 0; t < k; t++) {
+        if (send && s->sent_running && ticks[t] % CLOCK_TICKS == 0u) { /* a MIDI clock, 24 a quarter note */
+            (void)jim_midi_send(s->midi, JIM_MIDI_CLOCK, 0, 0, 0);
+        }
         if (ticks[t] == (jim_tick_mul_hi(ticks[t], 0xAAAAAAABu) >> 6) * JIM_PPQN) { /* a beat: tick % 96 == 0 */
             const uint8_t place = bar_place(s, ticks[t]);
             if (running(s) && s->level > 0 && !s->muted) {
@@ -330,6 +529,12 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const char dec[3] = { '.', (char)('0' + (heard / 10u) % 10u), 0 };
     jim_text(c, x0 + bw + 8, top + 23, 3, dec, blend(JIM_BLACK, blue, 170));
     jim_text(c, x0 + bw + 10, top + 4, 1, "bpm", JIM_UI_DIM);
+    if (s->sync != JIM_METRONOME_SYNC_FREE) { /* issue #73: "ext" while a clock is followed, "send" sending */
+        const int ext = clocked(s);
+        const char *said = s->sync == JIM_METRONOME_SYNC_SEND ? "send" : ext ? "ext" : "ext?";
+        jim_text(c, x0 + bw + 10, top + 13, 1, said, ext || s->sync == JIM_METRONOME_SYNC_SEND ? green : JIM_UI_DIM);
+        jim_ui_note("metronome.sync", said, x0 + bw + 10, top + 13, jim_text_width(1, said), JIM_GLYPH_H);
+    }
     tenth(text, sizeof text, heard);
     jim_ui_note("metronome.bpm", text, x0, top, bw, 6 * JIM_GLYPH_H);
     if (heard != s->bpm_x100) { /* the tape's speed moves it: the tempo set, small */
@@ -420,7 +625,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     };
     const jim_ui_block shifted[4] = {
         { "fine", tempo, JIM_UI_GAUGE_SLIDER, tempo_at, tempo_of, 0, "metronome.fine" },
-        { 0, 0, 0, 0, 0, 0, 0 },
+        { "sync", sync_names[s->sync], JIM_UI_GAUGE_PICK, (int16_t)s->sync, JIM_METRONOME_SYNCS, 0,
+          "metronome.sync_mode" },
         { "groove type", jim_groove_names[type], JIM_UI_GAUGE_PICK, (int16_t)type, JIM_GROOVE_TYPES, 0,
           "metronome.groove_type" },
         { 0, 0, 0, 0, 0, 0, 0 },
@@ -428,6 +634,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_blocks(c, blocks, shifted, s->shift, 1);
     if (!s->shift) {
         jim_ui_note("metronome.groove_type", jim_groove_names[type], 0, 0, 0, 0);
+        jim_ui_note("metronome.sync_mode", sync_names[s->sync], 0, 0, 0, 0);
     }
 }
 
@@ -451,14 +658,15 @@ const jim_module jim_engine_metronome = {
         { "groove", 16384 }, /* the middle: none */
         { "click volume", 16384 },
         { "fine", 0 },
-        { 0, 0 },
+        { "sync", 0 }, /* free */
         { "groove type", 0 },
         { 0, 0 },
     },
     .taps = { [JIM_METRONOME_TAP_CLICK] = "click on/off" },
-    .choices = { [JIM_METRONOME_PARAM_METER] = meter_names, [JIM_METRONOME_PARAM_GROOVE_TYPE] = jim_groove_names },
-    .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output, while playing",
-              "groove: the song's feel, for every sequencer" },
+    .choices = { [JIM_METRONOME_PARAM_METER] = meter_names, [JIM_METRONOME_PARAM_SYNC] = sync_names,
+                 [JIM_METRONOME_PARAM_GROOVE_TYPE] = jim_groove_names },
+    .help = { "tempo key, again: tap the tempo; 40 to 300 bpm", "the click: every output, while playing",
+              "groove: the song's feel, for every sequencer", "sync: free, send midi clock, or follow it (ext)" },
     .key_help = key_help,
     .init = init,
     .handle_event = handle_event,
