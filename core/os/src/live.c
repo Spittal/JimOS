@@ -3,6 +3,9 @@
  *
  * The file, live/setup: "JLIV", u8 version (LIVE_VERSION), then records in this order, then u32 CRC-32 of everything
  * before it.
+ *   'T' u16 the tempo asked for (BPM x100), u8 beats a bar, u8 the groove's type, i8 its amount: the transport's, the
+ *       core's to keep whatever fills the clock's place (issue #87). First, so a place restored after it (the tape's
+ *       speed) asks for its rate on top of the tempo, not before it (a tempo set puts the rate back to 1)
  *   'C' u8 channel (0 synth, 1 drum), u32 length, the channel's eight sounds (jim_sounds_export)
  *   'P' u8 unit, u8 place, u8 marks, u32 length, a one-module sound file of what the place holds (0: empty). The
  *       marks: bit 0, a note effect is on; bit 1 (P_EMPTIED), with length 0: the owner emptied the place (a list's
@@ -34,12 +37,16 @@
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/store.h"
+#include "services.h"
 #include "sound.h"
+#include "state.h"
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
 #define LIVE_VERSION 1u /* the one version: the records in the order above; any other number starts fresh */
-#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX)
+#define LIVE_MAX                                                                                                       \
+    (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX +       \
+     6u) /* the last: the transport's 'T' */
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 #define P_ON 1u         /* a 'P' record's marks: a note effect is on */
@@ -230,6 +237,11 @@ JIM_COLD static uint32_t signature(void)
         }
     }
     h = mix(h, &live.emptied, sizeof live.emptied);
+    const uint8_t transport[5] = { (uint8_t)jim_service_transport.tempo_x100,
+                                   (uint8_t)(jim_service_transport.tempo_x100 >> 8),
+                                   jim_service_transport.clock.beats_per_bar, jim_service_transport.groove.type,
+                                   (uint8_t)jim_service_transport.groove.amount }; /* issue #87 */
+    h = mix(h, transport, sizeof transport);
     h = mix(h, &live.master_now, 1u); /* E359: the master snapshot in use, and the other */
     h = mix(h, other_master, other_bytes);
     part[PART_ORIGINS] = h;
@@ -258,6 +270,12 @@ JIM_COLD static int32_t make(void)
     uint32_t at = 0;
     file[at++] = 'J', file[at++] = 'L', file[at++] = 'I', file[at++] = 'V';
     file[at++] = LIVE_VERSION;
+    file[at++] = 'T'; /* the transport: the tempo, the meter, the groove */
+    file[at++] = (uint8_t)jim_service_transport.tempo_x100;
+    file[at++] = (uint8_t)(jim_service_transport.tempo_x100 >> 8);
+    file[at++] = jim_service_transport.clock.beats_per_bar;
+    file[at++] = jim_service_transport.groove.type;
+    file[at++] = (uint8_t)jim_service_transport.groove.amount;
     for (unsigned c = 0; c < 2u; c++) {
         if (LIVE_MAX - at < 10u) {
             return -1;
@@ -478,6 +496,9 @@ JIM_COLD static uint32_t record_bytes(uint32_t at, uint32_t end)
     case 'S':
         head = 1u + 2u * JIM_OS_SCENES;
         break;
+    case 'T':
+        head = 6u;
+        break;
     case 'W':
         head = 2u;
         break;
@@ -597,7 +618,17 @@ JIM_COLD static void restore(uint32_t bytes)
     const uint32_t end = bytes - 4u;
     uint32_t at = 5;
     while (at < end) {
-        if (file[at] == 'N' && end - at >= 6u) { /* E359: the master snapshots */
+        if (file[at] == 'T' && end - at >= 6u) { /* the transport, asked for as a module would (the reducer checks) */
+            const uint32_t tempo = (uint32_t)(file[at + 1u] | file[at + 2u] << 8);
+            if (tempo) {
+                (void)jim_audio_request(JIM_ACTION_SET_TEMPO, (int32_t)tempo);
+            }
+            (void)jim_audio_request(JIM_ACTION_SET_METER, file[at + 3u]);
+            if (file[at + 4u] < JIM_GROOVE_TYPES) {
+                (void)jim_audio_request(JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(file[at + 4u], (int8_t)file[at + 5u]));
+            }
+            at += 6u;
+        } else if (file[at] == 'N' && end - at >= 6u) { /* E359: the master snapshots */
             const uint32_t n = jim_get32(file + at + 2u);
             if (n > end - at - 6u || n > sizeof other_master) {
                 break;

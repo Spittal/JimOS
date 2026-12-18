@@ -40,5 +40,12 @@ press t1
 expect ui bar.crumbs == master / desk
 turn enc1 -20
 expect ui encoder.enc1 == 80
+# the clock (issue #87): the tempo and the groove, the transport's, kept by the core whatever fills the place
+press tempo
+expect ui encoder.enc1 == 120.0
+turn enc1 6
+expect ui encoder.enc1 == 126.0
+turn enc4 3
+expect ui encoder.enc4 == 30
 wait 10s
 expect log setup saved

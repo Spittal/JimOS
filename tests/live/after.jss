@@ -24,3 +24,6 @@ expect ui bar.crumbs == master / desk
 expect ui encoder.enc1 == 80
 press t3
 expect ui bar.crumbs == master / 1/1 gain 2
+press tempo          # the tempo and the groove as they were left
+expect ui encoder.enc1 == 126.0
+expect ui encoder.enc4 == 30

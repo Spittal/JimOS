@@ -1,6 +1,7 @@
 /*
  * tick: the core's test clock (modules.h). Blue asks the transport for a BPM more or less a detent and shows the
- * tempo the state has; green the click's level. While the transport runs, a 5 ms click on each beat.
+ * tempo the state has; green the click's level; orange asks for the swing's amount 10 more or less a detent and shows
+ * the groove the state has. While the transport runs, a 5 ms click on each beat.
  */
 #include "modules.h"
 
@@ -32,6 +33,10 @@ static void handle_event(void *state, const jim_event *e)
     tick_state *s = state;
     if (e->type == JIM_EVENT_TURN && e->param == 0 && s->transport) {
         (void)jim_transport_tempo(s->transport, (uint32_t)(s->transport->state->tempo_x100 + e->value * 100));
+    } else if (e->type == JIM_EVENT_TURN && e->param == 3 && s->transport) {
+        int amount = s->transport->state->groove.amount + e->value * 10;
+        amount = amount < -100 ? -100 : amount > 100 ? 100 : amount;
+        (void)jim_transport_groove(s->transport, JIM_GROOVE_SWING16, amount);
     } else if (e->type == JIM_EVENT_PARAM && e->param == 1) {
         s->level = e->value < 0 ? 0 : e->value;
     }
@@ -62,8 +67,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const tick_state *s = state;
-    if (param != 0 || !s->transport || max < 8u) {
+    if ((param != 0 && param != 3) || !s->transport || max < 8u) {
         return -2;
+    }
+    if (param == 3) { /* the groove's amount, as the state has it */
+        jim_decimal(text, s->transport->state->groove.amount);
+        return (s->transport->state->groove.amount + 100) * 1000 / 200;
     }
     const int32_t tempo = s->transport->state->tempo_x100;
     char n[12];
@@ -81,8 +90,8 @@ const jim_module jim_test_tick = {
     .name = TEST_NAME,
     .state_size = sizeof(tick_state),
     .state_align = _Alignof(tick_state),
-    .endless = 1u,
-    .params = { { "tempo", 0 }, { "click", 16384 } },
+    .endless = 1u | 1u << 3,
+    .params = { { "tempo", 0 }, { "click", 16384 }, { 0, 0 }, { "groove", 0 } },
     .help = { "the core's test clock" },
     .init = init,
     .handle_event = handle_event,

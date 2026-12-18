@@ -12,7 +12,7 @@ expect ui encoder.enc1 == 120.0
 turn enc1 5
 expect ui encoder.enc1 == 125.0
 down help
-expect ui hint.2 == shift+tempo: clocks          # the tempo key's list, said by the core
+expect ui hint.3 == shift+tempo: clocks          # the tempo key's list, said by the core (after the clock's three)
 up help
 
 down shift                                       # shift + tempo: the clocks
