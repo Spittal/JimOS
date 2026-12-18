@@ -995,8 +995,10 @@ blue and green on its page.
 start; settings' "usb out" lists, after it, every placed module that declares `usb-out`, by its name, and the one
 chosen is heard in the master's place. Not saved: master again at each start, and when the module chosen leaves its
 place. While you are chosen, `config->usb_out->state->lent` is 1 inside your `process()`: add what the computer should
-hear into `stream[pair][0]` and `stream[pair][1]` (each the call's `frames` long; `pairs` of them, 1 on the stereo
-interface), with `q31_add_sat` or `jim_usb_out_add(state, pair, left, right, frames)`. The core zeroes them each chunk,
+hear into `stream[pair][0]` and `stream[pair][1]` (each the call's `frames` long; `pairs` of them), with `q31_add_sat`
+or `jim_usb_out_add(state, pair, left, right, frames)`. The unit offers a computer two formats: stereo (`pairs` 1) and
+eight channels (`pairs` 4, channels 1-8 as pairs 0-3; chosen on the Mac in Audio MIDI Setup's "Format"). `pairs` follows
+the computer's choice from one chunk to the next, so read it in every `process()`. The core zeroes them each chunk,
 so what you don't send is silence. Isolated, the streams are lent in your call's exchange and copied back. The input
 modules (mic, line in, fm radio) are the example: each sends what it gives the input channel, so a computer records
 the input with the unit as its audio interface.

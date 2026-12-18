@@ -642,7 +642,13 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
 static q31 *usb_streams[2u * JIM_USB_OUT_PAIRS];
 static uint32_t usb_pairs;
 static volatile uint8_t usb_chosen = USB_MASTER;
+static volatile uint32_t usb_taken = 1u; /* the pairs the computer takes now (jim_os_audio_usb_taken; usb_begin bounds it) */
 static uint8_t usb_lend = USB_MASTER; /* the chunk's: the place lent the streams in run(), or USB_MASTER */
+
+void jim_os_audio_usb_taken(uint32_t pairs)
+{
+    usb_taken = pairs;
+}
 
 JIM_COLD void jim_os_audio_usb(q31 *const *streams, uint32_t pairs) /* once, at start */
 {
@@ -2765,10 +2771,11 @@ __attribute__((noinline)) JIM_COLD static void lent_shift(int32_t by)
 __attribute__((noinline)) JIM_COLD static void usb_begin(uint32_t done, uint32_t n)
 {
     const uint8_t chosen = usb_chosen;
+    const uint32_t pairs = usb_taken < usb_pairs ? usb_taken : usb_pairs;
     usb_lend = usb_pairs ? chosen : USB_MASTER;
-    jim_service_usb_out.pairs = (uint8_t)usb_pairs;
+    jim_service_usb_out.pairs = (uint8_t)pairs;
     for (uint32_t k = 0; k < 2u * JIM_USB_OUT_PAIRS; k++) {
-        q31 *s = usb_lend != USB_MASTER && usb_streams[k] ? usb_streams[k] + done : 0;
+        q31 *s = usb_lend != USB_MASTER && k < 2u * pairs && usb_streams[k] ? usb_streams[k] + done : 0;
         (&jim_service_usb_out.stream[0][0])[k] = s;
         for (uint32_t i = 0; s && i < n; i++) {
             s[i] = 0;

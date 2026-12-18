@@ -62,9 +62,12 @@ static q31 in_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), in_righ
     __attribute__((section(".l1b")));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
-/* Issue #124: what a module sends a computer (the core fills them while one is chosen), in L1 as the render's own */
+/* Issue #124: what a module sends a computer (the core fills them while one is chosen): the first pair in L1 as the
+ * render's own; the other three, only for a computer taking eight channels, in SDRAM (L1 has no room for 3 KB) */
+#define USB_PAIRS 4u
 static q31 usb_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), usb_right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
+static q31 usb_more[USB_PAIRS - 1u][2][JIM_OP1_AUDIO_HALF] __attribute__((section(".sdram")));
 static volatile uint32_t rendered, late, peak;
 static volatile uint32_t heard; /* E85: the loudest sample of the mix before the volume (both channels, Q31: dBFS) */
 /* E65: the volume knob's gain (Q15), and the gain the last render ended at: each render ramps from one to the other
@@ -129,14 +132,19 @@ static void render(uint32_t half)
         in_peak = top;
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
+    jim_os_audio_usb_taken(jim_op1_usb_audio_pairs()); /* issue #124: the pairs the computer takes now */
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
 #endif
     if (usb_out_module) { /* issue #124: what the chosen module sent (silence where it sent nothing) */
-        jim_op1_usb_audio_put(usb_left, usb_right, JIM_OP1_AUDIO_HALF);
-    } else {
-        jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
+        static const int32_t *const sent[2u * USB_PAIRS] = { usb_left,       usb_right,      usb_more[0][0],
+                                                             usb_more[0][1], usb_more[1][0], usb_more[1][1],
+                                                             usb_more[2][0], usb_more[2][1] };
+        jim_op1_usb_audio_put(sent, USB_PAIRS, JIM_OP1_AUDIO_HALF);
+    } else { /* the USB plan's step 2: the master to a computer (the first pair; any others silent) */
+        const int32_t *const master[2] = { left, right };
+        jim_op1_usb_audio_put(master, 1u, JIM_OP1_AUDIO_HALF);
     }
     if (!usb_input) { /* E342: the computer's sound out of the unit, like any audio interface; under the volume knob */
         jim_op1_usb_audio_mix(left, right, JIM_OP1_AUDIO_HALF);
@@ -189,8 +197,9 @@ void jim_op1_audio_start(void)
     for (uint32_t i = 0; i < WORDS; i++) {
         ring[i] = 0;
     }
-    q31 *const usb[2] = { usb_left, usb_right };
-    jim_os_audio_usb(usb, 1u); /* issue #124: before the render's interrupt runs, so from its context's view */
+    q31 *const usb[2u * USB_PAIRS] = { usb_left,       usb_right,      usb_more[0][0], usb_more[0][1],
+                                       usb_more[1][0], usb_more[1][1], usb_more[2][0], usb_more[2][1] };
+    jim_os_audio_usb(usb, USB_PAIRS); /* issue #124: before the render's interrupt runs, so from its context's view */
     SPORT0_TCR1 = 0;
     MMR16(DMA4(CONFIG)) = 0;
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE | DMA_ERR;

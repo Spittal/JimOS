@@ -1716,6 +1716,26 @@ static void test_usb_out(void)
     }
     CHECK(same);
 
+    /* two pairs given, the computer taking one: the second isn't lent (null), nor touched; taking two, it is lent and
+     * zeroed each chunk (this sender adds only into the first) */
+    static q31 usb2_l[256], usb2_r[256];
+    q31 *const two[4] = { usb_l, usb_r, usb2_l, usb2_r };
+    jim_os_audio_usb(two, 2);
+    jim_os_audio_usb_taken(1);
+    usb2_l[0] = usb2_r[255] = 0x55;
+    block();
+    CHECK_EQ_I(jim_service_usb_out.pairs, 1);
+    CHECK(jim_service_usb_out.stream[1][0] == 0);
+    CHECK_EQ_I(usb2_l[0], 0x55);
+    jim_os_audio_usb_taken(2);
+    block();
+    CHECK_EQ_I(jim_service_usb_out.pairs, 2);
+    CHECK_EQ_I(usb2_l[0], 0);
+    CHECK_EQ_I(usb2_r[255], 0);
+    CHECK_EQ_I(usb_l[3], in_l[3]); /* the first pair as before */
+    jim_os_audio_usb_taken(1);
+    jim_os_audio_usb(streams, 1);
+
     /* a place chosen that sends nothing: silence */
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_DRUM, 0), 0);
     block();

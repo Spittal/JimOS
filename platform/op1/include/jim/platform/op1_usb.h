@@ -50,8 +50,11 @@ uint32_t jim_op1_usb_tx_others(void); /* E386: other endpoints' transmit bits se
  * p26-132): 0 below session end, 1 above it, 2 above session valid, 3 above VBUS valid (a cable with power); -1
  * before jim_op1_usb_start (the PHY still in reset). The whole register in *dev_ctl if given. A read, nothing else. */
 int jim_op1_usb_vbus(uint16_t *dev_ctl);
-/* Step 2: the master, from the audio render (its interrupt), to the computer while it streams (alternate 1); Q31. */
-void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames);
+/* Step 2, issue #124: what the computer hears, from the audio render (its interrupt), while it streams: `pairs` stereo
+ * pairs (channels[2p] the left, [2p + 1] the right), Q31; the pairs it takes past them are silent. */
+void jim_op1_usb_audio_put(const int32_t *const *channels, uint32_t pairs, uint32_t frames);
+/* Issue #124: the stereo pairs the computer takes now: 1, or 4 with alternate 2 (eight channels). Any context. */
+uint32_t jim_op1_usb_audio_pairs(void);
 /* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token). */
 void jim_op1_usb_audio_stats(uint32_t out[6]);
 /* E188, E190: the screen stream's two buffers (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes each). _wanted: 1 if

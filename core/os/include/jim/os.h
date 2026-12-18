@@ -104,6 +104,9 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
  * with what the chosen module sends (jim_os_usb_out), silence where it sends nothing, and leaves them alone while the
  * master is chosen. Set from the same context as jim_os_audio, before it. */
 void jim_os_audio_usb(q31 *const *streams, uint32_t pairs);
+/* Issue #124: the stereo pairs the computer takes now (1 to the pairs given jim_os_audio_usb; it may change as the
+ * computer chooses), from the next chunk on. Any context. */
+void jim_os_audio_usb_taken(uint32_t pairs);
 
 /*
  * The slot graph (ADR 0008, issue #36). Units: three channels (synth, drum, input), the tape, the
