@@ -14,10 +14,28 @@ JIM_COLD void jim_mpe_init(jim_mpe *mpe)
     }
 }
 
-/* Channel `c` is one of the lower zone's member channels. */
-JIM_COLD static int member(const jim_mpe *mpe, unsigned c)
+/* Channel `c` is one of the upper zone's member channels: the `upper` below its master, channel 15. */
+JIM_COLD static int upper_member(const jim_mpe *mpe, unsigned c)
 {
-    return c >= 1u && c <= mpe->members;
+    return mpe->upper && c <= 14u && c + mpe->upper >= 15u;
+}
+
+/* The note's id on channel `c`: a member channel's, or 0 (plain). The lower zone's members are 1..members, their id
+ * the channel; the upper zone's are counted down from 14, their id the channel plus one. The two zones share the
+ * fourteen channels between their masters, so the ids never meet: the lower's are at most 14 - upper, the upper's at
+ * least 16 - upper. */
+JIM_COLD static unsigned note_id(const jim_mpe *mpe, unsigned c)
+{
+    if (c >= 1u && c <= mpe->members) {
+        return c;
+    }
+    return upper_member(mpe, c) ? c + 1u : 0u;
+}
+
+/* Channel `c` is a zone's: a member channel, or a zone's master (whose pressure and timbre are every note's). */
+JIM_COLD static int in_zone(const jim_mpe *mpe, unsigned c)
+{
+    return note_id(mpe, c) || (c == 0 && mpe->members) || (c == 15u && mpe->upper);
 }
 
 JIM_COLD static void put(jim_mpe_result *out, uint8_t type, uint8_t note, uint8_t velocity, uint8_t param, q15 value)
@@ -48,9 +66,9 @@ JIM_COLD static void zone(jim_mpe *mpe, unsigned lower, unsigned upper, jim_mpe_
     if (lower == 15u) {
         upper = 0;
     }
-    mpe->upper = (uint8_t)upper;
-    if (lower != mpe->members) {
+    if (lower != mpe->members || upper != mpe->upper) {
         mpe->members = (uint8_t)lower;
+        mpe->upper = (uint8_t)upper;
         mpe->bent = mpe->pressed = mpe->timbred = 0;
         out->zone_changed = 1;
         out->all_off = 1; /* the notes sounding were another zone's */
@@ -71,8 +89,11 @@ JIM_COLD static void registered(jim_mpe *mpe, unsigned c, unsigned value, jim_mp
             }
         } else if (c == 15u) {
             zone(mpe, mpe->members, value, out);
+            if (mpe->upper) {
+                out->note_range = 48;
+            }
         }
-    } else if (mpe->rpn_lsb[c] == 0 && member(mpe, c)) { /* pitch bend sensitivity, on a member channel: every note's */
+    } else if (mpe->rpn_lsb[c] == 0 && note_id(mpe, c)) { /* pitch bend sensitivity, on a member channel: every note's */
         out->note_range = (int8_t)(value > 96u ? 96u : value);
     }
 }
@@ -80,7 +101,7 @@ JIM_COLD static void registered(jim_mpe *mpe, unsigned c, unsigned value, jim_mp
 JIM_COLD void jim_mpe_take(jim_mpe *mpe, uint8_t status, uint8_t data1, uint8_t data2, jim_mpe_result *out)
 {
     const unsigned kind = status & 0xF0u, c = status & 0x0Fu;
-    const uint8_t id = (uint8_t)(member(mpe, c) ? c : 0u);
+    const uint8_t id = (uint8_t)note_id(mpe, c);
     out->count = out->all_off = out->zone_changed = 0;
     out->note_range = -1;
     if (status < 0x80u || status >= 0xF0u || data1 > 127u || data2 > 127u) {
@@ -120,14 +141,14 @@ JIM_COLD void jim_mpe_take(jim_mpe *mpe, uint8_t status, uint8_t data1, uint8_t 
             mpe->rpn_msb[c] = mpe->rpn_lsb[c] = NO_RPN;
         } else if (data1 == 6u) {
             registered(mpe, c, data2, out);
-        } else if (data1 == 74u && mpe->members && c <= mpe->members) {
+        } else if (data1 == 74u && in_zone(mpe, c)) {
             mpe->timbre[c] = SEVEN_BITS(data2);
             mpe->timbred |= (uint16_t)(1u << c);
             express(out, id, JIM_NOTE_ALL, JIM_EXPRESS_TIMBRE, mpe->timbre[c]);
         }
         break;
-    case 0xD0u: /* channel pressure: a member channel's note's, or on the master every note's */
-        if (mpe->members && c <= mpe->members) {
+    case 0xD0u: /* channel pressure: a member channel's note's, or on a master every note's */
+        if (in_zone(mpe, c)) {
             mpe->pressure[c] = SEVEN_BITS(data1);
             mpe->pressed |= (uint16_t)(1u << c);
             express(out, id, JIM_NOTE_ALL, JIM_EXPRESS_PRESSURE, mpe->pressure[c]);

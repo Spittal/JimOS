@@ -1060,9 +1060,12 @@ typedef struct jim_sends_service {
  *                                  note's: JIM_EVENT_EXPRESSION with id 0 and `note` JIM_NOTE_ALL
  *   poly pressure (An) on any      JIM_EXPRESS_PRESSURE for that note: the id the channel on a member channel, 0
  *   channel, zone or none          and the note's number elsewhere
- * Channels above the zone stay plain. An upper zone (the message on channel 16) is taken only as far as its member
- * channels leave the lower zone; its notes play as plain ones. Every message is still in the queue as it arrived,
- * whatever the core made of it.
+ * Channels above the zone stay plain. An upper zone (the message on channel 16, mm its member channels counted down
+ * from 15) plays the same way: its member channels are notes with their own expression, the id the channel's number
+ * (16 - mm .. 15), and channel 16 is its master, as channel 1 is the lower zone's. Both zones may be declared at once,
+ * sharing the fourteen channels between the masters (the one declared last keeps its own); their ids never meet. A
+ * master's pressure and controller 74 are every note's, the other zone's too. `state->mpe` counts the lower zone's
+ * member channels only. Every message is still in the queue as it arrived, whatever the core made of it.
  *
  * What arrives. `state->queue` is a ring of the last messages taken and `state->received` counts every one since
  * start: message n is queue[n % JIM_MIDI_QUEUE]. Every channel is taken (`listen`), the notes and the bends too (the

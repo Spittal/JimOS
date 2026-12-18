@@ -1,6 +1,6 @@
 /* MIDI as it arrives, made into the events the core plays (E313, E314; core/os/src/mpe.c): a plain stream exactly as
- * before there were zones, and an MPE lower zone's member channels as notes with ids and their own expression, as
- * jim/module.h's midi service promises. mpe.c compiled here alone: it is the mapping and nothing else. */
+ * before there were zones, and an MPE zone's member channels (lower or upper, or both) as notes with ids and their
+ * own expression, as jim/module.h's midi service promises. mpe.c compiled here alone: it is the mapping and nothing else. */
 #include "../core/os/src/mpe.c"
 
 #include "support/test.h"
@@ -230,23 +230,99 @@ static void test_zones(void)
     CHECK_EQ_I(mpe.members, 9);
     CHECK_EQ_I(mpe.upper, 5);
     CHECK_EQ_I(got.zone_changed, 1);
-    CHECK_EQ_I(got.note_range, -1);
+    CHECK_EQ_I(got.note_range, 48);
     take(0x99, 60, 100);
     is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 9);
-    take(0x9A, 60, 100); /* the upper zone's member: played as a plain note */
-    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
+    take(0x9A, 60, 100); /* the upper zone's first member, channel 11: its id the channel's number */
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 11);
     configure(0, 12); /* the lower zone said again, larger: the upper one gives way */
     CHECK_EQ_I(mpe.members, 12);
     CHECK_EQ_I(mpe.upper, 2);
     configure(15, 15); /* the whole keyboard an upper zone: no lower zone */
     CHECK_EQ_I(mpe.members, 0);
     CHECK_EQ_I(got.zone_changed, 1);
-    configure(15, 0);
+    configure(15, 0); /* the upper zone ends: a change, though the lower zone was none before and after */
     CHECK_EQ_I(mpe.members, 0);
+    CHECK_EQ_I(mpe.upper, 0);
+    CHECK_EQ_I(got.zone_changed, 1);
+    CHECK_EQ_I(got.all_off, 1);
+    configure(15, 0);
     CHECK_EQ_I(got.zone_changed, 0);
     configure(0, 15);
     CHECK_EQ_I(mpe.members, 15);
     CHECK_EQ_I(mpe.upper, 0);
+}
+
+/* An upper zone: its member channels, counted down from channel 15, are notes as a lower zone's are, their ids the
+ * channel's number; channel 16 is its master. Beside a lower zone, the two zones' ids never meet. */
+static void test_upper_zone(void)
+{
+    jim_mpe_init(&mpe);
+    configure(15, 3); /* channels 13-15 */
+    CHECK_EQ_I(mpe.upper, 3);
+    CHECK_EQ_I(mpe.members, 0);
+    CHECK_EQ_I(got.zone_changed, 1);
+    CHECK_EQ_I(got.all_off, 1);
+    CHECK_EQ_I(got.note_range, 48);
+    take(0x9B, 60, 100); /* channel 12: below the zone, plain */
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
+    take(0x9C, 60, 100); /* channel 13 */
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 13);
+    take(0x9E, 62, 90); /* channel 15 */
+    is(0, JIM_EVENT_NOTE_ON, 62, 90, 0, 15);
+    /* each member's bend, pressure and timbre are its note's */
+    take(0xEC, 0, 0x50);
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 13, JIM_EXPRESS_BEND, (10240 - 8192) * 4);
+    take(0xDE, 40, 0);
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 15, JIM_EXPRESS_PRESSURE, 40 * 258);
+    take(0xBE, 74, 20);
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 15, JIM_EXPRESS_TIMBRE, 20 * 258);
+    take(0xAC, 60, 64); /* poly pressure on a member: its note's, by its id */
+    is(0, JIM_EVENT_EXPRESSION, 60, 13, JIM_EXPRESS_PRESSURE, 64 * 258);
+    take(0x8C, 60, 30);
+    is(0, JIM_EVENT_NOTE_OFF, 60, 30, 0, 13);
+    /* a note on a channel that was bent starts there */
+    take(0x9C, 64, 80);
+    CHECK_EQ_I(got.count, 2);
+    is(1, JIM_EVENT_EXPRESSION, 64, 13, JIM_EXPRESS_BEND | JIM_EXPRESS_START, (10240 - 8192) * 4);
+    /* the master, channel 16: its notes and bend plain; its pressure and controller 74 every note's */
+    take(0x9F, 48, 70);
+    is(0, JIM_EVENT_NOTE_ON, 48, 70, 0, 0);
+    take(0xEF, 0x7F, 0x7F);
+    is(0, JIM_EVENT_BEND, 0, 0, 0, 32764);
+    take(0xDF, 50, 0);
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 0, JIM_EXPRESS_PRESSURE, 50 * 258);
+    take(0xBF, 74, 10);
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 0, JIM_EXPRESS_TIMBRE, 10 * 258);
+    /* registered parameter 0 on a member: the notes' bend range */
+    take(0xBD, 101, 0);
+    take(0xBD, 100, 0);
+    take(0xBD, 6, 24);
+    CHECK_EQ_I(got.note_range, 24);
+
+    /* both zones, the fourteen channels between the masters split: every member's id its own */
+    configure(0, 11); /* the lower zone: 2-12; the upper one keeps its three */
+    CHECK_EQ_I(mpe.members, 11);
+    CHECK_EQ_I(mpe.upper, 3);
+    for (unsigned c = 1; c <= 14u; c++) {
+        take(0x90u | c, 60, 100);
+        is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, (int)(c <= 11u ? c : c + 1u));
+    }
+    configure(0, 12); /* the lower zone grows into the upper one's: the upper gives way */
+    CHECK_EQ_I(mpe.upper, 2);
+    take(0x9C, 60, 100); /* channel 13: the lower zone's now */
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 12);
+    take(0x9D, 60, 100); /* channel 14: the upper zone's first */
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 14);
+
+    /* the whole keyboard an upper zone: channels 1-15 its members, channel 1 too (its id 1, never 0) */
+    configure(15, 15);
+    CHECK_EQ_I(mpe.members, 0);
+    CHECK_EQ_I(mpe.upper, 15);
+    take(0x90, 60, 100);
+    is(0, JIM_EVENT_NOTE_ON, 60, 100, 0, 1);
+    take(0xE0, 0, 0x50); /* channel 1 a member now: its bend is its note's */
+    is(0, JIM_EVENT_EXPRESSION, JIM_NOTE_ALL, 1, JIM_EXPRESS_BEND, (10240 - 8192) * 4);
 }
 
 int main(void)
@@ -255,5 +331,6 @@ int main(void)
     RUN(test_plain);
     RUN(test_lower_zone);
     RUN(test_zones);
+    RUN(test_upper_zone);
     return test_summary();
 }
