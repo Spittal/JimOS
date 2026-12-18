@@ -13,7 +13,11 @@ The roots:
   interrupts globally disabled (Blackfin Processor Programming Reference rev 2.2, "Non-nested Interrupts", p. 4-60),
   so only one handler is on the stack at a time: the worst case is the main loop + the deepest handler. A handler
   that pushes RETI fails the check until this model covers it;
-- a handler's saved registers, counted from its prologue in the disassembly (the compiler's frame leaves them out).
+- a handler's saved registers, counted from its prologue in the disassembly (the compiler's frame leaves them out);
+- the vectors written in assembly (tools/stack_calls.json's "vectors", issue #119), from their machine code: an
+  interrupt's counts as a handler; the exception's (EVT3) and the NMI's can come on top of anything, a handler
+  included. Those two run when the unit is already failing (a fault, a hang): the worst case with both on top must
+  fit the stack, but needn't keep the margin. What the crash path runs on its own stack is held to that stack's size.
 
 A call through a pointer counts as the deepest of what it can call: for a jim_module field (process, draw...), every
 module's function in that field, from the descriptors; anything else from tools/stack_calls.json. An unlisted one, a
@@ -199,7 +203,9 @@ class Image:
         """`elfs`: the image, or several (the image and a module file's object, ADR 0018: tools/mkjmod.py)."""
         tools = TOOLS
         self.first = {}  # FILE:NAME (static) or NAME (global) -> its first instructions
-        for elf in [elfs] if isinstance(elfs, str) else elfs:
+        self.code = {}  # the image's (the first ELF's) every instruction, by address: the vectors' walk
+        self.addr = {}  # a global function's address in the image
+        for n_elf, elf in enumerate([elfs] if isinstance(elfs, str) else elfs):
             syms = subprocess.run([tools + "readelf", "-s", "--wide", elf], capture_output=True, text=True,
                                   check=True).stdout
             at = {}  # FILE:NAME or NAME -> (section index, address)
@@ -233,12 +239,22 @@ class Image:
                     if addr is not None:
                         body[addr] = lines
                     addr, lines = (sec, int(m.group(1), 16)), []
-                elif addr is not None and len(lines) < 40 and "\t" in line:
-                    lines.append(line.split("\t", 1)[1])
+                elif addr is not None and "\t" in line:
+                    text = line.split("\t", 1)[1]
+                    if len(lines) < 40:
+                        lines.append(text)
+                    if n_elf == 0:
+                        m = re.match(r"^\s*([0-9a-f]+):$", line.split("\t", 1)[0])
+                        if m:
+                            self.code[int(m.group(1), 16)] = text
             if addr is not None:
                 body[addr] = lines
             for title, where in at.items():
                 self.first.setdefault(title, body.get(where, []))
+                if n_elf == 0 and ":" not in title:
+                    self.addr[title] = where[1]
+        keys = sorted(self.code)
+        self.next = dict(zip(keys, keys[1:]))  # an instruction's address -> the next one's
 
     def prologue(self, title):
         """(bytes pushed before the body runs, whether RETI is pushed), or (None, None) if not in the image."""
@@ -265,6 +281,60 @@ class Image:
             if m:
                 pushed += int(m.group(1), 0)
         return pushed, reti
+
+
+TARGET = re.compile(r"0x([0-9a-f]+) <_(\w+)(\+0x[0-9a-f]+)?>")
+RETURNS = ("RTS", "RTI", "RTX", "RTN", "RTE")
+
+
+def vector_stack(image, entry, is_c, problems):
+    """An assembly vector's stack (issue #119), from its machine code: every instruction it can reach from `entry`,
+    following its jumps and its calls into code that isn't a C function, until a return. The pushes it can reach are
+    summed (a bound: each path pushes no more than all of them), and the C functions it calls are counted by their own
+    deepest, by the caller. A stack switch (SP.H/SP.L = a constant: the crash path's own stack) begins a second count,
+    the own stack's; SP loaded from memory is a return to a frame already counted, and ends the walk.
+    Returns (bytes on the stack it was entered on, its C calls there, bytes on its own stack, its C calls there)."""
+    if entry not in image.addr:
+        problems.append(f"the vector {entry} isn't in the image (renamed? tools/stack_calls.json's \"vectors\")")
+        return 0, set(), 0, set()
+    pushed, calls = [0, 0], [set(), set()]
+    seen, todo = set(), [(image.addr[entry], 0)]
+    while todo:
+        at, own = todo.pop()
+        if (at, own) in seen or at not in image.code:
+            continue
+        seen.add((at, own))
+        ins = image.code[at]
+        nxt = image.next.get(at)
+        word = ins.split(None, 1)[0].rstrip(";") if ins.split() else ""
+        m = PUSH_MULTI.search(ins)
+        if m and (m.group(1) or m.group(2)):
+            pushed[own] += 4 * ((8 - int(m.group(1)) if m.group(1) else 0) + (6 - int(m.group(2)) if m.group(2) else 0))
+        elif "[--SP] =" in ins:
+            pushed[own] += 4
+        elif LINK.search(ins):
+            pushed[own] += int(LINK.search(ins).group(1), 16) + 8
+        elif SP_DOWN.search(ins):
+            pushed[own] += int(SP_DOWN.search(ins).group(1), 0)
+        if re.match(r"^SP\.[HL] = ", ins):
+            own = 1
+        elif re.match(r"^SP = ", ins):
+            continue  # back to a frame already counted
+        if word in RETURNS:
+            continue
+        t = TARGET.search(ins)
+        if word.startswith(("JUMP", "CALL")) and "(" in ins.split(";")[0] and not t:
+            problems.append(f"the vector {entry} jumps or calls through a pointer at 0x{at:x}: not counted")
+            continue
+        if word.startswith("CALL") and t and not t.group(3) and is_c(t.group(2)):
+            calls[own].add(t.group(2))
+        elif t and (word.startswith(("JUMP", "CALL")) or ins.startswith("IF ")):
+            todo.append((int(t.group(1), 16), own))
+        if word.startswith("JUMP"):
+            continue  # unconditional: no way on
+        if nxt is not None:
+            todo.append((nxt, own))
+    return pushed[0], calls[0], pushed[1], calls[1]
 
 
 class Walk:
@@ -382,16 +452,16 @@ def main(argv):
     elf = os.path.join(build, image)
     walk = Walk(g, with_module_files(g, descriptors(g, module_fields())), listed, assembly, Image(elf), recursion)
     walk.unreached = {title_for(k, g) for k in listed_file.get("unreached", {})}
-    handlers = []
+    handlers = []  # (FILE:NAME, "interrupt" or "nmi")
     for path in {w.rsplit(":", 2)[0] for w in g.where.values() if w}:
         if os.path.exists(path):
-            for name in re.findall(r"__attribute__\(\((?:interrupt|nmi)_handler\)\)\s+(\w+)\s*\(",
-                                   open(path, encoding="utf-8", errors="replace").read()):
-                handlers.append(path + ":" + name)
+            for kind, name in re.findall(r"__attribute__\(\((interrupt|nmi)_handler\)\)\s+(\w+)\s*\(",
+                                         open(path, encoding="utf-8", errors="replace").read()):
+                handlers.append((path + ":" + name, kind))
     main_total, main_path = walk.deepest("main")
     worst_handler, results = 0, []
     nmi = 0
-    for h in sorted(handlers):
+    for h, kind in sorted(handlers):
         name = h.rsplit(":", 1)[1]
         pushed, reti = walk.image.prologue(h)
         if pushed is None:
@@ -400,14 +470,46 @@ def main(argv):
             walk.problems.append(f"{name} pushes RETI (nests): not modelled; see issue #34")
         total, path = walk.deepest(h)
         results.append((name, total, pushed, path))
-        if "nmi" in open(h.rsplit(":", 1)[0]).read().split(name)[0][-40:]:
+        if kind == "nmi":
             nmi = max(nmi, total)
         else:
             worst_handler = max(worst_handler, total)
+
+    # The assembly vectors (issue #119): an interrupt's runs one at a time, as a C handler's does; the exception's
+    # (EVT3) can come on top of anything, a handler included (a CPLB miss), and so can the NMI. Each from its machine
+    # code; what a vector moves to a stack of its own (the crash report's) is held to that stack's size.
+    vectors = listed_file.get("vectors", {})
+    is_c = lambda name: name in g.frames  # noqa: E731
+    exception, own_stacks = 0, []
+
+    def on_stack(entry, kind):
+        main_bytes, main_calls, own_bytes, own_calls = vector_stack(walk.image, entry, is_c, walk.problems)
+        total = main_bytes + max((walk.deepest(c)[0] for c in main_calls), default=0)
+        if own_bytes or own_calls:
+            own_stacks.append((entry, own_bytes + max((walk.deepest(c)[0] for c in own_calls), default=0)))
+        results.append((f"{entry} ({kind}, assembly)", total, main_bytes, []))
+        return total
+
+    for entry in vectors.get("interrupt", []):
+        worst_handler = max(worst_handler, on_stack(entry, "interrupt"))
+    for entry in vectors.get("exception", []):
+        exception = max(exception, on_stack(entry, "exception"))
     worst = main_total + worst_handler
     free = STACK_BYTES - worst
+    failing = worst + exception + nmi
     print(f"check_stack: the worst case {worst} of {STACK_BYTES} bytes (main loop {main_total} + the deepest "
-          f"interrupt {worst_handler}), {free} free; the margin {margin}" + (f"; an NMI on top: {nmi}" if nmi else ""))
+          f"interrupt {worst_handler}), {free} free; the margin {margin}")
+    print(f"check_stack: with an exception ({exception}) and the NMI ({nmi}) on top, {failing}: "
+          f"{STACK_BYTES - failing} free (these run when the unit is already failing: they must fit, not keep the "
+          f"margin)")
+    own_size = vectors.get("own_stack_bytes", 0)
+    for entry, used in own_stacks:
+        print(f"check_stack: {entry}'s own stack {used} of {own_size} bytes")
+        if used > own_size:
+            walk.problems.append(f"{entry}'s own stack: {used} bytes, more than its {own_size}")
+    if failing > STACK_BYTES:
+        walk.problems.append(f"an exception and the NMI on the worst case overflow the stack by "
+                             f"{failing - STACK_BYTES} bytes")
     if why or free < margin:
         show(walk, main_total, main_path, "  main loop: ")
         for name, total, pushed, path in results:

@@ -473,5 +473,18 @@
       "core/os/src/services.c:iso_midi_send"
     ]
   },
-  "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."
+  "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them.",
+  "vectors": {
+    "interrupt": [
+      "jim_op1_tick",
+      "jim_op1_hwerr",
+      "jim_op1_resume15",
+      "jim_op1_resume14"
+    ],
+    "exception": [
+      "jim_crash_entry_exception"
+    ],
+    "own_stack_bytes": 1024
+  },
+  "vectors_why": "The vectors written in assembly (issue #119), counted from their machine code: the core timer's (EVT6), the hardware error's (EVT5) and the isolated call's way back (EVT14, EVT15), all set by isolate.c, run one at a time as a C handler does; the exception's (EVT3, crash.c) can come on top of anything, a handler included. own_stack_bytes: the crash report's stack (crash_entry.S's .persist.5stack, .space 1024), where its path moves SP."
 }
