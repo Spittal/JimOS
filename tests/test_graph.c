@@ -613,6 +613,24 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
                                     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
                                     .init = tracks_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
 M5T(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2);
+/* Issue #124: the same tape, sending its two tracks over USB while chosen (with a mixer: each track its own) */
+static const jim_usb_out_status *seen_usb;
+static void tape_send_init(void *state, const jim_module_config *config)
+{
+    tracks_init(state, config);
+    seen_usb = config->usb_out ? config->usb_out->state : 0;
+}
+static void tape_send_process(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    tape_process(state, il, ir, ol, or_, n);
+    if (seen_tracks && seen_tracks->lent >= 2u) {
+        (void)jim_usb_out_add(seen_usb, 0, seen_tracks->track[0], seen_tracks->track[1], n);
+    }
+}
+static const jim_module tape_send = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_TAPE,
+                                      .id = "test.tape.send", .name = "tape send", .state_size = sizeof(one_state),
+                                      .state_align = 4, .params = { { "a", 0 } }, .tracks = 2,
+                                      .init = tape_send_init, .handle_event = one_event, .process = tape_send_process };
 M5T(mixer, JIM_MODULE_MIXER, mix_tracks);
 /* What the recorder hears, the frames it records (E333: the click never among them): the largest sample a block. */
 static q31 recorded_peak;
@@ -1751,6 +1769,34 @@ static void test_usb_out(void)
     block();
 }
 
+/* Issue #124: the multitrack chosen for the USB out: its process() runs outside run() while a mixer mixes the tracks,
+ * and is lent the streams there too; the mixer's call after it isn't. Without a mixer it sends nothing here. */
+static void test_usb_out_tape(void)
+{
+    static uint64_t big[2048];
+    static uint64_t tape_state[4];
+    static q31 ul[256], ur[256];
+    q31 *const streams[2] = { ul, ur };
+    jim_os_memory(big, sizeof big, 0, 0);
+    jim_os_set_engine(&source_7, synth_state, sizeof synth_state);
+    CHECK_EQ_I(jim_os_module_declare(&tape_send, JIM_MODFILE_CAP_TRACKS | JIM_MODFILE_CAP_USB_OUT), 0);
+    jim_os_set_module(JIM_SLOT_TAPE, &tape_send, tape_state, sizeof tape_state, 0, 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, &mixer), 0);
+    jim_os_audio_usb(streams, 1);
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_TAPE, 0), 0);
+    CHECK_EQ_I(block(), 100 + 2 * 200); /* the sound as before */
+    CHECK_EQ_I(ul[0], 100);              /* track 1 left, track 2 right */
+    CHECK_EQ_I(ur[255], 200);
+    CHECK_EQ_I(jim_service_usb_out.lent, 0); /* not lent past the call */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, 0), 0);
+    CHECK_EQ_I(block(), 300); /* no mixer: the tape's own sum, its tracks not its own */
+    CHECK_EQ_I(ul[0], 0);
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0);
+    jim_os_audio_usb(0, 0);
+    jim_os_set_module(JIM_SLOT_TAPE, &tape2, tape_state, sizeof tape_state, 0, 0);
+    CHECK_EQ_I(block(), 300);
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -1766,6 +1812,7 @@ int main(void)
     RUN(test_master_place);
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
+    RUN(test_usb_out_tape);
     RUN(test_modulation);
     RUN(test_missing_link);
     RUN(test_absent);

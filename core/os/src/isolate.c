@@ -477,7 +477,18 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
     rec_t *r_ = find(m);
     exchange_t x = begin(r_, 1);
     count = count < JIM_TRACKS_MAX ? count : JIM_TRACKS_MAX;
-    const uint32_t room = (x.bytes - AFTER_QUEUE) / ((2u + count) * sizeof(q31));
+    /* issue #124: the USB out's streams too, after the tracks, while it is the chosen sender (as jim_isolated_process) */
+    const int usb_on = r_ && r_->usb_out && jim_service_usb_out.lent;
+    unsigned streams = 0;
+#pragma GCC unroll 1
+    for (unsigned b = 2u * JIM_SENDS; usb_on && b < LENDS; b++) {
+        streams += lend_from(b, 0, usb_on) != 0;
+    }
+    if (streams) {
+        jim_service_usb_out_lent.lent = 1;
+        jim_service_usb_out_lent.pairs = jim_service_usb_out.pairs;
+    }
+    const uint32_t room = (x.bytes - AFTER_QUEUE) / ((2u + count + streams) * sizeof(q31));
     q31 *xl = (q31 *)(x.base + AFTER_QUEUE);
     jim_tracks_status *lent = &jim_service_tracks_lent;
     for (uint32_t done = 0; done < frames && room;) {
@@ -488,6 +499,16 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
         for (uint32_t t = 0; t < count; t++) {
             lent->track[t] = xr + (t + 1u) * n;
         }
+        q31 *at = xr + (count + 1u) * n;
+#pragma GCC unroll 1
+        for (unsigned b = 2u * JIM_SENDS; streams && b < LENDS; b++) {
+            q31 *const f = lend_from(b, 0, usb_on);
+            *lend_to(b) = f ? at : 0;
+            if (f) {
+                copy_words(at, f + done, n);
+                at += n;
+            }
+        }
         lent->count = lent->lent = (uint8_t)count;
         const uintptr_t a[6] = { P(state), P(xl), P(xr), P(xl), P(xr), n };
         if (r_ && run(r_, FN(m->process), a, 6, 1, 0) == 0) {
@@ -495,6 +516,13 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
             copy_words(r + done, xr, n);
             for (uint32_t t = 0; t < count; t++) {
                 copy_words(tracks[t] + done, xr + (t + 1u) * n, n);
+            }
+#pragma GCC unroll 1
+            for (unsigned b = 2u * JIM_SENDS; streams && b < LENDS; b++) {
+                q31 *const f = lend_from(b, 0, usb_on);
+                if (f) {
+                    copy_words(f + done, *lend_to(b), n);
+                }
             }
         } else { /* dead: no tape, the live sound as it came */
             for (uint32_t t = 0; t < count; t++) {
@@ -505,6 +533,9 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
         }
         lent->lent = 0;
         done += n;
+    }
+    if (streams) {
+        jim_service_usb_out_lent.lent = 0;
     }
     end(&x);
 }

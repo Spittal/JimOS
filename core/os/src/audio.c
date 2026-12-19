@@ -2750,6 +2750,19 @@ static void run(unsigned unit, unsigned place, const q31 *il, const q31 *ir, q31
     cycles_now[unit][place] += jim_hal_cycles() - t0;
 }
 
+/* Issue #124: the USB out's streams lent to the place `key` (unit << 5 | place) for a call the core makes itself, not
+ * through run() (the multitrack's and the mixer's, with the tracks lent); USB_MASTER: lent to none. */
+__attribute__((noinline)) JIM_COLD static void usb_lend_set(unsigned key) /* only while a module is chosen */
+{
+    jim_service_usb_out.lent = (uint8_t)(usb_lend == key);
+}
+static inline void usb_lend_to(unsigned key)
+{
+    if (__builtin_expect(usb_lend != USB_MASTER, 0)) {
+        usb_lend_set(key);
+    }
+}
+
 /* What is lent for a chunk (the sends' buses, the USB out's streams) moved `by` frames: a source's process split at
  * its note effect's notes writes each part where it belongs. Only for a chunk split so: in SDRAM, through the cache, as
  * an isolated module's calls are (L1's code bank has no room). */
@@ -2957,13 +2970,16 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
     if (mixer->module && count) {
         jim_service_tracks.lent = (uint8_t)count;
         uint32_t t0 = jim_hal_cycles();
+        usb_lend_to(JIM_UNIT_TAPE << 5); /* the mixer's below sets it again, its end clears it */
         jim_module_call_multitrack(tape->module, tape->state, l, r, n, tracks, count); /* the live it lets through */
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
         if (__builtin_expect(heard_tracks != 0xFFFFu || tracks_cut, 0)) {
             scene_tracks(count, n); /* E358: a mute scene held, or one fading out */
         }
+        usb_lend_to(JIM_UNIT_MIXER << 5);
         jim_module_call_process(mixer->module, mixer->state, l, r, l, r, n);
+        usb_lend_to(USB_MASTER);
         cycles_now[JIM_UNIT_MIXER][0] += jim_hal_cycles() - t1;
     } else {
         jim_service_tracks.lent = 0;

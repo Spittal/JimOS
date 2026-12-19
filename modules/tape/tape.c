@@ -241,6 +241,9 @@ typedef struct tape_state {
     uint8_t rec_wide, held, link_pair, any_wide;
     uint16_t slide_take2, pad4;
     uint32_t link_flash;
+    /* issue #124: what a computer hears, when settings' "usb out" chooses the tape: track 2p + 1 left and 2p + 2 right
+     * on pair p (counted from 1), as many pairs as it takes; or null */
+    const jim_usb_out_status *usb_out;
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -372,6 +375,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->inertia = INERTIA_START;
     s->ts = config->transport;
     s->tracks = config->tracks ? config->tracks->state : 0;
+    s->usb_out = config->usb_out ? config->usb_out->state : 0;
     s->shared = s->ts ? s->ts->state : 0;
     s->next_take = 1;
     s->loop_start = 0;
@@ -2107,6 +2111,12 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
     const jim_tracks_status *lent = ((const tape_state *)state)->tracks;
     if (lent && lent->lent) {
         run(state, in_left, in_right, out_left, out_right, lent->track, lent->lent, frames);
+        /* issue #124: chosen for "usb out", each pair of tracks to a pair of the computer's channels, as they play
+         * (before the mixer's faders); only with a mixer, which is when each track is its own */
+        const jim_usb_out_status *usb = ((const tape_state *)state)->usb_out;
+        for (uint32_t p = 0; usb && usb->lent && p < usb->pairs && 2u * p + 1u < lent->lent; p++) {
+            (void)jim_usb_out_add(usb, p, lent->track[2u * p], lent->track[2u * p + 1u], frames);
+        }
     } else {
         run(state, in_left, in_right, out_left, out_right, 0, 0, frames);
     }

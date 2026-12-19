@@ -1001,7 +1001,9 @@ eight channels (`pairs` 4, channels 1-8 as pairs 0-3; chosen on the Mac in Audio
 the computer's choice from one chunk to the next, so read it in every `process()`. The core zeroes them each chunk,
 so what you don't send is silence. Isolated, the streams are lent in your call's exchange and copied back. The input
 modules (mic, line in, fm radio) are the example: each sends what it gives the input channel, so a computer records
-the input with the unit as its audio interface.
+the input with the unit as its audio interface. A tape is lent the streams in the call that lends it the tracks; the
+tape here sends its tracks, track N on channel N, so a computer records the eight as eight tracks. Sending costs the
+render about 95 per mille more at eight channels: the three pairs past the first are in SDRAM (E429).
 
 ```c
 s->usb_out = config->usb_out ? config->usb_out->state : 0;          /* in init */

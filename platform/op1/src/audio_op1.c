@@ -192,7 +192,8 @@ static void __attribute__((interrupt_handler)) audio_interrupt(void)
     busy_n = busy_n + 1u;
 }
 
-void jim_op1_audio_start(void)
+/* Once, at start: in SDRAM through the cache (`cold`), as L1's code bank is for what runs every block. */
+__attribute__((cold)) void jim_op1_audio_start(void)
 {
     for (uint32_t i = 0; i < WORDS; i++) {
         ring[i] = 0;
