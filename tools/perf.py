@@ -48,12 +48,18 @@ CORE_BENCHES = ("bench_os_audio", "bench_os_audio_isolated", "bench_audio_out", 
                 "bench_clock", "bench_fft", "bench_mem")
 
 
+
+def usage_exit(text: str) -> None:
+    """Bad usage: said, and exit status 2 (issue #108: a failure on the way is 1)."""
+    print(text, file=sys.stderr)
+    sys.exit(2)
+
 def option(args, name, default):
     if name in args:
         i = args.index(name)
         if i + 1 < len(args):
             return args[i + 1]
-        sys.exit(f"jimos perf: {name} needs a value")
+        usage_exit(f"jimos perf: {name} needs a value")
     return default
 
 
@@ -188,7 +194,7 @@ def finish(args, source, metrics):
 def diff(args):
     paths = positional(args)
     if len(paths) != 2:
-        sys.exit("jimos perf: diff BEFORE.json AFTER.json [--all]")
+        usage_exit("jimos perf: diff BEFORE.json AFTER.json [--all]")
     a, b = (json.loads(Path(p).read_text()) for p in paths)
     names = sorted(set(a["metrics"]) | set(b["metrics"]))
     width = max((len(n) for n in names), default=10)
@@ -239,7 +245,7 @@ def main(args):
             sys.exit(f"jimos perf: the log could not be read: {(got.stderr or got.stdout).strip()}")
         Path(paths[0]).with_suffix(".log").write_text(got.stdout)
         return finish(rest + ["--out", paths[0]], "the unit's log", parse_log(got.stdout, after))
-    sys.exit("jimos perf: read LOG.txt | capture RUN.json | sim | diff BEFORE.json AFTER.json (jimos perf --help)")
+    usage_exit("jimos perf: read LOG.txt | capture RUN.json | sim | diff BEFORE.json AFTER.json (jimos perf --help)")
 
 
 if __name__ == "__main__":

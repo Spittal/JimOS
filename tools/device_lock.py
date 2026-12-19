@@ -217,17 +217,26 @@ def main(argv: list[str]) -> int:
         if name in args:
             i = args.index(name)
             if i + 1 >= len(args):
-                sys.exit(f"device: {name} needs a value")
+                print(f"device: {name} needs a value", file=sys.stderr)
+                sys.exit(2)
             return args[i + 1]
         return default
 
     try:
-        if verb == "status":
+        if verb == "status" and "--json" in args:  # issue #108: the claim as it is kept, and the image last run
+            with _Locked() as c:
+                claim = c.read()
+            left = max(0, int(claim["expires"] - time.time())) if claim else 0
+            print(json.dumps({"free": claim is None, "holder": claim["holder"] if claim else None,
+                              "you": holder(), "seconds_left": left, "claim": claim, "last_image": last_image()},
+                             indent=2))
+        elif verb == "status":
             print(status())
         elif verb == "claim":
             minutes = float(option("--for", str(DEFAULT_MINUTES)))
             if not 0 < minutes <= 480:
-                sys.exit("device: --for 1 to 480 minutes")
+                print("device: --for 1 to 480 minutes", file=sys.stderr)
+                sys.exit(2)
             wait = float(option("--wait", "0"))
             claim = wait_for("device claim", minutes, option("--note", None), wait * 60)
             print(f"claimed by {claim['holder']}: " + describe(claim).split(", ", 1)[1].split(" (since")[0])

@@ -174,8 +174,8 @@ def image_in(request: int, value: int, index: int) -> bytes:
         return SCREEN[2][at:at + 5]              # short replies: the reader must ask again from where it is
     if request == 9:                             # the storage: its status, or the view from an offset
         return store.read(at)
-    if request == 8:                             # the crash record: 256 bytes, none valid here
-        return bytes(256)[at:at + 64]
+    if request == 8:                             # the crash record: 256 bytes, none valid unless a test gives one
+        return (crash_record or bytes(256))[at:at + 64]
     if request == 16:                            # the clock (E278)
         return fake_clock.read()
     raise AssertionError(f"request {request}")
@@ -247,6 +247,14 @@ def call(argv: list[str]) -> tuple[object, str, list[tuple]]:
     return status, out.getvalue(), list(events)
 
 
+def misused(argv: list[str]) -> tuple[object, str, list[tuple]]:
+    """Runs `jimos ARGV` expecting bad usage (issue #108): its status, what it said on stderr, and the events."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        status, _, ev = call(argv)
+    return status, err.getvalue().strip(), ev
+
+
 n = len(LOG_TEXT)
 next_at = LOG_START + n
 
@@ -257,8 +265,8 @@ check(ev == [("usb.open", "jimos log"), ("usb.in", 3, 64, 0, 0), ("usb.in", 3, 6
       f"log, the unit: {ev}")
 status, out, ev = call(["log", "--target", "device", "--once", "--json"])
 check(status == 0 and '"module": "os"' in out, "log --json")
-status, out, ev = call(["log", "--target", "sim"])
-check(status == "jimos: log --target device (in the simulator the log is jimos-sim's stderr)" and not ev,
+status, said, ev = misused(["log", "--target", "sim"])
+check(status == 2 and said == "jimos: log --target device (in the simulator the log is jimos-sim's stderr)" and not ev,
       f"log, no such target: {status!r}")
 
 # screenshot: request 7, the size at 0xFFFFFFFF, then the pixels from each offset reached.
@@ -272,26 +280,40 @@ with tempfile.TemporaryDirectory() as d:
     first = Path(png).read_bytes()
     check(first[:8] == b"\x89PNG\r\n\x1a\n" and zlib.decompress(first[41:-12])
           == bytes.fromhex("00 ff0000 0000ff 00 00ff00 ffffff"), "the PNG's pixels")
-status, out, ev = call(["screenshot", "x.png", "--target", "bogus"])
-check(status == "jimos: screenshot --target device" and not ev, f"screenshot, no such target: {status!r}")
+status, said, ev = misused(["screenshot", "x.png", "--target", "bogus"])
+check(status == 2 and said == "jimos: screenshot --target device" and not ev, f"screenshot, no such target: {status!r}")
 
 # crash: request 8, 64 bytes at a time up to 256.
+crash_record = None
 offsets = [0, 64, 128, 192]
 status, out, ev = call(["crash"])
 check(status == 0 and "no crash recorded" in out, "crash, no record")
 check(ev == [("usb.open", "jimos crash")] + [("usb.in", 8, 64, at, 0) for at in offsets], f"crash, the unit: {ev}")
-status, out, ev = call(["crash", "--target", "sim"])
-check(status == "jimos: crash --target device" and not ev, f"crash, no such target: {status!r}")
+status, out, ev = call(["crash", "--json"])  # issue #108
+check(status == 0 and out.strip() == '{"recorded": false}', f"crash --json, no record: {out!r}")
+words = [0x4A435231, 1] + list(range(2, 16)) + [0xFF801000] + [0] * 7 + [0xFFA00010, 12345, 0, 0, 1, 0, 0] + \
+        [0xFFA00020] * 32
+words[23] = 0x2A  # SEQSTAT: EXCAUSE 0x2A
+words.append(~sum(words) & 0xFFFFFFFF)
+crash_record = b"".join(w.to_bytes(4, "little") for w in words)
+status, out, ev = call(["crash", "--json", "--elf", "nowhere.elf"])
+import json as _json
+got = _json.loads(out[out.index("{"):]) if status == 0 and "{" in out else {}
+check(got.get("recorded") is True and got.get("kind") == 1 and got.get("pc") == "FFA00010" and got.get("uptime_s") == 12.345
+      and len(got.get("stack", [])) == 32 and got.get("seqstat") == "0000002A", f"crash --json, a record: {out!r}")
+crash_record = None
+status, said, ev = misused(["crash", "--target", "sim"])
+check(status == 2 and said == "jimos: crash --target device" and not ev, f"crash, no such target: {status!r}")
 
 # do: request 6; value 0 down, 1 up, 2 turn; index the detents; data the name.
 sent = [(6, 0, 0, b"c4"), (6, 2, 0xFD, b"enc1"), (6, 1, 0, b"c4"), (6, 0, 0, b"e4"), (6, 1, 0, b"e4")]
 commands = "down c4; turn enc1 -3; wait 5; up c4; tap e4"
 status, out, ev = call(["do", commands])
 check(status == 0 and ev == [("usb.open", "jimos do")] + [("usb.out",) + s for s in sent], f"do, the unit: {ev}")
-status, out, ev = call(["do", "down c4", "--target", "sim"])
-check(status == "jimos: do --target device" and not ev, f"do, no such target: {status!r}")
-status, out, ev = call(["do", "jump c4"])
-check(ev == [("usb.open", "jimos do")] and "unknown command" in str(status), "do, an unknown command")
+status, said, ev = misused(["do", "down c4", "--target", "sim"])
+check(status == 2 and said == "jimos: do --target device" and not ev, f"do, no such target: {status!r}")
+status, said, ev = misused(["do", "jump c4"])
+check(ev == [("usb.open", "jimos do")] and status == 2 and "unknown command" in said, "do, an unknown command")
 
 # run: the claim before the build and the checks; then the image in 56-byte chunks (request 4) and the start
 # (request 5, value 0x7E57, the length and CRC-32).
@@ -308,14 +330,22 @@ Fakes.refuse_claim = True
 status, out, ev = call(["run", "x.ldr"])
 check(status == "REFUSED" and ev == [("claim", "jimos run")], f"run, the unit held by another: nothing built or sent: {ev}")
 Fakes.refuse_claim = False
-status, out, ev = call(["run", "x.ldr", "--target", "sim"])
-check(status == "jimos: run --target device" and not any(e[0] in ("claim", "usb.open") for e in ev),
+status, said, ev = misused(["run", "x.ldr", "--target", "sim"])
+check(status == 2 and said == "jimos: run --target device" and not any(e[0] in ("claim", "usb.open") for e in ev),
       f"run, no such target: {status!r}")
 
 # ls, pull, push, rm, backup, restore: the files over requests 9-12 (ADR 0011).
 status, out, ev = call(["ls"])
 check(status == 0 and out.split("\n")[:3] == ["OP1_vdk.ldr  14", "samples/", "sounds/"], f"ls: {out!r}")
 check(ev[:3] == [("usb.open", "jimos ls"), ("usb.out", 10, 0, 0, b""), ("usb.out", 11, 1, 0, b"")], f"ls, the unit: {ev}")
+status, out, ev = call(["ls", "--json"])  # issue #108
+import json as _json
+listed = _json.loads(out) if status == 0 else []
+check(listed[:2] == [{"name": "OP1_vdk.ldr", "size": 14, "dir": False}, {"name": "samples", "size": None, "dir": True}],
+      f"ls --json: {out!r}")
+for argv in (["pull"], ["push", "x"], ["rm"], ["backup"], ["restore"]):  # issue #108: bad usage is 2
+    status, said, ev = misused(argv)
+    check(status == 2 and said.startswith(f"jimos: {argv[0]} ") and not ev, f"{argv}: bad usage, 2: {status!r} {said!r}")
 status, out, ev = call(["ls", "sounds/synth"])
 check(status == 0 and out == "a.jsnd  4\n", f"ls, a folder: {out!r}")
 with tempfile.TemporaryDirectory() as d:
@@ -400,10 +430,10 @@ check(len(outs) == 1 and abs((sent - before).total_seconds()) <= 2 and "this com
       f"clock set with no time: the computer's local time now: {outs} {out!r}")
 for bad in (["2026-02-30 10:00:00"], ["2010-12-31 23:59:59"], ["2099-09-19 00:00:00"], ["tomorrow"],
             ["2026-12-09 24:00:00"], ["2026-12-09"]):
-    status, out, ev = call(["clock", "set"] + bad)
-    check("clock set" in str(status) and not ev, f"clock set {bad}: refused before the unit: {status!r} {ev}")
-status, out, ev = call(["clock", "sets"])
-check("jimos: clock" in str(status) and not ev, f"clock, a word it doesn't know: {status!r}")
+    status, said, ev = misused(["clock", "set"] + bad)
+    check(status == 2 and "clock set" in said and not ev, f"clock set {bad}: refused before the unit: {status!r} {ev}")
+status, said, ev = misused(["clock", "sets"])
+check(status == 2 and "jimos: clock" in said and not ev, f"clock, a word it doesn't know: {status!r}")
 fake_clock = FakeClock()
 fake_clock.landing = 99  # an earlier set still waiting: the unit stalls the request
 status, out, ev = call(["clock", "set", "2026-12-09 17:30:05"])

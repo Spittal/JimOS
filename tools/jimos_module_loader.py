@@ -60,6 +60,12 @@ CHUNK = 56  # as tools/jimos.py's run
 FOLDER = "modules"
 
 
+
+def usage_exit(text: str) -> None:
+    """Bad usage: said, and exit status 2 (issue #108: a failure on the way is 1)."""
+    print(text, file=sys.stderr)
+    sys.exit(2)
+
 def tool(name: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -81,7 +87,7 @@ def option(args: list[str], name: str, default: str) -> str:
         i = args.index(name)
         if i + 1 < len(args):
             return args[i + 1]
-        sys.exit(f"jimos module: {name} needs a value")
+        usage_exit(f"jimos module: {name} needs a value")
     return default
 
 
@@ -116,11 +122,11 @@ def built(name: str) -> Path:
     if name.endswith(".jmod"):
         path = Path(name)
         if not path.exists():
-            sys.exit(f"jimos module: {name}: no such file")
+            usage_exit(f"jimos module: {name}: no such file")
         return path
     folder = folder_of(name)
     if not folder:
-        sys.exit(f"jimos module: {name}: not a .jmod nor a module's folder (one with a module.json)")
+        usage_exit(f"jimos module: {name}: not a .jmod nor a module's folder (one with a module.json)")
     if outside(folder):
         return sdk_built(folder, sim=False)
     say(f"building {folder.name} for the unit...")
@@ -203,7 +209,7 @@ def built_sim(name: str) -> tuple[Path, str]:
     ADR 0020), built now, and its id."""
     folder = folder_of(name)
     if not folder:
-        sys.exit(f"jimos module: {name}: --target sim takes a module's folder (built as a host library), not a .jmod")
+        usage_exit(f"jimos module: {name}: --target sim takes a module's folder (built as a host library), not a .jmod")
     m = json.loads((folder / "module.json").read_text())
     if outside(folder):  # the module SDK's
         return sdk_built(folder, sim=True), m["id"]

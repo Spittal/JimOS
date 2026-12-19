@@ -68,7 +68,7 @@ usage:
                                            log; nothing is sent to it) or the simulator's cycle benchmark, as a
                                            run; diff: two runs side by side
 
-  jimos clock [--target device|sim]
+  jimos clock [--target device|sim] [--json]
                                            the unit's date and time (E278, vendor request 16; reads only), the
                                            computer's, and how far apart they are (read as the unit's second
                                            changes, so to a few hundredths of a second)
@@ -82,13 +82,13 @@ usage:
                                            it as a side effect. --target sim: the simulator's pretend clock,
                                            for tests
 
-  jimos crash [--target device] [--elf IMAGE.elf]
+  jimos crash [--target device] [--elf IMAGE.elf] [--json]
                                            the last crash a running jimos-os image found (E69, vendor request
                                            8; reads only): its cause, registers and stack, addresses resolved
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
-  jimos ls [PATH] | pull PATH OUT | push FILE PATH | rm PATH [--target device]
+  jimos ls [PATH] [--json] | pull PATH OUT | push FILE PATH | rm PATH [--target device]
                                            a running jimos-os image's files (ADR 0011, vendor requests 9-12;
                                            SAFETY.md S5): a directory's entries; a file into OUT (never
                                            overwritten); FILE written as PATH, atomically (the old one stays
@@ -102,7 +102,7 @@ usage:
                                            a backup's files (or a directory tree's) pushed back, each as push
                                            does; TE-BOOT's files left as they are
 
-  jimos device [status | claim [--for MINUTES] [--note TEXT] [--wait MINUTES] | release [--force]]
+  jimos device [status [--json] | claim [--for MINUTES] [--note TEXT] [--wait MINUTES] | release [--force]]
                                            who holds the unit (docs/parallel.md, tools/device_lock.py). Every
                                            --target device command above takes the claim, or renews it, for
                                            15 minutes; it is refused while another holder ($JIMOS_AGENT, or
@@ -121,8 +121,10 @@ usage:
                                            jimos module help
 
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
-Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
-expectation failed, 2 bad usage or a build failure.
+Each command builds what it needs first (cmake --build --preset host). Exit status, every command (issue #108):
+0 ok; 1 a test or expectation failed, or the unit (or the registry) refused or didn't answer; 2 bad usage or a
+build failure. --json, for tools and agents: ui (always JSON), log, ls, crash, clock, device status, module list
+and info, perf's runs (files). The rest print text for people, and their exit status is what to read.
 """
 from __future__ import annotations
 
@@ -155,11 +157,17 @@ def build() -> None:
     run_quiet(["cmake", "--build", "--preset", "host", "--target", "jimos-sim"])
 
 
+def usage(text: str) -> None:
+    """Bad usage, or a build failure: said, and exit status 2 (a refusal or a failure on the way is 1, issue #108)."""
+    print(text, file=sys.stderr)
+    sys.exit(2)
+
+
 def run_quiet(cmd: list[str]) -> None:
     done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if done.returncode != 0:
         sys.stderr.write(done.stdout + done.stderr)
-        sys.exit(f"jimos: build failed: {' '.join(cmd)}")
+        usage(f"jimos: build failed: {' '.join(cmd)}")
 
 
 WATCH = ["--modules", str(ROOT / json.loads((ROOT / "sdk.json").read_text()).get("sim_modules", "sim-modules"))
@@ -177,7 +185,7 @@ def take_do(args: list[str]) -> tuple[str, list[str]]:
     if "--do" in args:
         i = args.index("--do")
         if i + 1 >= len(args):
-            sys.exit("jimos: --do needs the commands, for example --do \"press drum; turn enc1 5\"")
+            usage("jimos: --do needs the commands, for example --do \"press drum; turn enc1 5\"")
         return args[i + 1], args[:i] + args[i + 2:]
     return "", args
 
@@ -190,7 +198,7 @@ def test(args: list[str]) -> int:
         sessions = [s for s in sessions if s.stem in names]
         missing = set(names) - {s.stem for s in sessions}
         if missing:
-            sys.exit(f"jimos: no session {', '.join(sorted(missing))} in {SESSIONS.relative_to(ROOT)}")
+            usage(f"jimos: no session {', '.join(sorted(missing))} in {SESSIONS.relative_to(ROOT)}")
     failed = []
     for session in sessions:
         cmd = [str(SIM), "--script", str(session.relative_to(ROOT))] + (["--update-goldens"] if update else [])
@@ -226,7 +234,7 @@ def option(args: list[str], name: str, default: str) -> str:
         i = args.index(name)
         if i + 1 < len(args):
             return args[i + 1]
-        sys.exit(f"jimos: {name} needs a value")
+        usage(f"jimos: {name} needs a value")
     return default
 
 
@@ -245,7 +253,7 @@ def connect(verb: str, args: list[str], hint: str = ""):
     if target == "device":
         dev = tool("op1_usb").Device(f"jimos {verb}")
         return (lambda request, at: dev.vendor_in(request, 64, at & 0xFFFF, at >> 16)), dev.vendor_out
-    sys.exit(f"jimos: {verb} --target device{hint}")
+    usage(f"jimos: {verb} --target device{hint}")
 
 
 def log(args: list[str]) -> int:
@@ -363,8 +371,9 @@ def crash(args: list[str]) -> int:
     if len(data) != CRASH_SIZE:
         sys.exit(f"jimos: crash: {len(data)} bytes, not {CRASH_SIZE}")
     w = [int.from_bytes(data[i:i + 4], "little") for i in range(0, CRASH_SIZE, 4)]
+    as_json = "--json" in args
     if w[0] != 0x4A435231 or w[63] != (~sum(w[:63])) & 0xFFFFFFFF:
-        print("jimos: no crash recorded (no valid record)")
+        print(json.dumps({"recorded": False}) if as_json else "jimos: no crash recorded (no valid record)")
         return 0
     kind, r, p = w[1], w[2:10], w[10:16]
     sp, fp, astat, rets, retx, reti, retn, seqstat = w[16:24]
@@ -407,6 +416,20 @@ def crash(args: list[str]) -> int:
         what += f": {EXCAUSES.get(seqstat & 0x3F, f'EXCAUSE {seqstat & 0x3F:#04x}')}"
     elif kind == 2:
         what += f": HWERRCAUSE {(seqstat >> 14) & 0x1F:#04x}"
+    if as_json:
+        def at(addr: int) -> str | None:
+            return where(addr).strip() or None
+        record = {"recorded": True, "kind": kind, "what": what, "uptime_s": uptime / 1000, "in_a_row": count,
+                  "shown": bool(shown), "image": elf_path.name if elf_path else None, "identity": f"{identity:08X}",
+                  "pc": f"{pc:08X}", "pc_at": at(pc)}
+        if kind in (1, 2):
+            record.update({"rets": f"{rets:08X}", "rets_at": at(rets), "retx": f"{retx:08X}", "reti": f"{reti:08X}",
+                           "retn": f"{retn:08X}", "seqstat": f"{seqstat:08X}", "astat": f"{astat:08X}",
+                           "r": [f"{v:08X}" for v in r], "p": [f"{v:08X}" for v in p], "sp": f"{sp:08X}",
+                           "fp": f"{fp:08X}", "dcplb_fault": f"{dcplb:08X}", "icplb_fault": f"{icplb:08X}",
+                           "stack": [{"offset": i * 4, "value": f"{v:08X}", "at": at(v)} for i, v in enumerate(stack)]})
+        print(json.dumps(record, indent=2))
+        return 0
     print(f"crash: {what}")
     print(f"  after {uptime / 1000:.1f} s; {count} in a row within 10 s of start; "
           f"{'already shown' if shown else 'not shown yet'}")
@@ -433,7 +456,7 @@ CHUNK = 56  # bytes a request (the unit takes 64; 56 since E45)
 def run(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: run IMAGE.ldr [--target device]")
+        usage("jimos: run IMAGE.ldr [--target device]")
     target = option(args, "--target", "device")
     if target == "device":
         tool("device_lock").guard("jimos run")  # before a build that can take minutes (docs/parallel.md)
@@ -515,7 +538,7 @@ class Store:
         """The path, then a command on it: 0, or the refusal (-1 none or refused, -2 not ready, -3 busy)."""
         raw = path.strip("/").encode()
         if len(raw) > 255:
-            sys.exit(f"jimos: {path}: a path of at most 255 bytes")
+            usage(f"jimos: {path}: a path of at most 255 bytes")
         for at in range(0, max(len(raw), 1), CHUNK):
             if not self.send(STORE_PATH, at, raw[at:at + CHUNK]):
                 return -1
@@ -598,7 +621,11 @@ class Store:
 def ls(args: list[str]) -> int:
     paths = positional(args)
     store = Store("ls", args)
-    for name, size, is_dir in store.list(paths[0] if paths else ""):
+    entries = store.list(paths[0] if paths else "")
+    if "--json" in args:
+        print(json.dumps([{"name": n, "size": None if d else size, "dir": bool(d)} for n, size, d in entries], indent=2))
+        return 0
+    for name, size, is_dir in entries:
         print(f"{name}/" if is_dir else f"{name}  {size}")
     return 0
 
@@ -606,7 +633,7 @@ def ls(args: list[str]) -> int:
 def pull(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 2:
-        sys.exit("jimos: pull PATH OUT [--target device]")
+        usage("jimos: pull PATH OUT [--target device]")
     out = Path(paths[1])
     if out.exists():
         sys.exit(f"jimos: pull: {out} exists (never overwritten)")
@@ -622,7 +649,7 @@ def pull(args: list[str]) -> int:
 def push(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 2:
-        sys.exit("jimos: push FILE PATH [--target device]")
+        usage("jimos: push FILE PATH [--target device]")
     body = Path(paths[0]).read_bytes()
     started = time.monotonic()
     try:
@@ -636,7 +663,7 @@ def push(args: list[str]) -> int:
 def rm(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: rm PATH [--target device]")
+        usage("jimos: rm PATH [--target device]")
     if Store("rm", args).command(paths[0], REMOVE):
         sys.exit(f"jimos: rm: {paths[0]}: refused (none, protected, or a directory not empty)")
     return 0
@@ -645,7 +672,7 @@ def rm(args: list[str]) -> int:
 def backup(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: backup OUT.tar [--all] [--target device]")
+        usage("jimos: backup OUT.tar [--all] [--target device]")
     out = Path(paths[0])
     if out.exists():
         sys.exit(f"jimos: backup: {out} exists; choose a new name (a backup is never overwritten)")
@@ -688,7 +715,7 @@ def backup_files(source: Path) -> list[tuple[str, bytes]]:
 def restore(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: restore IN.tar|DIR [--target device]")
+        usage("jimos: restore IN.tar|DIR [--target device]")
     try:
         files = backup_files(Path(paths[0]))
     except (OSError, ValueError, tarfile.TarError) as e:
@@ -715,7 +742,7 @@ INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; 
 def do(args: list[str]) -> int:
     rest = positional(args, "--")
     if len(rest) != 1:
-        sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device]')
+        usage('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device]')
     _, send = connect("do", args)
 
     def event(action: int, name: str, detents: int = 0) -> None:
@@ -740,7 +767,7 @@ def do(args: list[str]) -> int:
         elif verb == "wait" and len(operands) == 1:
             time.sleep(int(operands[0]) / 1000)
         else:
-            sys.exit(f"jimos: do: unknown command {command!r} (down, up, tap, turn, wait)")
+            usage(f"jimos: do: unknown command {command!r} (down, up, tap, turn, wait)")
     return 0
 
 
@@ -756,15 +783,21 @@ def clock_time(text: str):
     try:
         when = datetime.datetime.strptime(text.replace("T", " "), CLOCK_FORMAT)
     except ValueError:
-        sys.exit(f'jimos: clock set: {text!r} is not a date and time ("YYYY-MM-DD HH:MM:SS", a real date)')
+        usage(f'jimos: clock set: {text!r} is not a date and time ("YYYY-MM-DD HH:MM:SS", a real date)')
     if not CLOCK_FIRST <= when.strftime(CLOCK_FORMAT) <= CLOCK_LAST:
-        sys.exit(f"jimos: clock set: {text} is outside what the unit's clock holds ({CLOCK_FIRST} to {CLOCK_LAST})")
+        usage(f"jimos: clock set: {text} is outside what the unit's clock holds ({CLOCK_FIRST} to {CLOCK_LAST})")
     return when
 
 
-def clock_report(unit, computer, is_set: bool, what: str = "unit") -> None:
-    """The unit's time, the computer's at that moment, and the difference."""
+def clock_report(unit, computer, is_set: bool, what: str = "unit", as_json: bool = False, set_to=None) -> None:
+    """The unit's time, the computer's at that moment, and the difference (--json: as one object)."""
     apart = (unit - computer).total_seconds()
+    if as_json:
+        print(json.dumps({what: unit.strftime(CLOCK_FORMAT), "set": is_set,
+                          "computer": computer.strftime(CLOCK_FORMAT) + f".{computer.microsecond // 10000:02d}",
+                          "apart_s": round(apart, 2), "set_to": set_to.strftime(CLOCK_FORMAT) if set_to else None},
+                         indent=2))
+        return
     how = "the same" if abs(apart) < 0.05 else f"{abs(apart):.2f} s {'ahead of' if apart > 0 else 'behind'} the computer"
     if abs(apart) >= 120:
         days, rest = divmod(int(abs(apart)), 86400)
@@ -775,7 +808,7 @@ def clock_report(unit, computer, is_set: bool, what: str = "unit") -> None:
     print(f"the {what} is {how}")
 
 
-def clock_sim(when) -> int:
+def clock_sim(when, as_json: bool = False) -> int:
     """--target sim: the simulator's pretend clock, set through the core as the unit's USB command goes."""
     import datetime
     build()
@@ -789,9 +822,9 @@ def clock_sim(when) -> int:
     if when and "the clock set to " + when.strftime(CLOCK_FORMAT) not in done.stderr:
         print("jimos: clock set: the simulator's core refused it", file=sys.stderr)
         return 1
-    if when:
+    if when and not as_json:
         print(f"set to    {when.strftime(CLOCK_FORMAT)}  (the simulator's virtual clock ran 0.3 s since)")
-    clock_report(unit, datetime.datetime.now(), shown[2] == "set", "simulator")
+    clock_report(unit, datetime.datetime.now(), shown[2] == "set", "simulator", as_json, when)
     return 0
 
 
@@ -799,13 +832,14 @@ def clock(args: list[str]) -> int:
     """jimos clock, jimos clock set [TIME]: the unit's real-time clock (E278)."""
     import datetime
     rest = positional(args)
+    as_json = "--json" in args
     setting = rest[:1] == ["set"]
     given = " ".join(rest[1:]) if setting else ""
     if (rest and not setting) or len(rest) > 3:
-        sys.exit('jimos: clock [--target device|sim], or clock set ["YYYY-MM-DD HH:MM:SS"] [--target ...]')
+        usage('jimos: clock [--target device|sim], or clock set ["YYYY-MM-DD HH:MM:SS"] [--target ...]')
     when = clock_time(given) if given else None
     if option(args, "--target", "device") == "sim":
-        return clock_sim(when if when or not setting else datetime.datetime.now().replace(microsecond=0))
+        return clock_sim(when if when or not setting else datetime.datetime.now().replace(microsecond=0), as_json)
     read, send = connect("clock", args, "|sim")
 
     def reading() -> tuple:
@@ -850,7 +884,8 @@ def clock(args: list[str]) -> int:
         if status:
             sys.exit(f"jimos: clock set: refused (status {status})")
         sent = time.monotonic()
-        print(f"set to    {when.strftime(CLOCK_FORMAT)}" + ("" if given else "  (this computer's local time)"))
+        if not as_json:
+            print(f"set to    {when.strftime(CLOCK_FORMAT)}" + ("" if given else "  (this computer's local time)"))
         while True:  # its clock takes a new time on its own tick: two seconds at most (rtc.c)
             time.sleep(0.1)
             _, flags = reading()
@@ -860,9 +895,10 @@ def clock(args: list[str]) -> int:
                 sys.exit("jimos: clock set: the unit's clock hasn't taken it after 6 s (see `jimos log`: rtc)")
         if flags & 4:
             sys.exit("jimos: clock set: the unit's clock didn't take it (see `jimos log`: rtc)")
-        print(f"landed    {time.monotonic() - sent:.1f} s after it was sent")
+        if not as_json:
+            print(f"landed    {time.monotonic() - sent:.1f} s after it was sent")
     unit, computer, flags = at_its_tick()
-    clock_report(unit, computer, bool(flags & 1))
+    clock_report(unit, computer, bool(flags & 1), as_json=as_json, set_to=when if setting else None)
     if setting and not given and abs((unit - computer).total_seconds()) > 2:
         print("jimos: clock set: the unit is more than 2 s from the computer after the set", file=sys.stderr)
         return 1
@@ -881,7 +917,7 @@ def record(commands: str, rest: list[str]) -> int:
     frameless = "--frameless" in rest
     rest = [r for r in rest if r != "--frameless"]
     if len(rest) != 1 or not commands:
-        sys.exit('jimos: record OUT.mp4 --do "CMDS" (for example --do "press drum; down c4; wait 1s; up c4")')
+        usage('jimos: record OUT.mp4 --do "CMDS" (for example --do "press drum; down c4; wait 1s; up c4")')
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         sys.exit("jimos: record needs ffmpeg")
@@ -936,12 +972,12 @@ def main(argv: list[str]) -> int:
     if verb == "watch":
         scale = int(option(args, "--scale", "4"))
         if scale < 1 or set(positional(args)) - {option(args, "--scale", "")}:
-            sys.exit("jimos: watch [--scale N] [--no-sound]")
+            usage("jimos: watch [--scale N] [--no-sound]")
         return tool("device_watch").watch(scale, sound="--no-sound" not in args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
         paths = positional(args)
         if len(paths) != 1:
-            sys.exit("jimos: screenshot OUT.png --target device")
+            usage("jimos: screenshot OUT.png --target device")
         return screenshot_target(paths[0], args)
     build()
     if verb == "sim":  # ADR 0018: watching the folder `jimos module push --target sim` puts module libraries in
@@ -953,7 +989,7 @@ def main(argv: list[str]) -> int:
         seconds = float(option(rest, "--for", "0")) or None  # none: until Ctrl-C
         out = [p for p in positional(rest) if p != option(rest, "--for", "")]
         if len(out) != 1:
-            sys.exit('jimos: record OUT.mp4 --target device [--for SECONDS] [--frameless] [--do "CMDS"] (no --for: '
+            usage('jimos: record OUT.mp4 --target device [--for SECONDS] [--frameless] [--do "CMDS"] (no --for: '
                      'until Ctrl-C)')
         return tool("device_record").record(Path(out[0]).resolve(), seconds, commands, SIM,
                                             frameless="--frameless" in rest)
@@ -964,7 +1000,7 @@ def main(argv: list[str]) -> int:
     bezel = " bezel" if "--bezel" in rest else ""
     rest = [r for r in rest if r != "--bezel"]
     if len(rest) != 1:
-        sys.exit("jimos: screenshot OUT.png [--bezel] [--do \"CMDS\"]")
+        usage("jimos: screenshot OUT.png [--bezel] [--do \"CMDS\"]")
     return sim_with(commands, [f"screenshot {Path(rest[0]).resolve()}{bezel}"])
 
 
