@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.pulse",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 1,
+  "name": "pulse",
+  "description": "A sync pulse out: on the left, a click every eighth or sixteenth note while the transport plays; on the right, the sound in mono.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "screen": "screen.png",
+  "capabilities": [
+    "transport"
+  ]
+}
