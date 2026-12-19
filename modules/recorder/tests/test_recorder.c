@@ -57,6 +57,32 @@ static int16_t rounded(q31 x)
     return (int16_t)(v > 32767 ? 32767 : v);
 }
 
+/* Issue #82, the dither as specified (recorder.c): from the seed at the recording's start, two steps of the generator
+ * a sample, left then right; the sum of their top halves less 65,535 added before rounding. Frame f's, side `right`. */
+#define DITHERED 20000u
+static int32_t tpdf_table[2u * DITHERED];
+static int32_t tpdf(uint32_t f, int right)
+{
+    static int made;
+    if (!made) {
+        uint32_t seed = 0x2545F491u;
+        for (uint32_t i = 0; i < 2u * DITHERED; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            const uint32_t u = seed >> 16;
+            seed = seed * 1664525u + 1013904223u;
+            tpdf_table[i] = (int32_t)(u + (seed >> 16)) - 65535;
+        }
+        made = 1;
+    }
+    return f < DITHERED ? tpdf_table[2u * f + (right ? 1u : 0u)] : 0;
+}
+
+/* What frame f of a recording holds for input x: dithered, rounded, saturated. */
+static int16_t stored(q31 x, uint32_t f, int right)
+{
+    return rounded(q31_add_sat(x, tpdf(f, right)));
+}
+
 /* Runs `frames` with the master (or silence) in, in blocks of `block`; counts outputs that aren't `in` + `expect`. */
 static int run(uint32_t frames, int with_master, uint32_t block, int32_t (*expect)(uint32_t, int), uint32_t from)
 {
@@ -84,7 +110,7 @@ static int run(uint32_t frames, int with_master, uint32_t block, int32_t (*expec
 static uint32_t rec_len; /* frames the expected recording holds */
 static int32_t recorded(uint32_t f, int right)
 {
-    return f < rec_len ? rounded(master(f, right)) : 0;
+    return f < rec_len ? stored(master(f, right), f, right) : 0;
 }
 
 static const char *note(const char *name)
@@ -108,8 +134,8 @@ static void test_records_and_plays_back(void)
     key(JIM_MKEY_T3);
     CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 5000u * 4u);
     CHECK(jim_str_equal(note("recorder.length"), "0:00.1"));
-    for (uint32_t f = 0; f < 5000u; f++) { /* what is in memory: interleaved, rounded */
-        if (memory[2u * f] != rounded(master(f, 0)) || memory[2u * f + 1u] != rounded(master(f, 1))) {
+    for (uint32_t f = 0; f < 5000u; f++) { /* what is in memory: interleaved, dithered and rounded */
+        if (memory[2u * f] != stored(master(f, 0), f, 0) || memory[2u * f + 1u] != stored(master(f, 1), f, 1)) {
             CHECK_EQ_I(f, -1);
             break;
         }
@@ -173,13 +199,41 @@ static void test_trim_and_level(void)
     key(JIM_MKEY_T1);
     run(4000, 1, BLOCK, 0, 0);
     key(JIM_MKEY_T3);
-    const int16_t want = rounded(q31_mul_q15(master(3000, 0), Q15_MAX / 2));
+    const int16_t want = stored(q31_mul_q15(master(3000, 0), Q15_MAX / 2), 3000, 0);
     CHECK_EQ_I(memory[2u * 3000u], want);
     event(JIM_EVENT_PARAM, 3, 0); /* level: none */
     key(JIM_MKEY_T3);
     key(JIM_MKEY_T2);
     run(2000, 0, BLOCK, 0, 0);
     CHECK_EQ_I(out_l[BLOCK - 1u], 0);
+}
+
+/* Issue #82: silence recorded is the dither alone: each sample -1, 0 or 1, 0 three times in four and either side one
+ * in eight (TPDF of one step either way, rounded), and as many above as below. */
+static void test_dither_on_silence(void)
+{
+    start(sizeof memory);
+    key(JIM_MKEY_T1);
+    for (uint32_t done = 0; done < 8000u; done += BLOCK) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        jim_engine_recorder.process(state, in_l, in_r, out_l, out_r, BLOCK);
+    }
+    key(JIM_MKEY_T3);
+    uint32_t count[3] = { 0, 0, 0 }, other = 0;
+    for (uint32_t i = 0; i < 2u * 8000u; i++) {
+        const int v = memory[i];
+        if (v >= -1 && v <= 1) {
+            count[v + 1]++;
+        } else {
+            other++;
+        }
+    }
+    CHECK_EQ_I(other, 0);
+    CHECK(count[1] > 11400u && count[1] < 12600u); /* 12,000 expected of 16,000 */
+    CHECK(count[0] > 1700u && count[0] < 2300u);  /* 2,000 each */
+    CHECK(count[2] > 1700u && count[2] < 2300u);
 }
 
 static uint32_t render(uint32_t block)
@@ -206,7 +260,7 @@ static void test_block_size_invariance(void)
     test_print("    hash ");
     test_print_hex(h);
     test_print("\n");
-    CHECK_EQ_I(h, 0xac60aaf1u); /* the golden: 3000 frames recorded, played back over the master (test_records_and_plays_back checks the same sample for sample) */
+    CHECK_EQ_I(h, 0xe594619fu); /* the golden: 3000 frames recorded (dithered, issue #82), played back over the master (test_records_and_plays_back checks the same sample for sample) */
 }
 
 /* The album service as the core gives it: T4's ask counted, the name told kept. */
@@ -490,6 +544,7 @@ int main(void)
     RUN(test_overwrites_and_fills);
     RUN(test_trim_and_level);
     RUN(test_block_size_invariance);
+    RUN(test_dither_on_silence);
     RUN(test_save_and_load);
     RUN(test_length_without_a_state);
     RUN(test_t4_asks_for_the_name);

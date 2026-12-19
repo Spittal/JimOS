@@ -34,6 +34,7 @@
 #define GAIN_STEP 64            /* trim and level move at most this a frame (Q15): full scale in 512 frames */
 #define COARSE (RATE / 2u)      /* blue: half a second a detent */
 #define FINE (RATE / 100u)      /* green: 10 ms a detent */
+#define DITHER_SEED 0x2545F491u /* issue #82: the dither's generator at each recording's start (to16_dithered) */
 
 enum { P_POSITION, P_FINE, P_TRIM, P_LEVEL };
 enum { STOPPED, RECORDING, PLAYING };
@@ -62,6 +63,7 @@ typedef struct {
     uint32_t given_seen;        /* and its `given`: the lengths taken */
     uint32_t takes, takes_seen; /* recordings begun (the audio path's), and those background() has unnamed */
     uint32_t tell;              /* the name changed: to tell the core (background()) */
+    uint32_t dither;            /* issue #82: the dither's generator, from DITHER_SEED at each recording */
 } recorder_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -93,6 +95,7 @@ static void start_recording(recorder_state *s)
     s->column_left = s->per_column;
     s->say = SAY_NONE;
     s->takes++; /* E362: unnamed, by background() */
+    s->dither = DITHER_SEED;
     for (unsigned c = 0; c < COLUMNS; c++) {
         s->overview[c] = 0;
     }
@@ -143,6 +146,23 @@ JIM_INLINE int16_t to16(q31 x)
     return (int16_t)(v > 32767 ? 32767 : v);
 }
 
+/* Issue #82: what is recorded is dithered to 16 bits, so a quiet passage's rounding error is a steady hiss, not
+ * distortion that follows the sound. TPDF: two uniform values of 16 bits (the top halves of two steps of a linear
+ * congruential generator, a 32-bit product), their sum less 65,535 added in Q31: -65,535 to 65,535, a triangle one
+ * 16-bit step either way; then rounded and saturated. Left, then right, each frame; from DITHER_SEED at every
+ * recording, so a recording is the same for the same sound. */
+JIM_INLINE uint32_t dither_next(uint32_t *seed)
+{
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed >> 16;
+}
+JIM_INLINE int16_t to16_dithered(q31 x, uint32_t *seed)
+{
+    const uint32_t u = dither_next(seed);
+    const int32_t tpdf = (int32_t)(u + dither_next(seed)) - 65535;
+    return to16(q31_add_sat(x, (q31)tpdf));
+}
+
 #if defined(__GNUC__) && !defined(__clang__)
 #define HOT __attribute__((optimize("O2")))
 #else
@@ -188,12 +208,13 @@ static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31
         }
         int16_t *restrict w = s->buf + 2u * at;
         int32_t trim = s->trim_now, peak = s->column < COLUMNS ? s->overview[s->column] : 0;
+        uint32_t seed = s->dither;
         uint32_t left = s->column_left;
         for (uint32_t k = 0; k < n; k++, i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
             trim = toward(trim, s->trim);
-            const int16_t a = to16(trim == Q15_MAX ? l : q31_mul_q15(l, (q15)trim));
-            const int16_t b = to16(trim == Q15_MAX ? r : q31_mul_q15(r, (q15)trim));
+            const int16_t a = to16_dithered(trim == Q15_MAX ? l : q31_mul_q15(l, (q15)trim), &seed);
+            const int16_t b = to16_dithered(trim == Q15_MAX ? r : q31_mul_q15(r, (q15)trim), &seed);
             w[2u * k] = a;
             w[2u * k + 1u] = b;
             const int32_t pa = a < 0 ? -(int32_t)a : a, pb = b < 0 ? -(int32_t)b : b;
@@ -218,6 +239,7 @@ static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31
         }
         s->column_left = left;
         s->trim_now = trim;
+        s->dither = seed;
         s->pos += n;
         s->length = s->pos;
         if (!s->window) {
