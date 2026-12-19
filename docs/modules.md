@@ -222,8 +222,10 @@ own shape:
   area, a line in its log.
   - Each service is a small table of function pointers in your `config`, for example `config->log`.
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
-  - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
-    `list` show the owner what you declared, so declare only what you use.
+  - What your manifest declares, you have: nobody grants it (ADR 0020, section 1). `jimos module install`, `info` and
+    `list` show the owner what you declared, so declare only what you use. Installing over an older file, `install`
+    also says what the new one declares beyond it; a privileged module asks the owner for a yes before it is written
+    (`--yes`, `-y`, answers it; with no terminal and no `--yes` it is refused). `push` never asks (issue #99).
   - The capabilities: `log`, `radio`, `power`, `time`, `time-set`, `input`, `output`, `transport`, `screen`,
     `screen-set`, `system`, `motion`, `samples`, `storage`, `expression`, and for a tape, a mixer and a recorder
     `tracks` and `album` ("The services", below, has each).

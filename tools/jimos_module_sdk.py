@@ -55,7 +55,8 @@ The simulator (the whole of JimOS on this computer, with what `push` put in its 
 
 The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the libusb-1.0 package), running JimOS:
   jimos module push DIR --target device       into its RAM, now: loaded at once, gone at power-off
-  jimos module install DIR --target device    into its storage's modules/ folder: loaded now and at every start
+  jimos module install DIR --target device    into its storage's modules/ folder: loaded now and at every start;
+                                           a privileged module asks for a yes first (--yes, -y answers it)
   jimos module remove ID --target device      its file out of that folder: the unit unloads it
   jimos log [--once | --for SECONDS]          the unit's log (your module's lines among it)
   jimos do "CMDS"                             keys and encoders: down c4, up c4, tap synth, turn enc1 5, wait 500

@@ -84,6 +84,53 @@ def main() -> int:
         check(f"{kind}: no warning when isolated", mk.privileged_warning({}, kind) is None)
     check("tracks and album are capabilities", mk.requests_word({"capabilities": ["tracks", "album"]}) == 0x1400000)
 
+    # issue #99: replacing a file, what the new one declares beyond it is said
+    old = dict(id="com.example.hum", version="1.0.0", privileged=False, capabilities=["log"], changing=[])
+    new = dict(id="com.example.hum", version="1.1.0", privileged=True, capabilities=["log", "storage"],
+               changing=["storage"])
+    check("wider: privileged, then the new capability", loader.wider_than(new, old) == ["PRIVILEGED", "storage"])
+    check("wider: nothing new", loader.wider_than(old, old) == [])
+    check("wider: fewer is nothing", loader.wider_than(old, new) == [])
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        loader.show_declares(new, None, old)
+    check("show: what it adds beyond the old version", "beyond the 1.0.0 it replaces: PRIVILEGED, storage" in out.getvalue())
+
+    # issue #99 (the owner, 2026-12-18): a privileged module asks for a yes; --yes answers; no terminal: refused
+    class Stdin:
+        def __init__(self, tty: bool):
+            self.tty = tty
+
+        def isatty(self) -> bool:
+            return self.tty
+
+    asked = []
+
+    def ask_with(answer: str):
+        def ask(prompt: str) -> str:
+            asked.append(prompt)
+            return answer
+        return ask
+
+    def agreed(info: dict, args: list[str], tty: bool, answer: str = "") -> tuple[int | None, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            status = loader.agreed(info, args, Stdin(tty), ask_with(answer))
+        return status, err.getvalue()
+
+    check("isolated: never asked", agreed(old, [], True) == (None, "") and not asked)
+    check("privileged, --yes: not asked", agreed(new, ["--yes"], False)[0] is None and not asked)
+    status, said = agreed(new, [], False)
+    check("privileged, no terminal: refused, naming the flag", status == 1 and "--yes" in said and not asked)
+    check("privileged, a yes: goes on", agreed(new, [], True, "y")[0] is None and len(asked) == 1)
+    check("privileged, anything else: refused", agreed(new, [], True, "")[0] == 1 and len(asked) == 2)
+    check("the question names it", "com.example.hum 1.1.0" in asked[0] and "PRIVILEGED" in asked[0])
+    # -y is --yes, and both are options, not a module's name
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        status = loader.main(["install", "-y", "--target", "sim"])  # no module named: usage, not "no option"
+    check("-y is an option", "no option" not in err.getvalue())
+
     for f in failures:
         print(f"test_module_declares: {f}")
     print(f"module declarations: {'FAILED' if failures else 'passed'}")

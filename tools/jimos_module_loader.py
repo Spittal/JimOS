@@ -12,11 +12,14 @@ usage:
         the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once; it
         stays there for the next `jimos sim`, ui, screenshot and record until `remove ID --target sim`.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
-  jimos module install MODULE [--target device]
+  jimos module install MODULE [--target device] [--yes]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. What its manifest declares
-        is printed first: whether it is privileged, and the capabilities that keep or change something on the unit.
-  jimos module install MODULE --target sim --store DIR
+        is printed first: whether it is privileged, and the capabilities that keep or change something on the unit;
+        replacing a file, what it declares beyond that file's. A privileged module asks for a yes before anything is
+        written (issue #99); --yes (-y) answers it, for scripts and an author installing their own again. With no
+        terminal to ask in and no --yes, a privileged module is refused. push never asks.
+  jimos module install MODULE --target sim --store DIR [--yes]
         into the modules folder of a simulator's kept store (DIR/modules/<id>.jmod: `jimos sim --store DIR`), where the
         simulator reads it as the unit reads its own: at every start, and by the seed's rules.
   jimos module remove ID [--target device]
@@ -263,7 +266,11 @@ def install_sim(name: str, args: list[str]) -> int:
                     "jimos module push MODULE --target sim")
     sim, module_id = built_sim(name)
     info = info_of(sim)
-    show_declares(info, reason_of(args))
+    there = Path(store) / FOLDER / f"{module_id}.jmod"
+    show_declares(info, reason_of(args), header_of(there.read_bytes()) if there.exists() else None)
+    no = agreed(info, args)
+    if no is not None:
+        return no
     target = placed(sim, Path(store) / FOLDER, module_id)
     sources = not_a_volume(Path(store) / "system") / "sources"
     sources.parent.mkdir(parents=True, exist_ok=True)
@@ -289,7 +296,8 @@ def remove_sim(module_id: str, args: list[str]) -> int:
     return 0
 
 
-OPTIONS = {"--target", "--modules", "--store", "--json", "--build", "--preset", "--sim-only", "--manifest", "--out"}
+OPTIONS = {"--target", "--modules", "--store", "--json", "--build", "--preset", "--sim-only", "--manifest", "--out",
+           "--yes"}
 
 
 def reason_of(args: list[str]) -> str | None:
@@ -323,10 +331,39 @@ def declares_lines(info: dict, reason: str | None = None) -> list[str]:
     return lines
 
 
-def show_declares(info: dict, reason: str | None = None) -> None:
+def show_declares(info: dict, reason: str | None = None, old: dict | None = None) -> None:
     say(f"{info['id']} {info['version']} declares:")
     for line in declares_lines(info, reason):
         say(f"  {line}")
+    if old is not None:
+        more = wider_than(info, old)
+        say(f"  beyond the {old.get('version', '?')} it replaces: {', '.join(more)}" if more else
+            f"  nothing beyond the {old.get('version', '?')} it replaces")
+
+
+def wider_than(info: dict, old: dict) -> list[str]:
+    """What `info` declares beyond the file it replaces (issue #99): privileged where that one ran isolated, and each
+    capability it didn't have."""
+    more = ["PRIVILEGED"] if info.get("privileged") and not old.get("privileged") else []
+    return more + [c for c in info.get("capabilities", []) if c not in old.get("capabilities", [])]
+
+
+def agreed(info: dict, args: list[str], stdin=None, ask=input) -> int | None:
+    """Issue #99 (the owner, 2026-12-18): a privileged module asks for a yes before it is written; --yes answers it;
+    with no terminal to ask in, refused, naming the flag, never waiting. None: go on; else the exit status."""
+    if not info.get("privileged") or "--yes" in args:
+        return None
+    stdin = stdin if stdin is not None else sys.stdin
+    if not stdin.isatty():
+        return fail(f"{info['id']} is PRIVILEGED: install asks for a yes, and there is no terminal to ask in. "
+                    "Add --yes (-y) to install it anyway.", 1)
+    try:
+        answer = ask(f"Install {info['id']} {info['version']}, PRIVILEGED (outside isolation)? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        return fail("not installed", 1)
+    return None
 
 
 def header_of(blob: bytes) -> dict | None:
@@ -378,12 +415,15 @@ def install(path: Path, args: list[str]) -> int:
     blob = path.read_bytes()
     info = info_of(path)
     target = f"{info['folder']}{info['id']}.jmod"
-    show_declares(info, reason_of(args))
     store = tool("jimos").Store("module install", args)
     try:
         old = store.pull(target)
     except OSError:
         old = None
+    show_declares(info, reason_of(args), header_of(old) if old is not None else None)
+    no = agreed(info, args)
+    if no is not None:
+        return no
     if old is not None:
         keep = OUT / "backup" / time.strftime(f"{info['id']}-%Y%m%d-%H%M%S.jmod")
         keep.parent.mkdir(parents=True, exist_ok=True)
@@ -456,7 +496,7 @@ def main(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if args else 2
-    verb, rest = args[0], args[1:]
+    verb, rest = args[0], ["--yes" if a == "-y" else a for a in args[1:]]
     for a in rest:
         if a.startswith("--") and a not in OPTIONS:
             return fail(f"no option {a}")
