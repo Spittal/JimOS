@@ -47,7 +47,6 @@ static const uint8_t tune_status[] = { 0x22, 0x01 };
 static const uint8_t rsq_status[] = { 0x23, 0x00 };
 
 enum { OFF, POWERING, CRYSTAL, REV, PROPS, READY, MOVING, FAILED };
-enum { NONE, TUNE, SEEK_UP, SEEK_DOWN };
 
 static struct {
     int state;
@@ -56,7 +55,11 @@ static struct {
     uint32_t signal_at;   /* ms: the signal's next read */
     unsigned prop;
     uint8_t firmware[2];
-    int want;             /* the request not yet sent: NONE, TUNE, SEEK_UP, SEEK_DOWN */
+    /* the requests not yet sent (issue #65): a tune and a seek apart, so a seek asked after a tune (green's next detent
+     * while blue's tune waits for a seek to end, E232) doesn't drop it: the tune goes first and the seek from there. A
+     * tune drops a seek asked before it: where to be is the newer request. */
+    int want_tune;        /* 1: tune to want_freq */
+    int want_seek;        /* 0, or 1 up, -1 down */
     uint16_t want_freq;
     uint16_t freq;        /* 10 kHz, as the chip last said */
     uint8_t rssi, snr;
@@ -167,8 +170,8 @@ void jim_op1_radio_power(int on)
         if (r.state == OFF || r.state == FAILED) {
             r.state = POWERING;
             r.waiting = 0;
-            if (!r.want) { /* the last frequency again, or TE-BOOT's test's at the first start */
-                r.want = TUNE;
+            if (!r.want_tune && !r.want_seek) { /* the last frequency again, or TE-BOOT's test's at the first start */
+                r.want_tune = 1;
                 r.want_freq = r.freq ? r.freq : FREQ_START;
             }
         }
@@ -187,14 +190,15 @@ int jim_op1_radio_tune(uint16_t freq)
     if (freq < FREQ_LOW || freq > FREQ_HIGH) {
         return -1;
     }
-    r.want = TUNE;
+    r.want_tune = 1;
     r.want_freq = freq;
+    r.want_seek = 0;
     return 0;
 }
 
 int jim_op1_radio_seek(int up)
 {
-    r.want = up ? SEEK_UP : SEEK_DOWN;
+    r.want_seek = up ? 1 : -1;
     return 0;
 }
 
@@ -206,7 +210,7 @@ int jim_op1_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *b
     *freq = r.freq ? r.freq : r.want_freq;
     *rssi = r.state == READY || r.state == MOVING ? r.rssi : 0;
     *snr = r.state == READY || r.state == MOVING ? r.snr : 0;
-    *busy = (uint8_t)(r.state != READY || r.moving || r.want != NONE);
+    *busy = (uint8_t)(r.state != READY || r.moving || r.want_tune || r.want_seek);
     return 0;
 }
 
@@ -253,15 +257,16 @@ void jim_op1_radio_poll(uint32_t now_ms)
         }
         break;
     case READY:
-        if (r.want != NONE) {
+        if (r.want_tune || r.want_seek) {
             int ok;
-            if (r.want == TUNE) {
+            if (r.want_tune) { /* a tune first; a seek asked after it waits for it to end, and goes from there */
                 const uint8_t tune[] = { 0x20, 0x00, (uint8_t)(r.want_freq >> 8), (uint8_t)r.want_freq, 0x00 };
                 ok = send(tune, sizeof tune, now_ms); /* FM_TUNE_FREQ: its frequency within the listed range */
+                r.want_tune = 0;
             } else {
-                ok = send(r.want == SEEK_UP ? seek_up : seek_down, 2, now_ms);
+                ok = send(r.want_seek > 0 ? seek_up : seek_down, 2, now_ms);
+                r.want_seek = 0;
             }
-            r.want = NONE;
             if (ok) {
                 r.moving = 1;
                 r.state = MOVING;
