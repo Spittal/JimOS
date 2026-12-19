@@ -96,6 +96,34 @@ static void both_halves_play_together(void)
     CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), (int32_t)TICK(72));
 }
 
+/* Ids: each pattern's notes, on and off, carry the id of the key that plays them, so its expression follows them. */
+static void notes_carry_their_keys_id(void)
+{
+    static const jim_event events[] = {
+        { .frame = F(1), .type = JIM_EVENT_NOTE_ON, .note = A(0), .velocity = 100, .value = 7 },
+        { .frame = F(2), .type = JIM_EVENT_NOTE_ON, .note = B(0), .velocity = 100, .value = 9 },
+        { .frame = F(150), .type = JIM_EVENT_NOTE_OFF, .note = A(0), .value = 7 },
+        { .frame = F(150), .type = JIM_EVENT_NOTE_OFF, .note = B(0), .value = 9 },
+    };
+    go(events, 4, F(200), 64);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    unsigned a = 0, b = 0, wrong = 0;
+    for (uint32_t i = 0; i < run.count; i++) {
+        const jim_event *e = &run.log[i];
+        if (e->type != JIM_EVENT_NOTE_ON && e->type != JIM_EVENT_NOTE_OFF) {
+            continue;
+        }
+        const int is_a = e->note == 36;
+        a += is_a;
+        b += !is_a;
+        wrong += JIM_NOTE_ID(e) != (is_a ? 7u : 9u);
+    }
+    CHECK(a >= 4);
+    CHECK(b >= 4);
+    CHECK_EQ_I(wrong, 0);
+}
+
 /* Holding a second key of a half takes over in place; letting it go returns to the first, still in time. */
 static void a_second_key_takes_over_in_place(void)
 {
@@ -313,6 +341,7 @@ int main(void)
     CHECK(jim_engine_twin.state_size <= sizeof state);
     RUN_HOST(a_held_key_plays_its_pattern);
     RUN_HOST(both_halves_play_together);
+    RUN_HOST(notes_carry_their_keys_id);
     RUN_HOST(a_second_key_takes_over_in_place);
     RUN_HOST(latch_keeps_playing);
     RUN_HOST(recording_writes_steps);

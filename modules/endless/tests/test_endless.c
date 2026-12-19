@@ -322,8 +322,8 @@ static void test_groove(void)
 }
 
 /* E327: a key heard while recording passes through with its id (an MPE controller's note: the instrument hears its
- * own expression); the notes the sequence plays are made here and have none, whatever id the key that starts them
- * had. A stop ends a held key with its id too. */
+ * own expression); issue #89: the notes the sequence plays have the id of the key playing it, so that key's
+ * expression moves them. A stop ends a held key with its id too. */
 #define ID_ON(f, n, id, shift) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 90, \
                                  .param = (shift) ? JIM_NOTE_SHIFT : 0, .value = (id) }
 #define ID_OFF(f, n, id, shift) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n), \
@@ -349,8 +349,8 @@ static void test_ids(void)
         if (e->frame < F(4)) { /* the keys recorded, heard as played: 60 with 9, 64 with 10 */
             CHECK_EQ_I(JIM_NOTE_ID(e), e->note == 60 ? 9 : 10);
             kept++;
-        } else if (e->frame < F(300) + 64u) { /* the sequence, a tone up: made here */
-            CHECK_EQ_I(JIM_NOTE_ID(e), 0);
+        } else if (e->frame < F(300) + 64u) { /* the sequence, a tone up: with the id of the key playing it */
+            CHECK_EQ_I(JIM_NOTE_ID(e), 11);
             made++;
         } else if (e->note == 67) { /* the key held at the stop: on and off with its id */
             CHECK_EQ_I(JIM_NOTE_ID(e), 12);

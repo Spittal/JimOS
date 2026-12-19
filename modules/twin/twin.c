@@ -70,13 +70,16 @@ typedef struct twin_step {
 
 typedef struct twin_half {
     uint8_t held[JIM_TWIN_PATTERNS]; /* the patterns whose keys are held, the last pressed last */
+    uint8_t held_ids[JIM_TWIN_PATTERNS]; /* each held key's note id (JIM_NOTE_ID): the notes its pattern plays carry it */
     uint8_t held_count;
     int8_t latched;  /* the pattern latch keeps playing, or -1 */
+    uint8_t latched_id; /* the id of the key that latched it */
     int8_t playing;  /* the pattern it plays, or -1 */
     uint8_t phase[JIM_TWIN_STEPS]; /* steps since it started, counted round each length (1-16): the next step of a
                                     * pattern of length L is phase[L - 1] */
     uint8_t played;  /* the step played last (for the screen) */
     uint8_t sounding; /* its note sounding, or NO_NOTE */
+    uint8_t sounding_id; /* that note's id */
     uint16_t gate_left; /* that note's ticks left, or LEGATO */
 } twin_half;
 
@@ -253,6 +256,7 @@ static void held_remove(twin_half *v, uint8_t pattern)
         if (v->held[i] == pattern) {
             for (uint8_t j = i; j + 1u < v->held_count; j++) {
                 v->held[j] = v->held[j + 1u];
+                v->held_ids[j] = v->held_ids[j + 1u];
             }
             v->held_count--;
             return;
@@ -318,9 +322,11 @@ static void note_on(twin_state *s, const jim_event *e)
     s->cursor = 0;
     if (s->latch) {
         v->latched = v->latched == (int8_t)p ? -1 : (int8_t)p;
+        v->latched_id = JIM_NOTE_ID(e);
         return;
     }
     held_remove(v, p);
+    v->held_ids[v->held_count] = JIM_NOTE_ID(e);
     v->held[v->held_count++] = p;
 }
 
@@ -427,7 +433,7 @@ static void stop_all(twin_state *s)
     for (uint32_t h = 0; h < HALVES; h++) {
         twin_half *v = &s->half[h];
         if (v->sounding != NO_NOTE) {
-            pend(s, JIM_EVENT_NOTE_OFF, v->sounding, 0, 0);
+            pend(s, JIM_EVENT_NOTE_OFF, v->sounding, 0, v->sounding_id);
         }
         v->sounding = NO_NOTE;
         v->held_count = 0;
@@ -467,7 +473,7 @@ static void handle_event(void *state, const jim_event *e)
 /* ---- playing ---- */
 
 static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, uint8_t type, uint8_t note,
-                     uint8_t velocity)
+                     uint8_t velocity, uint8_t id)
 {
     if (n < max) {
         out[n].frame = frame;
@@ -475,7 +481,7 @@ static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, u
         out[n].note = note;
         out[n].velocity = velocity;
         out[n].param = 0;
-        out[n].value = 0;
+        out[n].value = id;
         n++;
     }
     return n;
@@ -484,7 +490,7 @@ static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, u
 static uint32_t end_note(twin_half *v, jim_event *out, uint32_t n, uint32_t max, uint32_t frame)
 {
     if (v->sounding != NO_NOTE) {
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, v->sounding, 0);
+        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, v->sounding, 0, v->sounding_id);
         v->sounding = NO_NOTE;
     }
     return n;
@@ -531,8 +537,10 @@ static uint32_t half_step(twin_state *s, uint32_t h, jim_event *out, uint32_t n,
     if (other->sounding == note) { /* the other half's note of the same number: it ends first, so each end matches */
         n = end_note(other, out, n, max, frame);
     }
-    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, note, jim_groove_velocity(st.velocity, s->hit));
+    const uint8_t id = v->held_count ? v->held_ids[v->held_count - 1u] : v->latched_id;
+    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, note, jim_groove_velocity(st.velocity, s->hit), id);
     v->sounding = note;
+    v->sounding_id = id;
     v->gate_left = st.gate >= JIM_TWIN_GATE_FULL ? (uint16_t)LEGATO
                                                  : (uint16_t)((step_ticks[s->step_choice] * st.gate) >> 2);
     return n;

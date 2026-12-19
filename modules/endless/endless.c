@@ -72,14 +72,17 @@ typedef struct endless_state {
     uint8_t rec_count;  /* how many: the step is done when it comes back to 0 */
     uint8_t rec_step;   /* the step they write to */
     uint8_t held[HELD_MAX];
+    uint8_t held_ids[HELD_MAX]; /* issue #89: each held key's id (JIM_NOTE_ID; 0: none) */
     uint8_t held_count;
     uint8_t root;       /* the key transposing it */
+    uint8_t root_id;    /* issue #89: its id, given to the notes the sequence plays, so its expression moves them */
     /* playing */
     uint8_t playing;
     uint8_t starting;   /* finds its place on the clock's grid at the next tick, plays at the next grid step */
     uint8_t pos;        /* the next step */
     uint8_t played;     /* the step playing (for the screen) */
     uint8_t sounding[CHORD_MAX]; /* the notes it plays now, NO_NOTE where none */
+    uint8_t sounding_ids[CHORD_MAX]; /* issue #89: the id each was played with, to end it with */
     uint8_t grid;       /* grid steps since the bar's start, 0..15: the pattern's place */
     uint16_t pair_tick; /* ticks into the pair */
     int8_t crank;       /* steps turned by hand, not yet played */
@@ -111,7 +114,7 @@ static void timing(endless_state *s)
 }
 
 /* A note to give at the next chunk; `id` the note's (E327: a key passed through keeps its own, so the instrument
- * hears its expression; a note the sequence makes has none). */
+ * hears its expression; issue #89: a note the sequence makes has the id of the key playing it). */
 static void pend_id(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity, uint8_t id)
 {
     if (s->pending_count < PENDING_MAX) {
@@ -125,16 +128,11 @@ static void pend_id(endless_state *s, uint8_t type, uint8_t note, uint8_t veloci
     }
 }
 
-static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)
-{
-    pend_id(s, type, note, velocity, 0);
-}
-
 static void silence(endless_state *s)
 {
     for (uint32_t i = 0; i < CHORD_MAX; i++) {
         if (s->sounding[i] != NO_NOTE) {
-            pend(s, JIM_EVENT_NOTE_OFF, s->sounding[i], 0);
+            pend_id(s, JIM_EVENT_NOTE_OFF, s->sounding[i], 0, s->sounding_ids[i]);
             s->sounding[i] = NO_NOTE;
         }
     }
@@ -204,6 +202,7 @@ static void held_remove(endless_state *s, uint8_t note)
         if (s->held[i] == note) {
             for (uint8_t j = i; j + 1u < s->held_count; j++) {
                 s->held[j] = s->held[j + 1u];
+                s->held_ids[j] = s->held_ids[j + 1u];
             }
             s->held_count--;
             return;
@@ -251,8 +250,10 @@ static void note_on(endless_state *s, const jim_event *e)
     if (s->held_count == HELD_MAX) {
         held_remove(s, s->held[0]);
     }
+    s->held_ids[s->held_count] = JIM_NOTE_ID(e);
     s->held[s->held_count++] = e->note;
     s->root = e->note;
+    s->root_id = JIM_NOTE_ID(e);
     if (!s->playing) {
         start(s);
     }
@@ -271,6 +272,7 @@ static void note_off(endless_state *s, const jim_event *e)
     held_remove(s, e->note);
     if (s->held_count) {
         s->root = s->held[s->held_count - 1u];
+        s->root_id = s->held_ids[s->held_count - 1u];
     } else if (!s->hold) {
         stop(s);
     }
@@ -359,7 +361,7 @@ static void handle_event(void *state, const jim_event *e)
 }
 
 static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, uint8_t type, uint8_t note,
-                     uint8_t velocity)
+                     uint8_t velocity, uint8_t id)
 {
     if (n < max) {
         out[n].frame = frame;
@@ -367,7 +369,7 @@ static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, u
         out[n].note = note;
         out[n].velocity = velocity;
         out[n].param = 0;
-        out[n].value = 0;
+        out[n].value = id;
         n++;
     }
     return n;
@@ -387,7 +389,7 @@ static uint32_t release_all(endless_state *s, jim_event *out, uint32_t n, uint32
 {
     for (uint32_t j = 0; j < CHORD_MAX; j++) {
         if (s->sounding[j] != NO_NOTE) {
-            n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding[j], 0);
+            n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding[j], 0, s->sounding_ids[j]);
             s->sounding[j] = NO_NOTE;
         }
     }
@@ -430,8 +432,9 @@ static uint32_t play_step(endless_state *s, jim_event *out, uint32_t n, uint32_t
     const uint32_t k = step_notes(s, i, notes);
     for (uint32_t j = 0; j < k; j++) {
         s->sounding[j] = transposed(s, notes[j]);
+        s->sounding_ids[j] = s->root_id; /* issue #89: the key playing it, its expression with it */
         n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding[j],
-                 jim_groove_velocity(s->velocity[i] ? s->velocity[i] : VELOCITY, s->hit));
+                 jim_groove_velocity(s->velocity[i] ? s->velocity[i] : VELOCITY, s->hit), s->sounding_ids[j]);
     }
     return n;
 }

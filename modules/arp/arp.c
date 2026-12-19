@@ -57,9 +57,11 @@ static const uint8_t type_counts[TYPES] = { 1, 2, 3, 5 };
 typedef struct arp_state {
     uint8_t held[JIM_ARP_HELD]; /* in the order pressed */
     uint8_t down[JIM_ARP_HELD]; /* 1: its key is still down (0: kept by hold) */
+    uint8_t held_ids[JIM_ARP_HELD]; /* issue #89: each key's note id (JIM_NOTE_ID; 0: none) */
     uint8_t held_count;
     uint8_t velocity;
     uint8_t seq[SEQ_MAX];
+    uint8_t seq_ids[SEQ_MAX]; /* issue #89: the id of the key each note comes from, so it plays with its expression */
     uint8_t seq_len;
     /* settings */
     uint8_t step, mode, pattern, hold, length, type, dash, swing_pct;
@@ -70,6 +72,7 @@ typedef struct arp_state {
     uint8_t grid;     /* steps since the bar's start, 0..15 */
     uint16_t pair_tick;
     uint8_t sounding; /* NO_NOTE if none */
+    uint8_t sounding_id;
     uint8_t ticks_on;
     jim_event pending[PENDING_MAX];
     uint8_t pending_count;
@@ -89,9 +92,10 @@ static uint32_t choice(q15 value, uint32_t n)
     return i < n ? i : n - 1u;
 }
 
-static void add(arp_state *s, int note)
+static void add(arp_state *s, int note, uint8_t id)
 {
     if (s->seq_len < SEQ_MAX && note >= 0 && note <= 127) {
+        s->seq_ids[s->seq_len] = id;
         s->seq[s->seq_len++] = (uint8_t)note;
     }
 }
@@ -99,15 +103,17 @@ static void add(arp_state *s, int note)
 /* The sequence from the notes held and the mode and type (top of the file). */
 static void rebuild(arp_state *s)
 {
-    uint8_t sorted[JIM_ARP_HELD];
+    uint8_t sorted[JIM_ARP_HELD], ids[JIM_ARP_HELD];
     const uint8_t n = s->held_count;
-    for (uint8_t i = 0; i < n; i++) { /* insertion sort, low to high */
+    for (uint8_t i = 0; i < n; i++) { /* insertion sort, low to high, each key's id with it */
         uint8_t j = i;
         while (j > 0 && sorted[j - 1u] > s->held[i]) {
             sorted[j] = sorted[j - 1u];
+            ids[j] = ids[j - 1u];
             j--;
         }
         sorted[j] = s->held[i];
+        ids[j] = s->held_ids[i];
     }
     const int8_t *adds = type_adds[s->type];
     const uint8_t count = type_counts[s->type];
@@ -115,34 +121,34 @@ static void rebuild(arp_state *s)
     switch (s->mode) {
     case MODE_TRIG:
         for (uint8_t i = 0; i < n; i++) {
-            add(s, s->held[i]);
+            add(s, s->held[i], s->held_ids[i]);
         }
         break;
     case MODE_EACH:
         for (uint8_t i = 0; i < n; i++) {
-            add(s, sorted[i]);
+            add(s, sorted[i], ids[i]);
             for (uint8_t a = 0; a < count; a++) {
-                add(s, sorted[i] + adds[a]);
+                add(s, sorted[i] + adds[a], ids[i]);
             }
         }
         break;
     case MODE_ALL:
         for (uint8_t i = 0; i < n; i++) {
-            add(s, sorted[i]);
+            add(s, sorted[i], ids[i]);
         }
         for (uint8_t a = 0; a < count; a++) {
             for (uint8_t i = 0; i < n; i++) {
-                add(s, sorted[i] + adds[a]);
+                add(s, sorted[i] + adds[a], ids[i]);
             }
         }
         break;
     default: /* none, once */
         for (uint8_t i = 0; i < n; i++) {
-            add(s, sorted[i]);
+            add(s, sorted[i], ids[i]);
         }
         if (s->mode == MODE_ONCE && n) {
             for (uint8_t a = 0; a < count; a++) {
-                add(s, s->held[n - 1u] + adds[a]);
+                add(s, s->held[n - 1u] + adds[a], s->held_ids[n - 1u]);
             }
         }
         break;
@@ -170,7 +176,7 @@ static void pend_off(arp_state *s)
         e->note = s->sounding;
         e->velocity = 0;
         e->param = 0;
-        e->value = 0;
+        e->value = s->sounding_id;
     }
     s->sounding = NO_NOTE;
 }
@@ -202,6 +208,7 @@ static void remove_at(arp_state *s, uint8_t i)
     for (uint8_t j = i; j + 1u < s->held_count; j++) {
         s->held[j] = s->held[j + 1u];
         s->down[j] = s->down[j + 1u];
+        s->held_ids[j] = s->held_ids[j + 1u];
     }
     s->held_count--;
 }
@@ -230,6 +237,7 @@ static void note_on(arp_state *s, const jim_event *e)
         remove_at(s, 0);
     }
     s->held[s->held_count] = e->note;
+    s->held_ids[s->held_count] = JIM_NOTE_ID(e);
     s->down[s->held_count++] = 1;
     s->velocity = e->velocity ? e->velocity : VELOCITY;
     rebuild(s);
@@ -310,7 +318,7 @@ static void handle_event(void *state, const jim_event *e)
 }
 
 static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, uint8_t type, uint8_t note,
-                     uint8_t velocity)
+                     uint8_t velocity, uint8_t id)
 {
     if (n < max) {
         out[n].frame = frame;
@@ -318,7 +326,7 @@ static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, u
         out[n].note = note;
         out[n].velocity = velocity;
         out[n].param = 0;
-        out[n].value = 0;
+        out[n].value = id; /* issue #89: the key's id it comes from: its expression follows it */
         n++;
     }
     return n;
@@ -341,11 +349,14 @@ static uint32_t step_now(arp_state *s, jim_event *out, uint32_t n, uint32_t max,
         return n;
     }
     if (s->sounding != NO_NOTE) {
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding, 0);
+        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding, 0, s->sounding_id);
     }
-    s->sounding = s->seq[s->pos < s->seq_len ? s->pos : 0u];
+    const uint8_t at = s->pos < s->seq_len ? s->pos : 0u;
+    s->sounding = s->seq[at];
+    s->sounding_id = s->seq_ids[at];
     s->ticks_on = 0;
-    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, jim_groove_velocity(s->velocity, s->hit));
+    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, jim_groove_velocity(s->velocity, s->hit),
+             s->sounding_id);
     s->pos = s->pos + 1u < s->seq_len ? (uint8_t)(s->pos + 1u) : 0u;
     return n;
 }
@@ -367,7 +378,7 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
                          : jim_tick_read_own(&s->reader, frames, ticks, at, 4);
     for (uint32_t t = 0; t < k; t++) {
         if (s->sounding != NO_NOTE && ++s->ticks_on >= s->length) { /* the note's length is up */
-            n = emit(out, n, max, at[t], JIM_EVENT_NOTE_OFF, s->sounding, 0);
+            n = emit(out, n, max, at[t], JIM_EVENT_NOTE_OFF, s->sounding, 0, s->sounding_id);
             s->sounding = NO_NOTE;
         }
         if (!s->playing) {

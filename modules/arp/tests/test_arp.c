@@ -259,8 +259,8 @@ static void test_groove(void)
     note_run_groove = 0;
 }
 
-/* E327: the arpeggiator passes no key through: every note it plays is made here and carries no id, whatever ids
- * the keys had (an MPE controller's). */
+/* Issue #89 (E327 reversed): every note the arpeggiator plays carries the id of the key it comes from (an MPE
+ * controller's), so that key's expression (its bend, its pressure) moves the notes it makes. */
 static void test_ids(void)
 {
     jim_event events[6] = {
@@ -273,7 +273,9 @@ static void test_ids(void)
     unsigned notes = 0;
     for (uint32_t i = 0; i < run.count; i++) {
         if (run.log[i].type == JIM_EVENT_NOTE_ON || run.log[i].type == JIM_EVENT_NOTE_OFF) {
-            CHECK_EQ_I(JIM_NOTE_ID(&run.log[i]), 0);
+            /* issue #89: each note with its key's id (an octave of it too), so the key's expression follows it */
+            const unsigned pitch = run.log[i].note % 12u;
+            CHECK_EQ_I(JIM_NOTE_ID(&run.log[i]), pitch == 4u ? 20 : pitch == 0u ? 21 : 22);
             notes++;
         }
     }
