@@ -117,7 +117,14 @@ enum { RECLAIM_NONE, RECLAIM_ASKED, RECLAIM_MEASURED, RECLAIM_CLEARED };
 #define NO_SLOT 0xFFFFu     /* the map: the chunk isn't in the window */
 #define SLOT_COMING 0xFFFEu /* nor yet: it is being fetched */
 #define NO_REC 0x80000000u  /* rec_lo: no slot found for the recording yet (past any pool index) */
-#define AWAY_PEAK 12u       /* the lanes draw a chunk that isn't here as a thin band */
+#define AWAY_PEAK 12u       /* the lanes draw a chunk that isn't here, and whose peaks aren't kept, as a thin band */
+/* Issue #79: with a song, the peaks of a chunk out of the window are kept, coarser: COARSE a chunk (each the loudest
+ * of 16 of its 256, 4,096 pool samples, 93 ms), for the first PEAK_CHUNKS chunks (50 minutes of pool; the tape holds
+ * 48 at most). Taken from the slot when it is emptied; a chunk a take uses and that isn't kept is read once (wants). */
+#define COARSE 16u
+#define PEAK_CHUNKS 2048u
+#define PEAK_BYTES (PEAK_CHUNKS * COARSE + PEAK_CHUNKS / 8u) /* the peaks, then a bit a chunk: kept */
+#define PEAK_WANT 250u /* how far a chunk is wanted for its peaks alone: after everything the head wants */
 struct window;
 
 typedef struct seg {
@@ -302,6 +309,7 @@ typedef struct window {
     uint32_t pending_no, seen_done, pass, committed_gen, commit_gen, commit_pass, retry_pass;
     uint32_t final;          /* this pass: pool samples below it will never be written again */
     uint32_t best_d, best_k; /* this pass: the nearest chunk wanted that isn't here */
+    uint32_t peaks_at, peaks_gen; /* issue #79: where the kept peaks are; the tables' count when none was missing */
     ask_note pending_note, note[ASKS];
 } window;
 
@@ -320,13 +328,52 @@ static JIM_COLD int storage_bad(const tape_state *s)
     return s->win && s->win->bad;
 }
 
+/* Issue #79: the kept peaks (with a song): COARSE a chunk, then the bit a chunk saying they are kept. */
+static uint8_t *peaks_kept(const tape_state *s)
+{
+    return (uint8_t *)s->win + s->win->peaks_at;
+}
+
+/* Chunks k0 and after have no kept peaks (none yet, or recorded into again). */
+static JIM_COLD void peaks_forget(tape_state *s, uint32_t k0)
+{
+    if (!s->win || !s->win->song) {
+        return;
+    }
+    uint8_t *bits = peaks_kept(s) + PEAK_CHUNKS * COARSE;
+    for (uint32_t k = k0; k < PEAK_CHUNKS; k++) {
+        bits[k >> 3] &= (uint8_t)~(1u << (k & 7u));
+    }
+    s->win->peaks_gen = s->table_gen - 1u; /* the wants look again */
+}
+
+/* Slot v's chunk's peaks kept, coarser, before it leaves the window. */
+static JIM_COLD void peaks_keep(tape_state *s, uint32_t v)
+{
+    const uint32_t k = slot_infos(s->win)[v].chunk;
+    if (!s->win->song || k >= PEAK_CHUNKS) {
+        return;
+    }
+    const uint8_t *fine = (const uint8_t *)&s->pool[v * SLOT_SAMPLES + CHUNK];
+    uint8_t *c = peaks_kept(s) + k * COARSE;
+    for (uint32_t j = 0; j < COARSE; j++) {
+        unsigned most = 0;
+        for (uint32_t i = 0; i < (CHUNK >> PEAK_SHIFT) / COARSE; i++) {
+            const unsigned v8 = fine[j * ((CHUNK >> PEAK_SHIFT) / COARSE) + i];
+            most = v8 > most ? v8 : most;
+        }
+        c[j] = (uint8_t)most;
+    }
+    peaks_kept(s)[PEAK_CHUNKS * COARSE + (k >> 3)] |= (uint8_t)(1u << (k & 7u));
+}
+
 static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
 {
     window *w = (window *)(void *)bulk;
     const jim_tracks_service *tr = s->svc;
     const int song = tr && tr->song && tr->fetch && tr->keep && tr->commit && tr->table;
     const uint32_t head = ((uint32_t)sizeof(window) + 31u) & ~31u;
-    const uint32_t fixed = head + 64u + (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u : 0u);
+    const uint32_t fixed = head + 64u + (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u + PEAK_BYTES : 0u);
     uint32_t slots = bulk && bytes > fixed ? (bytes - fixed) / (SLOT_BYTES + (uint32_t)sizeof(slot_info) + 2u) : 0u;
     slots = slots > 0x7FFFu ? 0x7FFFu : slots;
     s->win = 0;
@@ -351,7 +398,8 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     w->map_at = w->info_at + slots * (uint32_t)sizeof(slot_info);
     w->table_at = (w->map_at + w->chunks * 2u + 3u) & ~3u;
     w->used_at = w->table_at + (song ? TABLE_MAX : 0u);
-    w->slots_at = (w->used_at + (song ? JIM_SONG_CHUNKS / 8u : 0u) + 31u) & ~31u;
+    w->peaks_at = w->used_at + (song ? JIM_SONG_CHUNKS / 8u : 0u);
+    w->slots_at = (w->peaks_at + (song ? PEAK_BYTES : 0u) + 31u) & ~31u;
     w->song = (uint8_t)song;
     w->phase = song ? W_WAIT : W_RUN;
     s->slot_of = (uint16_t *)(void *)(bulk + w->map_at);
@@ -367,6 +415,7 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     s->pool_len = slots * SLOT_SAMPLES;
     s->pool_max = w->chunks << CHUNK_SHIFT;
     s->loading = (uint8_t)song; /* until the storage's table is read */
+    peaks_forget(s, 0);
 }
 
 /* The speed in semitones (the owner, 2026-12-03: "in semitones not multiples"): white a semitone a detent, an octave
@@ -2344,9 +2393,14 @@ static COLD unsigned pool_peak(const tape_state *s, uint32_t lo, uint32_t hi)
     const uint32_t a = lo >> PEAK_SHIFT, b = hi >> PEAK_SHIFT, stride = (b - a) / 16u + 1u;
     unsigned most = 0;
     for (uint32_t i = a; i <= b; i += stride) { /* E303: each chunk's peaks are in its slot; one not here: a thin band */
-        const uint32_t slot = s->slot_of[i >> (CHUNK_SHIFT - PEAK_SHIFT)];
-        const unsigned v = slot >= SLOT_COMING ? AWAY_PEAK
-                           : ((const uint8_t *)&s->pool[slot * SLOT_SAMPLES + CHUNK])[i & ((CHUNK >> PEAK_SHIFT) - 1u)];
+        const uint32_t k = i >> (CHUNK_SHIFT - PEAK_SHIFT), slot = s->slot_of[k];
+        const uint32_t at = i & ((CHUNK >> PEAK_SHIFT) - 1u);
+        unsigned v = AWAY_PEAK;
+        if (slot < SLOT_COMING) {
+            v = ((const uint8_t *)&s->pool[slot * SLOT_SAMPLES + CHUNK])[at];
+        } else if (s->win->song && k < PEAK_CHUNKS && peaks_kept(s)[PEAK_CHUNKS * COARSE + (k >> 3)] >> (k & 7u) & 1u) {
+            v = peaks_kept(s)[k * COARSE + at / ((CHUNK >> PEAK_SHIFT) / COARSE)]; /* issue #79: away, its kept peaks */
+        }
         most = v > most ? v : most;
     }
     return most;
@@ -2992,6 +3046,7 @@ static JIM_COLD uint32_t victim(tape_state *s, uint32_t d)
     }
     idle = idle != NO_SLOT ? idle : far;
     if (idle != NO_SLOT) {
+        peaks_keep(s, idle); /* issue #79: drawn from these while it is away */
         s->slot_of[in[idle].chunk] = NO_SLOT;
         in[idle].state = SL_FREE;
         s->gen = s->gen + 1u;
@@ -3128,6 +3183,7 @@ static JIM_COLD void window_reset(tape_state *s)
     }
     w->keeping = w->coming = w->committing = w->pending = w->bad = 0;
     s->reclaim = RECLAIM_NONE;
+    peaks_forget(s, 0); /* issue #79: the storage's chunks read again */
     w->phase = W_WAIT;
     s->halt = 1;
     s->gen = s->gen + 1u;
@@ -3168,6 +3224,27 @@ static JIM_COLD void wants(tape_state *s, uint32_t top)
             want_span(s, hi - h > AHEAD - (h - a) ? hi - (AHEAD - (h - a)) : h, hi, (h - a) >> 14, 1);
         }
         want_span(s, h, TAPE_LEN - h > BEHIND ? h + BEHIND : TAPE_LEN, BEHIND_COST, 0);
+    }
+    /* issue #79: the chunks a take uses whose peaks aren't kept and that aren't here, read once for them, after all
+     * the head wants (only into a free slot or one nobody wants); till none is missing, then till the tables change */
+    if (w->song && w->peaks_gen != s->table_gen) {
+        const uint8_t *bits = peaks_kept(s) + PEAK_CHUNKS * COARSE;
+        int missing = 0;
+        for (unsigned t = 0; t < TRACKS; t++) {
+            for (unsigned i = 0; i < s->count[t] && i < SEGS; i++) {
+                const seg *g = &s->segs[t][i];
+                const uint32_t qa = seg_pool_lo(g, g->start, seg_end(g)), n = seg_pool_span(g, g->start, seg_end(g));
+                for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + n - 1u) >> CHUNK_SHIFT && k < PEAK_CHUNKS; k++) {
+                    if (s->slot_of[k] == NO_SLOT && !(bits[k >> 3] >> (k & 7u) & 1u)) {
+                        missing = 1;
+                        want_chunk(s, k, PEAK_WANT);
+                    }
+                }
+            }
+        }
+        if (!missing) {
+            w->peaks_gen = s->table_gen;
+        }
     }
     /* the recording's next chunks: empty slots, mapped before the audio path reaches them */
     for (uint32_t k = top >> CHUNK_SHIFT; k < (top >> CHUNK_SHIFT) + RESERVE && k < w->chunks; k++) {
@@ -3302,6 +3379,7 @@ static JIM_COLD void reclaim_step(tape_state *s)
                     return;
                 }
             }
+            peaks_forget(s, k0); /* issue #79: recorded into again */
             for (uint32_t i = 0; i < w->slots; i++) {
                 if (in[i].state == SL_HERE && in[i].chunk >= k0) {
                     s->slot_of[in[i].chunk] = NO_SLOT;

@@ -1424,7 +1424,9 @@ static void (*check_right)(uint32_t frame, int32_t sample); /* E353: song_run ca
 #define S_SLOTS 6u
 static uint8_t s_disk[S_CHUNKS][S_CHUNK], s_have[S_CHUNKS], s_table[JIM_SONG_TABLE_MAX];
 static uint32_t s_table_bytes, s_keeps, s_fetches, s_commits, s_removed;
-static _Alignas(32) uint8_t s_bulk[(JIM_SONG_CHUNKS * 2u + 8192u + JIM_SONG_CHUNKS / 8u + 4096u) + S_SLOTS * (S_CHUNK + 16u)];
+/* (the tape's own: its map, table, chunks in use, issue #79's kept peaks (32 KB and a bit a chunk); then its slots) */
+static _Alignas(32) uint8_t s_bulk[(JIM_SONG_CHUNKS * 2u + 8192u + JIM_SONG_CHUNKS / 8u + 4096u + 32768u + 256u) +
+                                   S_SLOTS * (S_CHUNK + 16u)];
 static jim_tracks_song s_song;
 static struct {
     uint8_t op, urgent;
@@ -1706,6 +1708,39 @@ static void test_song_erased_room_recorded_again(void)
     play_from_start(heard.len + 100u);
     CHECK_EQ_I(heard.wrong, 0);
     CHECK(heard.right > heard.len - RAMP_UP - 200u);
+}
+
+/* Issue #79: a take whose chunks are out of the window is drawn from its kept peaks, not as a thin band: 20 s
+ * recorded through a memory of six chunks, back at the start (chunk 0 away) its lane is drawn about as when chunk 0 is
+ * here again (the kept peaks are coarser: within a quarter). */
+static unsigned track1_lit(void)
+{
+    for (uint32_t i = 0; i < 320u * 160u; i++) {
+        pixels[i] = 0;
+    }
+    (void)note("tape.time"); /* drawn */
+    const jim_rgb565 colour = jim_ui_track_colour(0);
+    unsigned n = 0;
+    for (uint32_t i = 0; i < 320u * 160u; i++) {
+        n += pixels[i] == colour;
+    }
+    return n;
+}
+
+static void test_song_peaks_out_of_the_window(void)
+{
+    song_start(1);
+    song_settle();
+    song_record(20u * 44100u);
+    song_settle();
+    const uint32_t fetched = s_fetches;
+    to_start();
+    const unsigned away = track1_lit();
+    song_settle(); /* chunk 0 and those after it fetched for the head */
+    const unsigned here = track1_lit();
+    CHECK(s_fetches > fetched); /* it was away */
+    CHECK(here > 200u);
+    CHECK(away * 4u >= here * 3u && away <= here + here / 4u);
 }
 
 /* Twenty seconds recorded through a memory of nine: every chunk reaches the storage as it fills, then the table;
@@ -2106,6 +2141,7 @@ int main(void)
 #if defined(JIM_TEST_HOST)
     RUN(test_song_longer_than_the_memory);
     RUN(test_song_erased_room_recorded_again);
+    RUN(test_song_peaks_out_of_the_window);
     RUN(test_song_overdub_across_chunks);
     RUN(test_song_loop_and_reverse);
     RUN(test_song_lift_and_drop);
