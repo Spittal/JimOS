@@ -176,3 +176,84 @@ JIM_COLD int32_t jim_modstore_remove(const char *id, const char *name, jim_stora
     count(id, status);
     return r;
 }
+
+/* ---- issue #78: a file written as it grows, through the platform's stream (jim/hal.h): one at a time ---- */
+
+static struct {
+    uint8_t open;
+    uint32_t head;
+} grow MAIN_LOOP_DATA;
+
+JIM_COLD int32_t jim_modstore_open(const char *id, const char *name, uint32_t head_bytes)
+{
+    int32_t r = file_of(id, name);
+    r = r ? r : usable();
+    if (r) {
+        return r;
+    }
+    if (head_bytes > JIM_STORAGE_HEAD_MAX) {
+        return JIM_STORAGE_REFUSED;
+    }
+    if (grow.open || jim_hal_store_stream_begin(path, head_bytes) != 0) {
+        return JIM_STORAGE_BUSY; /* this one's, or another (the album's, a push from a computer) */
+    }
+    grow.open = 1;
+    grow.head = head_bytes;
+    return 0;
+}
+
+/* As much as the platform takes now, up to JIM_STORAGE_READ_MAX: it copies a few pages a call, and says 0 when its
+ * queue is full. */
+JIM_COLD int32_t jim_modstore_append(const void *data, uint32_t bytes)
+{
+    if (!grow.open || !data) {
+        return JIM_STORAGE_REFUSED;
+    }
+    const uint8_t *d = data;
+    uint32_t taken = 0;
+    bytes = bytes < JIM_STORAGE_READ_MAX ? bytes : JIM_STORAGE_READ_MAX;
+    while (taken < bytes) {
+        const int32_t n = jim_hal_store_stream(0, d + taken, bytes - taken);
+        if (n < 0) {
+            return JIM_STORAGE_FAILED;
+        }
+        if (n == 0) {
+            break;
+        }
+        taken += (uint32_t)n;
+    }
+    return (int32_t)taken;
+}
+
+JIM_COLD int32_t jim_modstore_close(const char *id, const void *head, jim_storage_status *status)
+{
+    if (!grow.open) {
+        return JIM_STORAGE_REFUSED;
+    }
+    if (!head) {
+        jim_modstore_drop();
+        return 0;
+    }
+    const int r = jim_hal_store_stream_end(0, head);
+    if (r == 1) {
+        return 1; /* not done yet: asked again */
+    }
+    grow.open = 0;
+    grow.head = 0;
+    count(id, status);
+    return r == 0 ? 0 : JIM_STORAGE_FAILED;
+}
+
+JIM_COLD uint32_t jim_modstore_head_bytes(void)
+{
+    return grow.open ? grow.head : 0u;
+}
+
+JIM_COLD void jim_modstore_drop(void)
+{
+    if (grow.open) {
+        jim_hal_store_stream_abort(0);
+    }
+    grow.open = 0;
+    grow.head = 0;
+}

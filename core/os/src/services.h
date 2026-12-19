@@ -101,6 +101,9 @@ enum {
     JIM_ASK_TRACKS_LINK,      /* E353: the tracks service's stereo pairs. a: the bits */
     JIM_ASK_ALBUM_NAME,       /* E360: the album service's name(): the album's name entry opened */
     JIM_ASK_ALBUM_TELL,       /* E362: the album service's tell(). text: the recorder's name */
+    JIM_ASK_STORAGE_OPEN,     /* issue #78: a file written as it grows. text: the name; a: its header's bytes */
+    JIM_ASK_STORAGE_APPEND,   /* p: the data; b: its bytes */
+    JIM_ASK_STORAGE_CLOSE,    /* p: the header (null: dropped) */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

@@ -346,6 +346,40 @@ int32_t jim_modstore_remove(const char *id, const char *name, jim_storage_status
     return folder_call('x', id, name, 0, 0, 0);
 }
 
+/* Issue #78: a file written as it grows; `grow_head`: its header's bytes while one is open */
+static uint32_t grow_head, grow_drops;
+int32_t jim_modstore_open(const char *id, const char *name, uint32_t head_bytes)
+{
+    const int32_t r = folder_call('o', id, name, 0, head_bytes, 0);
+    grow_head = r == 0 ? head_bytes : grow_head;
+    return r;
+}
+
+int32_t jim_modstore_append(const void *data, uint32_t bytes)
+{
+    folder_call('a', "", "", data, 0, bytes);
+    return (int32_t)bytes;
+}
+
+int32_t jim_modstore_close(const char *id, const void *head, jim_storage_status *status)
+{
+    (void)status;
+    const int32_t r = folder_call('c', id, "", head, 0, 0);
+    grow_head = r == 1 ? grow_head : 0u;
+    return r;
+}
+
+uint32_t jim_modstore_head_bytes(void)
+{
+    return grow_head;
+}
+
+void jim_modstore_drop(void)
+{
+    grow_drops++;
+    grow_head = 0;
+}
+
 int jim_modstore_id_ok(const char *id)
 {
     return id && id[0] != 'B'; /* "BAD..." can't name a folder */
@@ -425,6 +459,9 @@ const jim_samples jim_samples_library = { jim_samples_count, jim_samples_entry, 
 static const jim_module hum = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT, .id = "com.example.hum",
                                 .name = "hum" };
 
+static const jim_module drone = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT,
+                                  .id = "com.example.drone", .name = "drone" };
+
 static const jim_module bad_id = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
                                    .id = "BAD/../id", .name = "bad" };
 
@@ -443,6 +480,8 @@ static void fresh(void)
 {
     jim_services_forget(&hum); /* the tables that were its own (the transport's, the system's) */
     jim_services_forget(&bad_id);
+    jim_services_forget(&drone);
+    grow_head = grow_drops = 0;
     in_audio_path = 0;
     hal_storage = 1;
     folder.calls = library.calls = 0;
@@ -1653,6 +1692,114 @@ static void storage_isolated_is_asked_and_carried_after_the_call(void)
     asks_open = 0;
 }
 
+
+/* Issue #78: a file written as it grows: one module's at a time; its pieces and header from its own memory; dropped
+ * when its module is unloaded. */
+static void storage_grows_one_at_a_time(void)
+{
+    fresh();
+    jim_module_config c = { 0 }, d = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    jim_services_config(&drone, &d);
+    const jim_storage_service *st = c.storage, *other = d.storage;
+    static const uint8_t head[44] = { 'R' };
+    static const uint8_t piece[100] = { 1 };
+    folder.answer = 0;
+    CHECK_EQ_I(jim_storage_open(st, "track1.wav", 44), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.op, 'o');
+    CHECK(jim_str_equal(folder.id, "com.example.hum"));
+    CHECK(jim_str_equal(folder.name, "track1.wav"));
+    CHECK_EQ_I(folder.a, 44);
+    CHECK_EQ_I(st->state->result, 0);
+    /* another module: told to wait, the folder not asked */
+    const unsigned calls = folder.calls;
+    CHECK_EQ_I(jim_storage_open(other, "x.wav", 44), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_append(other, piece, 10), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.calls, calls);
+    CHECK_EQ_I(other->state->result, JIM_STORAGE_REFUSED); /* the append: it has none open */
+    CHECK_EQ_I(other->state->done, 2);
+    CHECK_EQ_I(jim_storage_open(other, "x.wav", 44), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(other->state->result, JIM_STORAGE_BUSY);
+    /* the one that has it: its pieces, then its header till it says done */
+    CHECK_EQ_I(jim_storage_append(st, piece, sizeof piece), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.op, 'a');
+    CHECK(folder.p == piece);
+    CHECK_EQ_I(folder.b, 100);
+    CHECK_EQ_I(st->state->result, 100);
+    folder.answer = 1;
+    CHECK_EQ_I(jim_storage_close(st, head), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.op, 'c');
+    CHECK(folder.p == head);
+    CHECK_EQ_I(st->state->result, 1);
+    CHECK_EQ_I(jim_storage_open(other, "x.wav", 44), JIM_ASKED); /* not yet whole: still its */
+    jim_services_asked();
+    CHECK_EQ_I(other->state->result, JIM_STORAGE_BUSY);
+    folder.answer = 0;
+    CHECK_EQ_I(jim_storage_close(st, head), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, 0);
+    /* whole: the other may have one now; unloaded with it open, it is dropped */
+    CHECK_EQ_I(jim_storage_open(other, "x.wav", 44), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(other->state->result, 0);
+    CHECK_EQ_I(grow_drops, 0);
+    jim_services_forget(&drone);
+    CHECK_EQ_I(grow_drops, 1);
+    CHECK_EQ_I(jim_storage_open(st, "track2.wav", 44), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, 0);
+    jim_services_forget(&hum);
+    CHECK_EQ_I(grow_drops, 2);
+}
+
+/* Isolated: the pieces and the header must be its own memory, the header as long as it said at open. */
+static void storage_grows_isolated(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&hum, &c);
+    const jim_storage_service *st = c.storage;
+    const jim_storage_status *state = st->state;
+    folder.answer = 0;
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_open(st, "track1.wav", 44), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_append(st, own_memory, 9000), JIM_ASKED);
+    asks_carried(&hum);
+    CHECK_EQ_I(state->done, 2);
+    CHECK_EQ_I(folder.op, 'a');
+    CHECK_EQ_I(folder.b, JIM_STORAGE_READ_MAX); /* bounded */
+    /* not its memory: refused, nothing read */
+    const unsigned calls = folder.calls;
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_APPEND, "", core_memory, 0, 16 };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_CLOSE, "", own_memory + sizeof own_memory - 20u, 0, 0 }; /* 44 past its end */
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, calls);
+    CHECK_EQ_I(state->result, JIM_STORAGE_REFUSED);
+    /* its header, then dropped by a null one */
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_close(st, own_memory), JIM_ASKED);
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.op, 'c');
+    CHECK(folder.p == own_memory);
+    CHECK_EQ_I(state->result, 0);
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_open(st, "track2.wav", 44), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_close(st, 0), JIM_ASKED);
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.op, 'c');
+    CHECK(folder.p == 0);
+    jim_services_forget(&hum);
+}
+
 /* What a module might leave in its queue by hand, whatever its table would have: each checked after the call. */
 static void storage_forged_asks_are_refused(void)
 {
@@ -2581,6 +2728,8 @@ int main(void)
     RUN(storage_writes_are_not_rationed);
     RUN(storage_isolated_is_asked_and_carried_after_the_call);
     RUN(storage_forged_asks_are_refused);
+    RUN(storage_grows_one_at_a_time);
+    RUN(storage_grows_isolated);
     RUN(samples_and_motion_only_with_their_capabilities);
     RUN(samples_isolated_are_asked_and_bounded);
     RUN(the_song_is_the_multitracks);

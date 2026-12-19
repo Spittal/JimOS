@@ -700,6 +700,9 @@ JIM_COLD static int32_t storage_done(given_t *g, int32_t result)
     return result;
 }
 
+/* Issue #78: the set whose module has a file open that is written as it grows (modstore's: one at a time). */
+static given_t *grower MAIN_LOOP_DATA;
+
 /* One request, carried out for the set's module: `op` a JIM_ASK_STORAGE_*. */
 JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, void *p, uint32_t a, uint32_t b)
 {
@@ -711,6 +714,21 @@ JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, vo
         return storage_done(g, jim_modstore_read(id, name, a, p, b));
     case JIM_ASK_STORAGE_WRITE:
         return storage_done(g, jim_modstore_write(id, name, p, b, &g->storage_state));
+    case JIM_ASK_STORAGE_OPEN: { /* issue #78: one at a time in all JimOS; whose it is, kept */
+        const int32_t r = grower && grower != g ? JIM_STORAGE_BUSY : jim_modstore_open(id, name, a);
+        grower = r == 0 ? g : grower;
+        return storage_done(g, r);
+    }
+    case JIM_ASK_STORAGE_APPEND:
+        return storage_done(g, grower == g ? jim_modstore_append(p, b) : JIM_STORAGE_REFUSED);
+    case JIM_ASK_STORAGE_CLOSE: {
+        if (grower != g) {
+            return storage_done(g, JIM_STORAGE_REFUSED);
+        }
+        const int32_t r = jim_modstore_close(id, p, &g->storage_state);
+        grower = r == 1 ? g : 0;
+        return storage_done(g, r);
+    }
     default:
         return storage_done(g, jim_modstore_remove(id, name, &g->storage_state));
     }
@@ -789,6 +807,21 @@ JIM_COLD static int32_t storage_remove(const jim_storage_service *s, const char 
     return storage_now(s, JIM_ASK_STORAGE_REMOVE, name, 0, 0, 0);
 }
 
+JIM_COLD static int32_t storage_open(const jim_storage_service *s, const char *name, uint32_t head_bytes)
+{
+    return storage_now(s, JIM_ASK_STORAGE_OPEN, name, 0, head_bytes, 0);
+}
+
+JIM_COLD static int32_t storage_append(const jim_storage_service *s, const void *data, uint32_t bytes)
+{
+    return data ? storage_now(s, JIM_ASK_STORAGE_APPEND, 0, (void *)(uintptr_t)data, 0, bytes) : JIM_STORAGE_REFUSED;
+}
+
+JIM_COLD static int32_t storage_close(const jim_storage_service *s, const void *head)
+{
+    return storage_now(s, JIM_ASK_STORAGE_CLOSE, 0, (void *)(uintptr_t)head, 0, 0);
+}
+
 /* An isolated module's table: in its user mode, each only writes its call's queue of asks (isolate.c). */
 JIM_COLD static int32_t iso_storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
 {
@@ -814,6 +847,24 @@ JIM_COLD static int32_t iso_storage_remove(const jim_storage_service *s, const c
 {
     (void)s;
     return name ? jim_isolate_ask(JIM_ASK_STORAGE_REMOVE, name, 0, 0, 0) : JIM_STORAGE_BAD_NAME;
+}
+
+JIM_COLD static int32_t iso_storage_open(const jim_storage_service *s, const char *name, uint32_t head_bytes)
+{
+    (void)s;
+    return name ? jim_isolate_ask(JIM_ASK_STORAGE_OPEN, name, 0, head_bytes, 0) : JIM_STORAGE_BAD_NAME;
+}
+
+JIM_COLD static int32_t iso_storage_append(const jim_storage_service *s, const void *data, uint32_t bytes)
+{
+    (void)s;
+    return data ? jim_isolate_ask(JIM_ASK_STORAGE_APPEND, 0, (void *)(uintptr_t)data, 0, bytes) : JIM_STORAGE_REFUSED;
+}
+
+JIM_COLD static int32_t iso_storage_close(const jim_storage_service *s, const void *head)
+{
+    (void)s;
+    return jim_isolate_ask(JIM_ASK_STORAGE_CLOSE, 0, (void *)(uintptr_t)head, 0, 0);
 }
 
 /* ---- E272: the sample library for an isolated module: the same requests, through its call's queue of asks ---- */
@@ -903,14 +954,17 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
     if (!g) {
         return; /* never given a table that asks: its queue wasn't written by one */
     }
-    if (ask->op >= JIM_ASK_STORAGE_LIST && ask->op <= JIM_ASK_STORAGE_REMOVE) {
+    if ((ask->op >= JIM_ASK_STORAGE_LIST && ask->op <= JIM_ASK_STORAGE_REMOVE) ||
+        (ask->op >= JIM_ASK_STORAGE_OPEN && ask->op <= JIM_ASK_STORAGE_CLOSE)) {
         uint32_t bytes = 0; /* of the module's memory the request reads or writes */
         if (ask->op == JIM_ASK_STORAGE_LIST) {
             bytes = (uint32_t)sizeof(jim_storage_entry);
-        } else if (ask->op == JIM_ASK_STORAGE_READ) {
+        } else if (ask->op == JIM_ASK_STORAGE_READ || ask->op == JIM_ASK_STORAGE_APPEND) {
             bytes = ask->b < JIM_STORAGE_READ_MAX ? ask->b : JIM_STORAGE_READ_MAX;
         } else if (ask->op == JIM_ASK_STORAGE_WRITE) {
             bytes = ask->b;
+        } else if (ask->op == JIM_ASK_STORAGE_CLOSE && p) {
+            bytes = jim_modstore_head_bytes(); /* the header: as long as open said */
         }
         if (!(caps & JIM_MODFILE_CAP_STORAGE) || !has_storage() || !jim_modstore_id_ok(who->id)) {
             /* not declared, or it was given no table (no storage here, an id that names no folder): its table was
@@ -919,7 +973,9 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         } else if (bytes && !jim_isolate_owns(who, p, bytes)) {
             (void)storage_done(g, JIM_STORAGE_REFUSED); /* not its own memory: nothing read from it or written there */
         } else {
-            (void)storage_do(g, ask->op, ask->text, bytes || ask->op == JIM_ASK_STORAGE_WRITE ? p : 0, ask->a, bytes);
+            const int with_p = bytes || ask->op == JIM_ASK_STORAGE_WRITE;
+            (void)storage_do(g, ask->op, ask->op == JIM_ASK_STORAGE_APPEND || ask->op == JIM_ASK_STORAGE_CLOSE ? 0 : ask->text,
+                             with_p ? p : 0, ask->a, bytes);
         }
         return;
     }
@@ -1104,7 +1160,7 @@ JIM_COLD static given_t *given_for(const jim_module *m)
         g->transport.who = (uint8_t)(1u + (unsigned)(g - given));
         g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0, 0 };
         g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
-                                            storage_remove };
+                                            storage_remove, storage_open, storage_append, storage_close };
         g->samples = (jim_samples){ iso_samples_count, iso_samples_entry, iso_samples_read, iso_samples_indexing,
                                     &g->samples_state };
     }
@@ -1116,6 +1172,10 @@ JIM_COLD void jim_services_forget(const jim_module *m)
     given_t *g = given_of(m);
     if (g) {
         g->m = 0; /* its tables stay as they are until another module takes the set */
+        if (grower == g) { /* issue #78: the file it was writing as it grew, dropped: the old one stays */
+            jim_modstore_drop();
+            grower = 0;
+        }
     }
     for (uint32_t i = 0; i < motion_count; i++) {
         if (motion_given[i] == m) {
@@ -1194,7 +1254,8 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     given_t *own = given_of(m);
     if (own && config->storage) { /* E270: its requests through its call's queue of asks */
         own->storage = (jim_storage_service){ &own->storage_state, iso_storage_list, iso_storage_read,
-                                              iso_storage_write, iso_storage_remove };
+                                              iso_storage_write, iso_storage_remove, iso_storage_open,
+                                              iso_storage_append, iso_storage_close };
     }
     config->samples = own && config->samples ? &own->samples : 0; /* E272: the library, asked the same way */
     if (config->tracks && m->kind == JIM_MODULE_TAPE) { /* E285: the one that writes them: lent in its call's exchange */

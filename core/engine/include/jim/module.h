@@ -805,8 +805,18 @@ typedef struct jim_system_service {
  * `state->done` counts up with `state->result` the answer: 0 or the bytes read, or a negative JIM_STORAGE_* code. Two
  * requests a callback at most. An isolated module asking from anywhere else is answered JIM_STORAGE_NOT_NOW, and a
  * pointer that isn't its own memory JIM_STORAGE_REFUSED. A write replaces the whole file: afterwards the old one or
- * the new, never half (the store's). The owner sees the folder in disk mode and with `jimos ls data/<id>`. */
+ * the new, never half (the store's). The owner sees the folder in disk mode and with `jimos ls data/<id>`.
+ *
+ * A file larger than the module's memory (issue #78: a track rendered as a WAV) is written as it grows: `open` it
+ * with `head_bytes` of header to come (at most JIM_STORAGE_HEAD_MAX), `append` its body a piece at a time (the answer:
+ * how many bytes were taken, at most JIM_STORAGE_READ_MAX a request; 0: the store is busy, offer them again), then
+ * `close` with the header, asked again while it answers 1 (not done yet), until 0 (the file is whole) or a negative
+ * code (it failed: the old file stays). `close` with no header drops it: nothing of it is written. Until it is whole
+ * the old file is the one read. One such file is written at a time in all JimOS: `open` answers JIM_STORAGE_BUSY while
+ * another is (another module's, the album's, a computer's push): ask again later. A module unloaded with one open has
+ * it dropped. */
 #define JIM_STORAGE_NAME_MAX 24u
+#define JIM_STORAGE_HEAD_MAX 512u
 #define JIM_STORAGE_READ_MAX 8192u
 enum {
     JIM_STORAGE_BAD_NAME = -1,  /* not a file name (above) */
@@ -815,6 +825,7 @@ enum {
     JIM_STORAGE_FAILED = -4,    /* the storage refused it (no room on the drive, or for a file that large at once) */
     JIM_STORAGE_NOT_NOW = -5,   /* asked from the audio path or outside idle() and background(), or a third request */
     JIM_STORAGE_REFUSED = -6,   /* an isolated module's pointer isn't its own memory, or it didn't declare storage */
+    JIM_STORAGE_BUSY = -7,      /* open: another file is being written as it grows; ask again later */
 };
 typedef struct jim_storage_entry {
     char name[JIM_STORAGE_NAME_MAX + 1u];
@@ -837,6 +848,10 @@ typedef struct jim_storage_service {
     /* The whole file, replacing the old one: 0 */
     int32_t (*put)(const struct jim_storage_service *s, const char *name, const void *data, uint32_t bytes);
     int32_t (*remove)(const struct jim_storage_service *s, const char *name); /* 0, or JIM_STORAGE_NO_FILE */
+    /* Issue #78: a file written as it grows (above). Null in a core older than it. */
+    int32_t (*open)(const struct jim_storage_service *s, const char *name, uint32_t head_bytes);
+    int32_t (*append)(const struct jim_storage_service *s, const void *data, uint32_t bytes);
+    int32_t (*close)(const struct jim_storage_service *s, const void *head);
 } jim_storage_service;
 static inline int32_t jim_storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
 {
@@ -855,6 +870,19 @@ static inline int32_t jim_storage_write(const jim_storage_service *s, const char
 static inline int32_t jim_storage_remove(const jim_storage_service *s, const char *name)
 {
     return s ? s->remove(s, name) : JIM_STORAGE_REFUSED;
+}
+static inline int32_t jim_storage_open(const jim_storage_service *s, const char *name, uint32_t head_bytes)
+{
+    return s && s->open ? s->open(s, name, head_bytes) : JIM_STORAGE_REFUSED;
+}
+static inline int32_t jim_storage_append(const jim_storage_service *s, const void *data, uint32_t bytes)
+{
+    return s && s->append ? s->append(s, data, bytes) : JIM_STORAGE_REFUSED;
+}
+/* `head` null: the file dropped. */
+static inline int32_t jim_storage_close(const jim_storage_service *s, const void *head)
+{
+    return s && s->close ? s->close(s, head) : JIM_STORAGE_REFUSED;
 }
 
 /* The expression (capability "expression"; ADR 0020, section 3, E283): how a channel's notes are played, the same

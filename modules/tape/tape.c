@@ -36,6 +36,8 @@
  */
 #include "jim/engines/tape.h"
 
+#include <stddef.h>
+
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
 #include "jim/dsp/tick.h"
@@ -263,6 +265,8 @@ typedef struct tape_state {
     /* issue #124: what a computer hears, when settings' "usb out" chooses the tape: track 2p + 1 left and 2p + 2 right
      * on pair p (counted from 1), as many pairs as it takes; or null */
     const jim_usb_out_status *usb_out;
+    /* issue #78: its own folder (capability "storage"), where the stems go; null: none */
+    const jim_storage_service *store;
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -310,8 +314,39 @@ typedef struct window {
     uint32_t final;          /* this pass: pool samples below it will never be written again */
     uint32_t best_d, best_k; /* this pass: the nearest chunk wanted that isn't here */
     uint32_t peaks_at, peaks_gen; /* issue #79: where the kept peaks are; the tables' count when none was missing */
+    uint32_t stems_at;            /* issue #78: the stems' bounce (stems) */
     ask_note pending_note, note[ASKS];
 } window;
+
+/* Issue #78 (the owner, 2026-12-18: "bounce tracks to stems", under settings -> tape): each track rendered whole,
+ * as recorded (no level, no effects: the raw track, from the tape's start so the stems line up), into a WAV in the
+ * tape's own folder, data/org.jimos.tape/track1.wav ... track8.wav, seen in disk mode; an empty track's old one
+ * removed. The tables are copied when it starts, so what is bounced is the tape as it was then, whatever is played,
+ * recorded or edited meanwhile; the pool's room isn't taken back (issue #80) till it ends, so nothing it reads is
+ * recorded over. It reads through the window, wanting the chunk it needs next: at once with the tape stopped, after
+ * everything the head wants while it runs. A piece of STEM_PIECE samples is rendered and handed to the storage, which
+ * writes the file as it grows (jim_storage_open/append/close): main-loop work only. */
+#define STEM_PIECE 4096u /* samples a piece: 8 KB, a request's most */
+#define STEM_HEAD 44u
+#define STEM_WANT_STOPPED 1u
+#define STEM_WANT_RUNNING 100u /* after the head's wants (AHEAD is 53), before the peaks' */
+enum { STEM_IDLE, STEM_OPEN, STEM_BODY, STEM_CLOSE, STEM_REMOVE, STEM_DROP };
+enum { STEMS_READY, STEMS_TRACK1, STEMS_DONE = STEMS_TRACK1 + TRACKS, STEMS_FAILED };
+typedef struct stems {
+    uint8_t phase, track, asked, shown; /* STEM_*; the track; a request out; what the setting shows (STEMS_*) */
+    uint8_t cancel, pad[3];
+    uint32_t seen;      /* the storage's count of answers when the request went out */
+    uint32_t pos, end;  /* tape samples: rendered so far, and the track's end */
+    uint32_t have, at;  /* the piece: its samples, and its bytes taken */
+    uint32_t seg;       /* the segment `pos` is in or before */
+    uint32_t need;      /* the chunk the render waits for (NO_NEED: none) */
+    uint8_t count[TRACKS];
+    seg segs[TRACKS][SEGS];
+    uint8_t head[STEM_HEAD];
+    int16_t piece[STEM_PIECE];
+} stems;
+#define STEMS_BYTES ((uint32_t)sizeof(stems))
+#define NO_NEED 0xFFFFFFFFu
 
 static slot_info *slot_infos(const window *w)
 {
@@ -373,7 +408,8 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     const jim_tracks_service *tr = s->svc;
     const int song = tr && tr->song && tr->fetch && tr->keep && tr->commit && tr->table;
     const uint32_t head = ((uint32_t)sizeof(window) + 31u) & ~31u;
-    const uint32_t fixed = head + 64u + (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u + PEAK_BYTES : 0u);
+    const uint32_t fixed = head + 64u + STEMS_BYTES +
+                           (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u + PEAK_BYTES : 0u);
     uint32_t slots = bulk && bytes > fixed ? (bytes - fixed) / (SLOT_BYTES + (uint32_t)sizeof(slot_info) + 2u) : 0u;
     slots = slots > 0x7FFFu ? 0x7FFFu : slots;
     s->win = 0;
@@ -399,7 +435,11 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     w->table_at = (w->map_at + w->chunks * 2u + 3u) & ~3u;
     w->used_at = w->table_at + (song ? TABLE_MAX : 0u);
     w->peaks_at = w->used_at + (song ? JIM_SONG_CHUNKS / 8u : 0u);
-    w->slots_at = (w->peaks_at + (song ? PEAK_BYTES : 0u) + 31u) & ~31u;
+    w->stems_at = (w->peaks_at + (song ? PEAK_BYTES : 0u) + 3u) & ~3u;
+    w->slots_at = (w->stems_at + STEMS_BYTES + 31u) & ~31u;
+    for (uint32_t i = 0; i < (uint32_t)offsetof(stems, count); i++) { /* issue #78: none running */
+        bulk[w->stems_at + i] = 0;
+    }
     w->song = (uint8_t)song;
     w->phase = song ? W_WAIT : W_RUN;
     s->slot_of = (uint16_t *)(void *)(bulk + w->map_at);
@@ -439,6 +479,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->ts = config->transport;
     s->tracks = config->tracks ? config->tracks->state : 0;
     s->usb_out = config->usb_out ? config->usb_out->state : 0;
+    s->store = config->storage;
     s->shared = s->ts ? s->ts->state : 0;
     s->next_take = 1;
     s->loop_start = 0;
@@ -1630,6 +1671,8 @@ static void set_semis(tape_state *s, int semis)
     s->speed = (int32_t)(((uint32_t)h.step_whole << 16) | (h.step_fraction >> 16));
 }
 
+static JIM_COLD void stems_turned(tape_state *s, unsigned v);
+
 static void handle_event(void *state, const jim_event *e)
 {
     tape_state *s = state;
@@ -1706,6 +1749,8 @@ static void handle_event(void *state, const jim_event *e)
             s->inertia = (uint8_t)(v < INERTIAS ? v : INERTIAS - 1);
         } else if (e->param == 1) {
             s->loop_dub = v ? 1u : 0u;
+        } else if (e->param == 2) {
+            stems_turned(s, v);
         }
     } else if (e->type == JIM_EVENT_TAP && e->param == JIM_PARAM_SHIFT + 1u) {
         s->loop_dub = !s->loop_dub; /* shift + green's click: recording goes on round the loop, or stops at its end */
@@ -2954,16 +2999,26 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 
 /* Its settings (the settings page): how long the reels run down; what the loop's end does to a
  * recording (shift + green's click too). */
+static const char *const stem_names[STEMS_FAILED + 2] = { "ready", "track 1", "track 2", "track 3", "track 4",
+                                                          "track 5", "track 6", "track 7", "track 8", "done", "failed",
+                                                          0 };
 static const jim_setting_info tape_settings[] = {
     { "stop inertia", inertia_names },
     { "loop's end", loop_end_names },
+    { "bounce stems", stem_names }, /* issue #78: white turned starts it; turned back while it runs stops it */
     { 0, 0 },
 };
+
+static stems *stems_of(const tape_state *s)
+{
+    return s->win ? (stems *)(void *)((uint8_t *)s->win + s->win->stems_at) : 0;
+}
 
 static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 {
     const tape_state *s = state;
-    return index == 0 ? s->inertia : index == 1 ? s->loop_dub : 0u;
+    const stems *st = stems_of(s);
+    return index == 0 ? s->inertia : index == 1 ? s->loop_dub : index == 2 && st ? st->shown : 0u;
 }
 
 /* ---- the window: the main loop (E303) ---- */
@@ -3392,8 +3447,9 @@ static JIM_COLD void reclaim_step(tape_state *s)
         s->gen = s->gen + 1u;
         return;
     }
+    const stems *st = stems_of(s);
     if (s->reclaim != RECLAIM_NONE || s->rec_open || s->transport != STOPPED || s->table_gen == s->reclaim_gen ||
-        s->pool_used == 0u) {
+        s->pool_used == 0u || (st && st->phase != STEM_IDLE)) { /* issue #78: a bounce reads the room it would take */
         return;
     }
     if (w->song && (w->pending || w->coming || w->keeping || w->committing || w->dirty ||
@@ -3403,6 +3459,279 @@ static JIM_COLD void reclaim_step(tape_state *s)
     s->reclaim_gen = s->table_gen;
     s->reclaim = RECLAIM_ASKED;
     s->gen = s->gen + 1u;
+}
+
+/* ---- issue #78: the stems ---- */
+
+/* White turned on "bounce stems": started, when nothing runs (the tape stopped, no recording open, nothing being
+ * taken back: the tables copied as they are); stopped, turned back while it runs. */
+static JIM_COLD void stems_turned(tape_state *s, unsigned v)
+{
+    stems *st = stems_of(s);
+    if (!st) {
+        return;
+    }
+    if (st->phase != STEM_IDLE) {
+        st->cancel = v < st->shown; /* turned back: stopped at the next step, the file being written dropped */
+        return;
+    }
+    if (!s->store || s->loading || s->rec_open || s->transport != STOPPED || s->reclaim != RECLAIM_NONE) {
+        st->shown = STEMS_FAILED;
+        return;
+    }
+    for (unsigned t = 0; t < TRACKS; t++) {
+        st->count[t] = s->count[t];
+        for (unsigned i = 0; i < SEGS; i++) {
+            st->segs[t][i] = s->segs[t][i];
+        }
+    }
+    st->track = 0;
+    st->phase = STEM_OPEN;
+    st->asked = st->cancel = 0;
+    st->need = NO_NEED;
+    st->shown = STEMS_TRACK1;
+}
+
+static JIM_COLD void put_u16(uint8_t *o, uint32_t v)
+{
+    o[0] = (uint8_t)v;
+    o[1] = (uint8_t)(v >> 8);
+}
+
+/* The WAV's header: mono, 16-bit, the tape's rate, `samples` long. */
+static JIM_COLD void stem_header(uint8_t *h, uint32_t samples)
+{
+    static const char tags[4][4] = { { 'R', 'I', 'F', 'F' }, { 'W', 'A', 'V', 'E' }, { 'f', 'm', 't', ' ' },
+                                     { 'd', 'a', 't', 'a' } };
+    for (unsigned i = 0; i < 4u; i++) {
+        h[i] = (uint8_t)tags[0][i];
+        h[8u + i] = (uint8_t)tags[1][i];
+        h[12u + i] = (uint8_t)tags[2][i];
+        h[36u + i] = (uint8_t)tags[3][i];
+    }
+    put_u32(h + 4, 36u + samples * 2u);
+    put_u32(h + 16, 16u);
+    put_u16(h + 20, 1u); /* PCM */
+    put_u16(h + 22, 1u); /* mono */
+    put_u32(h + 24, RATE);
+    put_u32(h + 28, RATE * 2u);
+    put_u16(h + 32, 2u);
+    put_u16(h + 34, 16u);
+    put_u32(h + 40, samples * 2u);
+}
+
+/* "track1.wav" ... for the track being bounced. */
+static JIM_COLD void stem_name(char *out, unsigned t)
+{
+    static const char base[] = "track1.wav";
+    for (unsigned i = 0; i < sizeof base; i++) {
+        out[i] = base[i];
+    }
+    out[5] = (char)('1' + t);
+}
+
+/* The next piece of the track, from `pos`: silence where it holds nothing, its samples where it does, till the piece
+ * is full, the track ends or a chunk it needs isn't in the window (`need`: wanted, the piece ends there). */
+static JIM_COLD void stem_render(tape_state *s, stems *st)
+{
+    const unsigned t = st->track;
+    const uint32_t count = st->count[t] < SEGS ? st->count[t] : SEGS;
+    uint32_t n = 0;
+    st->need = NO_NEED;
+    while (n < STEM_PIECE && st->pos < st->end) {
+        while (st->seg < count && seg_end(&st->segs[t][st->seg]) <= st->pos) {
+            st->seg++;
+        }
+        const seg *g = st->seg < count ? &st->segs[t][st->seg] : 0;
+        uint32_t run = STEM_PIECE - n;
+        if (!g || st->pos < g->start) { /* a gap: silence to the next segment */
+            const uint32_t to = g ? g->start : st->end;
+            run = to - st->pos < run ? to - st->pos : run;
+            for (uint32_t i = 0; i < run; i++) {
+                st->piece[n + i] = 0;
+            }
+        } else {
+            const unsigned w = g->wide;
+            const uint32_t q = (uint32_t)(g->rev ? g->base - (int32_t)(st->pos << w) : g->base + (int32_t)(st->pos << w));
+            const int16_t *src = pool_at(s, q);
+            if (!src) {
+                st->need = q >> CHUNK_SHIFT;
+                break;
+            }
+            /* the samples left in this chunk the segment's way */
+            const uint32_t in = q & (CHUNK - 1u);
+            const uint32_t left = g->rev ? (in >> w) + 1u : ((CHUNK - in) + (1u << w) - 1u) >> w;
+            run = left < run ? left : run;
+            run = seg_end(g) - st->pos < run ? seg_end(g) - st->pos : run;
+            for (uint32_t i = 0; i < run; i++) {
+                st->piece[n + i] = g->rev ? src[-(int32_t)(i << w)] : src[i << w];
+            }
+        }
+        st->pos += run;
+        n += run;
+    }
+    st->have = n;
+    st->at = 0;
+}
+
+/* A request to the storage, answered `r` now: JIM_ASKED (carried out after this pass; `seen`: the count of answers
+ * before it), JIM_STORAGE_NOT_NOW (asked again next pass), or a refusal (0). */
+static JIM_COLD int stem_sent(stems *st, int32_t r, uint32_t seen)
+{
+    st->seen = seen;
+    st->asked = r == JIM_ASKED;
+    return r == JIM_ASKED || r == JIM_STORAGE_NOT_NOW;
+}
+
+static JIM_COLD void stem_end(stems *st, uint8_t shown)
+{
+    st->phase = STEM_IDLE;
+    st->asked = st->cancel = 0;
+    st->need = NO_NEED;
+    st->shown = shown;
+}
+
+/* The file being written dropped (the old one stays), then `shown`. */
+static JIM_COLD void stem_drop(tape_state *s, stems *st, uint8_t shown, uint32_t seen)
+{
+    st->phase = STEM_DROP;
+    st->shown = shown;
+    if (!stem_sent(st, jim_storage_close(s->store, 0), seen)) {
+        stem_end(st, shown);
+    }
+}
+
+/* The track's end, and the request that starts its stem: its file opened, or (an empty track) its old one removed. */
+static JIM_COLD void stem_begin(tape_state *s, stems *st, uint32_t seen)
+{
+    char name[12];
+    stem_name(name, st->track);
+    st->end = 0;
+    for (uint32_t i = 0; i < st->count[st->track] && i < SEGS; i++) {
+        const uint32_t e = seg_end(&st->segs[st->track][i]);
+        st->end = e > st->end ? e : st->end;
+    }
+    st->pos = st->seg = 0;
+    st->have = st->at = 0;
+    st->phase = st->end ? STEM_OPEN : STEM_REMOVE;
+    const int32_t r = st->end ? jim_storage_open(s->store, name, STEM_HEAD) : jim_storage_remove(s->store, name);
+    if (!stem_sent(st, r, seen)) {
+        stem_end(st, STEMS_FAILED);
+    }
+}
+
+/* Every main-loop pass while it runs: the chunk it waits for wanted (after wants()), then the last answer taken and
+ * the next request made: one at a time. */
+static JIM_COLD void stems_step(tape_state *s)
+{
+    stems *st = stems_of(s);
+    if (!st || st->phase == STEM_IDLE) {
+        return;
+    }
+    if (!s->store) {
+        stem_end(st, STEMS_FAILED);
+        return;
+    }
+    if (st->need != NO_NEED && s->win->song) {
+        const uint32_t d = s->transport == STOPPED ? STEM_WANT_STOPPED : STEM_WANT_RUNNING;
+        want_chunk(s, st->need, d);
+        want_chunk(s, st->need + 1u, d + 1u);
+    }
+    const jim_storage_status *ss = s->store->state;
+    int answered = 0;
+    int32_t r = 0;
+    if (st->asked) {
+        if (ss->done == st->seen) {
+            return; /* not carried out yet */
+        }
+        st->asked = 0;
+        answered = 1;
+        r = ss->result;
+    }
+    const uint32_t seen = ss->done;
+    if (st->phase == STEM_DROP) {
+        if (answered) {
+            stem_end(st, st->shown);
+        } else if (!stem_sent(st, jim_storage_close(s->store, 0), seen)) {
+            stem_end(st, st->shown);
+        }
+        return;
+    }
+    if (st->cancel) { /* turned back */
+        if (st->phase == STEM_BODY || st->phase == STEM_CLOSE || (st->phase == STEM_OPEN && answered && r == 0)) {
+            stem_drop(s, st, STEMS_READY, seen);
+        } else {
+            stem_end(st, STEMS_READY);
+        }
+        return;
+    }
+    switch (st->phase) {
+    case STEM_OPEN:
+        if (!answered || r == JIM_STORAGE_BUSY || r == JIM_STORAGE_NOT_READY) {
+            stem_begin(s, st, seen); /* (again: another file is being written, or the storage isn't there yet) */
+            return;
+        }
+        if (r != 0) {
+            stem_end(st, STEMS_FAILED);
+            return;
+        }
+        st->phase = STEM_BODY;
+        break;
+    case STEM_REMOVE:
+        if (!answered) {
+            stem_begin(s, st, seen);
+            return;
+        }
+        break; /* removed, or there was none */
+    case STEM_BODY:
+        if (answered && r < 0) {
+            stem_drop(s, st, STEMS_FAILED, seen);
+            return;
+        }
+        st->at += answered ? (uint32_t)r : 0u;
+        break;
+    default: /* STEM_CLOSE */
+        if (answered && r < 0) {
+            stem_end(st, STEMS_FAILED);
+            return;
+        }
+        if (!answered || r == 1) { /* not done yet */
+            if (!stem_sent(st, jim_storage_close(s->store, st->head), seen)) {
+                stem_end(st, STEMS_FAILED);
+            }
+            return;
+        }
+        break;
+    }
+    if (st->phase == STEM_BODY) {
+        if (st->at >= st->have * 2u && st->pos < st->end) {
+            stem_render(s, st);
+        }
+        if (st->at < st->have * 2u) {
+            if (!stem_sent(st, jim_storage_append(s->store, (const uint8_t *)st->piece + st->at, st->have * 2u - st->at),
+                           seen)) {
+                stem_drop(s, st, STEMS_FAILED, seen);
+            }
+            return;
+        }
+        if (st->pos < st->end) {
+            return; /* waiting for a chunk */
+        }
+        stem_header(st->head, st->end);
+        st->phase = STEM_CLOSE;
+        if (!stem_sent(st, jim_storage_close(s->store, st->head), seen)) {
+            stem_end(st, STEMS_FAILED);
+        }
+        return;
+    }
+    /* this track's stem written (or its old one removed): the next */
+    if (st->track + 1u >= TRACKS) {
+        stem_end(st, STEMS_DONE);
+        return;
+    }
+    st->track++;
+    st->shown = (uint8_t)(STEMS_TRACK1 + st->track);
+    stem_begin(s, st, seen);
 }
 
 /* Every main-loop pass (E303): what the storage answered; then one request at most: the chunk the head is about to
@@ -3419,6 +3748,7 @@ static JIM_COLD void background(void *state)
     }
     if (!w->song) {
         reclaim_step(s); /* issue #80: every chunk has its slot, nothing to keep */
+        stems_step(s);
         return;
     }
     const jim_tracks_song *song = s->svc->song;
@@ -3461,6 +3791,7 @@ static JIM_COLD void background(void *state)
     const uint32_t fade = FADE << s->rec_wide; /* E353: a pair's last FADE frames are twice the pool samples */
     w->final = closed ? top : top > fade ? top - fade : 0u;
     wants(s, top);
+    stems_step(s); /* issue #78: the chunk the stems wait for wanted too */
     if (w->pending) {
         return;
     }

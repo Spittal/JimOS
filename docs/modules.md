@@ -619,7 +619,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
 | `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
-| `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
+| `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`, and `_open`, `_append`, `_close` for a file larger than your memory: your own folder, `data/<your id>/` |
 | `config->expression` | `expression` | `serial`, `channel`, `count`, `setting[]`: your channel's expression | `jim_expression_set(style, setting, value)` |
 | `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer; `stereo`: the linked pairs | the multitrack's: `link` (its stereo pairs) and the song's |
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory; `name`, `named`: a name typed in the core's entry, or a recording read back's (E360, E362); `frames`, `given`: the length of the recording in storage, when the core gives it | `jim_album_name`: the core's entry, lent; `jim_album_tell`: your name, for the WAV |
@@ -970,7 +970,15 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   `state->free_bytes` what the storage has left. A full storage answers `JIM_STORAGE_FAILED`.
 - A read gives at most 8192 bytes: ask again from where it ended. A write replaces the whole file, from your own
   memory, in one request: after a power cut you have the old one or the new, never half. So a file is as big as the
-  buffer you can hold it in; writing a file in pieces isn't built.
+  buffer you can hold it in.
+- **A file larger than your memory** (issue #78; the tape's stems): written as it grows. `jim_storage_open(files,
+  name, head_bytes)` (a header of at most `JIM_STORAGE_HEAD_MAX` bytes to come, written last, when you know its
+  sizes), then `jim_storage_append(files, data, bytes)` a piece at a time (the answer: the bytes taken, at most 8192;
+  0: the storage is busy, offer them again), then `jim_storage_close(files, head)` until it answers 0 (1: not done
+  yet, ask again; negative: it failed and the old file stays). `jim_storage_close(files, 0)` drops it. Until it is
+  whole, the old file is the one read. One such file is written at a time in all JimOS: `open` answers
+  `JIM_STORAGE_BUSY` while another is (another module's, the album's, a push from a computer), so ask again later.
+  Unloaded with one open, yours is dropped.
 - **Where from:** `idle()` or `background()` only (the main loop's top). Never `process()`; `init`, `handle_event` and
   drawing are answered `JIM_STORAGE_NOT_NOW` when you run isolated. Note what to save and ask at your next
   `background()`.
@@ -979,8 +987,8 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   memory, then `state->done` counts up and `state->result` is the answer: 0, the bytes read, or a negative
   `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the disk, ask again later;
   `_NO_FILE`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
-  taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. No module of the tree uses it:
-  `tests/test_services.c` shows every request and its answer.
+  taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. The tape uses it for its
+  stems (modules/tape/tape.c, "the stems"); `tests/test_services.c` shows every request and its answer.
 - Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
   (the ration E270 built is gone with the other limits): it is yours to get right.
 

@@ -274,6 +274,18 @@
     ],
     "modules/stack/stack.c capability": [
       "jim_os_capability_name"
+    ],
+    "core/engine/include/jim/module.h open": [
+      "core/os/src/services.c:storage_open",
+      "core/os/src/services.c:iso_storage_open"
+    ],
+    "core/engine/include/jim/module.h append": [
+      "core/os/src/services.c:storage_append",
+      "core/os/src/services.c:iso_storage_append"
+    ],
+    "core/engine/include/jim/module.h close": [
+      "core/os/src/services.c:storage_close",
+      "core/os/src/services.c:iso_storage_close"
     ]
   },
   "unreached": {
@@ -323,7 +335,10 @@
     "core/engine/include/jim/module.h set": "ADR 0020's time-set service (E278) and expression service (E283), both with a member `set` (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only posts the request to the reducer",
     "core/engine/include/jim/module.h name": "ADR 0020's album service, the album's name (E360; the inline helper in jim/module.h): a privileged recorder's table or an isolated one's (services.c); each only notes the ask, the shell opens the entry in the main loop",
     "core/engine/include/jim/module.h tell": "ADR 0020's album service, the recorder's name for the WAV (E362; the inline helper in jim/module.h): a privileged recorder's table or an isolated one's (services.c); each only copies the name (cleaned), the main loop writes it into the recording",
-    "modules/stack/stack.c capability": "E271, E288: a capability bit's name, for a utility that lists what is installed (services.c gives it; the core's constants)"
+    "modules/stack/stack.c capability": "E271, E288: a capability bit's name, for a utility that lists what is installed (services.c gives it; the core's constants)",
+    "core/engine/include/jim/module.h open": "Issue #78: the storage service's file written as it grows (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h append": "Issue #78: the storage service's file written as it grows (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h close": "Issue #78: the storage service's file written as it grows (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call"
   },
   "services": {
     "write": [
@@ -474,6 +489,18 @@
     "send": [
       "core/os/src/services.c:midi_send",
       "core/os/src/services.c:iso_midi_send"
+    ],
+    "open": [
+      "core/os/src/services.c:storage_open",
+      "core/os/src/services.c:iso_storage_open"
+    ],
+    "append": [
+      "core/os/src/services.c:storage_append",
+      "core/os/src/services.c:iso_storage_append"
+    ],
+    "close": [
+      "core/os/src/services.c:storage_close",
+      "core/os/src/services.c:iso_storage_close"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them.",

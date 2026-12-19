@@ -147,8 +147,67 @@ void jim_hal_disk_info(jim_disk_info *out)
     out->state = hal_disk;
 }
 
+/* Issue #78: the platform's stream, one at a time: a part of 1000 bytes a call at most, done at its second end */
+static struct {
+    int open, ends, aborts;
+    char path[JIM_STORE_PATH_MAX + 1u];
+    uint32_t head, bytes;
+    uint8_t body[KEPT];
+} stream;
+
+int jim_hal_store_stream_begin(const char *p, uint32_t head_bytes)
+{
+    if (stream.open) {
+        return -1;
+    }
+    stream.open = 1;
+    stream.ends = 0;
+    jim_str_copy(stream.path, sizeof stream.path, p);
+    stream.head = head_bytes;
+    stream.bytes = 0;
+    return 0;
+}
+
+int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes)
+{
+    if (handle != 0 || !stream.open) {
+        return -1;
+    }
+    const uint32_t n = bytes < 1000u ? bytes : 1000u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (stream.bytes + i < KEPT) {
+            stream.body[stream.bytes + i] = ((const uint8_t *)data)[i];
+        }
+    }
+    stream.bytes += n;
+    return (int32_t)n;
+}
+
+int jim_hal_store_stream_end(int handle, const void *head)
+{
+    if (handle != 0 || !stream.open) {
+        return -1;
+    }
+    if (stream.ends++ == 0) {
+        return 1;
+    }
+    (void)head;
+    put(stream.path, stream.body, stream.head + stream.bytes, 0);
+    stream.open = 0;
+    return 0;
+}
+
+void jim_hal_store_stream_abort(int handle)
+{
+    if (handle == 0 && stream.open) {
+        stream.open = 0;
+        stream.aborts++;
+    }
+}
+
 static void fresh(void)
 {
+    stream = (__typeof__(stream)){ 0 };
     for (unsigned i = 0; i < FILES; i++) {
         files[i].path[0] = 0;
     }
@@ -330,11 +389,53 @@ static void failures_are_codes(void)
     CHECK_EQ_I(jim_modstore_list(ID, 0, 0, &status), JIM_STORAGE_REFUSED);
 }
 
+/* Issue #78: a file written as it grows, in the folder's own place; one at a time; dropped, nothing written */
+static void a_file_grows(void)
+{
+    fresh();
+    status_fresh();
+    CHECK_EQ_I(jim_modstore_append(block, 10), JIM_STORAGE_REFUSED); /* none open */
+    CHECK_EQ_I(jim_modstore_open(ID, "../x", 44), JIM_STORAGE_BAD_NAME);
+    CHECK_EQ_I(jim_modstore_open(ID, "track1.wav", JIM_STORAGE_HEAD_MAX + 1u), JIM_STORAGE_REFUSED);
+    CHECK_EQ_I(jim_modstore_open(ID, "track1.wav", 44), 0);
+    CHECK(jim_str_equal(stream.path, "data/com.example.notes/track1.wav"));
+    CHECK_EQ_I(jim_modstore_head_bytes(), 44);
+    CHECK_EQ_I(jim_modstore_open(ID, "track2.wav", 44), JIM_STORAGE_BUSY);
+    for (uint32_t i = 0; i < 9000u; i++) {
+        block[i] = (uint8_t)i;
+    }
+    CHECK_EQ_I(jim_modstore_append(block, 9000), JIM_STORAGE_READ_MAX); /* bounded; the platform's parts taken */
+    CHECK_EQ_I(stream.bytes, JIM_STORAGE_READ_MAX);
+    CHECK_EQ_I(jim_modstore_close(ID, block, &status), 1); /* not done yet */
+    CHECK_EQ_I(find_file("data/com.example.notes/track1.wav"), -1);
+    CHECK_EQ_I(jim_modstore_close(ID, block, &status), 0);
+    CHECK(find_file("data/com.example.notes/track1.wav") >= 0);
+    CHECK_EQ_I(jim_modstore_head_bytes(), 0);
+    CHECK_EQ_I(jim_modstore_close(ID, block, &status), JIM_STORAGE_REFUSED); /* none open */
+    /* dropped: nothing written */
+    CHECK_EQ_I(jim_modstore_open(ID, "track2.wav", 44), 0);
+    CHECK_EQ_I(jim_modstore_close(ID, 0, &status), 0);
+    CHECK_EQ_I(stream.aborts, 1);
+    CHECK_EQ_I(find_file("data/com.example.notes/track2.wav"), -1);
+    /* another file streaming (the album's, a push): busy; and not with a computer holding the files */
+    stream.open = 1;
+    CHECK_EQ_I(jim_modstore_open(ID, "track2.wav", 44), JIM_STORAGE_BUSY);
+    stream.open = 0;
+    hal_disk = JIM_DISK_MODE_ON;
+    CHECK_EQ_I(jim_modstore_open(ID, "track2.wav", 44), JIM_STORAGE_NOT_READY);
+    hal_disk = JIM_DISK_MODE_OFF;
+    CHECK_EQ_I(jim_modstore_open(ID, "track2.wav", 44), 0);
+    jim_modstore_drop();
+    CHECK_EQ_I(stream.aborts, 2);
+    CHECK_EQ_I(jim_modstore_append(block, 10), JIM_STORAGE_REFUSED);
+}
+
 int main(void)
 {
     RUN(a_file_written_read_listed_and_removed);
     RUN_HOST(names_that_would_escape_are_refused);
     RUN_HOST(no_limit_but_the_store);
     RUN_HOST(failures_are_codes);
+    RUN_HOST(a_file_grows);
     return test_summary();
 }

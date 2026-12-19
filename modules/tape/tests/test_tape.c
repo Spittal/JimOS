@@ -38,6 +38,7 @@ static void input(uint32_t i, int32_t v)
 }
 
 static const jim_clock *use_clock; /* the next start() gives the core's state with this clock, or none */
+static const jim_storage_service *use_store; /* issue #78: the next start() gives the tape this folder, or none */
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
 static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
@@ -69,7 +70,8 @@ static void start(void)
     lent.stereo = 0;
     lent.lent = 0; /* no mixer: the tape sums its tracks */
     const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
-                                       .transport = use_clock ? jim_host_transport_alone(use_clock) : 0, .tracks = &lent_service };
+                                       .transport = use_clock ? jim_host_transport_alone(use_clock) : 0, .tracks = &lent_service,
+                                       .storage = use_store };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -528,6 +530,257 @@ static void test_punch_round_the_loop(void)
 }
 
 /* The settings (the settings page): stop inertia off stops at once; the loop's end; both kept. */
+
+/* ---- issue #78: the stems, into a folder that checks every sample as it comes ---- */
+
+static jim_storage_status f_state;
+static struct {
+    int open, busy_once, removes, closes, drops, opens;
+    unsigned track;              /* the file open: track1.wav -> 0 */
+    uint32_t bytes, wrong, nonzero, take_most; /* body bytes taken; samples not as expected; and not silent */
+    uint8_t low;                 /* a sample's first byte, its second still to come */
+    uint32_t whole[JIM_TAPE_TRACKS]; /* a file made whole: its samples (0: none) */
+    uint8_t head[44];
+} f;
+static int32_t (*f_expect)(unsigned track, uint32_t i); /* what sample i of a track's stem must be */
+
+static int32_t f_done(int32_t r)
+{
+    f_state.result = r;
+    f_state.done++;
+    return JIM_ASKED;
+}
+
+static int32_t f_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
+{
+    (void)s;
+    (void)index;
+    (void)out;
+    return f_done(JIM_STORAGE_NO_FILE);
+}
+
+static int32_t f_get(const jim_storage_service *s, const char *name, uint32_t offset, void *into, uint32_t max)
+{
+    (void)s;
+    (void)name;
+    (void)offset;
+    (void)into;
+    (void)max;
+    return f_done(JIM_STORAGE_NO_FILE);
+}
+
+static int32_t f_put(const jim_storage_service *s, const char *name, const void *data, uint32_t bytes)
+{
+    (void)s;
+    (void)name;
+    (void)data;
+    (void)bytes;
+    return f_done(0);
+}
+
+static unsigned f_track_of(const char *name)
+{
+    return name[0] == 't' && name[1] == 'r' && name[2] == 'a' && name[3] == 'c' && name[4] == 'k' && name[5] >= '1' && name[5] <= '8' && jim_str_equal(name + 6, ".wav")
+               ? (unsigned)(name[5] - '1') : 99u;
+}
+
+static int32_t f_remove(const jim_storage_service *s, const char *name)
+{
+    (void)s;
+    const unsigned t = f_track_of(name);
+    f.removes++;
+    if (t < JIM_TAPE_TRACKS) {
+        f.whole[t] = 0;
+    }
+    return f_done(t < JIM_TAPE_TRACKS ? 0 : JIM_STORAGE_NO_FILE);
+}
+
+static int32_t f_open(const jim_storage_service *s, const char *name, uint32_t head_bytes)
+{
+    (void)s;
+    if (f.busy_once) { /* another file being written: asked again */
+        f.busy_once = 0;
+        return f_done(JIM_STORAGE_BUSY);
+    }
+    const unsigned t = f_track_of(name);
+    if (f.open || t >= JIM_TAPE_TRACKS || head_bytes != 44u) {
+        return f_done(JIM_STORAGE_REFUSED);
+    }
+    f.open = 1;
+    f.opens++;
+    f.track = t;
+    f.bytes = 0;
+    return f_done(0);
+}
+
+static int32_t f_append(const jim_storage_service *s, const void *data, uint32_t bytes)
+{
+    (void)s;
+    if (!f.open) {
+        return f_done(JIM_STORAGE_REFUSED);
+    }
+    const uint8_t *d = data;
+    const uint32_t n = bytes < f.take_most ? bytes : f.take_most; /* takes some, as a busy store does */
+    for (uint32_t i = 0; i < n; i++, f.bytes++) {
+        if (!(f.bytes & 1u)) {
+            f.low = d[i];
+            continue;
+        }
+        const int32_t v = (int16_t)(uint16_t)(f.low | (uint32_t)d[i] << 8);
+        const int32_t want = f_expect ? f_expect(f.track, f.bytes >> 1) : v;
+        f.nonzero += v != 0;
+        if (v != want && f.wrong++ < 3u) {
+            test_print("    track ");
+            test_print_int((int32_t)f.track + 1);
+            test_print(" sample ");
+            test_print_int((int32_t)(f.bytes >> 1));
+            test_print(": ");
+            test_print_int(v);
+            test_print(" (wanted ");
+            test_print_int(want);
+            test_print(")\n");
+        }
+    }
+    return f_done((int32_t)n);
+}
+
+static uint32_t f_u32(const uint8_t *b)
+{
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static int32_t f_close(const jim_storage_service *s, const void *head)
+{
+    (void)s;
+    if (!f.open) {
+        return f_done(JIM_STORAGE_REFUSED);
+    }
+    if (!head) {
+        f.open = 0;
+        f.drops++;
+        return f_done(0);
+    }
+    if (f.closes++ % 2u == 0u) {
+        return f_done(1); /* not done yet: asked again */
+    }
+    const uint8_t *h = head;
+    for (unsigned i = 0; i < 44u; i++) {
+        f.head[i] = h[i];
+    }
+    f.open = 0;
+    f.whole[f.track] = f_u32(h + 40) == f.bytes && f_u32(h + 4) == 36u + f.bytes ? f.bytes / 2u : 0xFFFFFFFFu;
+    return f_done(0);
+}
+
+static const jim_storage_service f_store = { &f_state, f_list, f_get, f_put, f_remove, f_open, f_append, f_close };
+
+static void f_reset(void)
+{
+    f = (__typeof__(f)){ 0 };
+    f.take_most = 3001u; /* an odd count: a sample split between two requests */
+    f_state = (jim_storage_status){ 0 };
+    f_expect = 0;
+}
+
+static void stems_go(void)
+{
+    send(JIM_EVENT_SETTING, 2, 0, 0, 1);
+}
+
+static uint32_t stems_shown(void)
+{
+    return jim_engine_tape.setting(state, 2);
+}
+
+/* Track 1's stem: forwards()'s 1000 samples; track 2's: 300 of silence, then its take of 500. */
+static uint32_t t2_first;
+static int32_t two_tracks(unsigned track, uint32_t i)
+{
+    if (track == 0u) {
+        return forwards(i);
+    }
+    return i < 300u ? 0 : faded((int32_t)((t2_first + i - 300u) & 0x3FFFu), i - 300u, 500u);
+}
+
+static void test_stems_bounced(void)
+{
+    f_reset();
+    use_store = &f_store;
+    start();
+    use_store = 0;
+    send(JIM_EVENT_SETTING, 0, 0, 0, 0); /* stops at once: track 2's take where the head stops */
+    record(1000);
+    press(JIM_MKEY_T2, 0);
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    run(300, 0);
+    press(JIM_MKEY_STOP, 0);
+    t2_first = (uint32_t)ramp;
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(500, 1);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    f_expect = two_tracks;
+    f.busy_once = 1;
+    CHECK_EQ_I(stems_shown(), 0); /* "ready" */
+    stems_go();
+    CHECK_EQ_I(stems_shown(), 1); /* track 1 */
+    for (int i = 0; i < 400 && stems_shown() != 9u; i++) {
+        idle_passes();
+    }
+    CHECK_EQ_I(stems_shown(), 9); /* done */
+    CHECK_EQ_I(f.wrong, 0);
+    CHECK_EQ_I(f.whole[0], 1000);
+    CHECK_EQ_I(f.whole[1], 800);
+    CHECK_EQ_I(f.opens, 2);
+    CHECK_EQ_I(f.removes, 6); /* the empty tracks' old stems */
+    CHECK(f.nonzero > 1000u);
+    CHECK(!f.open);
+    CHECK_EQ_I(f_u32(f.head + 24), 44100);
+    CHECK(f.head[22] == 1u && f.head[34] == 16u);
+}
+
+/* Turned back while it runs: the file being written dropped, the setting ready again; started while the tape plays:
+ * refused. */
+static void test_stems_stopped(void)
+{
+    f_reset();
+    use_store = &f_store;
+    start();
+    use_store = 0;
+    record(1000);
+    f.take_most = 2u;
+    stems_go();
+    idle_passes();
+    idle_passes();
+    CHECK(f.open);
+    send(JIM_EVENT_SETTING, 2, 0, 0, 0); /* turned back */
+    idle_passes();
+    idle_passes();
+    CHECK(!f.open);
+    CHECK_EQ_I(f.drops, 1);
+    CHECK_EQ_I(stems_shown(), 0);
+    CHECK_EQ_I(f.whole[0], 0);
+    press(JIM_MKEY_PLAY, 0);
+    stems_go();
+    CHECK_EQ_I(stems_shown(), 10); /* failed: the tape runs */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    f.take_most = 3001u;
+    stems_go();
+    for (int i = 0; i < 400 && stems_shown() != 9u; i++) {
+        idle_passes();
+    }
+    CHECK_EQ_I(stems_shown(), 9);
+    CHECK_EQ_I(f.whole[0], 1000);
+    /* no folder: refused */
+    start();
+    stems_go();
+    CHECK_EQ_I(stems_shown(), 10);
+}
+
 static void test_settings(void)
 {
     start();
@@ -1424,9 +1677,10 @@ static void (*check_right)(uint32_t frame, int32_t sample); /* E353: song_run ca
 #define S_SLOTS 6u
 static uint8_t s_disk[S_CHUNKS][S_CHUNK], s_have[S_CHUNKS], s_table[JIM_SONG_TABLE_MAX];
 static uint32_t s_table_bytes, s_keeps, s_fetches, s_commits, s_removed;
-/* (the tape's own: its map, table, chunks in use, issue #79's kept peaks (32 KB and a bit a chunk); then its slots) */
+/* (the tape's own: its map, table, chunks in use, issue #79's kept peaks (32 KB and a bit a chunk), issue #78's
+ * stems (12.4 KB); then its slots) */
 static _Alignas(32) uint8_t s_bulk[(JIM_SONG_CHUNKS * 2u + 8192u + JIM_SONG_CHUNKS / 8u + 4096u + 32768u + 256u) +
-                                   S_SLOTS * (S_CHUNK + 16u)];
+                                   12544u + S_SLOTS * (S_CHUNK + 16u)];
 static jim_tracks_song s_song;
 static struct {
     uint8_t op, urgent;
@@ -1561,7 +1815,7 @@ static void song_start(int wipe)
     lent.stereo = 0;
     lent.lent = 0;
     const jim_module_config config = { .max_frames = BLOCK, .bulk = s_bulk, .bulk_bytes = sizeof s_bulk,
-                                       .tracks = &song_service };
+                                       .tracks = &song_service, .storage = use_store };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX };
@@ -1746,6 +2000,38 @@ static void test_song_peaks_out_of_the_window(void)
 /* Twenty seconds recorded through a memory of nine: every chunk reaches the storage as it fills, then the table;
  * back at the start it plays, sample for sample; wound on to somewhere in the middle, it is there; and after a
  * restart (the module started again on the same storage, its memory full of something else) the tape is as it was. */
+
+/* Issue #78: a take longer than the memory bounced: every chunk fetched for it, while the tape stands. */
+static int32_t song_take(unsigned track, uint32_t i)
+{
+    return track == 0u ? take_at_pos(i) : 0;
+}
+
+static void test_song_stems(void)
+{
+    f_reset();
+    use_store = &f_store;
+    song_start(1);
+    use_store = 0;
+    song_settle();
+    heard.first = 1;
+    heard.len = 20u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    song_settle();
+    f_expect = song_take;
+    f.take_most = 8192u;
+    stems_go();
+    for (uint32_t i = 0; i < 400000u && stems_shown() != 9u; i++) {
+        song_run(BLOCK, 0, 0);
+        pass();
+    }
+    CHECK_EQ_I(stems_shown(), 9);
+    CHECK_EQ_I(f.wrong, 0);
+    CHECK_EQ_I(f.whole[0], 20u * 44100u);
+    CHECK(f.nonzero > 19u * 44100u);
+}
+
 static void test_song_longer_than_the_memory(void)
 {
     song_start(1);
@@ -2115,6 +2401,8 @@ int main(void)
     RUN(test_shift_arrows_and_stop_twice);
     RUN(test_punch_round_the_loop);
     RUN(test_settings);
+    RUN(test_stems_bounced);
+    RUN(test_stems_stopped);
     RUN(test_tracks_and_zoom);
     RUN(test_bounce_meter);
     RUN(test_cue);
@@ -2140,6 +2428,7 @@ int main(void)
     RUN(test_stereo_pairs_saved);
 #if defined(JIM_TEST_HOST)
     RUN(test_song_longer_than_the_memory);
+    RUN(test_song_stems);
     RUN(test_song_erased_room_recorded_again);
     RUN(test_song_peaks_out_of_the_window);
     RUN(test_song_overdub_across_chunks);

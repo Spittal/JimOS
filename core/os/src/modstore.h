@@ -19,6 +19,14 @@ int32_t jim_modstore_read(const char *id, const char *name, uint32_t offset, voi
 int32_t jim_modstore_write(const char *id, const char *name, const void *data, uint32_t bytes,
                            jim_storage_status *status);
 int32_t jim_modstore_remove(const char *id, const char *name, jim_storage_status *status);
+/* Issue #78: the file of `id`'s folder written as it grows (jim_storage_service's open, append, close): one at a time
+ * in all JimOS. `close` with `head` null drops it. `jim_modstore_drop`: the open one dropped, whoever's (its module
+ * unloaded). */
+int32_t jim_modstore_open(const char *id, const char *name, uint32_t head_bytes);
+int32_t jim_modstore_append(const void *data, uint32_t bytes);
+int32_t jim_modstore_close(const char *id, const void *head, jim_storage_status *status);
+uint32_t jim_modstore_head_bytes(void); /* the open file's header's bytes (0: none open) */
+void jim_modstore_drop(void);
 /* 1 if `id` may name a folder: 1 to 64 characters of a-z, 0-9, '.', '_' and '-', not starting with '.'. */
 int jim_modstore_id_ok(const char *id);
 

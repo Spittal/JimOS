@@ -165,6 +165,7 @@ static struct {
     uint32_t await_mark;
     int load;              /* the audio's load as the bottom bar's meter shows it (per mille; -1 none), a second's */
     uint32_t next_battery; /* ms */
+    uint32_t next_setting, settings_seen; /* issue #78: when to look at the module row's settings again; what they were */
     uint32_t signals_seen; /* ADR 0017: the signals' revision as last drawn */
 } os;
 
@@ -1463,6 +1464,25 @@ static unsigned settings_of(const jim_module *m)
         n++;
     }
     return n;
+}
+
+/* Issue #78: what the module row on screen shows of its settings (each one's choice), folded into a number: a setting
+ * may change by itself (the tape's "bounce stems" says which track it is on), and the page follows. 0: no module's row. */
+static uint32_t settings_shown(void)
+{
+    jim_unit units[8];
+    const unsigned modules = setting_modules(units, 8u);
+    if (!os.settings || os.setting < SETTINGS || (unsigned)(os.setting - SETTINGS) >= modules) {
+        return 0;
+    }
+    const jim_unit unit = units[os.setting - SETTINGS];
+    const jim_module *m = jim_os_slot_module(unit, 0);
+    const void *st = jim_audio_slot_state(unit, 0);
+    uint32_t h = 1;
+    for (unsigned i = 0; m && st && i < settings_of(m); i++) {
+        h = h * 31u + jim_module_call_setting(m, st, i) + 1u;
+    }
+    return h;
 }
 
 static unsigned choices_of(const char *const *choices)
@@ -3523,6 +3543,12 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= a[i] != b[i];
         }
         os.last_input = now_ms; /* no screensaver over it */
+    }
+    if (os.settings && !storage.open && !os.asleep && (int32_t)(now_ms - os.next_setting) >= 0) {
+        os.next_setting = now_ms + 100u; /* issue #78: a module's settings changing by themselves, followed */
+        const uint32_t h = settings_shown();
+        os.dirty |= h != os.settings_seen;
+        os.settings_seen = h;
     }
     if (os.settings && storage.open && !os.asleep && (int32_t)(now_ms - storage.next) >= 0) {
         storage_refresh(0); /* "reading storage" until the platform's is ready, then its numbers as they change */
