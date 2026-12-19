@@ -371,6 +371,62 @@ static void test_edits(void)
     CHECK(note_is("tape.takes", "0"));
 }
 
+/* Issue #80: the pool's room under erased sound is recorded into again. The memory holds two chunks (about 3 s): 2 s
+ * recorded, erased, and 2 s more fit only if the pool's top came back down. */
+static uint32_t reclaim_first; /* the ramp's value the take checked begins with */
+static int32_t from_ramp(uint32_t frame)
+{
+    return frame < 2u * 44100u ? faded((int32_t)((reclaim_first + frame) & 0x3FFFu), frame, 2u * 44100u) : 0;
+}
+
+static void idle_passes(void) /* main-loop passes, the audio path between them, the tape stopped */
+{
+    for (int i = 0; i < 4; i++) {
+        jim_engine_tape.background(state);
+        run(BLOCK, 0);
+    }
+}
+
+static void erase(jim_module_key track)
+{
+    send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
+    press(JIM_MKEY_STOP, 1);
+    press(track, 0);
+}
+
+static void test_erased_room_recorded_again(void)
+{
+    start();
+    record(2u * 44100u);
+    erase(JIM_MKEY_T1);
+    CHECK(note_is("tape.takes", "0"));
+    idle_passes();
+    to_start();
+    reclaim_first = (uint32_t)ramp;
+    record(2u * 44100u);
+    CHECK(note_is("tape.say", "none"));
+    CHECK(plays_back(2u * 44100u + 100u, from_ramp));
+}
+
+/* Only what no take uses: track 1's second of sound stays, and a take on track 2 recorded, erased and recorded again
+ * goes after it (the pool's top comes down to the chunk's edge past track 1's sound, not below it). */
+static void test_reclaim_keeps_what_is_used(void)
+{
+    start();
+    record(44100); /* track 1: pool 0 to 44,100 */
+    press(JIM_MKEY_T2, 0);
+    to_start();
+    record(44100); /* track 2: pool 44,100 to 88,200 */
+    erase(JIM_MKEY_T2);
+    idle_passes();
+    press(JIM_MKEY_T2, 0);
+    to_start();
+    record(44100); /* from 65,536: into the second chunk, not over track 1 */
+    CHECK(note_is("tape.say", "none"));
+    erase(JIM_MKEY_T2);
+    CHECK(plays_back(44100u + 100u, forwards_long));
+}
+
 /* Recording round a loop (the owner, 2026-12-04): the loop's end ends the take and the tape plays on round it; with
  * shift + green's click, overdub on every pass (the OP-1's way). */
 static void test_loop_recording(void)
@@ -1629,6 +1685,29 @@ static void play_from_start(uint32_t frames)
     press(JIM_MKEY_STOP, 0);
 }
 
+/* Issue #80, with a song: 2 s recorded (chunks 0 and 1), erased, kept; recorded again, it goes to chunks 0 and 1 (not
+ * 1 to 3: the pool's top came down once the storage had the erase), and plays back as recorded. */
+static void test_song_erased_room_recorded_again(void)
+{
+    song_start(1);
+    song_settle();
+    song_record(2u * 44100u);
+    song_settle();
+    erase(JIM_MKEY_T1);
+    song_settle(); /* the erase kept, then the reclaim */
+    to_start();
+    heard.first = (uint32_t)ramp;
+    heard.len = 2u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    song_settle();
+    CHECK(s_have[0] && s_have[1]);
+    CHECK(!s_have[2] && !s_have[3]);
+    play_from_start(heard.len + 100u);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK(heard.right > heard.len - RAMP_UP - 200u);
+}
+
 /* Twenty seconds recorded through a memory of nine: every chunk reaches the storage as it fills, then the table;
  * back at the start it plays, sample for sample; wound on to somewhere in the middle, it is there; and after a
  * restart (the module started again on the same storage, its memory full of something else) the tape is as it was. */
@@ -1993,6 +2072,8 @@ int main(void)
     RUN(test_overdub_adds);
     RUN(test_rec_arm_by_hand);
     RUN(test_edits);
+    RUN(test_erased_room_recorded_again);
+    RUN(test_reclaim_keeps_what_is_used);
     RUN(test_loop_recording);
     RUN(test_punch_in);
     RUN(test_loop_snaps_to_bars);
@@ -2024,6 +2105,7 @@ int main(void)
     RUN(test_stereo_pairs_saved);
 #if defined(JIM_TEST_HOST)
     RUN(test_song_longer_than_the_memory);
+    RUN(test_song_erased_room_recorded_again);
     RUN(test_song_overdub_across_chunks);
     RUN(test_song_loop_and_reverse);
     RUN(test_song_lift_and_drop);

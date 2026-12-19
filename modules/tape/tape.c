@@ -28,6 +28,10 @@
  * only ever reads and writes the memory: a chunk that isn't here is silence, and nothing is recorded over sound that
  * isn't here to be heard. Without storage every chunk has its slot and the tape is as long as the memory.
  *
+ * The pool's top only rises while recording; stopped, after an edit, it comes back down to the chunk past the last
+ * sound a take or the clipboard uses (issue #80), so erased sound's room is recorded into again. Room under a kept
+ * take isn't: nothing moves sound already recorded.
+ *
  * Fixed point throughout; no 64-bit products (AGENTS.md).
  */
 #include "jim/engines/tape.h"
@@ -100,6 +104,9 @@ enum { P_SCRUB, P_LOOP_END, P_SPEED, P_LEVEL, P_SLIDE, P_LOOP_START, P_STEPS, P_
 static const uint8_t zoom_seconds[ZOOMS] = { 32, 16, 8, 4, 2, 1 };
 enum { TRICK_NONE, TRICK_BREAK, TRICK_REVERSE, TRICK_CHOP };
 enum { WARN_NONE, WARN_FULL, WARN_TAKES, WARN_SLOW };
+/* Issue #80, the pool reclaimed (pool_reclaim): asked (the main loop), measured (the audio path: a lower top proposed;
+ * no recording opens till it is done), cleared (the main loop: the slots of the chunks above it emptied), taken. */
+enum { RECLAIM_NONE, RECLAIM_ASKED, RECLAIM_MEASURED, RECLAIM_CLEARED };
 
 /* The window (E303). A chunk of the pool: 65,536 samples (1.49 s) and after them its peaks, a byte a 256 samples: a
  * slot in the memory, and a file on the storage (E301: 128 KB is written in a 5.7 ms call and read 8 KB a pass). */
@@ -241,6 +248,11 @@ typedef struct tape_state {
     uint8_t rec_wide, held, link_pair, any_wide;
     uint16_t slide_take2, pad4;
     uint32_t link_flash;
+    /* issue #80: the pool's top brought down to what the tables use, so erased sound's room is recorded into again: a
+     * handshake (RECLAIM_*) between the main loop and the audio path; `lower_to`: the top proposed; `reclaim_gen`:
+     * the tables' count when last measured */
+    uint8_t reclaim, reclaim_pad[3];
+    uint32_t lower_to, reclaim_gen;
     /* issue #124: what a computer hears, when settings' "usb out" chooses the tape: track 2p + 1 left and 2p + 2 right
      * on pair p (counted from 1), as many pairs as it takes; or null */
     const jim_usb_out_status *usb_out;
@@ -322,6 +334,8 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     s->pool_len = s->pool_max = 0;
     s->rec_lo = NO_REC;
     s->apply = s->halt = s->loading = 0;
+    s->reclaim = RECLAIM_NONE;
+    s->reclaim_gen = 0;
     if (slots < 2u) {
         return; /* no memory to speak of: the live sound passes */
     }
@@ -885,7 +899,7 @@ static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t 
             (void)sample(s, t0 + 1u, (uint32_t)from);
             missing |= s->cur[t0 + 1u].missing;
         }
-        if (s->loading || missing || rec_seek(s, at)) {
+        if (s->loading || s->reclaim >= RECLAIM_MEASURED || missing || rec_seek(s, at)) {
             s->warn = WARN_SLOW;
             return;
         }
@@ -1109,6 +1123,44 @@ static void split(tape_state *s)
     }
 }
 
+/* Issue #80: the audio path's two steps of a reclaim (the tables are this side's, so what they use is measured here).
+ * Asked: one past the last pool sample a track's segment or the clipboard uses, up to a chunk's edge; if that is
+ * below the pool's top and no recording is open, it is proposed and no recording opens till it is taken; else the
+ * reclaim ends. Cleared (the main loop emptied the slots above it): the pool's top comes down to it. */
+static JIM_COLD void pool_reclaim(tape_state *s)
+{
+    if (s->reclaim == RECLAIM_ASKED) {
+        uint32_t need = 0;
+        for (unsigned t = 0; t < TRACKS; t++) {
+            for (unsigned i = 0; i < s->count[t]; i++) {
+                const seg *g = &s->segs[t][i];
+                const uint32_t end = seg_pool_lo(g, g->start, seg_end(g)) + seg_pool_span(g, g->start, seg_end(g));
+                need = end > need ? end : need;
+            }
+        }
+        for (unsigned i = 0; i < s->clip_count; i++) {
+            const seg *g = &s->clip[i];
+            const uint32_t end = seg_pool_lo(g, g->start, seg_end(g)) + seg_pool_span(g, g->start, seg_end(g));
+            need = end > need ? end : need;
+        }
+        need = (need + CHUNK - 1u) & ~(CHUNK - 1u);
+        if (s->rec_open || need >= s->pool_used) {
+            s->reclaim = RECLAIM_NONE;
+            return;
+        }
+        s->lower_to = need;
+        s->reclaim = RECLAIM_MEASURED;
+    } else if (s->reclaim == RECLAIM_CLEARED) {
+        s->pool_used = s->pool_top = s->lower_to;
+        s->table_gen++;
+        s->reclaim_gen = s->table_gen; /* measured: not asked again till the tables change */
+        s->reclaim = RECLAIM_NONE;
+        if (s->warn == WARN_FULL) {
+            s->warn = WARN_NONE;
+        }
+    }
+}
+
 /* E303: the window changed under the audio path (the main loop's count moved): every cursor is found again, and
  * what the main loop left to do here is done. Once in a while: not inlined. */
 static __attribute__((noinline)) void window_changed(tape_state *s)
@@ -1118,6 +1170,9 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
         invalidate(s, t);
     }
     s->rec_lo = NO_REC;
+    if (s->halt || s->apply) {
+        s->reclaim = RECLAIM_NONE; /* the tables replaced or gone: a reclaim under way is dropped */
+    }
     if (s->halt) {
         s->halt = 0;
         s->rec_open = 0;
@@ -1149,6 +1204,9 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
         update_end(s);
         s->apply = 0;
         s->loading = 0;
+    }
+    if (__builtin_expect(s->reclaim != RECLAIM_NONE, 0)) {
+        pool_reclaim(s);
     }
     /* the screen drawn a moment longer (animating), so the frame after "loading" came or went is shown: the bar
      * mark's count, with a bar no tape has */
@@ -3069,6 +3127,7 @@ static JIM_COLD void window_reset(tape_state *s)
         in[i].busy = 0;
     }
     w->keeping = w->coming = w->committing = w->pending = w->bad = 0;
+    s->reclaim = RECLAIM_NONE;
     w->phase = W_WAIT;
     s->halt = 1;
     s->gen = s->gen + 1u;
@@ -3224,6 +3283,50 @@ static JIM_COLD int ask_commit(tape_state *s)
     return 1;
 }
 
+/* Issue #80: the main loop's steps of a reclaim (pool_reclaim, the audio path's). Asked when the tape is stopped with
+ * no recording open, the tables changed since they were last measured, and (with a song) the storage idle and the
+ * tables as they are kept there: so a power cut never finds the kept tables naming a chunk recorded into again. Once
+ * measured, the slots of the chunks above the proposed top are emptied (none was being fetched or kept: else it ends,
+ * to be asked again), so what is recorded there starts from an empty slot the storage hasn't. */
+static JIM_COLD void reclaim_step(tape_state *s)
+{
+    window *w = s->win;
+    if (s->reclaim == RECLAIM_MEASURED) {
+        if (w->song) {
+            slot_info *in = slot_infos(w);
+            const uint32_t k0 = s->lower_to >> CHUNK_SHIFT;
+            for (uint32_t i = 0; i < w->slots; i++) {
+                if (in[i].state != SL_FREE && in[i].chunk >= k0 && (in[i].state == SL_COMING || in[i].busy)) {
+                    s->reclaim = RECLAIM_NONE; /* a fetch or a keep under way: not now (recording isn't held up) */
+                    s->reclaim_gen = s->table_gen - 1u;  /* asked again on a later pass */
+                    return;
+                }
+            }
+            for (uint32_t i = 0; i < w->slots; i++) {
+                if (in[i].state == SL_HERE && in[i].chunk >= k0) {
+                    s->slot_of[in[i].chunk] = NO_SLOT;
+                    in[i].state = SL_FREE;
+                    in[i].kept = 0;
+                }
+            }
+        }
+        s->reclaim = RECLAIM_CLEARED;
+        s->gen = s->gen + 1u;
+        return;
+    }
+    if (s->reclaim != RECLAIM_NONE || s->rec_open || s->transport != STOPPED || s->table_gen == s->reclaim_gen ||
+        s->pool_used == 0u) {
+        return;
+    }
+    if (w->song && (w->pending || w->coming || w->keeping || w->committing || w->dirty ||
+                    s->table_gen != w->committed_gen)) {
+        return;
+    }
+    s->reclaim_gen = s->table_gen;
+    s->reclaim = RECLAIM_ASKED;
+    s->gen = s->gen + 1u;
+}
+
 /* Every main-loop pass (E303): what the storage answered; then one request at most: the chunk the head is about to
  * reach; else a chunk to keep; else the nearest chunk wanted; else the table, once every chunk it names is kept. */
 static JIM_COLD void background(void *state)
@@ -3233,7 +3336,11 @@ static JIM_COLD void background(void *state)
     if (s->tracks && s->tracks->stereo != s->stereo) { /* E353: the stereo pairs, till the core has them (a load) */
         (void)jim_tracks_link(s->svc, s->stereo);
     }
-    if (!w || !w->song) {
+    if (!w) {
+        return;
+    }
+    if (!w->song) {
+        reclaim_step(s); /* issue #80: every chunk has its slot, nothing to keep */
         return;
     }
     const jim_tracks_song *song = s->svc->song;
@@ -3270,6 +3377,7 @@ static JIM_COLD void background(void *state)
     if (w->phase != W_RUN) {
         return;
     }
+    reclaim_step(s); /* issue #80: before the wants, so the slots it empties are mapped again from empty */
     const uint32_t top = s->pool_top; /* read before rec_open: closed after it, everything below is final */
     const int closed = !s->rec_open;
     const uint32_t fade = FADE << s->rec_wide; /* E353: a pair's last FADE frames are twice the pool samples */
