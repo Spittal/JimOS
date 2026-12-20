@@ -14,27 +14,24 @@ from pathlib import Path
 FPS = 30
 
 
-def video(stage: Path, stream: Path, out: Path, frameless: bool = False, sound: Path | None = None,
-          sound_skip: float = 0.0, seconds: float | None = None, quiet_interrupts: bool = False) -> int:
-    """`stream` drawn by `stage` (jimos-stage) into `out`. The sound: the stream's own (JAUD), or `sound` (a WAV, its
-    first `sound_skip` seconds dropped). `seconds`: the video's length, else the stream's. `quiet_interrupts`: ffmpeg
-    in its own session, so a terminal's Ctrl-C while saving doesn't kill it."""
+def video(stage: Path, stream: Path, out: Path, frameless: bool = False, quiet_interrupts: bool = False) -> int:
+    """`stream` drawn by `stage` (jimos-stage) into `out`, with its sound (JAUD; silence where it has none), as long
+    as the frames (to the stream's last packet or the sound's end). `quiet_interrupts`: ffmpeg in its own session, so
+    a terminal's Ctrl-C while saving doesn't kill it."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         sys.exit("jimos: a video needs ffmpeg")
     view = ["--frameless"] if frameless else []
     size = subprocess.run([str(stage), "--size", *view], capture_output=True, text=True, check=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="jimos-video-") as tmp:
-        if sound is None:
-            sound = Path(tmp) / "sound.wav"
-            if subprocess.run([str(stage), str(stream), "--wav", str(sound)]).returncode != 0:
-                return 1
+        sound = Path(tmp) / "sound.wav"
+        if subprocess.run([str(stage), str(stream), "--wav", str(sound)]).returncode != 0:
+            return 1
         draw = subprocess.Popen([str(stage), str(stream), "--video", "-", *view], stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=False)
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size,
                "-r", str(FPS), "-i", "-"]
-        cmd += (["-ss", f"{sound_skip}"] if sound_skip else []) + ["-i", str(sound)]
-        cmd += (["-t", f"{seconds}"] if seconds else ["-shortest"])
+        cmd += ["-i", str(sound), "-af", "apad", "-shortest"]  # the sound padded to the frames' length
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "animation", "-pix_fmt", "yuv420p", "-crf", "16",
                 "-c:a", "aac", "-b:a", "192k", str(out)]
         encode = subprocess.Popen(cmd, stdin=draw.stdout, start_new_session=quiet_interrupts)

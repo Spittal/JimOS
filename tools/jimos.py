@@ -31,14 +31,15 @@ usage:
                                            what a running jimos-os image shows (E64, vendor request 7; reads
                                            only), about 1,600 requests
   jimos watch [--target device|sim] [--record OUT.mp4] [--for SECONDS] [--frameless]
-              [--no-sound | --no-screen] [--do "CMDS"] [--keys]
+              [--no-sound] [--no-screen] [--do "CMDS"] [--keys]
                                            the unit (or a running `jimos sim`) live in a window (SDL2): its
                                            screen in the website's drawing of the unit, the keys lit as pressed,
                                            its sound played; a click, the wheel or the computer's keys (--keys
                                            lists them) play it. Until Ctrl-C, the window closes or --for passes.
-                                           --no-screen: the sound alone (the unit asked for no screen stream).
-                                           --record: kept as a video too (needs ffmpeg; the unit's: no window,
-                                           macOS); --do: commands meanwhile. --frameless: the screen alone
+                                           --record: kept as a video too, as the window shows it (needs
+                                           ffmpeg). --no-screen: no window (without --record, the sound alone,
+                                           the unit asked for no screen stream); --no-sound: none played.
+                                           --do: commands meanwhile. --frameless: the screen alone
   jimos test [--update-goldens] [NAME...]  the core's simulator sessions, tests/ui (all, or the NAMEd ones)
                                            A module's sessions are in its folder: jimos module test DIR
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
@@ -138,6 +139,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -998,7 +1000,7 @@ def sim(args: list[str]) -> int:
 
 
 WATCH_USAGE = ('jimos watch [--target device|sim] [--record OUT.mp4] [--for SECONDS] [--frameless] '
-               '[--no-sound | --no-screen] [--do "CMDS"] [--keys]')
+               '[--no-sound] [--no-screen] [--do "CMDS"] [--keys]')
 
 
 def watch(args: list[str]) -> int:
@@ -1022,27 +1024,28 @@ def watch(args: list[str]) -> int:
     if keys:
         build_window()
         return subprocess.run([str(WATCH_WINDOW), "--keys"]).returncode
-    if target == "sim":
-        build_window()
-        windows = tool("stage_window")
-        path = windows.socket_path(SIM_HOME)
-        sock = windows.connect(path)
-        if sock is None:
-            sys.exit("jimos: watch --target sim: no simulator is running (`jimos sim` starts one; "
-                     "`jimos sim --watch` starts one with a window)")
-        flags = window_flags(frameless, no_sound, no_screen)
-        with tempfile.TemporaryDirectory(prefix="jimos-watch-") as tmp:
-            stream = Path(tmp) / "sim.jstr" if record else None
-            windows.attach(sock, WATCH_WINDOW, flags, commands, stream, limit)
-            return tool("stage_video").video(STAGE, stream, record, frameless) if record else 0
-    if record:
-        if no_sound or no_screen:
-            usage("jimos: watch --record: the sound and the screen are both recorded")
-        if not STAGE.exists() or not IN_SDK:
-            build()
-        return tool("device_stream").record(record, limit, commands, STAGE, frameless=frameless)
+    if no_sound and no_screen and not record:
+        usage("jimos: watch: --no-sound and --no-screen: nothing would be left (with --record, a video is)")
+    flags = (["--frameless"] if frameless else []) + (["--no-sound"] if no_sound else []) + \
+        (["--no-screen"] if no_screen else [])
     build_window()
-    return tool("device_watch").watch(WATCH_WINDOW, window_flags(frameless, no_sound, no_screen), commands, limit)
+    with tempfile.TemporaryDirectory(prefix="jimos-watch-") as tmp:
+        stream = Path(tmp) / "watch.jstr" if record else None
+        if target == "sim":
+            windows = tool("stage_window")
+            sock = windows.connect(windows.socket_path(SIM_HOME))
+            if sock is None:
+                sys.exit("jimos: watch --target sim: no simulator is running (`jimos sim` starts one; "
+                         "`jimos sim --watch` starts one with a window)")
+            done = windows.attach(sock, WATCH_WINDOW, flags, commands, stream, limit)
+        else:
+            done = tool("device_watch").watch(WATCH_WINDOW, flags, commands, limit, stream)
+        if done or not record:
+            return done
+        # Saving: a terminal's next Ctrl-C would kill this and ffmpeg with it, so both ignore it.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print("jimos: making the video (Ctrl-C is ignored until it's saved)", flush=True)
+        return tool("stage_video").video(STAGE, stream, record, frameless, quiet_interrupts=True)
 
 
 def main(argv: list[str]) -> int:

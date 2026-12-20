@@ -35,6 +35,8 @@ static void put32(uint8_t *b, uint32_t v)
     b[3] = (uint8_t)(v >> 24);
 }
 
+#define GAP_MS 100 /* a sound packet this much past the sound's end so far: the gap is silence (a device's dropout) */
+
 static int wav(FILE *in, const char *path)
 {
     FILE *out = fopen(path, "wb");
@@ -50,11 +52,24 @@ static int wav(FILE *in, const char *path)
     h[32] = 4, h[34] = 16;
     memcpy(h + 36, "data", 4);
     fwrite(h, 1, sizeof h, out);
-    uint32_t bytes = 0;
+    uint32_t bytes = 0, start = 0;
     stage_packet p;
-    int got;
+    int got, first = 1;
+    static const uint8_t quiet[4096];
     while ((got = stage_stream_read(in, &p)) > 0) {
+        if (first) {
+            start = p.time_ms;
+            first = 0;
+        }
         if (!strcmp(p.tag, "JAUD")) {
+            /* a packet that starts past where the sound has come to by more than GAP_MS: silence until it */
+            const int32_t t = (int32_t)(p.time_ms - start);
+            const uint64_t due = t > 0 ? (uint64_t)t * 44100u / 1000u * 4u : 0;
+            while (due > bytes + (uint64_t)GAP_MS * 44100u / 1000u * 4u) {
+                const uint32_t n = due - bytes < sizeof quiet ? (uint32_t)(due - bytes) : (uint32_t)sizeof quiet;
+                fwrite(quiet, 1, n, out);
+                bytes += n;
+            }
             fwrite(p.payload, 1, p.size & ~3u, out);
             bytes += p.size & ~3u;
         }
@@ -133,7 +148,7 @@ int main(int argc, char **argv)
     }
     const size_t frame_bytes = (size_t)stage_width(s) * stage_height(s) * 3;
     uint32_t start = 0, next = 0; /* the stream's first time; the next frame's number */
-    uint64_t sound_frames = 0;
+    uint64_t end_ms = 0; /* the sound's end, as wav() places it */
     int first = 1, got, failed = 0;
     stage_packet p;
     while ((got = stage_stream_read(in, &p)) > 0) {
@@ -141,7 +156,7 @@ int main(int argc, char **argv)
             start = p.time_ms;
             first = 0;
         }
-        const uint32_t t = p.time_ms - start;
+        const uint32_t t = (int32_t)(p.time_ms - start) > 0 ? p.time_ms - start : 0; /* before the start: at it */
         if (png_out && at >= 0 && t > (uint32_t)at) {
             break;
         }
@@ -152,7 +167,8 @@ int main(int argc, char **argv)
             next++;
         }
         if (!strcmp(p.tag, "JAUD")) {
-            sound_frames += p.size / 4;
+            const uint64_t ms = (uint64_t)(p.size / 4) * 1000u / 44100u;
+            end_ms = (t > end_ms + GAP_MS ? t : end_ms) + ms;
         }
         stage_apply(s, &p);
     }
@@ -163,7 +179,6 @@ int main(int argc, char **argv)
     if (png_out) {
         return png(s, png_out);
     }
-    const uint64_t end_ms = sound_frames * 1000u / 44100u; /* the sound's end, if past the last packet */
     while ((uint64_t)next * 1000u < end_ms * FPS) {
         stage_time(s, start + (uint32_t)((uint64_t)next * 1000u / FPS));
         failed |= fwrite(stage_pixels(s), 1, frame_bytes, out) != frame_bytes;

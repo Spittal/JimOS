@@ -109,8 +109,8 @@ TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_
          "jimos_sdk_command.py", "jimos_registry.py",  # bin/jimos: its verbs; the registry's (login, publish...)
          # the simulator's and the unit's commands (`jimos ui|screenshot|sim|watch|log|do`, push, install
          # and remove --target device): JimOS's own, run from the SDK
-         "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_stream.py", "device_watch.py",
-         "stage_video.py", "stage_window.py", "screen_stream.py", "macos/usb_record.swift"]
+         "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_watch.py",
+         "stage_video.py", "stage_window.py", "screen_stream.py"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
@@ -278,7 +278,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
         shutil.copyfile(jmod, out / "host/sim/jmod/test" / jmod.name)
     for seed in sorted((host / SIM).glob("seed-tests*.bin")):
         shutil.copyfile(seed, out / "host/sim" / seed.name)
-    (out / "tools" / "macos").mkdir(parents=True)
+    (out / "tools").mkdir(parents=True)
     for t in TOOLS:
         shutil.copyfile(ROOT / "tools" / t, out / "tools" / t)
     (out / "bin").mkdir()

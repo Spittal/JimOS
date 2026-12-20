@@ -3,10 +3,14 @@
  * unit (stage.c), plays its sound, and sends what a person does back on stdout as the simulator's commands ("down c4",
  * "up c4", "turn enc1 1"), which the source carries out. SDL2, so the same on macOS, Linux and Windows.
  *
- * usage: jimos-watch [--title TEXT] [--frameless] [--sound-device NAME | --no-sound] [--no-screen] [--keys]
+ * usage: jimos-watch [--title TEXT] [--frameless] [--sound-device NAME] [--no-sound] [--no-screen] [--save PATH]
+ *                    [--keys]
  *   --frameless       the screen alone at 4x
  *   --sound-device    the sound from a recording device named like NAME (the unit's USB audio), not the stream's
- *   --no-screen       no window: the sound alone, until stdin ends
+ *   --no-sound        none played (a --sound-device is still recorded, for --save)
+ *   --no-screen       no window, until stdin ends
+ *   --save PATH       the stream as it came, and a --sound-device's sound in it as JAUD on the stream's clock: what
+ *                     `jimos watch --record` makes its video of
  *   --keys            the computer's keys and what they press, then exit
  *
  * The mouse: a press on a key holds it until the release; on an encoder's cap it presses the encoder; the wheel over an
@@ -67,6 +71,9 @@ static SDL_AudioDeviceID out_dev, in_dev;
 static int stream_sound = 1, primed;
 static volatile int ended; /* stdin's end */
 static uint32_t last_time, last_tick; /* the stream's time at the last packet, and SDL's ticks then */
+static FILE *save;                    /* --save */
+static int64_t offset;                /* SDL's ticks less the stream's time: the least any packet came with */
+static int have_offset;
 
 static void command(const char *text)
 {
@@ -101,6 +108,11 @@ static int reader(void *unused)
     (void)unused;
     stage_packet p;
     while (stage_stream_read(stdin, &p) > 0) {
+        SDL_LockMutex(lock); /* saved as it came (and not once the file is closed) */
+        if (save) {
+            stage_stream_write(save, p.tag, p.time_ms, p.payload, p.size);
+        }
+        SDL_UnlockMutex(lock);
         if (!strcmp(p.tag, "JAUD")) {
             if (stream_sound) {
                 sound(p.payload, p.size & ~3u);
@@ -111,13 +123,19 @@ static int reader(void *unused)
         stage_apply(the_stage, &p);
         last_time = p.time_ms;
         last_tick = SDL_GetTicks();
+        const int64_t late = (int64_t)last_tick - p.time_ms;
+        if (!have_offset || late < offset) {
+            offset = late;
+            have_offset = 1;
+        }
         SDL_UnlockMutex(lock);
     }
     ended = 1;
     return 0;
 }
 
-/* The sound from a recording device named like `part` (the unit's USB audio), played on the default output. */
+/* The sound from a recording device named like `part` (the unit's USB audio): played on the default output (unless
+ * that is the device itself: it would go round), and saved. */
 static int open_device_sound(const char *part)
 {
     const int n = SDL_GetNumAudioDevices(1);
@@ -136,10 +154,10 @@ static int open_device_sound(const char *part)
     char *out_name = NULL;
     SDL_AudioSpec out_spec;
 #if SDL_VERSION_ATLEAST(2, 24, 0)
-    if (SDL_GetDefaultAudioInfo(&out_name, &out_spec, 0) == 0 && out_name && strstr(out_name, part)) {
-        fprintf(stderr, "jimos-watch: this computer's output is the unit itself: no sound (it would go round)\n");
-        SDL_free(out_name);
-        return -1;
+    if (out_dev && SDL_GetDefaultAudioInfo(&out_name, &out_spec, 0) == 0 && out_name && strstr(out_name, part)) {
+        fprintf(stderr, "jimos-watch: this computer's output is the unit itself: none played (it would go round)\n");
+        SDL_CloseAudioDevice(out_dev);
+        out_dev = 0;
     }
     SDL_free(out_name);
 #endif
@@ -154,25 +172,33 @@ static int open_device_sound(const char *part)
     return 0;
 }
 
+/* What the recording device has: played, and saved at the stream's time it was heard (its last frame now). */
 static void pass_device_sound(void)
 {
     static uint8_t pcm[16384];
     uint32_t got;
     while (in_dev && (got = SDL_DequeueAudio(in_dev, pcm, sizeof pcm)) > 0) {
+        got &= ~3u;
         sound(pcm, got);
+        SDL_LockMutex(lock);
+        if (save && have_offset) {
+            const int64_t at = (int64_t)SDL_GetTicks() - offset - (int64_t)(got / 4u) * 1000 / RATE;
+            stage_stream_write(save, "JAUD", (uint32_t)at, pcm, got);
+        }
+        SDL_UnlockMutex(lock);
     }
 }
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: jimos-watch [--title TEXT] [--frameless] [--sound-device NAME | --no-sound] [--no-screen] "
-                    "[--keys] (the stream on stdin)\n");
+    fprintf(stderr, "usage: jimos-watch [--title TEXT] [--frameless] [--sound-device NAME] [--no-sound] [--no-screen] "
+                    "[--save PATH] [--keys] (the stream on stdin)\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
-    const char *title = "JimOS", *sound_device = NULL;
+    const char *title = "JimOS", *sound_device = NULL, *save_path = NULL;
     int frameless = 0, no_sound = 0, no_screen = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--title") && i + 1 < argc) {
@@ -185,6 +211,8 @@ int main(int argc, char **argv)
             no_sound = 1;
         } else if (!strcmp(argv[i], "--no-screen")) {
             no_screen = 1;
+        } else if (!strcmp(argv[i], "--save") && i + 1 < argc) {
+            save_path = argv[++i];
         } else if (!strcmp(argv[i], "--keys")) {
             printf("jimos watch: the computer's keys (by position, as on a US keyboard)\n");
             for (size_t k = 0; k < sizeof KEYS / sizeof KEYS[0]; k++) {
@@ -201,13 +229,14 @@ int main(int argc, char **argv)
             return usage();
         }
     }
-    if (no_sound && sound_device) {
-        return usage();
+    if (save_path && !(save = fopen(save_path, "wb"))) {
+        fprintf(stderr, "jimos-watch: --save %s: can't write it\n", save_path);
+        return 1;
     }
 #ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN); /* the source gone: its stdin's end says so */
 #endif
-    if (SDL_Init((no_screen ? 0 : SDL_INIT_VIDEO) | (no_sound ? 0 : SDL_INIT_AUDIO)) != 0) {
+    if (SDL_Init((no_screen ? 0 : SDL_INIT_VIDEO) | (no_sound && !sound_device ? 0 : SDL_INIT_AUDIO)) != 0) {
         fprintf(stderr, "jimos-watch: SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -223,10 +252,10 @@ int main(int argc, char **argv)
         if (!out_dev) {
             fprintf(stderr, "jimos-watch: no sound output: %s\n", SDL_GetError());
         }
-        if (sound_device) {
-            stream_sound = 0;
-            open_device_sound(sound_device);
-        }
+    }
+    if (sound_device) {
+        stream_sound = 0;
+        open_device_sound(sound_device);
     }
     const int w = stage_width(the_stage), h = stage_height(the_stage);
     SDL_Window *window = NULL;
@@ -331,6 +360,16 @@ int main(int argc, char **argv)
             SDL_Delay(10);
         }
     }
+    SDL_LockMutex(lock);
+    pass_device_sound(); /* the last of it */
+    if (save && fclose(save) != 0) {
+        fprintf(stderr, "jimos-watch: --save %s: can't write it\n", save_path);
+        save = NULL;
+        SDL_UnlockMutex(lock);
+        return 1;
+    }
+    save = NULL;
+    SDL_UnlockMutex(lock);
     SDL_Quit();
     return 0;
 }

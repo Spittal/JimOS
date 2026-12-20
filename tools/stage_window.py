@@ -60,16 +60,14 @@ def window(watch: Path, flags: list[str]) -> subprocess.Popen:
 def attach(sock: socket.socket, watch: Path, flags: list[str], commands: str = "", record: Path | None = None,
            seconds: float | None = None) -> int:
     """The simulator on `sock` in a window (jimos-watch with `flags`) until the window is closed, the simulator ends,
-    `seconds` pass or Ctrl-C. `commands` (;-separated) are sent first; `record`: the stream kept there."""
-    shown = window(watch, flags)
-    kept = record.open("wb") if record else None
+    `seconds` pass or Ctrl-C. `commands` (;-separated) are sent first; `record`: the stream saved there (by the
+    window, --save)."""
+    shown = window(watch, flags + (["--save", str(record)] if record else []))
     ended = threading.Event()
 
     def into_window() -> None:
         try:
             while data := sock.recv(1 << 16):
-                if kept:
-                    kept.write(data)
                 shown.stdin.write(data)
                 shown.stdin.flush()
         except (OSError, ValueError):
@@ -108,11 +106,9 @@ def attach(sock: socket.socket, watch: Path, flags: list[str], commands: str = "
     except OSError:
         pass
     try:
-        shown.wait(timeout=5)
+        shown.wait(timeout=10)
     except subprocess.TimeoutExpired:
         shown.kill()
-    if kept:
-        kept.close()
     return 0
 
 

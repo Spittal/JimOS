@@ -1,4 +1,4 @@
-/* The stage's stream (issue #107): what a source (the simulator, or the unit through tools/device_stream.py) gives
+/* The stage's stream (issue #107): what a source (the simulator, or the unit through tools/device_watch.py) gives
  * `jimos watch` to show, play and record. A list of packets, each:
  *
  *   tag      4 bytes, below
@@ -11,7 +11,9 @@
  *         screen stream sends it (E188)
  *   JKEY  a control: uint8 action (STAGE_DOWN, STAGE_UP, STAGE_TURN), int8 detents (a turn's), then its name as
  *         jim/input.h has it ("c4", "enc1"; the rest of the payload, no terminator)
- *   JAUD  sound: 16-bit little-endian stereo frames at 44.1 kHz, interleaved, following the last JAUD on
+ *   JAUD  sound: 16-bit little-endian stereo frames at 44.1 kHz, interleaved, following the last JAUD on; one that
+ *         starts more than 100 ms past where the sound has come to (a device's dropout, or its late start) begins
+ *         at its time, the gap silent
  *
  * A reader skips a tag it doesn't know. Every number is little-endian. */
 #ifndef JIM_STAGE_STREAM_H
