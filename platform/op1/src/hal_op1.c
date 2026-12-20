@@ -844,7 +844,10 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
  * (jim_hal_op1_screen_stream). A present about to draw into the frame being copied drops the copy (capture_finish):
  * no frame is ever torn. */
 #define CAPTURE_COLUMNS 8 /* 2.5 KB, about 0.2 ms of memory DMA */
-#define CAPTURE_GAP 0u    /* starts of frame between chunks: 125 us each */
+/* E455: a start of frame left free between chunks. With none (E190), a frame's 40 chunks ran back to back for 5 ms and
+ * the render, waiting on SDRAM behind them, was late: 659 times in 22 s of chords over a playing tape at 7 frames a
+ * second streamed; with one, 0, and at 20 frames a second too. A frame then copies in 10.6 ms, under the panel's 23.8. */
+#define CAPTURE_GAP 1u    /* starts of frame between chunks: 125 us each */
 static volatile int capture_frame = -1, capture_next; /* the frame being copied (-1: none), its next column */
 static volatile uint32_t capture_wait;                /* starts of frame before the next chunk */
 static uint8_t *capture_to;                           /* the buffer's pixels */
