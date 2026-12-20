@@ -50,15 +50,15 @@ void jim_history_param(const void *module, unsigned unit, unsigned place, unsign
 /* A module's own step `id`, named `name` (the history service). Never joined to another. */
 void jim_history_module(const void *module, unsigned unit, unsigned place, uint16_t id, const char *module_name,
                         const char *name);
-/* Called for each step that leaves the history while its module is still there to hear it: the oldest past
- * JIM_HISTORY_MAX, the undone dropped by a new step. Null: nobody told. */
+/* Called for each step that leaves the history: the oldest past JIM_HISTORY_MAX, the undone dropped by a new step, a
+ * pruned one (the shell tells its module, if it is still there to hear it). Null: nobody told. */
 void jim_history_on_drop(void (*dropped)(const jim_history_entry *step));
 unsigned jim_history_count(void);  /* steps kept */
 unsigned jim_history_cursor(void); /* the steps done: 0..count */
 const jim_history_entry *jim_history_at(unsigned i); /* 0 the oldest; null past the end */
 /* The cursor moved (the shell has applied the steps between); closes the open step. */
 void jim_history_set_cursor(unsigned cursor);
-/* Steps for which `gone` says yes leave the history, the cursor kept on the same steps. */
+/* Steps for which `gone` says yes leave the history (each to the drop callback), the cursor kept on the same steps. */
 void jim_history_prune(int (*gone)(const jim_history_entry *step));
 /* A unit's chain changed (audio.c's view_follow, as the routes follow it): `how` > 0, a module put at `place` (the
  * steps at it and after it one place on); < 0, the one at `place` removed (its steps leave, the ones after it one

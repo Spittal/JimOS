@@ -137,6 +137,7 @@ JIM_COLD void jim_history_prune(int (*gone)(const jim_history_entry *step))
     for (unsigned i = 0; i < h.count; i++) {
         if (gone(&h.steps[i])) {
             cursor -= i < h.cursor ? 1u : 0u;
+            drop(&h.steps[i]); /* its module told, if it is still there */
             continue;
         }
         h.steps[kept++] = h.steps[i];

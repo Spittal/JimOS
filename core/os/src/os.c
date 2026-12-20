@@ -1412,6 +1412,14 @@ static int step_gone(const jim_history_entry *s)
     return jim_os_slot_module((jim_unit)s->unit, s->place) != s->module;
 }
 
+/* The owner (2026-12-20): a channel's sound changed, its steps leave the history (the sound's source and effects; the
+ * sound left behind is no longer what they changed). */
+static unsigned sound_changed_unit MAIN_LOOP_DATA;
+static int step_of_sound(const jim_history_entry *s)
+{
+    return s->unit == sound_changed_unit;
+}
+
 /* A step applied: a parameter's value (`back`: from before it) kept by the host and sent to its module, as a turn
  * of it does; a module's own step undone (`back`) or done again, by its module (the history service). */
 static void step_apply(const jim_history_entry *s, int back)
@@ -3438,8 +3446,12 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
          * browser (the OP-1's way) */
         if (down) {
             const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
-            const int was_open = jim_browser_is_open();
+            const int was_open = jim_browser_is_open(), was_sound = jim_sounds_current(unit);
             jim_sounds_select(unit, key - JIM_KEY_S1);
+            if (jim_sounds_current(unit) != was_sound) {
+                sound_changed_unit = unit;
+                jim_history_prune(step_of_sound);
+            }
             if (os.shift || was_open) {
                 os.mode = unit == JIM_UNIT_DRUM ? MODE_DRUM : MODE_SYNTH;
                 os.over = OVER_NONE;

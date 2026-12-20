@@ -121,18 +121,3 @@ press synth                                 # a new step: the undone one leaves 
 turn enc1 2
 press tape
 expect ui reel.gone == 1
-
-# A step whose module left its place leaves the history: a tap then takes back the step before it (counted from the
-# history once those are gone). Sound 5 is tone 2, sound 1 tone: a turn on each, then back to sound 5.
-press synth
-press s5
-turn enc1 2                                 # tone 2's level: a step
-wait 1s
-press s1
-turn enc1 2                                 # tone's level: a step
-wait 1s
-press s5                                    # tone is no longer in the synth's place: its step is gone
-down shift
-press stop
-up shift
-expect ui popup.label == tone 2: level

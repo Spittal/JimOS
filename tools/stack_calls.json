@@ -6,7 +6,8 @@
     ],
     "core/os/src/history.c gone": [
       "core/os/src/history.c:at_removed",
-      "core/os/src/os.c:step_gone"
+      "core/os/src/os.c:step_gone",
+      "core/os/src/os.c:step_of_sound"
     ],
     "core/os/src/signal.c effect": [
       "core/os/src/os.c:input_route_effect",
