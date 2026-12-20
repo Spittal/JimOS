@@ -1665,9 +1665,11 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
                 left[i] = rows[i].name;
             }
             for (unsigned i = 0; i < n; i++) {
-                const uint32_t raw = st ? jim_module_call_setting(m, st, i) : 0u, v = raw & ~JIM_SETTING_BUSY;
+                const uint32_t raw = st ? jim_module_call_setting(m, st, i) : 0u;
+                const uint32_t v = raw & ~(JIM_SETTING_BUSY | JIM_SETTING_ACTION);
                 const unsigned k = choices_of(m->settings[i].choices);
-                marks[i] = raw & JIM_SETTING_BUSY ? JIM_UI_MARK_BUSY : 0u; /* at work: the kit's spinner */
+                marks[i] = (uint8_t)((raw & JIM_SETTING_BUSY ? JIM_UI_MARK_BUSY : 0u) | /* at work: the kit's spinner */
+                                     (raw & JIM_SETTING_ACTION ? JIM_UI_MARK_PRESS : 0u)); /* white does it */
                 jim_str_copy(lines[i], JIM_UI_VALUE_MAX, m->settings[i].name);
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, ": ");
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, v < k ? m->settings[i].choices[v] : "?");
@@ -2437,7 +2439,8 @@ static int settings_input(const jim_input *event)
         } else if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_3 && os.setting_row2 < settings_of(m)) {
             const void *st = jim_audio_slot_state(unit, 0);
             const int k = (int)choices_of(m->settings[os.setting_row2].choices);
-            const uint32_t now = st ? jim_module_call_setting(m, st, os.setting_row2) & ~JIM_SETTING_BUSY : 0u;
+            const uint32_t now = st ? jim_module_call_setting(m, st, os.setting_row2) & ~(JIM_SETTING_BUSY | JIM_SETTING_ACTION)
+                                    : 0u;
             const int v = clamp((int)now + event->delta, 0, k - 1);
             const jim_event ev = { 0, JIM_EVENT_SETTING, 0, 0, os.setting_row2, (q15)v };
             to_module(unit, 0, &ev);

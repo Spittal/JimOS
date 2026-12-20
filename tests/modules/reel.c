@@ -1,8 +1,9 @@
 /*
  * reel: the core's test multitrack (modules.h): a stand-in for a tape, where a core test needs the place filled. Four
  * tracks, all silent; the live sound passed on. It takes rec, play and stop (the core asks the transport for them
- * after each), and its picture says what the transport does and moves while it runs. Blue a value. Two settings
- * for the settings page (its speed, what its end does), kept in its state and said on its page.
+ * after each), and its picture says what the transport does and moves while it runs. Blue a value. Three settings
+ * for the settings page (its speed, what its end does, kept in its state and said on its page; and an action, "clean
+ * heads", done by a white press).
  * Built with TEST_HUM ("reel hum", test.reel.hum): track 1 carries a 220 Hz square at -18 dBFS while the transport
  * runs, and nothing at rest: for a session that must hear a track (a mute scene, a send, a meter).
  * Built with TEST_PAIRS ("reel pairs", test.reel.pairs): eight tracks that link in pairs, for a session about a mixer's
@@ -30,6 +31,7 @@ typedef struct reel_state {
     uint32_t keys; /* rec, play and stop presses, counted */
     uint32_t hum; /* TEST_HUM: the square's phase; TEST_NOISE: the noise's last value */
     uint8_t setting[2];
+    uint8_t cleaned; /* "clean heads" pressed */
     uint8_t stereo; /* TEST_PAIRS: the pairs it wants linked (bit p: tracks 2p and 2p + 1) */
 } reel_state;
 
@@ -46,6 +48,9 @@ static void handle_event(void *state, const jim_event *e)
     s->keys += e->type == JIM_EVENT_KEY && e->velocity ? 1u : 0u;
     if (e->type == JIM_EVENT_SETTING && e->param < 2u) {
         s->setting[e->param] = (uint8_t)e->value;
+    }
+    if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 2u) {
+        s->cleaned = 1;
     }
 #ifdef TEST_PAIRS
     if (e->type == JIM_EVENT_KEY && e->velocity && e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) {
@@ -67,11 +72,15 @@ static JIM_COLD void background(void *state)
 
 static const char *const speeds[] = { "slow", "fast", 0 };
 static const char *const ends[] = { "stops", "loops", "falls off", 0 };
-static const jim_setting_info settings[] = { { "speed", speeds }, { "at the end", ends }, { 0, 0 } };
+static const char *const cleans[] = { "ready", "cleaned", 0 };
+static const jim_setting_info settings[] = {
+    { "speed", speeds }, { "at the end", ends }, { "clean heads", cleans }, { 0, 0 }
+};
 
 static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 {
-    return index < 2u ? ((const reel_state *)state)->setting[index] : 0u;
+    const reel_state *s = state;
+    return index < 2u ? s->setting[index] : index == 2u ? s->cleaned | JIM_SETTING_ACTION : 0u;
 }
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)

@@ -51,6 +51,16 @@ expect ui right.0 == speed: fast
 turn enc4 1
 turn enc3 1
 expect ui right.1 == at the end: loops
+expect no ui right.press             # a setting a turn changes: no white click shown
+turn enc4 1                     # an action (issue #127): white's click shown on its row while it is selected
+expect ui right.press == clean heads: ready
+expect screen golden/settings-action.png
+turn enc3 1                     # a turn is no action
+expect ui right.2 == clean heads: ready
+press enc3                      # white pressed: done
+expect ui right.2 == clean heads: cleaned
+turn enc4 -1
+expect no ui right.press
 press enc1                      # a blue click: back to the rows
 expect ui columns.active == left
 press tape

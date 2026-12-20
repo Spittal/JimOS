@@ -696,7 +696,7 @@ static void stems_go(void)
 #define SHOWN_FAILED 10u
 static uint32_t stems_shown(void)
 {
-    return jim_engine_tape.setting(state, 2);
+    return jim_engine_tape.setting(state, 2) & ~JIM_SETTING_ACTION; /* an action: always (test_erase_tape) */
 }
 
 /* Track 1's stem: forwards()'s 1000 samples; track 2's: 300 of silence, then its take of 500. */
@@ -821,31 +821,41 @@ static void test_settings(void)
 /* Settings, "erase tape" (issue #127): a white press asks; unanswered it goes back to ready and nothing is erased; a
  * second press in time empties every track, "erased" a moment, then ready. */
 #define ERASE_ROW 3u
+static uint32_t erase_shown(void)
+{
+    return jim_engine_tape.setting(state, ERASE_ROW) & ~JIM_SETTING_ACTION;
+}
+
 static void test_erase_tape(void)
 {
     start();
     CHECK(jim_str_equal(jim_engine_tape.settings[ERASE_ROW].name, "erase tape"));
+    /* the two actions say so (the settings page shows white's click on them); the other two don't */
+    CHECK(jim_engine_tape.setting(state, ERASE_ROW) & JIM_SETTING_ACTION);
+    CHECK(jim_engine_tape.setting(state, 2) & JIM_SETTING_ACTION);
+    CHECK(!(jim_engine_tape.setting(state, 0) & JIM_SETTING_ACTION));
+    CHECK(!(jim_engine_tape.setting(state, 1) & JIM_SETTING_ACTION));
     record(4000);
     press(JIM_MKEY_T2, 0);
     record(4000);
     CHECK(note_is("tape.takes", "1"));
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0); /* ready */
+    CHECK_EQ_I(erase_shown(), 0); /* ready */
     send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0);
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 1); /* press again */
+    CHECK_EQ_I(erase_shown(), 1); /* sure? */
     run(3u * JIM_SAMPLE_RATE + BLOCK, 0);                     /* not pressed in time */
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
+    CHECK_EQ_I(erase_shown(), 0);
     CHECK(note_is("tape.takes", "1"));
     send(JIM_EVENT_SETTING, ERASE_ROW, 0, 0, 1); /* a turn is no action */
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
+    CHECK_EQ_I(erase_shown(), 0);
     send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0);
     run(JIM_SAMPLE_RATE, 0);
     send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0); /* again, in time: the whole tape */
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 2); /* erased */
+    CHECK_EQ_I(erase_shown(), 2); /* erased */
     CHECK(note_is("tape.takes", "0"));
     press(JIM_MKEY_T1, 0);
     CHECK(note_is("tape.takes", "0"));
     run(2u * JIM_SAMPLE_RATE + BLOCK, 0);
-    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
+    CHECK_EQ_I(erase_shown(), 0);
 }
 
 /* Rec held while the tape plays records at once, until let go; the tape plays on (the owner, 2026-12-04). */

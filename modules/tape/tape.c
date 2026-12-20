@@ -3000,7 +3000,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 
 /* Its settings (the settings page): how long the reels run down; what the loop's end does to a
  * recording (shift + green's click too). */
-static const char *const erase_names[] = { "ready", "press again", "erased", 0 };
+static const char *const erase_names[] = { "ready", "sure?", "erased", 0 };
 static const char *const stem_names[STEMS_FAILED + 2] = { "ready", "track 1", "track 2", "track 3", "track 4",
                                                           "track 5", "track 6", "track 7", "track 8", "done", "failed",
                                                           0 };
@@ -3040,13 +3040,13 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
     const tape_state *s = state;
     const stems *st = stems_of(s);
     if (index == 3u) {
-        return s->erase_ask;
+        return s->erase_ask | JIM_SETTING_ACTION; /* both actions: a white press does them */
     }
     if (index != 2u) {
         return index == 0 ? s->inertia : index == 1 ? s->loop_dub : 0u;
     }
     /* the track being bounced, and busy: the settings page shows its row loading (the UI kit's spinner) */
-    return !st ? STEMS_READY : st->shown | (st->phase != STEM_IDLE ? JIM_SETTING_BUSY : 0u);
+    return (!st ? STEMS_READY : st->shown | (st->phase != STEM_IDLE ? JIM_SETTING_BUSY : 0u)) | JIM_SETTING_ACTION;
 }
 
 /* ---- the window: the main loop (E303) ---- */

@@ -285,6 +285,11 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
             jim_ui_arrow(c, right, ty, 1, active ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM);
             right -= 8;
         }
+        if ((mark & JIM_UI_MARK_PRESS) && !(mark & JIM_UI_MARK_BUSY) && i == selected) {
+            /* white pressed does it: help's click icon, moving; not while at work (its spinner says so) */
+            jim_ui_icon(c, right - 2, y + (ROW_H - 2) / 2, JIM_ENCODER_3, 1);
+            right -= 16;
+        }
         if (mark & JIM_UI_MARK_CURRENT) {
             jim_fill(c, right, ty + 2, right + 3, ty + 5, JIM_UI_ACCENT);
             right -= 7;
@@ -308,6 +313,11 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
             if (!arrow) {
                 jim_ui_note("right.user", mark & JIM_UI_MARK_USER ? "yes" : "no", x0, y, x1 - x0, ROW_H - 2);
             }
+        }
+        if ((mark & JIM_UI_MARK_PRESS) && !(mark & JIM_UI_MARK_BUSY) && i == selected) {
+            jim_str_copy(name, JIM_UI_NAME_MAX, side);
+            jim_str_append(name, JIM_UI_NAME_MAX, ".press");
+            jim_ui_note(name, text, x0, y, x1 - x0, ROW_H - 2);
         }
         if (mark & JIM_UI_MARK_BUSY) {
             jim_str_copy(name, JIM_UI_NAME_MAX, side);

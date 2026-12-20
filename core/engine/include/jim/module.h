@@ -1341,6 +1341,10 @@ typedef struct jim_controls {
 /* setting()'s answer with this bit too: the setting is at work (an action running, the tape's bounce): the settings
  * page shows its row loading, the UI kit's spinner beside it (JIM_UI_MARK_BUSY), until the bit goes. */
 #define JIM_SETTING_BUSY 0x80000000u
+/* setting()'s answer with this bit too: the setting is an action, done by a white press (the tape's "bounce stems",
+ * "erase tape"): the settings page shows the white click's icon on its row while it is selected (JIM_UI_MARK_PRESS),
+ * as help does for a click. */
+#define JIM_SETTING_ACTION 0x40000000u
 typedef struct jim_setting_info {
     const char *name;            /* at most JIM_NAME_MAX characters; null ends the list */
     const char *const *choices;  /* the choices' names, null-terminated, at most JIM_NAME_MAX characters each */

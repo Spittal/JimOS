@@ -111,12 +111,15 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
  * its selected row shows. Marks per row: JIM_UI_MARK_CURRENT, a small yellow dot (what is loaded now);
  * JIM_UI_MARK_USER, a small hollow square (the user's own, not built in); JIM_UI_MARK_BUSY, loading: a small spinner
  * after the name, turning by jim_ui_time() (it keeps frames coming: jim_ui_animated), recorded as "left.busy" or
- * "right.busy" (the row's name). Records "columns.active" ("left" or "right"),
+ * "right.busy" (the row's name); JIM_UI_MARK_PRESS, a row a white press acts on: while it is the selected one, the
+ * white click's icon (help's, jim_ui_icon) at its right end, unless it is busy too, recorded as "left.press" or "right.press" (the row's name).
+ * Records "columns.active" ("left" or "right"),
  * "left.rows", "right.rows", "left.selected", "right.selected", "left.N" and "right.N" (each shown row's name),
  * "right.current" (the right row marked current, if shown) and "right.user" ("yes" or "no", for the selected row). */
 #define JIM_UI_MARK_CURRENT 0x1u
 #define JIM_UI_MARK_USER 0x2u
 #define JIM_UI_MARK_BUSY 0x4u
+#define JIM_UI_MARK_PRESS 0x8u
 typedef struct jim_ui_column {
     const char *const *names;
     const uint8_t *marks; /* per row (JIM_UI_MARK_*), or null */

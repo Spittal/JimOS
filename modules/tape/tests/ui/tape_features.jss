@@ -118,8 +118,9 @@ expect ui left.selected == tape
 press enc4
 turn enc4 3
 expect ui right.selected == erase tape: ready
+expect ui right.press == erase tape: ready  # white's click shown on an action's row
 press enc3                        # white pressed: asked
-expect ui right.selected == erase tape: press again
+expect ui right.selected == erase tape: sure?
 press enc3                        # and again: the whole tape
 expect ui right.selected == erase tape: erased
 press tape                        # back to the tape

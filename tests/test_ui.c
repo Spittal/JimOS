@@ -208,6 +208,39 @@ static void test_busy_row(void)
     CHECK(lit_hash() == at0);
 }
 
+/* JIM_UI_MARK_PRESS: white's click icon on the selected row only, moving, recorded as "right.press" */
+static void test_press_row(void)
+{
+    static const char *const left[] = { "tape" }, *const right[] = { "inertia: 1 s", "erase: ready" };
+    static const uint8_t marks[] = { 0, JIM_UI_MARK_PRESS };
+    const jim_ui_column l = { left, 0, 1, 0 }, off = { right, marks, 2, 0 }, on = { right, marks, 2, 1 };
+    jim_ui_set_time(0);
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &off, 1); /* not selected: no icon */
+    CHECK(jim_ui_find("right.press") == 0);
+    CHECK(!jim_ui_animated());
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &on, 1);
+    const jim_ui_item *press = jim_ui_find("right.press");
+    CHECK(press != 0 && jim_str_equal(press->value, "erase: ready"));
+    CHECK(jim_ui_animated()); /* the rays burst: frames keep coming */
+    const unsigned at0 = lit_hash();
+    jim_ui_set_time(256); /* the pause between bursts */
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &on, 1);
+    CHECK(lit_hash() != at0);
+    static const uint8_t busy[] = { 0, JIM_UI_MARK_PRESS | JIM_UI_MARK_BUSY };
+    const jim_ui_column working = { right, busy, 2, 1 };
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &working, 1); /* at work: its spinner, not the click */
+    CHECK(jim_ui_find("right.busy") != 0);
+    CHECK(jim_ui_find("right.press") == 0);
+}
+
 int main(void)
 {
     RUN(test_fill_clips);
@@ -217,5 +250,6 @@ int main(void)
     RUN(test_record);
     RUN(test_text_entry);
     RUN(test_busy_row);
+    RUN(test_press_row);
     return test_summary();
 }
