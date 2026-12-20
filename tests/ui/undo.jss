@@ -38,17 +38,20 @@ up shift
 expect ui popup.label == tone: level
 expect ui encoder.enc1 == 75
 
-# Held: the list. Newest at the top: shape (undone), level (undone), level (done: the marker), start
+# Held: the history, help's box over the page, read upwards (the owner, 2026-12-20): start at the top, then level
+# (done: the marker), level (undone), shape (undone) at the bottom, the newest
 down shift
 down stop
 wait 600ms
 expect ui bar.mode == undo
+expect ui modal == history
 expect ui list.rows == 4
-expect ui row.0 == tone: shape
+expect ui row.0 == start
 expect ui row.1 == tone: level
+expect ui row.3 == tone: shape
 expect ui list.selected == tone: level
 expect screen golden/undo-list.png
-turn enc4 -2                                # up: both done again
+turn enc4 2                                 # down: both done again
 expect ui list.selected == tone: shape
 up stop
 up shift
@@ -61,7 +64,7 @@ expect ui encoder.enc1 == 80
 down shift
 down stop
 wait 600ms
-turn enc4 9                                 # past the end: the start
+turn enc4 -9                                # up past the top: the start
 expect ui list.selected == start
 up stop
 up shift
@@ -75,7 +78,7 @@ down shift
 down stop
 wait 600ms
 expect ui list.rows == 2
-expect ui row.0 == tone: shape
+expect ui row.1 == tone: shape
 expect ui list.selected == tone: shape
 up stop                                     # let go where it opened: nothing changes
 up shift
@@ -103,8 +106,9 @@ expect ui right.2 == clean heads: ready     # the module put it back
 down shift                                  # held: it is in the list, undone; up, done again
 down stop
 wait 600ms
-expect ui row.0 == reel: clean heads
-turn enc4 -1
+expect ui list.selected == tone: shape      # the marker on what is done: the step before it
+turn enc4 1                                 # down: the newest, done again
+expect ui list.selected == reel: clean heads
 up stop
 up shift
 expect ui redo == redo

@@ -1478,7 +1478,7 @@ static int undo_input(const jim_input *event, uint32_t now_ms)
     const int down = event->kind == JIM_INPUT_KEY_DOWN, up = event->kind == JIM_INPUT_KEY_UP;
     if (undo.list) {
         if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4) {
-            const int to = (int)undo.marker - event->delta; /* orange down the list: further back */
+            const int to = (int)undo.marker + event->delta; /* orange up the list: further back */
             undo.marker = (unsigned)clamp(to, 0, (int)jim_history_count());
         } else if (up && event->id == JIM_KEY_STOP) {
             undo.list = undo.down = 0;
@@ -1516,24 +1516,25 @@ static void undo_tick(uint32_t now_ms)
     }
 }
 
-/* The list: newest at the top, "start" (nothing done) at the bottom; the marker's row selected. A step undone says so.
- * A row's value is never empty (an empty one would draw the arrow of a row that opens something). */
+/* The history (the owner, 2026-12-20): help's box over the page, titled "history", a list read upwards: "start"
+ * (nothing done) at the top, the newest step at the bottom, where it opens; going up goes back in time. The marker's
+ * row selected; a step undone says so. A row's value is never empty (an empty one would draw the arrow of a row that
+ * opens something). */
 static void __attribute__((noinline)) draw_undo_list(const jim_canvas *c)
 {
     static jim_ui_row rows[JIM_HISTORY_MAX + 1u] MAIN_LOOP_DATA;
     static char names[JIM_HISTORY_MAX][JIM_HISTORY_NAME * 2u + 2u] MAIN_LOOP_DATA;
     const unsigned n = jim_history_count(), done = jim_history_cursor();
-    for (unsigned r = 0; r < n; r++) {
-        const unsigned i = n - 1u - r;
+    rows[0] = (jim_ui_row){ "start", " ", { 0, 0, 0 } };
+    for (unsigned i = 0; i < n; i++) {
         const jim_history_entry *s = jim_history_at(i);
-        jim_str_copy(names[r], sizeof names[r], s->module_name);
-        jim_str_append(names[r], sizeof names[r], ": ");
-        jim_str_append(names[r], sizeof names[r], s->name);
-        rows[r] = (jim_ui_row){ names[r], i < done ? " " : "undone", { 0, 0, 0 } };
+        jim_str_copy(names[i], sizeof names[i], s->module_name);
+        jim_str_append(names[i], sizeof names[i], ": ");
+        jim_str_append(names[i], sizeof names[i], s->name);
+        rows[i + 1u] = (jim_ui_row){ names[i], i < done ? " " : "undone", { 0, 0, 0 } };
     }
-    rows[n] = (jim_ui_row){ "start", " ", { 0, 0, 0 } };
-    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    jim_ui_list(c, rows, (int)n + 1, (int)(n - undo.marker));
+    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK); /* as help: the page isn't drawn under it */
+    jim_ui_modal_list(c, "history", rows, (int)n + 1, (int)undo.marker);
     jim_ui_bar(c, "undo", "let go of stop", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
 }

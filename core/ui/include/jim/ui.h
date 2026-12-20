@@ -108,6 +108,13 @@ typedef struct jim_ui_row {
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
 void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected, const uint8_t *marks);
+/* A modal box over the page, help's (the owner, 2026-12-20): black, a white frame inside the safe area above the bottom
+ * bar, `title` small at its top and a rule under it. The room below the rule. */
+jim_rect jim_ui_modal(const jim_canvas *c, const char *title);
+/* A list in a modal box (the history, issue #127): anchored to the bottom, so the last row (the newest) sits at the
+ * bottom and the list is read upwards; with fewer rows than fit they sit at the bottom. Records "modal" (the title)
+ * and the rows as jim_ui_list. */
+void jim_ui_modal_list(const jim_canvas *c, const char *title, const jim_ui_row *rows, int row_count, int selected);
 /* Two lists side by side (the preset browser, issue #41; the owner, 2026-12-02; the effects and modulators
  * lists on "add new", 2026-12-03): the left one narrow (2/5, wider for a long name, at most half; an
  * engine), the right one wide (its presets). `active` (0 left, 1 right) is the one orange scrolls: its selected row is

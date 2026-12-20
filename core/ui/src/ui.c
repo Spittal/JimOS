@@ -199,20 +199,28 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
     jim_ui_list_marked(c, rows, row_count, selected, 0);
 }
 
-void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected, const uint8_t *marks)
+/* The rows of a list in r (rows from r.x0 to r.x1, from r.y0 down to r.y1). `bottom`: anchored to the bottom, as a
+ * history is: rows fewer than fit sit at the bottom, and the view shows the last rows until the selected one is above
+ * them. Otherwise from the top, scrolled so the selected row is the last shown. */
+static void list_in(const jim_canvas *c, jim_rect r, const jim_ui_row *rows, int row_count, int selected,
+                    const uint8_t *marks, int bottom)
 {
-    const jim_rect a = area_of(c);
-    const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int y0 = r.y0, y1 = r.y1;
     const int fits = (y1 - y0) / ROW_H;
     selected = selected < 0 ? 0 : selected >= row_count ? row_count - 1 : selected;
-    int first = selected - fits + 1;
+    int first = selected - fits + 1, top = y0;
+    if (bottom) {
+        const int last_page = row_count - fits;
+        first = last_page < 0 ? 0 : selected < last_page ? selected : last_page;
+        top = row_count < fits ? y0 + (fits - row_count) * ROW_H : y0;
+    }
     first = first < 0 ? 0 : first;
     char n[12];
     jim_decimal(n, row_count);
-    jim_ui_note("list.rows", n, a.x0, y0, a.x1 - a.x0, y1 - y0);
+    jim_ui_note("list.rows", n, r.x0, y0, r.x1 - r.x0, y1 - y0);
     for (int i = first; i < row_count && i < first + fits; i++) {
-        const int y = y0 + (i - first) * ROW_H;
-        const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
+        const int y = top + (i - first) * ROW_H;
+        const int x0 = r.x0, x1 = r.x1;
         if (i == selected) {
             jim_fill(c, x0, y, x1, y + ROW_H - 2, JIM_UI_LINE);
             jim_fill(c, x0, y, x0 + 3, y + ROW_H - 2, jim_ui_encoder_colour(JIM_ENCODER_4)); /* orange scrolls */
@@ -263,6 +271,34 @@ void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_cou
             }
         }
     }
+}
+
+void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected, const uint8_t *marks)
+{
+    const jim_rect a = area_of(c);
+    const jim_rect r = { a.x0 + JIM_UI_MARGIN, a.y0 + 6, a.x1 - JIM_UI_MARGIN, a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR };
+    list_in(c, r, rows, row_count, selected, marks, 0);
+}
+
+jim_rect jim_ui_modal(const jim_canvas *c, const char *title)
+{
+    const jim_rect a = area_of(c);
+    const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
+    jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
+    /* E104: the title small (a path overflowed at twice the size), a rule under it */
+    jim_text(c, x0 + 8, y0 + 6, 1, title, JIM_UI_TEXT);
+    jim_fill(c, x0 + 1, y0 + 17, x1 - 1, y0 + 18, JIM_UI_LINE);
+    const jim_rect body = { x0 + 1, y0 + 20, x1 - 1, y1 - 1 };
+    return body;
+}
+
+void jim_ui_modal_list(const jim_canvas *c, const char *title, const jim_ui_row *rows, int row_count, int selected)
+{
+    const jim_rect b = jim_ui_modal(c, title);
+    const jim_rect r = { b.x0 + 4, b.y0, b.x1 - 4, b.y1 - 2 };
+    jim_ui_note("modal", title, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    list_in(c, r, rows, row_count, selected, 0, 1);
 }
 
 /* JIM_UI_MARK_BUSY's spinner, 10 x 10 pixels, (x, y) its top left: eight places round a ring, a white dot (2 x 2)
@@ -1016,11 +1052,7 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
 {
     const jim_rect a = area_of(c);
     const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
-    jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
-    jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
-    /* E104: the title small (a path overflowed at twice the size), a rule under it */
-    jim_text(c, x0 + 8, y0 + 6, 1, title, JIM_UI_TEXT);
-    jim_fill(c, x0 + 1, y0 + 17, x1 - 1, y0 + 18, JIM_UI_LINE);
+    (void)jim_ui_modal(c, title); /* the box, its title and the rule under it */
     /* The T keys along the bottom, a column each, as they sit below the screen; their shift variants a row below. */
     const int strip_top = y1 - t_key_rows(hints, hint_count);
     if (strip_top < y1) {
