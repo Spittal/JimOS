@@ -40,7 +40,7 @@ usage:
         session needs, it loads (`module load build:jmod/ID.jmod`).
   jimos module push DIR [--modules WATCH]
         the simulator's file into the folder the simulator watches (default: sdk.json's sim_modules, or DIR/sim-
-        modules of this SDK): `jimos sim`, ui, screenshot and record play it, and a running one loads it at once
+        modules of this SDK): `jimos sim`, ui and screenshot play it, and a running one loads it at once
   jimos module remove ID [--modules WATCH]
         its file out of that folder again
   jimos module info DIR|FILE.jmod
@@ -49,8 +49,8 @@ usage:
 The simulator (the whole of JimOS on this computer, with what `push` put in its folder):
   jimos ui [--do "CMDS"]                      what is on screen as JSON, after the commands, then the log
   jimos screenshot OUT.png [--bezel] [--do "CMDS"]
-  jimos record OUT.mp4 --do "CMDS" [--frameless]   a video with the sound (needs ffmpeg)
   jimos sim [--store DIR]                     commands on stdin (platform/sim/main.c's), the folder watched
+  jimos sim --record OUT.mp4 --do "CMDS" [--frameless]   a video with the sound, the unit drawn (needs ffmpeg)
         CMDS: `instrument synth NAME; down c4; wait 300ms; up c4; press synth; turn enc1 5`...
 
 The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the libusb-1.0 package), running JimOS:
@@ -61,7 +61,8 @@ The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the l
   jimos log [--once | --for SECONDS]          the unit's log (your module's lines among it)
   jimos do "CMDS"                             keys and encoders: down c4, up c4, tap synth, turn enc1 5, wait 500
   jimos screenshot OUT.png --target device
-  jimos record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"]   its screen and sound (macOS)
+  jimos watch [--no-screen]                   its screen in a window and its sound, live (macOS)
+  jimos watch --record OUT.mp4 [--for SECONDS] [--do "CMDS"]   its screen and sound as a video (macOS)
         One user of the unit at a time: a claim taken by each command, kept 15 minutes (~/.cache/jimos). These are
         the developer commands to a running JimOS (SAFETY.md S5): they reach nothing else on the unit.
 
@@ -461,7 +462,7 @@ def cmd_remove(args: list[str]) -> int:
 
 
 def jimos(verb: str):
-    """ui, screenshot, record, sim, log, do: JimOS's own command (DIR/tools/jimos.py), with this SDK's simulator."""
+    """ui, screenshot, sim, watch, log, do: JimOS's own command (DIR/tools/jimos.py), with this SDK's simulator."""
     return lambda args: tool("jimos").main(["jimos", verb, *args])
 
 
@@ -1871,7 +1872,7 @@ NO_SCAFFOLD = {
 
 VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push_any, "install": cmd_install,
          "remove": cmd_remove, "info": cmd_info, "sessions": cmd_sessions,
-         **{verb: jimos(verb) for verb in ("ui", "screenshot", "record", "sim", "log", "do")}}
+         **{verb: jimos(verb) for verb in ("ui", "screenshot", "sim", "watch", "log", "do")}}
 
 
 def main(args: list[str]) -> int:

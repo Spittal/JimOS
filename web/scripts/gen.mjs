@@ -3,6 +3,7 @@
 //   - the JimOS 5x7 font (core/gfx/src/gfx.c's glyph table) as an OpenType font, a pixel a square;
 //   - the palette (core/gfx's JIM_* colours, core/ui's encoder and track colours) as CSS custom properties and JSON;
 //   - the logo and the face (tools/gen_logo.py --rows) as SVG;
+//   - the keys' marks (core/ui/src/ui.c) and the font's rows, as JSON, for the drawing of the unit (src/art/unit.ts);
 //   - a few of the simulator's golden screens, copied to public/screens/ for the pages that show the unit.
 // Output in src/generated/ (git-ignored); every `npm run dev`, `build` and `check` runs this first.
 import { execFileSync } from "node:child_process";
@@ -154,6 +155,30 @@ const SCREENS = {
   "types/utility.png": "modules/stack/tests/ui/golden/stack-all.png",
 };
 
+// ---- the keys' marks --------------------------------------------------------------------------------------------
+
+/** core/ui/src/ui.c's key marks (E104): name -> { glyph } (a character of the font) or { rows, width } (7 rows of
+ * `width` bits, the top bit the leftmost), and the colour each is drawn in (0 white, 1 green, 2 orange, 3 red, 4 blue). */
+export function readMarks(source) {
+  const marks = {};
+  const entry = /\[JIM_UI_KEY_(\w+)\] = \{ "[^"]*", (?:'(.)'|0), \{ ([^}]*) \}, (\d), (\d+) \}/g;
+  for (const m of source.matchAll(entry)) {
+    if (m[1] === "NONE") continue;
+    marks[m[1]] = m[2] !== undefined
+      ? { glyph: m[2], colour: Number(m[4]) }
+      : { rows: m[3].split(",").map((v) => Number(v.trim())), width: Number(m[5]) || 5, colour: Number(m[4]) };
+  }
+  if (!marks.SYNTH || !marks.T1) throw new Error("ui.c: the key marks' table wasn't read");
+  return marks;
+}
+
+/** The key marks and the font, for the drawing of the unit (src/art/unit.ts draws each key's legend with them). */
+export function writeKeyMarks() {
+  const glyphs = readGlyphs(readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8"));
+  const marks = readMarks(readFileSync(join(ROOT, "core", "ui", "src", "ui.c"), "utf8"));
+  writeFileSync(join(OUT, "key-marks.json"), JSON.stringify({ marks, glyphs: Object.fromEntries(glyphs) }) + "\n");
+}
+
 // ---- main --------------------------------------------------------------------------------------------------------
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -167,6 +192,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(join(OUT, "palette.json"), JSON.stringify(palette, null, 2) + "\n");
   writeFileSync(join(OUT, "logo.svg"), bitmapSvg(logoRows(), "JimOS"));
   writeFileSync(join(OUT, "face.svg"), bitmapSvg(logoRows("face"), "JimOS"));
+  writeKeyMarks();
   mkdirSync(join(WEB, "public", "screens", "types"), { recursive: true });
   for (const [name, from] of Object.entries(SCREENS)) copyFileSync(join(ROOT, from), join(WEB, "public", "screens", name));
   console.log(`gen: font (${glyphs.size} glyphs), palette, logo -> src/generated/`);

@@ -148,6 +148,8 @@ def main(args: list[str]) -> int:
         when_changed("web", ["web/src", "web/scripts", "web/migrations", "web/package.json", "web/package-lock.json",
                              "web/astro.config.mjs", "web/cloudflare.config.ts", "web/tsconfig.json", "core/gfx",
                              "core/ui", "tools/gen_logo.py", "web/registry",
+                             # the drawing of the unit: its names (input.c) and the stage's table it writes
+                             "core/hal/src/input.c", "platform/host/stage/unit_shapes.c",
                              # the registry's checks are made from these (web/scripts/gen-registry.mjs) and held to
                              # the loader's check and mkjmod's (web/src/registry/registry.test.mjs)
                              "core/os/exports.def", "core/os/include/jim/modfile.h", "core/os/src/modfile.c",

@@ -129,7 +129,7 @@ jimos module test hum   # its tests, on this computer: "test_hum.c: passed"
 jimos module push hum                 # built as a host library, into the simulator's folder
 jimos ui --do "instrument synth hum; down c4; wait 300ms"   # the log, then the screen as JSON
 jimos screenshot hum.png --do "instrument synth hum; press synth"   # its page: look at it
-jimos record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
+jimos sim --record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
 jimos module remove com.example.hum   # out of that folder again
 ```
 
@@ -1550,7 +1550,7 @@ of where it is kept, and JimOS's own modules are held to nothing more.
 | The Blackfin simulator: `./jimos module test DIR --device` | what differs on the unit's processor: a 64-bit multiply become a library call, alignment, the stack | before the unit, when you have no unit, or when a test passes here and the unit disagrees |
 | `./jimos module bench DIR` ("What a module costs", below) | a setting that costs more than isolation's budget | before installing on a unit; after a change to `process()` |
 | A session (`.jss`): keys and encoders, then `expect ui` or `expect screen` against a golden | a page that changed, a key that stopped working | a module with a page worth keeping as it is |
-| `./jimos screenshot out.png --do "..."`, `./jimos record out.mp4 --do "..."` | what a person sees and hears | while writing it: look, listen |
+| `./jimos screenshot out.png --do "..."`, `./jimos sim --record out.mp4 --do "..."` | what a person sees and hears | while writing it: look, listen |
 | Isolation on the unit (ADR 0019) | a fault, an overrun: the module is stopped and named, the rest plays on | always: it is the safety net, and needs nothing from you |
 
 In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_test`, labelled `module:<dir>`. They

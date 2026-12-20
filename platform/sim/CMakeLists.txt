@@ -4,7 +4,7 @@
 # into seed.bin (tools/mkseed.py), which the simulator seeds into its store's modules folder at start, as the unit does
 # with the set its image carries. The probe module (probe.c) is the simulator's own test fixture, not a module.
 add_executable(jimos-sim main.c png.c probe.c store_host.c)
-target_link_libraries(jimos-sim PRIVATE jim_os)
+target_link_libraries(jimos-sim PRIVATE jim_os jim_stage_stream) # --stream: the stage's (platform/host/stage)
 if(UNIX AND NOT APPLE)  # glibc: the maths (the WAV's and video's levels) and dlopen are libraries of their own
   target_link_libraries(jimos-sim PRIVATE m ${CMAKE_DL_LIBS})
 endif()

@@ -11,3 +11,5 @@ target_link_libraries(jimos-osc-probe PRIVATE jim_dsp)
 add_executable(jimos-yaffs yaffs_main.c ../op1/src/yaffs_fs.c ../op1/src/yaffs_format.c)
 target_include_directories(jimos-yaffs PRIVATE ../op1/src)
 target_link_libraries(jimos-yaffs PRIVATE jim_engine_api)
+
+add_subdirectory(stage) # the stage (issue #107): the unit drawn around a source's screen, for jimos watch

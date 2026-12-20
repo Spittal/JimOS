@@ -2,7 +2,7 @@
 """The SDK's `jimos` (DIR/bin/jimos): the same verbs as a JimOS checkout's ./jimos, for what an author has.
 
   jimos module new|build|test|push|install|remove|info ...   a module in its own folder (tools/jimos_module_sdk.py)
-  jimos ui|screenshot|record|sim|log|do ...                   the simulator and the unit
+  jimos ui|screenshot|sim|watch|log|do ...                    the simulator and the unit
   jimos login|logout|whoami|publish|yank|unyank ...           the registry, jimos.biz (tools/jimos_registry.py)
 
 `jimos --help` has every one.
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOP = ("ui", "screenshot", "record", "sim", "log", "do")
+TOP = ("ui", "screenshot", "sim", "watch", "log", "do")
 REGISTRY = ("login", "logout", "whoami", "publish", "yank", "unyank")
 
 

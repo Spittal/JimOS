@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`jimos watch [--scale N] [--no-sound | --no-screen]`: the unit live on this Mac, until Ctrl-C or the window is
 closed: its screen in a window as it streams over USB (E188; 42 frames a second since E190), its sound from its USB
-audio input (E184) on the Mac's output. Nothing is recorded; `jimos record --target device` makes a video.
+audio input (E184) on the Mac's output. Nothing is recorded; `jimos watch --record OUT.mp4` makes a video.
 --no-screen: the sound alone, no window; the unit isn't asked for its screen stream, so it spends nothing on it.
 
 This reads the stream (libusb) and passes each frame as it comes to build/usb_watch (tools/macos/usb_watch.swift),

@@ -185,7 +185,7 @@ Good to know before you write one (docs/modules.md has the rest):
 ./jimos module list | info DIR | test DIR | build DIR | bench DIR | new NAME
 ./jimos ui --do "press drum; turn enc1 5"           # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"         # the screen as a PNG: look at it
-./jimos record out.mp4 --do "down c4; wait 1s; up c4"   # a video with the sound
+./jimos sim --record out.mp4 --do "down c4; wait 1s; up c4"   # a video with the sound, the unit drawn
 ./jimos sdk check --all                             # every module built and tested with the SDK alone (~30 s)
 ./jimos perf sim --only core                        # the core's cycle benchmark; perf diff A B
 python3 -I tools/audio_stats.py out.wav             # levels, clipping, DC, stereo, brightness

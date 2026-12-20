@@ -107,10 +107,10 @@ HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", 
              "jim_hal_none": "tests/support/host"}  # the HAL with nothing behind it, for the hosted core
 TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py",
          "jimos_sdk_command.py", "jimos_registry.py",  # bin/jimos: its verbs; the registry's (login, publish...)
-         # the simulator's and the unit's commands (`jimos ui|screenshot|record|sim|log|do`, push, install
+         # the simulator's and the unit's commands (`jimos ui|screenshot|sim|watch|log|do`, push, install
          # and remove --target device): JimOS's own, run from the SDK
-         "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_record.py", "screen_stream.py",
-         "macos/usb_record.swift"]
+         "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_stream.py", "device_watch.py",
+         "stage_video.py", "screen_stream.py", "macos/usb_record.swift", "macos/usb_watch.swift"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
@@ -121,6 +121,7 @@ SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "input_ser
 SUPPORT_WHEN_THERE = ["signal.h"]
 RUNNER_HEADERS = "tests/support/runner/include"  # jim/runtime/runner.h, jim/scenarios.h
 SIM = "platform/sim"  # jimos-sim, seed.bin, jmod/*.jmod
+STAGE = "platform/host/stage"  # jimos-stage: the videos' drawing of the unit (issue #107)
 PROOF = ROOT / "modules" / "metronome"  # `check` copies it out: its C tests use the module host, and it has a session
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
@@ -235,7 +236,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
         return fail("no Blackfin toolchain (tools/bootstrap-toolchain.sh)")
     else:
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
-        build(preset, [*HOST_LIBS, "jimos-sim", "jim_sim_seed", "jim_test_seeds"])
+        build(preset, [*HOST_LIBS, "jimos-sim", "jimos-stage", "jim_sim_seed", "jim_test_seeds"])
         build("bfin-sim", ["jimos-os-empty"])
     if out.exists():
         shutil.rmtree(out)
@@ -260,6 +261,7 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
     # the simulator, the bundled set and each module's simulator file: a module's sessions, the module host's installs
     (out / "host/sim/jmod").mkdir(parents=True)
     shutil.copy2(host / SIM / "jimos-sim", out / "host/sim/jimos-sim")
+    shutil.copy2(host / STAGE / "jimos-stage", out / "host/sim/jimos-stage")  # `sim --record`, `watch --record`
     shutil.copyfile(host / SIM / "seed.bin", out / "host/sim/seed.bin")
     for jmod in sorted((host / SIM / "jmod").glob("*.jmod")):
         shutil.copyfile(jmod, out / "host/sim/jmod" / jmod.name)

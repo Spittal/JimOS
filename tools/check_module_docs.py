@@ -39,7 +39,7 @@ VERBS = {
     "jimos module": {"list", "info", "test", "check", "build", "bench", "new", "push", "install", "remove",
                      "help"},
     # ./jimos's verbs (tools/jimos.py) and the SDK's bin/jimos's (tools/jimos_sdk_command.py)
-    "jimos": {"check", "worktree", "bootstrap", "sim", "ui", "screenshot", "record", "watch", "test", "device",
+    "jimos": {"check", "worktree", "bootstrap", "sim", "ui", "screenshot", "watch", "test", "device",
               "module", "sdk", "perf", "run", "log", "do", "crash", "backup", "restore", "ls", "pull", "push", "rm",
               "clock", "login", "logout", "whoami", "publish", "yank", "unyank"},
     "jimos sdk": {"export", "path", "check", "package"},
