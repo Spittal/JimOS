@@ -272,6 +272,10 @@
       "core/os/src/services.c:history_step",
       "core/os/src/services.c:iso_history_step"
     ],
+    "core/engine/include/jim/module.h wipe": [
+      "core/os/src/services.c:history_wipe",
+      "core/os/src/services.c:iso_history_wipe"
+    ],
     "core/engine/include/jim/module.h remove": [
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
@@ -501,6 +505,10 @@
     "step": [
       "core/os/src/services.c:history_step",
       "core/os/src/services.c:iso_history_step"
+    ],
+    "wipe": [
+      "core/os/src/services.c:history_wipe",
+      "core/os/src/services.c:iso_history_wipe"
     ],
     "send": [
       "core/os/src/services.c:midi_send",

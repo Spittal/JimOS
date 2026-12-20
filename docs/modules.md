@@ -626,7 +626,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
 | `config->usb_out` | `usb-out` | `lent`, `pairs`, `stream[pair][side]`: what a computer hears while settings' "usb out" chooses you, inside `process()` | none: add into a stream (`jim_usb_out_add`) |
-| `config->history` | `history` | none | `jim_history_step(history, id, name)`: one of your steps, for the undo |
+| `config->history` | `history` | none | `jim_history_step(history, id, name)`: one of your steps, for the undo; `jim_history_wipe(history)`: all of them gone |
 | `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
@@ -1032,10 +1032,14 @@ your next `background()`. You keep what undoing it needs. The core sends `JIM_EV
 `(uint16_t)value`; `velocity` 1 to undo it, 0 to do it again) and `JIM_EVENT_HISTORY_GONE` (`value` the id) when it
 leaves the history (the oldest past 50, or an undone step when a new one is made), so you can let go of what you kept.
 Steps are the place's: the same module in two places has two histories in one list, and a step whose module leaves
-its place leaves the history. Installing, removing or swapping a module is never a step. The core's test multitrack
-(tests/modules/reel.c) is the small example: its "clean heads" setting is a step. The tape (modules/tape/tape.c) is the
-full one: it keeps its tables from before and after each step in its big memory, makes a take a step once it ends and
-a slide or its speed once their turns rest, and keeps the sound a kept step needs until the step leaves.
+its place leaves the history, as do all of a place's steps when a module is put there.
+`jim_history_wipe(config->history)`, from the main loop too, takes every step your place made out of the history
+(each still sent its `JIM_EVENT_HISTORY_GONE`): for a change nothing before it can be undone across, as the tape's
+"erase tape", which frees the room its steps kept. Installing, removing or swapping a module is never a step. The
+core's test multitrack (tests/modules/reel.c) is the small example: its "clean heads" setting is a step. The tape
+(modules/tape/tape.c) is the full one: it keeps its tables from before and after each step in its big memory, makes a
+take a step once it ends and a slide or its speed once their turns rest, and keeps the sound a kept step needs until
+the step leaves.
 
 ```c
 s->history = config->history;                           /* in init */

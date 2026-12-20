@@ -491,6 +491,15 @@ void jim_history_module(const void *module, unsigned unit, unsigned place, uint1
     jim_str_copy(stepped.module_name, sizeof stepped.module_name, module_name);
     jim_str_copy(stepped.name, sizeof stepped.name, name);
 }
+static struct {
+    unsigned calls, unit, place;
+} wiped;
+void jim_history_forget(unsigned unit, unsigned place)
+{
+    wiped.calls++;
+    wiped.unit = unit;
+    wiped.place = place;
+}
 
 /* An isolated call from the main loop, ended: its asks handed to the services, as isolate.c's end() does. */
 static void asks_carried(const jim_module *who)
@@ -2421,6 +2430,36 @@ static void history_only_with_the_capability(void)
     CHECK_EQ_I(jim_history_step(c.history, 4, "spin"), 0);
     asks_carried(&hum);
     CHECK_EQ_I(stepped.calls, 2);
+
+    /* wipe(): the place's steps all gone, by the same rules */
+    wiped.calls = 0;
+    CHECK_EQ_I(jim_history_wipe(0), -1);
+    asks_open = 1;
+    CHECK_EQ_I(jim_history_wipe(c.history), 0); /* isolated, nobody's place: asked, refused when carried */
+    asks_carried(&hum);
+    CHECK_EQ_I(wiped.calls, 0);
+    jim_services_config(&hum, &c);
+    CHECK_EQ_I(jim_history_wipe(c.history), -1); /* no place is being called */
+    jim_services_calling(1, 2);
+    in_audio_path = 1;
+    CHECK_EQ_I(jim_history_wipe(c.history), -1);
+    in_audio_path = 0;
+    caps = 0;
+    CHECK_EQ_I(jim_history_wipe(c.history), -1);
+    caps = JIM_MODFILE_CAP_HISTORY;
+    CHECK_EQ_I(wiped.calls, 0);
+    CHECK_EQ_I(jim_history_wipe(c.history), 0);
+    CHECK(wiped.calls == 1 && wiped.unit == 1 && wiped.place == 2);
+    jim_services_isolated(&hum, &c);
+    asks_open = 1;
+    CHECK_EQ_I(jim_history_wipe(c.history), 0);
+    asks_carried(&drone); /* another module's: refused */
+    CHECK_EQ_I(wiped.calls, 1);
+    asks_open = 1;
+    CHECK_EQ_I(jim_history_wipe(c.history), 0);
+    asks_carried(&hum);
+    CHECK_EQ_I(wiped.calls, 2);
+    jim_services_calling(JIM_UNITS, 0);
     slot_module = 0;
 }
 

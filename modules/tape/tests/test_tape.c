@@ -42,7 +42,7 @@ static const jim_storage_service *use_store; /* issue #78: the next start() give
 /* Issue #127: the history service, as the core's (main loop only), its steps recorded; the next start() gives it */
 static int use_history;
 static struct {
-    unsigned made;
+    unsigned made, wiped;
     uint32_t id[16];
     char name[16][16];
 } steps;
@@ -56,7 +56,13 @@ static int h_step(const jim_history_service *h, uint32_t id, const char *name)
     steps.made++;
     return 0;
 }
-static const jim_history_service h_service = { h_step };
+static int h_wipe(const jim_history_service *h)
+{
+    (void)h;
+    steps.wiped++;
+    return 0;
+}
+static const jim_history_service h_service = { h_step, h_wipe };
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
 static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
@@ -90,7 +96,7 @@ static void start(void)
     const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
                                        .transport = use_clock ? jim_host_transport_alone(use_clock) : 0, .tracks = &lent_service,
                                        .storage = use_store, .history = use_history ? &h_service : 0 };
-    steps.made = 0;
+    steps.made = steps.wiped = 0;
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -422,12 +428,6 @@ static void erase_tape(void)
 static void undo_step(uint32_t id, int back)
 {
     const jim_event e = { 0, JIM_EVENT_UNDO, 0, (uint8_t)back, 0, (q15)(uint16_t)id };
-    jim_engine_tape.handle_event(state, &e);
-}
-
-static void step_gone(uint32_t id)
-{
-    const jim_event e = { 0, JIM_EVENT_HISTORY_GONE, 0, 0, 0, (q15)(uint16_t)id };
     jim_engine_tape.handle_event(state, &e);
 }
 
@@ -1006,8 +1006,8 @@ static void test_history_speed_and_slide(void)
     use_history = 0;
 }
 
-/* What a kept step puts back is kept: erased, the room isn't recorded into while the erase can be undone; once both
- * steps leave the history it is. */
+/* What a kept step puts back is kept: a take undone, its room isn't recorded into while it can be done again. Erased
+ * (the owner, 2026-12-20): no step, the steps before it wiped from the history, and the room is recorded into again. */
 static void test_history_keeps_its_sound(void)
 {
     use_history = 1;
@@ -1015,24 +1015,28 @@ static void test_history_keeps_its_sound(void)
     reclaim_first = (uint32_t)ramp;
     record(2u * 44100u);
     idle_passes();
-    erase_tape();
+    CHECK(step_is(0, "record 1"));
+    undo_step(steps.id[0], 1);
+    CHECK(note_is("tape.takes", "0"));
     idle_passes();
-    CHECK(step_is(1, "erase tape"));
-    press(JIM_MKEY_T2, 0); /* recorded after the erase: not over the first take's sound */
+    press(JIM_MKEY_T2, 0); /* recorded after the undo: not over the first take's sound */
     to_start();
     record(22050);
     idle_passes();
-    CHECK(step_is(2, "record 2"));
-    undo_step(steps.id[2], 1);
+    CHECK(step_is(1, "record 2"));
     undo_step(steps.id[1], 1);
+    undo_step(steps.id[0], 0);
     press(JIM_MKEY_T1, 0);
     CHECK(note_is("tape.takes", "1"));
     CHECK(plays_back(2u * 44100u + 100u, from_ramp));
-    /* gone from the history (the core dropped them): the room is the next recording's */
-    undo_step(steps.id[1], 0);
-    step_gone(steps.id[1]);
-    step_gone(steps.id[2]);
+    /* erased: wiped, no step; the steps' records gone (their undo does nothing); the room recorded into again */
+    const unsigned made = steps.made;
+    erase_tape();
     idle_passes();
+    CHECK_EQ_I(steps.wiped, 1);
+    CHECK_EQ_I(steps.made, made);
+    undo_step(steps.id[0], 0);
+    CHECK(note_is("tape.takes", "0"));
     to_start();
     reclaim_first = (uint32_t)ramp;
     record(2u * 44100u);
@@ -2044,7 +2048,7 @@ static void song_start(int wipe)
     const jim_module_config config = { .max_frames = BLOCK, .bulk = s_bulk, .bulk_bytes = sizeof s_bulk,
                                        .tracks = &song_service, .storage = use_store,
                                        .history = use_history ? &h_service : 0 };
-    steps.made = 0;
+    steps.made = steps.wiped = 0;
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX };
@@ -2193,48 +2197,44 @@ static void test_song_erased_room_recorded_again(void)
     CHECK(heard.right > heard.len - RAMP_UP - 200u);
 }
 
-/* Issue #127, with a song: what a kept step puts back stays on the storage. 2 s recorded (chunks 0 and 1) and erased:
- * the erase can be undone, so the chunks stay and the pool's top stays up; recorded again, it goes past them; both
- * steps undone, the first take plays back as recorded. */
+static void step_gone(uint32_t id)
+{
+    const jim_event e = { 0, JIM_EVENT_HISTORY_GONE, 0, 0, 0, (q15)(uint16_t)id };
+    jim_engine_tape.handle_event(state, &e);
+}
+
+/* Issue #127, with a song: what a kept step puts back stays on the storage. 2 s recorded (chunks 0 and 1) and undone:
+ * it can be done again, so the chunks stay; once it leaves the history they go. Recorded again, done again and erased (not a step, the steps wiped: the owner,
+ * 2026-12-20), they leave the storage. */
 static void test_song_history_keeps_its_files(void)
 {
     use_history = 1;
     song_start(1);
     song_settle();
-    const uint32_t first = (uint32_t)ramp;
     song_record(2u * 44100u);
     song_settle();
-    erase_tape();
-    song_settle(); /* the erase kept: the chunks it took off the tape stay, the undo needs them */
-    CHECK(step_is(1, "erase tape"));
-    CHECK(s_have[0] && s_have[1]);
-    press(JIM_MKEY_T2, 0);
-    to_start();
-    song_record(44100u);
+    CHECK(step_is(0, "record 1"));
+    undo_step(steps.id[0], 1);
     song_settle();
-    CHECK(step_is(2, "record 2"));
-    CHECK(s_have[0] && s_have[1]); /* not recorded over */
-    undo_step(steps.id[2], 1);
-    undo_step(steps.id[1], 1);
-    press(JIM_MKEY_T1, 0);
-    song_settle();
-    heard.first = first;
-    heard.len = 2u * 44100u;
-    heard.loop = 0;
-    play_from_start(heard.len + 100u);
-    CHECK_EQ_I(heard.wrong, 0);
-    CHECK(heard.right > heard.len - RAMP_UP - 200u);
-    /* done again, and the first two steps gone from the history: the erased take's chunk leaves the storage; the
-     * second take's (on the tape, from 88,200: chunks 1 and 2) stay */
-    undo_step(steps.id[1], 0);
-    undo_step(steps.id[2], 0);
-    song_settle();
-    CHECK(s_have[0]); /* still in the history: kept */
+    CHECK(s_have[0] && s_have[1]); /* the undone take's: kept for the step */
     step_gone(steps.id[0]);
-    step_gone(steps.id[1]);
     song_settle();
-    CHECK(!s_have[0]);
-    CHECK(s_have[1] && s_have[2]);
+    CHECK(!s_have[0] && !s_have[1]); /* the step left the history: they go */
+    to_start();
+    song_record(2u * 44100u);
+    song_settle();
+    CHECK(step_is(1, "record 1"));
+    undo_step(steps.id[1], 1);
+    undo_step(steps.id[1], 0);
+    song_settle();
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(s_have[0]);
+    const unsigned wiped = steps.wiped; /* the song read: begun again, nothing to wipe */
+    erase_tape();
+    song_settle();
+    CHECK_EQ_I(steps.wiped, wiped + 1u);
+    CHECK_EQ_I(steps.made, 2);
+    CHECK(!s_have[0] && !s_have[1]);
     use_history = 0;
 }
 

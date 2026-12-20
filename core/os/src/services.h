@@ -108,6 +108,7 @@ enum {
     JIM_ASK_STORAGE_APPEND,   /* p: the data; b: its bytes */
     JIM_ASK_STORAGE_CLOSE,    /* p: the header (null: dropped) */
     JIM_ASK_HISTORY_STEP,     /* issue #127: the history service's step(). text: its name; a: its id */
+    JIM_ASK_HISTORY_WIPE,     /* issue #127: the history service's wipe() */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

@@ -500,15 +500,24 @@ static inline int jim_log(const jim_log_service *log, uint32_t level, const char
  * JIM_EVENT_HISTORY_GONE when the step leaves the history. Steps are in the order made; one undo is the last.
  * From the main loop only, background() or idle(), and only the module's own (the core knows which place called):
  * -1 from process(), handle_event() or init(), so a change made there is recorded from the next background(). A step
- * whose module leaves its place leaves the history. No state, no change signal. */
+ * whose module leaves its place leaves the history. wipe(): every step the place made leaves (each told, as above),
+ * for a change that can't be undone across (the tape erased: the room its steps kept is freed); from the main loop
+ * too. No state, no change signal. */
 typedef struct jim_history_service {
     int (*step)(const struct jim_history_service *history, uint32_t id, const char *name);
+    int (*wipe)(const struct jim_history_service *history);
 } jim_history_service;
 
 /* config->history's step, checking for null. */
 static inline int jim_history_step(const jim_history_service *history, uint32_t id, const char *name)
 {
     return history ? history->step(history, id, name) : -1;
+}
+
+/* config->history's wipe, checking for null. */
+static inline int jim_history_wipe(const jim_history_service *history)
+{
+    return history ? history->wipe(history) : -1;
 }
 
 /* How every service is shaped (ADR 0020, section 2): `state`, a small struct the core keeps current, read anywhere

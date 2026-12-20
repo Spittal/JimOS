@@ -714,8 +714,31 @@ JIM_COLD static int iso_history_step(const jim_history_service *history, uint32_
     return jim_isolate_ask(JIM_ASK_HISTORY_STEP, name ? name : "", 0, id, 0) == JIM_ASKED ? 0 : -1;
 }
 
-static const jim_history_service history_table = { history_step };
-static const jim_history_service iso_history_table = { iso_history_step };
+/* `who`'s steps all gone, if it is the module at the place being called and declared "history". */
+JIM_COLD static int history_wipe_now(const jim_module *who)
+{
+    const jim_module *m = calling.unit < JIM_UNITS ? jim_os_slot_module((jim_unit)calling.unit, calling.place) : 0;
+    if (!m || (who && m != who) || !(jim_os_module_capabilities(m) & JIM_MODFILE_CAP_HISTORY)) {
+        return -1;
+    }
+    jim_history_forget(calling.unit, calling.place);
+    return 0;
+}
+
+JIM_COLD static int history_wipe(const jim_history_service *history)
+{
+    (void)history;
+    return jim_audio_in_path() ? -1 : history_wipe_now(0);
+}
+
+JIM_COLD static int iso_history_wipe(const jim_history_service *history)
+{
+    (void)history;
+    return jim_isolate_ask(JIM_ASK_HISTORY_WIPE, "", 0, 0, 0) == JIM_ASKED ? 0 : -1;
+}
+
+static const jim_history_service history_table = { history_step, history_wipe };
+static const jim_history_service iso_history_table = { iso_history_step, iso_history_wipe };
 
 static given_t *given_of(const jim_module *m);
 
@@ -961,6 +984,10 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
     }
     if (ask->op == JIM_ASK_HISTORY_STEP) { /* issue #127: a step of the place being called, if it is `who` */
         (void)history_now(who, ask->a, ask->text);
+        return;
+    }
+    if (ask->op == JIM_ASK_HISTORY_WIPE) {
+        (void)history_wipe_now(who);
         return;
     }
     if (ask->op == JIM_ASK_ALBUM_TELL) { /* E362: the recorder's name, for the WAV (the text ended by the core) */

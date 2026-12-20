@@ -152,7 +152,7 @@ typedef struct seg {
 #define HIST_MAX 50u
 #define HIST_SETTLE (RATE * 6u / 10u) /* 0.6 s: as the core's parameter steps */
 enum { HK_NONE, HK_TABLES, HK_SPEED };
-enum { ED_NONE, ED_REC, ED_LIFT, ED_DROP, ED_SPLIT, ED_JOIN, ED_SLIDE, ED_ERASE };
+enum { ED_NONE, ED_REC, ED_LIFT, ED_DROP, ED_SPLIT, ED_JOIN, ED_SLIDE };
 typedef struct tables {
     uint8_t count[TRACKS];
     seg segs[TRACKS][SEGS];
@@ -1449,11 +1449,13 @@ static void slide(tape_state *s, int detents)
 }
 
 /* The whole tape emptied (settings, "erase tape"; issue #127: shift + stop is the OS's undo now). The loop and the
- * memos stay; the room the takes held is reclaimed as any erased sound's (pool_reclaim). */
+ * memos stay; the room the takes held is reclaimed as any erased sound's (pool_reclaim). Not a step, and the steps
+ * before it leave the history (the owner, 2026-12-20): an erase frees the room, which a step kept would hold. */
 static void erase_all(tape_state *s)
 {
     stop_recording(s);
-    s->edit = ED_ERASE;
+    s->edit = ED_NONE;
+    s->hist_fresh = 1;
     for (unsigned t = 0; t < TRACKS; t++) {
         s->count[t] = 0;
         invalidate(s, t);
@@ -3970,8 +3972,8 @@ static JIM_COLD int tables_take(const tape_state *s, tables *to)
 
 static JIM_COLD void hist_name(const tape_state *s, char *out)
 {
-    static const char *const names[] = { "change", "record ", "lift", "drop", "split", "join", "slide", "erase tape" };
-    const char *n = names[s->edit <= ED_ERASE ? s->edit : ED_NONE];
+    static const char *const names[] = { "change", "record ", "lift", "drop", "split", "join", "slide" };
+    const char *n = names[s->edit <= ED_SLIDE ? s->edit : ED_NONE];
     unsigned i = 0;
     for (; n[i]; i++) {
         out[i] = n[i];
@@ -4024,6 +4026,9 @@ static JIM_COLD void hist_step(tape_state *s)
         for (uint32_t i = 0; i < w->hist_n; i++) {
             hist_recs(w)[i].kind = HK_NONE;
         }
+        (void)jim_history_wipe(s->history); /* and from the core's list: nothing there to go back to */
+        s->reclaim_gen = s->table_gen - 1u; /* what only they kept goes (hist_freed's) */
+        s->win->committed_gen = s->table_gen - 1u;
         s->hist_gen = g;
         s->hist_semis = s->semis;
         s->hist_fresh = 0;
