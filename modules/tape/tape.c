@@ -129,6 +129,11 @@ enum { RECLAIM_NONE, RECLAIM_ASKED, RECLAIM_MEASURED, RECLAIM_CLEARED };
 #define PEAK_WANT 250u /* how far a chunk is wanted for its peaks alone: after everything the head wants */
 struct window;
 
+/* "erase tape" (its settings): ready, asked (pressed once), erased (issue #127) */
+enum { ERASE_READY, ERASE_ASKED, ERASE_DONE };
+#define ERASE_ASK_S 3u  /* seconds a press of "erase tape" waits for the second */
+#define ERASE_DONE_S 2u /* seconds "erased" is shown */
+
 typedef struct seg {
     uint32_t start, len; /* tape samples */
     int32_t base;        /* the pool index of tape sample p: base + p, or base - p if rev (wide: 2p) */
@@ -177,7 +182,7 @@ typedef struct tape_state {
      * recorded; elsewhere in full. The meter: the live sound after the record level, a decaying peak (16-bit). */
     uint8_t shown;
     int32_t meter;
-    uint8_t transport, track, reverse, rec_down, stop_down, erase_armed, bounce, warn;
+    uint8_t transport, track, reverse, rec_down, stop_down, erase_ask, bounce, warn;
     /* the owner (2026-12-04): rec held while playing records until let go (`punch`); the loop's end stops a recording
      * unless `loop_dub` (shift + green's click: overdub on every pass, the OP-1's way); shift held lights the tracks
      * shift + lift takes (`shift`); `zoom` indexes zoom_seconds */
@@ -257,6 +262,7 @@ typedef struct tape_state {
     uint8_t rec_wide, held, link_pair, any_wide;
     uint16_t slide_take2, pad4;
     uint32_t link_flash;
+    uint32_t erase_left; /* frames "erase tape" stays asked or shown erased (ERASE_*: the settings page) */
     /* issue #80: the pool's top brought down to what the tables use, so erased sound's room is recorded into again: a
      * handshake (RECLAIM_*) between the main loop and the audio path; `lower_to`: the top proposed; `reclaim_gen`:
      * the tables' count when last measured */
@@ -1371,14 +1377,12 @@ static void slide(tape_state *s, int detents)
     update_end(s);
 }
 
-/* A track emptied; a linked pair's both (E353). */
-static void erase(tape_state *s, unsigned t)
+/* The whole tape emptied (settings, "erase tape"; issue #127: shift + stop is the OS's undo now). The loop and the
+ * memos stay; the room the takes held is reclaimed as any erased sound's (pool_reclaim). */
+static void erase_all(tape_state *s)
 {
-    const unsigned t0 = linked(s, t) ? t & ~1u : t, t1 = linked(s, t) ? t0 + 1u : t;
-    if (s->rec_open && (s->track >= t0 && s->track <= t1)) {
-        stop_recording(s);
-    }
-    for (t = t0; t <= t1; t++) {
+    stop_recording(s);
+    for (unsigned t = 0; t < TRACKS; t++) {
         s->count[t] = 0;
         invalidate(s, t);
     }
@@ -1495,13 +1499,6 @@ static void key(tape_state *s, const jim_event *e)
         s->shift = (uint8_t)down;
         return;
     }
-    if (s->erase_armed && down) { /* shift + stop, then a track key: that track erased; anything else cancels */
-        s->erase_armed = 0;
-        if (e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) {
-            erase(s, (unsigned)(e->param - JIM_MKEY_T1) + (shift ? 4u : 0u));
-        }
-        return;
-    }
     if (down) {
         s->slide_take = s->slide_take2 = 0;
         s->warn = WARN_NONE;
@@ -1554,11 +1551,8 @@ static void key(tape_state *s, const jim_event *e)
         break;
     case JIM_MKEY_STOP:
         s->stop_down = (uint8_t)down;
-        if (down && shift) {
-            /* shift + stop: erase, once a track key says which (the owner, 2026-12-04: where shift + tape was). On
-             * the tape's page only: from another page the track keys aren't the tape's */
-            s->erase_armed = s->shown;
-            break;
+        if (shift) {
+            break; /* shift + stop: the OS's undo (issue #127), not a stop */
         }
         if (down) {
             stop_recording(s);
@@ -1672,6 +1666,7 @@ static void set_semis(tape_state *s, int semis)
 }
 
 static JIM_COLD void stems_pressed(tape_state *s);
+static JIM_COLD void erase_pressed(tape_state *s);
 
 static void handle_event(void *state, const jim_event *e)
 {
@@ -1752,6 +1747,8 @@ static void handle_event(void *state, const jim_event *e)
         }
     } else if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 2) {
         stems_pressed(s); /* white pressed on "bounce stems" (the owner: an action, not a turn) */
+    } else if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 3) {
+        erase_pressed(s);
     } else if (e->type == JIM_EVENT_TAP && e->param == JIM_PARAM_SHIFT + 1u) {
         s->loop_dub = !s->loop_dub; /* shift + green's click: recording goes on round the loop, or stops at its end */
     } else if (e->type == JIM_EVENT_PARAM) {
@@ -2252,6 +2249,10 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
     s->snap_flash = s->snap_flash > frames ? s->snap_flash - frames : 0u;
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
     s->link_flash = s->link_flash > frames ? s->link_flash - frames : 0u;
+    if (s->erase_left) { /* "erase tape" asked and not pressed again in time, or "erased" shown long enough: ready */
+        s->erase_left = s->erase_left > frames ? s->erase_left - frames : 0u;
+        s->erase_ask = s->erase_left ? s->erase_ask : (uint8_t)ERASE_READY;
+    }
 }
 
 /* The tracks service (E285): while a mixer mixes the tracks (`lent`), each track on its own into the buffers lent for
@@ -2815,7 +2816,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 
     /* the right: the bar and beat, the time; under them the record level and the speed; or something to say */
     static const char *const warnings[] = { "", "tape full", "too many takes", "storage slow" };
-    const char *say = s->erase_armed ? "erase track? 1-8" : s->loading ? "loading" : storage_bad(s) ? "storage full"
+    const char *say = s->loading ? "loading" : storage_bad(s) ? "storage full"
                       : warnings[s->warn];
     jim_ui_note("tape.say", say[0] ? say : "none", x1 - 30, row, 30, JIM_GLYPH_H);
     {
@@ -2910,7 +2911,7 @@ static JIM_COLD int animating(const void *state)
 static const jim_key_help key_help[] = {
     { JIM_MKEY_REC, "hold + play or a key: rec", "arm" },
     { JIM_MKEY_PLAY, "play", "backwards" },
-    { JIM_MKEY_STOP, "stop; twice: at once", "erase a track" },
+    { JIM_MKEY_STOP, "stop; twice: at once", 0 },
     { JIM_MKEY_LEFT, "rewind", "a bar back" },
     { JIM_MKEY_RIGHT, "fast forward", "a bar on" },
     { JIM_MKEY_S1, "loop in", 0 },
@@ -2999,6 +3000,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 
 /* Its settings (the settings page): how long the reels run down; what the loop's end does to a
  * recording (shift + green's click too). */
+static const char *const erase_names[] = { "ready", "press again", "erased", 0 };
 static const char *const stem_names[STEMS_FAILED + 2] = { "ready", "track 1", "track 2", "track 3", "track 4",
                                                           "track 5", "track 6", "track 7", "track 8", "done", "failed",
                                                           0 };
@@ -3006,8 +3008,27 @@ static const jim_setting_info tape_settings[] = {
     { "stop inertia", inertia_names },
     { "loop's end", loop_end_names },
     { "bounce stems", stem_names }, /* issue #78: white pressed starts it; pressed again while it runs stops it */
+    { "erase tape", erase_names },   /* issue #127: white pressed asks, pressed again within ERASE_ASK_S erases */
     { 0, 0 },
 };
+
+/* "erase tape": a white press asks; a second within ERASE_ASK_S seconds empties every track (the owner, 2026-12-20:
+ * erase moved here from shift + stop, the whole tape, with a confirmation). Refused while the table is being read:
+ * what is read would put the takes back. */
+static JIM_COLD void erase_pressed(tape_state *s)
+{
+    if (s->loading) {
+        return;
+    }
+    if (s->erase_ask == ERASE_ASKED) {
+        erase_all(s);
+        s->erase_ask = ERASE_DONE;
+        s->erase_left = ERASE_DONE_S * RATE;
+    } else {
+        s->erase_ask = ERASE_ASKED;
+        s->erase_left = ERASE_ASK_S * RATE;
+    }
+}
 
 static stems *stems_of(const tape_state *s)
 {
@@ -3018,6 +3039,9 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 {
     const tape_state *s = state;
     const stems *st = stems_of(s);
+    if (index == 3u) {
+        return s->erase_ask;
+    }
     if (index != 2u) {
         return index == 0 ? s->inertia : index == 1 ? s->loop_dub : 0u;
     }

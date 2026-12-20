@@ -91,18 +91,25 @@ up shift
 press stop
 press stop
 
-# Track 2 erased: its chunks leave the storage after the table (the first take's stay)
+# The tape erased (settings, "erase tape", pressed twice: issue #127): every take's chunks leave the storage after
+# the table
 down shift
-press stop
+press help
 up shift
-expect ui tape.say == erase track? 1-8
-press t2                          # shift + stop, then the track's key
+turn enc4 5
+expect ui left.selected == tape
+press enc4
+turn enc4 3
+press enc3
+press enc3
+expect ui right.selected == erase tape: erased
+press tape
 wait 2s
+expect no store tape/00/0000
+expect no store tape/00/0001
+expect no store tape/00/0002
 expect no store tape/00/0003
 expect no store tape/00/0004
-expect store tape/00/0002         # (the first take's end is in it)
-expect store tape/00/0001
+expect ui tape.takes == 0
 press t2
 expect ui tape.takes == 0
-press t1
-expect ui tape.takes == 1

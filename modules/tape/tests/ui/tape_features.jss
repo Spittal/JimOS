@@ -110,11 +110,19 @@ press tape                        # back to the tape
 expect no ui bar.status
 press enc4                        # an orange click: bounce (out to in)
 expect ui tape.bounce == on
-down shift
-press stop                        # shift + stop: erase (the owner, 2026-12-04: where shift + tape was)
+down shift                        # erase: settings -> tape -> "erase tape" (issue #127: shift + stop is undo)
+press help
 up shift
-expect ui tape.say == erase track? 1-8
-press t1
+turn enc4 5
+expect ui left.selected == tape
+press enc4
+turn enc4 3
+expect ui right.selected == erase tape: ready
+press enc3                        # white pressed: asked
+expect ui right.selected == erase tape: press again
+press enc3                        # and again: the whole tape
+expect ui right.selected == erase tape: erased
+press tape                        # back to the tape
 expect ui tape.takes == 0
 expect ui tape.say == none
 

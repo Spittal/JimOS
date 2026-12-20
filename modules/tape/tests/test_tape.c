@@ -364,13 +364,11 @@ static void test_edits(void)
     CHECK(note_is("tape.take", "0:00.0-0:01.0"));
     send(JIM_EVENT_TURN, 4, 0, 0, 10); /* shift + blue: the take slides */
     CHECK(note_is("tape.take", "none")); /* it left the head behind */
-    press(JIM_MKEY_STOP, 1); /* shift + stop, off its page: nothing (the track keys aren't the tape's there) */
-    CHECK(note_is("tape.say", "none"));
     send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
-    press(JIM_MKEY_STOP, 1); /* on its page: erase, then T1 */
-    CHECK(note_is("tape.say", "erase track? 1-8"));
+    press(JIM_MKEY_STOP, 1); /* shift + stop: the OS's undo (issue #127), nothing of the tape's */
     press(JIM_MKEY_T1, 0);
-    CHECK(note_is("tape.takes", "0"));
+    CHECK(note_is("tape.say", "none"));
+    CHECK(note_is("tape.takes", "1"));
 }
 
 /* Issue #80: the pool's room under erased sound is recorded into again. The memory holds two chunks (about 3 s): 2 s
@@ -389,18 +387,18 @@ static void idle_passes(void) /* main-loop passes, the audio path between them, 
     }
 }
 
-static void erase(jim_module_key track)
+/* Settings, "erase tape" pressed twice: the whole tape (issue #127) */
+static void erase_tape(void)
 {
-    send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
-    press(JIM_MKEY_STOP, 1);
-    press(track, 0);
+    send(JIM_EVENT_SETTING_PRESS, 3, 0, 0, 0);
+    send(JIM_EVENT_SETTING_PRESS, 3, 0, 0, 0);
 }
 
 static void test_erased_room_recorded_again(void)
 {
     start();
     record(2u * 44100u);
-    erase(JIM_MKEY_T1);
+    erase_tape();
     CHECK(note_is("tape.takes", "0"));
     idle_passes();
     to_start();
@@ -410,8 +408,9 @@ static void test_erased_room_recorded_again(void)
     CHECK(plays_back(2u * 44100u + 100u, from_ramp));
 }
 
-/* Only what no take uses: track 1's second of sound stays, and a take on track 2 recorded, erased and recorded again
- * goes after it (the pool's top comes down to the chunk's edge past track 1's sound, not below it). */
+/* Only what nothing uses: track 1's second of sound, lifted, stays in the clipboard; track 2's, erased, is room again.
+ * The pool's top comes down to the chunk's edge past the clipboard's sound, not below it: recorded again, track 2's
+ * new take goes from there, not over it; dropped back, track 1's plays as recorded. */
 static void test_reclaim_keeps_what_is_used(void)
 {
     start();
@@ -419,13 +418,18 @@ static void test_reclaim_keeps_what_is_used(void)
     press(JIM_MKEY_T2, 0);
     to_start();
     record(44100); /* track 2: pool 44,100 to 88,200 */
-    erase(JIM_MKEY_T2);
+    press(JIM_MKEY_T1, 0);
+    to_start();
+    press(JIM_MKEY_LIFT, 0); /* track 1's take into the clipboard */
+    erase_tape();
     idle_passes();
+    press(JIM_MKEY_DROP, 0); /* back on track 1 */
     press(JIM_MKEY_T2, 0);
     to_start();
     record(44100); /* from 65,536: into the second chunk, not over track 1 */
     CHECK(note_is("tape.say", "none"));
-    erase(JIM_MKEY_T2);
+    to_start();
+    press(JIM_MKEY_LIFT, 0); /* out of the way: only track 1's heard */
     CHECK(plays_back(44100u + 100u, forwards_long));
 }
 
@@ -812,6 +816,36 @@ static void test_settings(void)
     saved[10] = 0xFF; /* what was saved before (the out level's byte): as at start */
     CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
     CHECK_EQ_I(jim_engine_tape.setting(state, 0), 4);
+}
+
+/* Settings, "erase tape" (issue #127): a white press asks; unanswered it goes back to ready and nothing is erased; a
+ * second press in time empties every track, "erased" a moment, then ready. */
+#define ERASE_ROW 3u
+static void test_erase_tape(void)
+{
+    start();
+    CHECK(jim_str_equal(jim_engine_tape.settings[ERASE_ROW].name, "erase tape"));
+    record(4000);
+    press(JIM_MKEY_T2, 0);
+    record(4000);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0); /* ready */
+    send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0);
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 1); /* press again */
+    run(3u * JIM_SAMPLE_RATE + BLOCK, 0);                     /* not pressed in time */
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
+    CHECK(note_is("tape.takes", "1"));
+    send(JIM_EVENT_SETTING, ERASE_ROW, 0, 0, 1); /* a turn is no action */
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
+    send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0);
+    run(JIM_SAMPLE_RATE, 0);
+    send(JIM_EVENT_SETTING_PRESS, ERASE_ROW, 0, 0, 0); /* again, in time: the whole tape */
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 2); /* erased */
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "0"));
+    run(2u * JIM_SAMPLE_RATE + BLOCK, 0);
+    CHECK_EQ_I(jim_engine_tape.setting(state, ERASE_ROW), 0);
 }
 
 /* Rec held while the tape plays records at once, until let go; the tape plays on (the owner, 2026-12-04). */
@@ -1543,9 +1577,7 @@ static void test_stereo_pair_edits(void)
     CHECK(note_is("tape.takes", "2"));
     press(JIM_MKEY_T3, 1);
     CHECK(note_is("tape.takes", "2"));
-    send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
-    press(JIM_MKEY_STOP, 1); /* erase, then shift + T4: track 8, and with it 7 */
-    press(JIM_MKEY_T4, 1);
+    erase_tape(); /* the whole tape: the pair's both sides */
     CHECK(note_is("tape.takes", "0"));
     press(JIM_MKEY_T4, 1);
     CHECK(note_is("tape.takes", "0"));
@@ -1952,7 +1984,7 @@ static void test_song_erased_room_recorded_again(void)
     song_settle();
     song_record(2u * 44100u);
     song_settle();
-    erase(JIM_MKEY_T1);
+    erase_tape();
     song_settle(); /* the erase kept, then the reclaim */
     to_start();
     heard.first = (uint32_t)ramp;
@@ -2406,6 +2438,7 @@ int main(void)
     RUN(test_settings);
     RUN(test_stems_bounced);
     RUN(test_stems_stopped);
+    RUN(test_erase_tape);
     RUN(test_tracks_and_zoom);
     RUN(test_bounce_meter);
     RUN(test_cue);

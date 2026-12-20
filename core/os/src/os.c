@@ -3273,7 +3273,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* The owner (2026-12-03): the transport works from every page. ADR 0012: the key reaches every loaded module
          * that asks for it (by its `keys`, not by its slot), then the transport's action is posted, so a module hearing
          * the key reads the state from before it (stop with the transport stopped: a second stop). Shift + stop is
-         * the tape's erase, not a stop; shift + rec still holds rec. The module on screen gets the key below. */
+         * the undo (issue #127), not a stop; shift + rec still holds rec. The module on screen gets the key below. */
         if (key == JIM_KEY_REC) {
             os.rec_held = down;
         }
