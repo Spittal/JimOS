@@ -181,7 +181,25 @@ void jim_ui_pages(const jim_canvas *c, int x1, int y, int count, int at, const c
 
 #define ROW_H 15
 
+/* JIM_UI_MARK_CLICK's icons on a selected row, (right, y) its right end and top: help's click icon for each encoder
+ * marked, orange rightmost, as the encoders sit. Returns where the row's other things end. */
+static int click_icons(const jim_canvas *c, uint8_t mark, int right, int y)
+{
+    for (int e = JIM_ENCODER_4; e >= JIM_ENCODER_1; e--) {
+        if (mark & JIM_UI_MARK_CLICK(e)) {
+            jim_ui_icon(c, right - 2, y + (ROW_H - 2) / 2, (jim_encoder)e, 1);
+            right -= 16;
+        }
+    }
+    return right;
+}
+
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected)
+{
+    jim_ui_list_marked(c, rows, row_count, selected, 0);
+}
+
+void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected, const uint8_t *marks)
 {
     const jim_rect a = area_of(c);
     const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
@@ -203,10 +221,14 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
         jim_text(c, x0 + 8, ty, 1, rows[i].name, i == selected ? JIM_UI_TEXT : JIM_UI_DIM);
         const jim_rgb565 value_colour = i == selected ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_DIM; /* white edits */
         int right = x1 - 10; /* where the value or the arrow starts */
+        const uint8_t clicks = marks ? (uint8_t)(marks[i] & JIM_UI_MARK_CLICKS) : 0u;
+        const int end = clicks && i == selected ? click_icons(c, clicks, x1 - 8, y) + 8 : x1; /* an action: its click */
         if (rows[i].value && rows[i].value[0]) {
             const int w = jim_text_width(1, rows[i].value);
-            right = x1 - 6 - w;
+            right = end - 6 - w;
             jim_text(c, right, ty, 1, rows[i].value, value_colour);
+        } else if (clicks) {
+            right = end - 4; /* it does something, it opens nothing: no arrow */
         } else {
             jim_ui_arrow(c, right, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: an orange click, always orange */
         }
@@ -236,6 +258,9 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
         if (i == selected) {
             jim_ui_note("list.selected", rows[i].name, x0, y, x1 - x0, ROW_H - 2);
             jim_ui_note("list.value", rows[i].value && rows[i].value[0] ? rows[i].value : ">", x0, y, x1 - x0, ROW_H - 2);
+            if (clicks) {
+                jim_ui_note("list.press", rows[i].name, x0, y, x1 - x0, ROW_H - 2);
+            }
         }
     }
 }
@@ -285,10 +310,9 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
             jim_ui_arrow(c, right, ty, 1, active ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM);
             right -= 8;
         }
-        if ((mark & JIM_UI_MARK_PRESS) && !(mark & JIM_UI_MARK_BUSY) && i == selected) {
-            /* white pressed does it: help's click icon, moving; not while at work (its spinner says so) */
-            jim_ui_icon(c, right - 2, y + (ROW_H - 2) / 2, JIM_ENCODER_3, 1);
-            right -= 16;
+        const int clicks = (mark & JIM_UI_MARK_CLICKS) && !(mark & JIM_UI_MARK_BUSY) && i == selected && active;
+        if (clicks) { /* a click does it: help's icon, moving; not while at work (its spinner says so) */
+            right = click_icons(c, mark, right, y);
         }
         if (mark & JIM_UI_MARK_CURRENT) {
             jim_fill(c, right, ty + 2, right + 3, ty + 5, JIM_UI_ACCENT);
@@ -314,7 +338,7 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
                 jim_ui_note("right.user", mark & JIM_UI_MARK_USER ? "yes" : "no", x0, y, x1 - x0, ROW_H - 2);
             }
         }
-        if ((mark & JIM_UI_MARK_PRESS) && !(mark & JIM_UI_MARK_BUSY) && i == selected) {
+        if (clicks) {
             jim_str_copy(name, JIM_UI_NAME_MAX, side);
             jim_str_append(name, JIM_UI_NAME_MAX, ".press");
             jim_ui_note(name, text, x0, y, x1 - x0, ROW_H - 2);

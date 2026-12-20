@@ -22,6 +22,7 @@ expect ui row.1 == content/audio/drum
 expect ui row.2 == content/audio/factory_synth
 expect ui row.3 == user/audio/drum
 expect ui list.value == >
+expect no ui list.press                     # a folder opens: its arrow, no click
 expect screen golden/library-folders.png
 
 turn enc4 1
@@ -36,6 +37,7 @@ wait 400ms
 expect ui list.selected == chord
 expect ui list.value == 89 kB 0.5 s
 expect ui library.waveform == chord
+expect ui list.press == chord               # a sample: an orange click takes it, so its click is shown
 expect screen golden/library-folder.png
 
 press enc1                                  # back to the folders, on the one it came from

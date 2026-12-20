@@ -1342,7 +1342,7 @@ typedef struct jim_controls {
  * page shows its row loading, the UI kit's spinner beside it (JIM_UI_MARK_BUSY), until the bit goes. */
 #define JIM_SETTING_BUSY 0x80000000u
 /* setting()'s answer with this bit too: the setting is an action, done by a white press (the tape's "bounce stems",
- * "erase tape"): the settings page shows the white click's icon on its row while it is selected (JIM_UI_MARK_PRESS),
+ * "erase tape"): the settings page shows the white click's icon on its row while it is selected (JIM_UI_MARK_CLICK),
  * as help does for a click. */
 #define JIM_SETTING_ACTION 0x40000000u
 typedef struct jim_setting_info {

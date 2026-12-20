@@ -813,7 +813,8 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     for (unsigned r = 0; r < rows; r++) {
         right_names[r] = row_name(m, r);
         right_marks[r] = (uint8_t)((is_current(m, r) ? JIM_UI_MARK_CURRENT : 0u) |
-                                   (row_kind(m, r) == ROW_USER ? JIM_UI_MARK_USER : 0u));
+                                   (row_kind(m, r) == ROW_USER ? JIM_UI_MARK_USER : 0u) |
+                                   JIM_UI_MARK_CLICK(JIM_ENCODER_4)); /* an orange click keeps it, or saves */
     }
     const jim_ui_column left = { left_names, left_marks, (int)n, (int)b.engine };
     const jim_ui_column right = { right_names, right_marks, (int)rows, (int)b.row };

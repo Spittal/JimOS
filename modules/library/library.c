@@ -596,14 +596,17 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         return;
     }
     jim_ui_row rows[ROWS];
+    uint8_t marks[ROWS];
     for (int r = 0; r < s->named; r++) {
         rows[r].name = s->names[r];
         rows[r].value = s->values[r]; /* loaded and playing: the waveform and its playhead below */
         rows[r].bars[0] = rows[r].bars[1] = rows[r].bars[2] = 0;
+        /* a sample: an orange click takes it (a folder has no value: its arrow, an orange click opens it) */
+        marks[r] = s->values[r][0] ? JIM_UI_MARK_CLICK(JIM_ENCODER_4) : 0u;
     }
     int32_t cursor = s->selected - s->first_row; /* past the rows cached: a turn since they were read */
     cursor = cursor >= s->named ? s->named - 1 : cursor;
-    jim_ui_list(c, rows, s->named, cursor < 0 ? 0 : cursor);
+    jim_ui_list_marked(c, rows, s->named, cursor < 0 ? 0 : cursor, marks);
     /* the loaded sample's waveform below the list, the playhead on it (the owner: previews where samples are used) */
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
     const int top = a.y0 + 6 + ROWS * 15 + 4, bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2;

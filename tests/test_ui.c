@@ -208,11 +208,11 @@ static void test_busy_row(void)
     CHECK(lit_hash() == at0);
 }
 
-/* JIM_UI_MARK_PRESS: white's click icon on the selected row only, moving, recorded as "right.press" */
+/* JIM_UI_MARK_CLICK: white's click icon on the selected row only, moving, recorded as "right.press" */
 static void test_press_row(void)
 {
     static const char *const left[] = { "tape" }, *const right[] = { "inertia: 1 s", "erase: ready" };
-    static const uint8_t marks[] = { 0, JIM_UI_MARK_PRESS };
+    static const uint8_t marks[] = { 0, JIM_UI_MARK_CLICK(JIM_ENCODER_3) };
     const jim_ui_column l = { left, 0, 1, 0 }, off = { right, marks, 2, 0 }, on = { right, marks, 2, 1 };
     jim_ui_set_time(0);
     jim_ui_begin();
@@ -232,7 +232,7 @@ static void test_press_row(void)
     jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
     jim_ui_columns(&wide, &l, &on, 1);
     CHECK(lit_hash() != at0);
-    static const uint8_t busy[] = { 0, JIM_UI_MARK_PRESS | JIM_UI_MARK_BUSY };
+    static const uint8_t busy[] = { 0, JIM_UI_MARK_CLICK(JIM_ENCODER_3) | JIM_UI_MARK_BUSY };
     const jim_ui_column working = { right, busy, 2, 1 };
     jim_ui_begin();
     jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);

@@ -380,6 +380,8 @@ static _Alignas(32) uint8_t utility_own[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
 #define LIST_ROWS (JIM_AUDIO_LISTED + 2u)
 static jim_ui_row list_rows[LIST_ROWS] MAIN_LOOP_DATA;
 static const char *list_names[JIM_AUDIO_LISTED] MAIN_LOOP_DATA;
+/* The lists' rows an orange click acts on (uses it, adds it: the owner, 2026-12-20, every action shows its click) */
+static uint8_t list_clicks[LIST_ROWS > JIM_AUDIO_LISTED ? LIST_ROWS : JIM_AUDIO_LISTED] MAIN_LOOP_DATA;
 static void *utility_state MAIN_LOOP_DATA;
 static uint16_t utility_values[JIM_PARAM_COUNT] MAIN_LOOP_DATA;
 
@@ -920,7 +922,10 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
                            const char *empty, const char *click, jim_ui_hint key)
 {
     if (count) {
-        jim_ui_list(c, rows, count, (int)row);
+        for (int i = 0; i < count && i < (int)sizeof list_clicks; i++) {
+            list_clicks[i] = JIM_UI_MARK_CLICK(JIM_ENCODER_4); /* every row: an orange click uses it */
+        }
+        jim_ui_list_marked(c, rows, count, (int)row, list_clicks);
     } else { /* a list of what is installed of a kind: empty only when none is */
         draw_none_installed(c, empty);
     }
@@ -1310,9 +1315,10 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
         }
         for (unsigned i = 0; i < adds; i++) {
             right[i] = add[i]->name;
+            list_clicks[i] = JIM_UI_MARK_CLICK(JIM_ENCODER_4); /* an orange click adds it */
         }
         const jim_ui_column l = { left, 0, (int)(count + 1u + sends), (int)count };
-        const jim_ui_column r = { right, 0, (int)adds, (int)os.browse };
+        const jim_ui_column r = { right, list_clicks, (int)adds, (int)os.browse };
         jim_ui_columns(c, &l, &r, os.view == VIEW_ADD);
     }
     if (os.view == VIEW_CONFIRM) { /* the owner: a pop-up, as the crash page */
@@ -1669,7 +1675,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
                 const uint32_t v = raw & ~(JIM_SETTING_BUSY | JIM_SETTING_ACTION);
                 const unsigned k = choices_of(m->settings[i].choices);
                 marks[i] = (uint8_t)((raw & JIM_SETTING_BUSY ? JIM_UI_MARK_BUSY : 0u) | /* at work: the kit's spinner */
-                                     (raw & JIM_SETTING_ACTION ? JIM_UI_MARK_PRESS : 0u)); /* white does it */
+                                     (raw & JIM_SETTING_ACTION ? JIM_UI_MARK_CLICK(JIM_ENCODER_3) : 0u)); /* white does it */
                 jim_str_copy(lines[i], JIM_UI_VALUE_MAX, m->settings[i].name);
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, ": ");
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, v < k ? m->settings[i].choices[v] : "?");

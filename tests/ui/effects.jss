@@ -36,6 +36,7 @@ expect ui left.rows == 1                     # on "add new effect": two columns,
 expect ui left.0 == add new effect
 expect ui columns.active == left
 expect ui right.0 == gain
+expect no ui right.press                     # the left column active: no click shown on what can be added
 expect screen golden/effects-add-hover.png
 down help
 expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
@@ -49,6 +50,7 @@ expect ui columns.active == right
 expect ui right.0 == gain
 expect ui right.1 == gain 2
 expect ui right.selected == gain
+expect ui right.press == gain               # an action: orange's click shown on it (the owner, 2026-12-20)
 press enc4                                  # orange click: add the gain, straight to its page
 expect ui bar.crumbs == synth / 1/1 gain
 expect log added gain

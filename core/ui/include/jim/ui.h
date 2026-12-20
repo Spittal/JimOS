@@ -93,7 +93,11 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
  * scrolled so `selected` shows, which is highlighted with an orange marker (orange scrolls every list) and its value in the orange
  * encoder's colour (orange edits). A row with no value opens something: a small orange arrow pointing right where
  * its value would be (an orange click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
- * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
+ * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name).
+ * jim_ui_list_marked: the same, with marks per row (or null): JIM_UI_MARK_CLICK(e), a row a click of encoder e acts on
+ * (the owner, 2026-12-20: every list's actions say so, a turn being what a list expects): while it is the selected row,
+ * help's click icon in e's colour at its right end, its value left of it; a row with no value and a click shows no
+ * arrow (it does something, it opens nothing). Recorded as "list.press" (the row's name). */
 typedef struct jim_ui_row {
     const char *name;
     const char *value; /* null or "": a row that opens something (drawn as an orange arrow; "list.value" records ">") */
@@ -103,6 +107,7 @@ typedef struct jim_ui_row {
     uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
+void jim_ui_list_marked(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected, const uint8_t *marks);
 /* Two lists side by side (the preset browser, issue #41; the owner, 2026-12-02; the effects and modulators
  * lists on "add new", 2026-12-03): the left one narrow (2/5, wider for a long name, at most half; an
  * engine), the right one wide (its presets). `active` (0 left, 1 right) is the one orange scrolls: its selected row is
@@ -111,15 +116,17 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
  * its selected row shows. Marks per row: JIM_UI_MARK_CURRENT, a small yellow dot (what is loaded now);
  * JIM_UI_MARK_USER, a small hollow square (the user's own, not built in); JIM_UI_MARK_BUSY, loading: a small spinner
  * after the name, turning by jim_ui_time() (it keeps frames coming: jim_ui_animated), recorded as "left.busy" or
- * "right.busy" (the row's name); JIM_UI_MARK_PRESS, a row a white press acts on: while it is the selected one, the
- * white click's icon (help's, jim_ui_icon) at its right end, unless it is busy too, recorded as "left.press" or "right.press" (the row's name).
+ * "right.busy" (the row's name); JIM_UI_MARK_CLICK(e), a row a click of encoder e acts on: while it is the selected
+ * row of the active column, help's click icon in e's colour at its right end (one for each encoder marked), unless it
+ * is busy too, recorded as "left.press" or "right.press" (the row's name).
  * Records "columns.active" ("left" or "right"),
  * "left.rows", "right.rows", "left.selected", "right.selected", "left.N" and "right.N" (each shown row's name),
  * "right.current" (the right row marked current, if shown) and "right.user" ("yes" or "no", for the selected row). */
 #define JIM_UI_MARK_CURRENT 0x1u
 #define JIM_UI_MARK_USER 0x2u
 #define JIM_UI_MARK_BUSY 0x4u
-#define JIM_UI_MARK_PRESS 0x8u
+#define JIM_UI_MARK_CLICK(encoder) ((uint8_t)(0x10u << (encoder))) /* JIM_ENCODER_1..4: bits 4-7 */
+#define JIM_UI_MARK_CLICKS 0xF0u
 typedef struct jim_ui_column {
     const char *const *names;
     const uint8_t *marks; /* per row (JIM_UI_MARK_*), or null */
