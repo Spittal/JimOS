@@ -1692,9 +1692,30 @@ static const jim_module send_input = {
     .init = send_init, .handle_event = send_event, .process = send_process,
 };
 
+/* Issue #125: what the core hands the platform for a computer (jim_hal_usb_audio), chunk after chunk, as the unit's
+ * USB ring takes it: every pair's frames in order (0 for a null stream and the pairs past those handed), the chunks,
+ * and the pairs of the last one. */
+static q31 heard[2u * JIM_USB_OUT_PAIRS][512];
+static uint32_t heard_frames, heard_chunks, heard_pairs, heard_long;
+void jim_hal_usb_audio(const int32_t *const *streams, uint32_t pairs, uint32_t frames)
+{
+    for (uint32_t i = 0; i < frames && heard_frames < 512u; i++, heard_frames++) {
+        for (uint32_t k = 0; k < 2u * JIM_USB_OUT_PAIRS; k++) {
+            heard[k][heard_frames] = k < 2u * pairs && streams[k] ? streams[k][i] : 0;
+        }
+    }
+    heard_chunks++;
+    heard_pairs = pairs;
+    heard_long += frames > JIM_OS_USB_FRAMES; /* a chunk longer than the buffers: never */
+}
+static void heard_reset(void)
+{
+    heard_frames = heard_chunks = heard_pairs = 0;
+}
+
 static void test_usb_out(void)
 {
-    static q31 usb_l[256], usb_r[256], in_l[256], in_r[256];
+    static q31 usb_l[JIM_OS_USB_FRAMES], usb_r[JIM_OS_USB_FRAMES], in_l[256], in_r[256];
     q31 *const streams[2] = { usb_l, usb_r };
     fresh();
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_SYNTH, 0), -1); /* no buffers from the platform: nothing is sent */
@@ -1704,63 +1725,98 @@ static void test_usb_out(void)
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &send_synth, 0, 0, 0, 0, 0), 0);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &note_seq), 0); /* splits it at frame 10 */
     for (uint32_t i = 0; i < 256; i++) {
-        usb_l[i] = usb_r[i] = 0x55;
         in_l[i] = (q31)(i + 1) * 1000;
         in_r[i] = -(q31)(i + 1) * 1000;
     }
-    CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0); /* the master: the buffers aren't touched */
-    block();
-    CHECK_EQ_I(usb_l[0], 0x55);
-    CHECK_EQ_I(usb_r[255], 0x55);
+    for (uint32_t i = 0; i < JIM_OS_USB_FRAMES; i++) {
+        usb_l[i] = usb_r[i] = 0x55;
+    }
 
+    /* the master: the platform is handed it, one pair, a chunk at a time, every frame as the outputs have it; the
+     * buffers aren't touched */
+    CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0);
+    heard_reset();
+    block();
+    CHECK_EQ_I(heard_chunks, 256 / JIM_OS_USB_FRAMES);
+    CHECK_EQ_I(heard_frames, 256);
+    CHECK_EQ_I(heard_pairs, 1);
+    int same = 1;
+    for (uint32_t i = 0; i < 256; i++) {
+        same &= heard[0][i] == left[i] && heard[1][i] == right[i] && heard[2][i] == 0;
+    }
+    CHECK(same);
+    CHECK_EQ_I(usb_l[0], 0x55);
+    CHECK_EQ_I(usb_r[JIM_OS_USB_FRAMES - 1u], 0x55);
+
+    /* the synth chosen: what it sends, each part of the split chunk at its own frames */
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_SYNTH, 0), 0);
+    heard_reset();
     jim_os_audio(left, right, 64);
-    const q31 first = usb_l[0];
+    CHECK_EQ_I(heard_chunks, 1);
+    const q31 first = heard[0][0];
     CHECK(first > 0);
-    CHECK_EQ_I(usb_l[9], first);       /* the part before the note */
-    CHECK_EQ_I(usb_l[10], first + 1);  /* the part after it, at its own frames */
-    CHECK_EQ_I(usb_l[63], first + 1);
-    CHECK_EQ_I(usb_r[10], -(first + 1));
-    CHECK_EQ_I(usb_l[64], 0x55);       /* past the block: untouched */
+    CHECK_EQ_I(heard[0][9], first);       /* the part before the note */
+    CHECK_EQ_I(heard[0][10], first + 1);  /* the part after it, at its own frames */
+    CHECK_EQ_I(heard[0][63], first + 1);
+    CHECK_EQ_I(heard[1][10], -(first + 1));
+    jim_os_audio(left, right, 100); /* a block that isn't a whole number of chunks: 64, then 36 */
+    CHECK_EQ_I(heard_chunks, 3);
+    CHECK_EQ_I(heard_frames, 164);
+    CHECK_EQ_I(heard_long, 0);
 
     /* the input's module chosen: the synth sends nothing now, though it asks to */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, &send_input), 0);
     jim_os_audio_in(in_l, in_r, 256);
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_INPUT, 0), 0);
+    heard_reset();
     block();
-    int same = 1;
+    same = 1;
     for (uint32_t i = 0; i < 256; i++) {
-        same &= usb_l[i] == in_l[i] && usb_r[i] == in_r[i];
+        same &= heard[0][i] == in_l[i] && heard[1][i] == in_r[i];
     }
     CHECK(same);
 
-    /* two pairs given, the computer taking one: the second isn't lent (null), nor touched; taking two, it is lent and
-     * zeroed each chunk (this sender adds only into the first) */
-    static q31 usb2_l[256], usb2_r[256];
+    /* two pairs given, the computer taking one: the second isn't lent (null) nor handed; taking two, it is lent,
+     * zeroed each chunk (this sender adds only into the first) and handed */
+    static q31 usb2_l[JIM_OS_USB_FRAMES], usb2_r[JIM_OS_USB_FRAMES];
     q31 *const two[4] = { usb_l, usb_r, usb2_l, usb2_r };
     jim_os_audio_usb(two, 2);
     jim_os_audio_usb_taken(1);
-    usb2_l[0] = usb2_r[255] = 0x55;
+    usb2_l[0] = usb2_r[JIM_OS_USB_FRAMES - 1u] = 0x55;
+    heard_reset();
     block();
     CHECK_EQ_I(jim_service_usb_out.pairs, 1);
+    CHECK_EQ_I(heard_pairs, 1);
     CHECK(jim_service_usb_out.stream[1][0] == 0);
     CHECK_EQ_I(usb2_l[0], 0x55);
     jim_os_audio_usb_taken(2);
+    heard[2][0] = heard[3][255] = 0x55;
+    heard_reset();
     block();
     CHECK_EQ_I(jim_service_usb_out.pairs, 2);
+    CHECK_EQ_I(heard_pairs, 2);
     CHECK_EQ_I(usb2_l[0], 0);
-    CHECK_EQ_I(usb2_r[255], 0);
-    CHECK_EQ_I(usb_l[3], in_l[3]); /* the first pair as before */
+    CHECK_EQ_I(heard[2][0], 0);
+    CHECK_EQ_I(heard[3][255], 0);
+    CHECK_EQ_I(heard[0][3], in_l[3]); /* the first pair as before */
     jim_os_audio_usb_taken(1);
     jim_os_audio_usb(streams, 1);
 
     /* a place chosen that sends nothing: silence */
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_DRUM, 0), 0);
+    heard[0][0] = heard[1][255] = 0x55;
+    heard_reset();
     block();
-    CHECK_EQ_I(usb_l[0], 0);
-    CHECK_EQ_I(usb_r[255], 0);
+    CHECK_EQ_I(heard_frames, 256);
+    CHECK_EQ_I(heard[0][0], 0);
+    CHECK_EQ_I(heard[1][255], 0);
 
+    /* back to the master: from the next chunk on, nothing missed in between */
     CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0);
+    heard_reset();
+    block();
+    CHECK_EQ_I(heard_frames, 256);
+    CHECK_EQ_I(heard[0][100], left[100]);
     jim_os_audio_in(0, 0, 0);
     jim_os_audio_usb(0, 0);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, 0), 0);
@@ -1775,7 +1831,7 @@ static void test_usb_out_tape(void)
 {
     static uint64_t big[2048];
     static uint64_t tape_state[4];
-    static q31 ul[256], ur[256];
+    static q31 ul[JIM_OS_USB_FRAMES], ur[JIM_OS_USB_FRAMES];
     q31 *const streams[2] = { ul, ur };
     jim_os_memory(big, sizeof big, 0, 0);
     jim_os_set_engine(&source_7, synth_state, sizeof synth_state);
@@ -1784,13 +1840,15 @@ static void test_usb_out_tape(void)
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, &mixer), 0);
     jim_os_audio_usb(streams, 1);
     CHECK_EQ_I(jim_os_usb_out(JIM_UNIT_TAPE, 0), 0);
+    heard_reset();
     CHECK_EQ_I(block(), 100 + 2 * 200); /* the sound as before */
-    CHECK_EQ_I(ul[0], 100);              /* track 1 left, track 2 right */
-    CHECK_EQ_I(ur[255], 200);
+    CHECK_EQ_I(heard[0][0], 100);        /* track 1 left, track 2 right */
+    CHECK_EQ_I(heard[1][255], 200);
     CHECK_EQ_I(jim_service_usb_out.lent, 0); /* not lent past the call */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, 0), 0);
+    heard_reset();
     CHECK_EQ_I(block(), 300); /* no mixer: the tape's own sum, its tracks not its own */
-    CHECK_EQ_I(ul[0], 0);
+    CHECK_EQ_I(heard[0][0], 0);
     CHECK_EQ_I(jim_os_usb_out(JIM_UNITS, 0), 0);
     jim_os_audio_usb(0, 0);
     jim_os_set_module(JIM_SLOT_TAPE, &tape2, tape_state, sizeof tape_state, 0, 0);

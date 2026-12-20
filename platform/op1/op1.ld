@@ -147,8 +147,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:albumname.c.obj *libjim_os.a:album.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:albumname.c.obj *libjim_os.a:album.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:albumname.c.obj *libjim_os.a:album.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_os.a:live.c.obj *libjim_os.a:memory.c.obj *libjim_os.a:splash.c.obj *libjim_op1_isolate_ops.a:* ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:albumname.c.obj *libjim_os.a:album.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_os.a:live.c.obj *libjim_os.a:memory.c.obj *libjim_os.a:splash.c.obj *libjim_op1_isolate_ops.a:* ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -200,6 +200,9 @@ SECTIONS
         *libjim_os.a:modules.c.obj(.rodata .rodata.*) /* ADR 0018: module files, main loop only */
         *libjim_os.a:modfile.c.obj(.rodata .rodata.*)
         *libjim_os.a:privilege.c.obj(.rodata .rodata.*)
+        *libjim_os.a:live.c.obj(.rodata .rodata.*) /* issue #125: main loop only (the setup kept, its memory shares, the */
+        *libjim_os.a:memory.c.obj(.rodata .rodata.*) /* start screen): bank B's room for the USB out's streams */
+        *libjim_os.a:splash.c.obj(.rodata .rodata.*)
         *libjim_op1_isolate_ops.a:*(.rodata .rodata.*)
         /* M5: the optional modules' names, labels and tables, in SDRAM with their code (E109); L1 bank B is full */
         *libjim_engine_*.a:*(.rodata .rodata.*) /* every module's constants (the owner, 2026-12-05: no module
@@ -279,6 +282,7 @@ SECTIONS
         KEEP(*(.persist.5stack))
         . = ALIGN(32);
         KEEP(*(.persist.6frame)) /* E169: the second frame, after everything older images placed here */
+        KEEP(*(.persist.7usb)) /* issue #125: USB audio's ring, uncached for its DMA; after everything older */
         *(.persist .persist.*)
     } > persist
     /* Loaded at 0x02C01000, run from 0x02C08000 once copied there (ramrun.c, E63): the running loader's own

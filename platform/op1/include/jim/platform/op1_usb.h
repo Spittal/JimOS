@@ -51,12 +51,18 @@ uint32_t jim_op1_usb_tx_others(void); /* E386: other endpoints' transmit bits se
  * before jim_op1_usb_start (the PHY still in reset). The whole register in *dev_ctl if given. A read, nothing else. */
 int jim_op1_usb_vbus(uint16_t *dev_ctl);
 /* Step 2, issue #124: what the computer hears, from the audio render (its interrupt), while it streams: `pairs` stereo
- * pairs (channels[2p] the left, [2p + 1] the right), Q31; the pairs it takes past them are silent. */
+ * pairs (channels[2p] the left, [2p + 1] the right), Q31; the pairs it takes past them are silent. Issue #125: a chunk
+ * at a time, as the core renders it (jim_hal_usb_audio). */
 void jim_op1_usb_audio_put(const int32_t *const *channels, uint32_t pairs, uint32_t frames);
 /* Issue #124: the stereo pairs the computer takes now: 1, or 4 with alternate 2 (eight channels). Any context. */
 uint32_t jim_op1_usb_audio_pairs(void);
-/* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token). */
-void jim_op1_usb_audio_stats(uint32_t out[6]);
+/* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token); issue
+ * #125: frames dropped (the ring full: the oldest went), packets loaded by DMA, DMA bus errors. */
+#define JIM_OP1_USB_AUDIO_STATS 9
+/* Issue #125: the cycles the stream to the computer took since the last call: its start-of-frame work (packets into
+ * the FIFO) and the render's (frames into the ring). Main loop. */
+void jim_op1_usb_audio_cycles(uint32_t *send, uint32_t *put);
+void jim_op1_usb_audio_stats(uint32_t out[JIM_OP1_USB_AUDIO_STATS]);
 /* E188, E190: the screen stream's two buffers (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes each). _wanted: 1 if
  * the computer streams the screen and a buffer is free (one may be sending). _take: that buffer, now being filled (0
  * if none). Then _send (it goes after the one sending; from the start of frame, or with interrupts off) or _drop (it

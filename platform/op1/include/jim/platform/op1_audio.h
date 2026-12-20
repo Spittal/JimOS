@@ -48,7 +48,5 @@ void jim_op1_audio_input_trim(int32_t gain_q27);
 
 /* E186: the input from now on is the computer's sound over USB audio (1), or the codec's again (0). */
 void jim_op1_audio_input_usb(int on);
-/* Issue #124: the computer hears what a module sends (1: the core's jim_os_audio_usb buffers) or the master (0). */
-void jim_op1_audio_usb_out_module(int on);
 
 #endif

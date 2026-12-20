@@ -116,10 +116,16 @@ int jim_hal_jacks(void);
  * output jack). 0, or -1 if the platform has no speaker to switch. Main loop only. */
 int jim_hal_speaker(int on);
 /* M7 (E187), issue #124: what a computer hears from the unit over USB audio: the master (as the album records it,
- * before the volume knob) or what a module sends (the buffers the platform gave jim_os_audio_usb). 0, or -1 if the
- * platform has no USB audio. Main loop. */
+ * before the volume knob) or what a module sends (the buffers the platform gave jim_os_audio_usb), told as it is
+ * chosen; the sound itself comes through jim_hal_usb_audio. 0, or -1 if the platform has no USB audio. Main loop. */
 typedef enum { JIM_USB_OUT_MASTER, JIM_USB_OUT_MODULE } jim_usb_out;
 int jim_hal_usb_out(jim_usb_out what);
+/* Issue #125: what a computer hears over USB audio, a chunk at a time: `pairs` stereo pairs (streams[2p] the left,
+ * streams[2p + 1] the right, Q31), `frames` long. The core calls it from the audio path at the end of every chunk it
+ * renders, in order and with none missed, so the chunks put together are the stream: the master's one pair, or the
+ * chosen module's pairs (jim_os_audio_usb's buffers, which the next chunk writes over). Pairs past `pairs` are silent.
+ * The core gives a default that does nothing (weak), for a platform without USB audio. Must be cheap. */
+void jim_hal_usb_audio(const int32_t *const *streams, uint32_t pairs, uint32_t frames);
 /* M7: the input's gain in half-dB steps (-48 to +80: -24 to +40 dB), for whichever source is in (kept across a source
  * change), applied before the core hears the input: on the OP-1 the codec's analog stage as near as it goes (the line
  * PGA, the mic's boost), the rest digitally. The gain applied, or -1 (a write failed). Main loop. */

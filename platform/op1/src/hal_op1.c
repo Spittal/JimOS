@@ -675,7 +675,7 @@ int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *b
 
 int jim_hal_usb_out(jim_usb_out what)
 {
-    jim_op1_audio_usb_out_module(what == JIM_USB_OUT_MODULE); /* issue #124: a module's streams, or the master */
+    (void)what; /* issue #125: the core hands the unit what is chosen, a chunk at a time (jim_hal_usb_audio) */
     return 0;
 }
 

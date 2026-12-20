@@ -62,12 +62,11 @@ static q31 in_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), in_righ
     __attribute__((section(".l1b")));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
-/* Issue #124: what a module sends a computer (the core fills them while one is chosen): the first pair in L1 as the
- * render's own; the other three, only for a computer taking eight channels, in SDRAM (L1 has no room for 3 KB) */
+/* Issue #124: what a module sends a computer (the core fills them while one is chosen). Issue #125: a chunk long, all
+ * four pairs in L1 (2 KB): the core hands each chunk to jim_hal_usb_audio as it ends. In SDRAM, a block long, the
+ * eight streams cost the render about 95 per mille more than the master (E429): the cache is write-through. */
 #define USB_PAIRS 4u
-static q31 usb_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), usb_right[JIM_OP1_AUDIO_HALF]
-    __attribute__((section(".l1b")));
-static q31 usb_more[USB_PAIRS - 1u][2][JIM_OP1_AUDIO_HALF] __attribute__((section(".sdram")));
+static q31 usb_streams[2u * USB_PAIRS][JIM_OS_USB_FRAMES] __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
 static volatile uint32_t heard; /* E85: the loudest sample of the mix before the volume (both channels, Q31: dBFS) */
 /* E65: the volume knob's gain (Q15), and the gain the last render ended at: each render ramps from one to the other
@@ -75,7 +74,6 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
 static volatile int32_t gain_target;
 static int32_t gain_now;
 static volatile int usb_input; /* E186: the input is the computer's sound over USB, not the codec's */
-static volatile int usb_out_module; /* issue #124: the computer hears what a module sends, not the master */
 static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
@@ -137,15 +135,7 @@ static void render(uint32_t half)
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
 #endif
-    if (usb_out_module) { /* issue #124: what the chosen module sent (silence where it sent nothing) */
-        static const int32_t *const sent[2u * USB_PAIRS] = { usb_left,       usb_right,      usb_more[0][0],
-                                                             usb_more[0][1], usb_more[1][0], usb_more[1][1],
-                                                             usb_more[2][0], usb_more[2][1] };
-        jim_op1_usb_audio_put(sent, USB_PAIRS, JIM_OP1_AUDIO_HALF);
-    } else { /* the USB plan's step 2: the master to a computer (the first pair; any others silent) */
-        const int32_t *const master[2] = { left, right };
-        jim_op1_usb_audio_put(master, 1u, JIM_OP1_AUDIO_HALF);
-    }
+    /* the USB plan's step 2, issue #125: what a computer hears went chunk by chunk, from the render (jim_hal_usb_audio) */
     if (!usb_input) { /* E342: the computer's sound out of the unit, like any audio interface; under the volume knob */
         jim_op1_usb_audio_mix(left, right, JIM_OP1_AUDIO_HALF);
     }
@@ -198,8 +188,10 @@ __attribute__((cold)) void jim_op1_audio_start(void)
     for (uint32_t i = 0; i < WORDS; i++) {
         ring[i] = 0;
     }
-    q31 *const usb[2u * USB_PAIRS] = { usb_left,       usb_right,      usb_more[0][0], usb_more[0][1],
-                                       usb_more[1][0], usb_more[1][1], usb_more[2][0], usb_more[2][1] };
+    q31 *usb[2u * USB_PAIRS];
+    for (uint32_t k = 0; k < 2u * USB_PAIRS; k++) {
+        usb[k] = usb_streams[k];
+    }
     jim_os_audio_usb(usb, USB_PAIRS); /* issue #124: before the render's interrupt runs, so from its context's view */
     SPORT0_TCR1 = 0;
     MMR16(DMA4(CONFIG)) = 0;
@@ -330,7 +322,8 @@ void jim_op1_audio_input_usb(int on)
     usb_input = on;
 }
 
-void jim_op1_audio_usb_out_module(int on)
+/* Issue #125: what a computer hears, a chunk at a time, from the core's render (jim/hal.h): into USB's ring at once. */
+void jim_hal_usb_audio(const int32_t *const *streams, uint32_t pairs, uint32_t frames)
 {
-    usb_out_module = on;
+    jim_op1_usb_audio_put(streams, pairs, frames);
 }

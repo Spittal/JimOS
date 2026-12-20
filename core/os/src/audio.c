@@ -23,6 +23,7 @@
 #include "jim/hal.h"
 
 #define CHUNK 64u /* frames a pass: the working buffers are this long (ADR 0008: 1 KB of L1) */
+_Static_assert(CHUNK == JIM_OS_USB_FRAMES, "the USB out's buffers are a chunk long (issue #125)");
 /* The main loop's commands to the audio path; a power of two. 64 on the unit, where the audio path drains it while the
  * main loop waits for room (room_for). Where the audio is rendered between the main loop's passes instead (the
  * simulator) nothing drains it meanwhile, and the places filled at start plus a session's first commands need more
@@ -648,6 +649,14 @@ static uint8_t usb_lend = USB_MASTER; /* the chunk's: the place lent the streams
 void jim_os_audio_usb_taken(uint32_t pairs)
 {
     usb_taken = pairs;
+}
+
+/* Issue #125: the default for a platform without USB audio (jim/hal.h): nothing. The unit defines its own. */
+__attribute__((weak, noinline)) void jim_hal_usb_audio(const int32_t *const *streams, uint32_t pairs, uint32_t frames)
+{
+    (void)streams;
+    (void)pairs;
+    (void)frames;
 }
 
 JIM_COLD void jim_os_audio_usb(q31 *const *streams, uint32_t pairs) /* once, at start */
@@ -2778,21 +2787,39 @@ __attribute__((noinline)) JIM_COLD static void lent_shift(int32_t by)
     }
 }
 
-/* Issue #124: the chunk's USB out begins (`done` frames into the block, `n` long): the chosen place's streams, each
- * zeroed, its part of the platform's buffers; or none, and the platform streams the master. Only while a module is
- * chosen: in SDRAM, as lent_shift. */
-__attribute__((noinline)) JIM_COLD static void usb_begin(uint32_t done, uint32_t n)
+/* Issue #124: the chunk's USB out begins (`n` frames long): the chosen place's streams, each zeroed (issue #125: the
+ * platform's buffers are a chunk long, each chunk's from their start); or none, and the master goes. Only while a
+ * module is chosen: in SDRAM, as lent_shift. */
+__attribute__((noinline)) JIM_COLD static void usb_begin(uint32_t n)
 {
     const uint8_t chosen = usb_chosen;
     const uint32_t pairs = usb_taken < usb_pairs ? usb_taken : usb_pairs;
     usb_lend = usb_pairs ? chosen : USB_MASTER;
     jim_service_usb_out.pairs = (uint8_t)pairs;
     for (uint32_t k = 0; k < 2u * JIM_USB_OUT_PAIRS; k++) {
-        q31 *s = usb_lend != USB_MASTER && k < 2u * pairs && usb_streams[k] ? usb_streams[k] + done : 0;
+        q31 *s = usb_lend != USB_MASTER && k < 2u * pairs && usb_streams[k] ? usb_streams[k] : 0;
         (&jim_service_usb_out.stream[0][0])[k] = s;
         for (uint32_t i = 0; s && i < n; i++) {
             s[i] = 0;
         }
+    }
+}
+
+/* Issue #125: the chunk's end: the chosen module's streams to the platform (the pairs it was lent), as usb_begin. */
+__attribute__((noinline)) JIM_COLD static void usb_send_streams(uint32_t n)
+{
+    jim_hal_usb_audio((const int32_t *const *)usb_streams, jim_service_usb_out.pairs, n);
+}
+
+/* Issue #125: what a computer hears, the chunk just rendered: the master (one pair), or what the chosen module sent.
+ * Every chunk, so the platform's stream is whole across a change of the place chosen. */
+static inline void usb_send(const q31 *l, const q31 *r, uint32_t n)
+{
+    if (__builtin_expect(usb_lend != USB_MASTER, 0)) {
+        usb_send_streams(n);
+    } else {
+        const int32_t *const master[2] = { l, r };
+        jim_hal_usb_audio(master, 1u, n);
     }
 }
 
@@ -3011,7 +3038,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         reduce_and_publish(); /* ADR 0012: the actions posted, then the state modules read during this chunk */
         modulate(n);
         if (__builtin_expect(usb_chosen != USB_MASTER || usb_lend != USB_MASTER, 0)) {
-            usb_begin(done, n); /* issue #124: the chosen module's streams, before anything runs */
+            usb_begin(n); /* issue #124: the chosen module's streams, before anything runs */
         }
         /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or
          * the platform's input as it comes */
@@ -3097,6 +3124,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
                 r[i] = q31_add_sat(r[i], tmp_right[i]);
             }
         }
+        usb_send(l, r, n); /* issue #125: a computer hears the master with the click, as the outputs do */
         if (output_metered) { /* E247: the output service's peak: what leaves the core */
             output_level = level_of(output_level, l, r, n);
             jim_service_output.peak = (uint16_t)(output_level >> 16);

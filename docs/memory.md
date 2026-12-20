@@ -19,7 +19,7 @@ prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when
 | code | the core's audio path, interrupts, DSP kernels, the cache set-up and the data CPLB miss handler (no module's code) | 1.8 KB |
 | A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.875 KB, E326)** | 0.5 KB |
 | A2 | **the data cache** (16 KB, write-through, over SDRAM): nothing may be placed here (op1.ld asserts it) | |
-| B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers, **fast region B (5 KB)** | 0.3 KB |
+| B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers (the render's; the USB out's eight streams, a chunk long: 2 KB, E442), **fast region B (5 KB)** | 0.7 KB |
 | B2 | the screen's strip buffer | 0.4 KB |
 
 The core's main-loop state (the UI kit's record, the shell's) is in SDRAM, cached. The fast regions (6.9 KB) are
@@ -46,6 +46,7 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (253 pages of 4 KB for states, small bulks and static data, two guards; two 1 MB pages), the main loop's context (1 MB: its 256 KB user stack, its exchange and the draw window, E234, E331) and the audio path's context page (its 1248-byte user stack and its exchange). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
 | module code | 3.5 MB | from the image's code's end (0x7F120) to 4 MB: every module file's code and constants (ADR 0018); the bundled set's 43 take 483 KB, which leaves 3 MB for anyone else's (E414; 528 KB to 1 MB before) |
+| `.persist` | 4 MB page | 0x02400000, **uncached** (cache.c): what outlives a RAM run (the hand-off record, both frames, the video's descriptor, the log, the crash record), then USB audio's ring (E442: the render writes it, a USB DMA reads it). The core's page below it (0x02000000: `.data` past L1, `.sdram`, `.sdram_bss`, `.sdram_rodata`) is **write-back** (E171), which allocates a line on a write too (PRM rev 2.2 p6-35); every other SDRAM page is write-through |
 | `.sdram_rodata.seed` | 421 KB | the bundled set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
 
 ## An isolated module's memory (ADR 0019; E252, E254, E267)

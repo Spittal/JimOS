@@ -100,9 +100,11 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 
 /* Issue #124: the platform's buffers for what a computer hears over USB audio, `pairs` stereo pairs (streams[2p] the
- * left, streams[2p + 1] the right), each as long as the block; null or 0: none. Each jim_os_audio call fills them
- * with what the chosen module sends (jim_os_usb_out), silence where it sends nothing, and leaves them alone while the
- * master is chosen. Set from the same context as jim_os_audio, before it. */
+ * left, streams[2p + 1] the right); null or 0: none. Issue #125: each JIM_OS_USB_FRAMES long, a chunk (on the unit
+ * they fit in L1): each chunk the core fills them with what the chosen module sends (jim_os_usb_out), silence where it
+ * sends nothing, and hands them to jim_hal_usb_audio; while the master is chosen it hands the master and leaves them
+ * alone. Set from the same context as jim_os_audio, before it. */
+#define JIM_OS_USB_FRAMES 64u
 void jim_os_audio_usb(q31 *const *streams, uint32_t pairs);
 /* Issue #124: the stereo pairs the computer takes now (1 to the pairs given jim_os_audio_usb; it may change as the
  * computer chooses), from the next chunk on. Any context. */

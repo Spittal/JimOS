@@ -1254,19 +1254,29 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
             jim_str_append(line, sizeof line, n);
             jim_hal_log(JIM_LOG_INFO, "usb", line);
         }
-        uint32_t a[6];
+        uint32_t a[JIM_OP1_USB_AUDIO_STATS];
         jim_op1_usb_audio_stats(a);
         static uint32_t packets_was;
         if (a[0] || a[1] != packets_was) { /* step 2: the stream to the computer, while it runs */
-            static const char *const names[6] = { "audio out: streaming ", ", packets ", ", shortened ",
-                                                  ", lengthened ", ", empty ", ", underruns " };
-            char line[128], n[12];
+            static const char *const names[JIM_OP1_USB_AUDIO_STATS] = {
+                "audio out: streaming ", ", packets ", ", shortened ", ", lengthened ", ", empty ", ", underruns ",
+                ", dropped ", ", by dma ", ", dma errors " /* issue #125 */
+            };
+            char line[192], n[12];
             line[0] = 0;
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < JIM_OP1_USB_AUDIO_STATS; i++) {
                 jim_str_append(line, sizeof line, names[i]);
                 jim_decimal(n, (int32_t)a[i]);
                 jim_str_append(line, sizeof line, n);
             }
+            uint32_t send, put; /* issue #125: the stream's own cost, in microseconds over the report's 10 s */
+            jim_op1_usb_audio_cycles(&send, &put);
+            jim_str_append(line, sizeof line, ", send us ");
+            jim_decimal(n, (int32_t)(send / 400u));
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, ", put us ");
+            jim_decimal(n, (int32_t)(put / 400u));
+            jim_str_append(line, sizeof line, n);
             jim_hal_log(JIM_LOG_INFO, "usb", line);
             packets_was = a[1];
         }

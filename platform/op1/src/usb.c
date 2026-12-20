@@ -257,6 +257,16 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define USB_DMA_INT_ENA 0x0008u /* USB_DMA_INTERRUPT's bit set at the end (USB_DMAINT stays masked: polled) */
 #define USB_DMA_EP7 0x0070u   /* EPNUM, bits 7-4 */
 #define USB_DMA_BUSERROR 0x0100u
+/* Issue #125: USB DMA channel 6 for the audio to the computer, mode 0: one packet a transfer, endpoint 6 left as the
+ * core's (HRM rev 1.2 p26-91, "Individual Packet: TX Endpoint"; the registers p26-143 to 26-148, channel n at 0xFFC03C04
+ * + 0x20 n; USB_DMA_INTERRUPT's bits are written 1 to clear, a read clears nothing, so channels 6 and 7 share it) */
+#define USB_DMA6_CONTROL REG(0x4C4)
+#define USB_DMA6_ADDRLOW REG(0x4C8)
+#define USB_DMA6_ADDRHIGH REG(0x4CC)
+#define USB_DMA6_COUNTLOW REG(0x4D0)
+#define USB_DMA6_COUNTHIGH REG(0x4D4)
+#define DMA6_INT 0x0040u
+#define USB_DMA_EP6 0x0060u
 #define TXCSR_DMAREQMODE 0x0400u /* p26-115 to 26-118: bit 10, mode 1 */
 #define TXCSR_DMAREQ_ENA 0x1000u /* bit 12 */
 #define TXCSR_AUTOSET 0x8000u    /* bit 15 */
@@ -273,12 +283,29 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define AUDIO_RING 1024u                       /* frames, a power of 2: 23 ms */
 #define AUDIO_LEAD 256u                        /* frames the start of frame aims to leave: two renders */
 #define AUDIO_WORDS_MAX 4u                     /* issue #124: words a frame, two channels each: eight channels */
-static uint32_t audio_ring[AUDIO_RING * AUDIO_WORDS_MAX]; /* usb.c's .bss: SDRAM, zeroed at start, never loaded */
+/* Issue #125: the ring's first AUDIO_TAIL frames again after its end, so a packet from anywhere in it is in one piece
+ * for the DMA (a packet is at most 46 frames: 44.1, one more, the rate's correction). In the uncached page (.persist,
+ * op1.ld; cache.c): the render's writes go straight to SDRAM, where the DMA reads them. In the write-back page (E171),
+ * as before, a line was read in at its first write (write-back allocates on writes too: PRM rev 2.2 p6-35) and had to
+ * be written back for the DMA: the render's part cost 43 per mille at eight channels against 30 without the DMA. Only
+ * the DMA reads it (the core's register writes, at full speed, read it uncached: rare). Not zeroed at start: before
+ * each stream (audio_select). */
+#define AUDIO_TAIL 48u
+static uint32_t audio_ring[(AUDIO_RING + AUDIO_TAIL) * AUDIO_WORDS_MAX] __attribute__((section(".persist.7usb"),
+                                                                                       aligned(32)));
 static volatile uint32_t audio_write, audio_read; /* frames, free-running */
 static volatile int audio_streaming;            /* the host chose alternate 1 or 2 */
 static volatile uint32_t audio_words = 1u;      /* issue #124: words a frame: 1 (alternate 1, stereo) or 4 (2: eight) */
 static uint32_t audio_acc;                      /* tenths of a frame: 44.1 a millisecond */
 static volatile uint32_t audio_packets, audio_short, audio_long, audio_empty, audio_underruns;
+static volatile uint32_t audio_dropped;         /* issue #125: frames the render found no room for (the oldest went) */
+static volatile uint32_t audio_dma_packets, audio_dma_errors; /* issue #125: packets loaded by DMA; bus errors */
+static int audio_dma;                           /* issue #125: a packet loading by DMA, its TXPKTRDY still to set */
+static volatile uint32_t audio_send_cycles, audio_put_cycles; /* issue #125: the stream's own cost, since last taken */
+/* Issue #125: words of a frame that may hold sound somewhere in the ring (past them, all zero: not written again), and
+ * while fewer are handed, the frames since then that zeroed the rest, and the most handed meanwhile: a lap of the ring
+ * so zeroed, the rest stays zero. The master on eight channels writes one word a frame, not four. */
+static uint32_t audio_live, audio_zeroed, audio_zeroed_most;
 
 /* E186: the computer's sound, from the start of frame (IVG10) to the render (IVG11), as the other way. */
 #define IN_LEAD 320u /* frames the feedback steers the ring to: a render's 128 and two packets' more */
@@ -371,12 +398,61 @@ static volatile uint32_t sof_gap_max; /* E361: the longest time between two star
 /* One or two packets into endpoint 6's FIFO, as many as it has room for (p26-14: FIFO_NOT_EMPTY says whether one
  * is still queued), each the frames the codec made since the last (44.1 a millisecond), one more or fewer when the
  * ring drifts from AUDIO_LEAD (the two clocks' few parts per million); the computer follows the lengths. */
+/* Issue #125: a packet's DMA stopped (a new alternate, a bus reset): its channel off, its bit cleared. */
+static void audio_dma_stop(void)
+{
+    USB_DMA6_CONTROL = 0;
+    USB_DMA_INTERRUPT = DMA6_INT;
+    audio_dma = 0;
+}
+
+/* Issue #125: at high speed a packet's frames go into the FIFO by USB DMA channel 6, mode 0 (p26-91): the channel given
+ * the packet's place in the ring and its length, it loads the FIFO with no work for the core (the core's 16-bit writes
+ * were 352 a millisecond at eight channels). TXPKTRDY is set once it is done: seen at the next start of frame, an eighth
+ * of a millisecond on, long before the computer's next poll. 1 if it was started. */
+static int audio_dma_start(uint32_t at, uint32_t n, uint32_t words)
+{
+    const uint32_t from = (uint32_t)&audio_ring[(at & (AUDIO_RING - 1u)) * words], bytes = n * 4u * words;
+    USB_DMA_INTERRUPT = DMA6_INT;
+    USB_DMA6_ADDRLOW = (uint16_t)from;
+    USB_DMA6_ADDRHIGH = (uint16_t)(from >> 16);
+    USB_DMA6_COUNTLOW = (uint16_t)bytes;
+    USB_DMA6_COUNTHIGH = 0;
+    __asm__ volatile("SSYNC;"); /* the address and count in before the channel starts */
+    USB_DMA6_CONTROL = USB_DMA_EP6 | USB_DMA_INT_ENA | USB_DMA_TX | USB_DMA_ENA; /* MODE 0 */
+    audio_dma = 1;
+    return 1;
+}
+
+static void audio_send_body(void);
 static void audio_send(void)
+{
+    const uint32_t t0 = jim_op1_cycles();
+    audio_send_body();
+    audio_send_cycles = audio_send_cycles + (jim_op1_cycles() - t0);
+}
+
+static void audio_send_body(void)
 {
     uint16_t csr = USB_EP6_TXCSR;
     if (csr & TXCSR_UNDERRUN) { /* an IN token found nothing ready: a zero-length packet went */
         audio_underruns = audio_underruns + 1u;
         USB_EP6_TXCSR = (uint16_t)(TXCSR_ISO | (csr & (uint16_t)~(TXCSR_UNDERRUN | TXCSR_TXPKTRDY)));
+        csr = USB_EP6_TXCSR;
+    }
+    if (audio_dma) { /* issue #125: the packet the DMA was loading */
+        if (!(USB_DMA_INTERRUPT & DMA6_INT)) {
+            return; /* still loading: a few microseconds, seen done at the next start of frame */
+        }
+        USB_DMA_INTERRUPT = DMA6_INT; /* write 1 to clear (p26-143) */
+        if (USB_DMA6_CONTROL & USB_DMA_BUSERROR) {
+            audio_dma_errors = audio_dma_errors + 1u;
+        }
+        USB_DMA6_CONTROL = 0;
+        audio_dma = 0;
+        USB_EP6_TXCSR = TXCSR_ISO | TXCSR_TXPKTRDY;
+        audio_packets = audio_packets + 1u;
+        audio_dma_packets = audio_dma_packets + 1u;
         csr = USB_EP6_TXCSR;
     }
     unsigned room = csr & TXCSR_TXPKTRDY ? 0u : csr & TXCSR_FIFO_NOT_EMPTY ? 1u : 2u;
@@ -400,6 +476,11 @@ static void audio_send(void)
         }
         const uint32_t words = audio_words;
         USB_EP6_TXCOUNT = (uint16_t)(n * 4u * words);
+        if (have >= n && n && high_speed()) { /* issue #125: one packet by DMA; its TXPKTRDY at the next start of frame */
+            audio_dma_start(audio_read, n, words);
+            audio_read = audio_read + n;
+            return;
+        }
         uint32_t at = audio_read;
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t *frame = &audio_ring[(at++ & (AUDIO_RING - 1u)) * words];
@@ -723,9 +804,11 @@ void jim_op1_usb_audio_put(const int32_t *const *channels, uint32_t pairs, uint3
     if (!audio_streaming) {
         return;
     }
+    const uint32_t t0 = jim_op1_cycles();
     const uint32_t words = audio_words;
     uint32_t at = audio_write;
     if (at - audio_read + frames > AUDIO_RING) { /* the computer stopped taking: drop the oldest */
+        audio_dropped = audio_dropped + (at + frames - AUDIO_RING - audio_read); /* issue #125: counted */
         audio_read = at + frames - AUDIO_RING;
     }
     const int32_t *in[2u * AUDIO_WORDS_MAX]; /* each pair's sides; one not given is silent */
@@ -735,17 +818,46 @@ void jim_op1_usb_audio_put(const int32_t *const *channels, uint32_t pairs, uint3
         in[2u * w + 1u] = w < pairs ? channels[2u * w + 1u] : 0;
         given += in[2u * w] && in[2u * w + 1u] && given == w;
     }
+    if (given >= audio_live) { /* issue #125: the words past `given` that may not be zero yet */
+        audio_live = given;
+        audio_zeroed = 0;
+    } else if (!audio_zeroed) {
+        audio_zeroed_most = given;
+    }
+    const uint32_t live = audio_live;
     for (uint32_t i = 0; i < frames; i++, at++) { /* a frame's words together: the ring written in order */
-        uint32_t *to = &audio_ring[(at & (AUDIO_RING - 1u)) * words];
-        uint32_t w = 0;
-        for (; w < given; w++) {
-            to[w] = (uint32_t)(uint16_t)(in[2u * w][i] >> 16) | (uint32_t)(in[2u * w + 1u][i] >> 16) << 16;
-        }
-        for (; w < words; w++) {
-            to[w] = 0u;
+        const uint32_t k = at & (AUDIO_RING - 1u);
+        uint32_t *to = &audio_ring[k * words];
+        uint32_t *tail = k < AUDIO_TAIL ? to + AUDIO_RING * words : 0; /* issue #125: written twice, never read */
+        for (uint32_t w = 0; w < live; w++) {
+            const uint32_t v =
+                w < given ? (uint32_t)(uint16_t)(in[2u * w][i] >> 16) | (uint32_t)(in[2u * w + 1u][i] >> 16) << 16 : 0u;
+            to[w] = v;
+            if (tail) {
+                tail[w] = v;
+            }
         }
     }
-    audio_write = at;
+    if (given < live) { /* a lap of the ring zeroed past the most handed in it: those words stay zero */
+        audio_zeroed_most = given > audio_zeroed_most ? given : audio_zeroed_most;
+        audio_zeroed += frames;
+        if (audio_zeroed >= AUDIO_RING) {
+            audio_live = audio_zeroed_most;
+            audio_zeroed = 0;
+        }
+    }
+    audio_write = at; /* in SDRAM before a DMA starts on them: audio_dma_start's SSYNC */
+    audio_put_cycles = audio_put_cycles + (jim_op1_cycles() - t0);
+}
+
+void jim_op1_usb_audio_cycles(uint32_t *send, uint32_t *put)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    *send = audio_send_cycles;
+    *put = audio_put_cycles;
+    audio_send_cycles = audio_put_cycles = 0;
+    __asm__ volatile("STI %0;" : : "d"(mask));
 }
 
 uint32_t jim_op1_usb_audio_pairs(void)
@@ -753,7 +865,7 @@ uint32_t jim_op1_usb_audio_pairs(void)
     return audio_streaming ? audio_words : 1u;
 }
 
-void jim_op1_usb_audio_stats(uint32_t out[6])
+void jim_op1_usb_audio_stats(uint32_t out[JIM_OP1_USB_AUDIO_STATS])
 {
     out[0] = audio_streaming;
     out[1] = audio_packets;
@@ -761,6 +873,9 @@ void jim_op1_usb_audio_stats(uint32_t out[6])
     out[3] = audio_long;
     out[4] = audio_empty;
     out[5] = audio_underruns;
+    out[6] = audio_dropped;
+    out[7] = audio_dma_packets;
+    out[8] = audio_dma_errors;
 }
 
 /* Streaming on (alternate 1: stereo; 2: eight channels, issue #124) or off (0); interrupts off, as the start of frame
@@ -771,13 +886,20 @@ static void audio_select(unsigned alternate)
     uint32_t mask;
     __asm__ volatile("CLI %0;" : "=d"(mask));
     audio_streaming = 0;
+    audio_dma_stop(); /* issue #125: before the FIFO is flushed */
     USB_EP6_TXCSR = TXCSR_ISO | TXCSR_FLUSH;
     USB_EP6_TXCSR = TXCSR_ISO | TXCSR_FLUSH; /* double-buffered: twice (p26-117) */
-    audio_words = alternate == 2u ? AUDIO_WORDS_MAX : 1u;
+    const uint32_t words = alternate == 2u ? AUDIO_WORDS_MAX : 1u;
+    audio_words = words;
     USB_EP6_TXMAXP = (uint16_t)(alternate == 2u ? AUDIO8_MAX_PACKET : AUDIO_MAX_PACKET); /* p26-131 */
-    for (uint32_t i = 0; i < AUDIO_RING * AUDIO_WORDS_MAX; i++) {
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    /* issue #125: zeroed with interrupts on (uncached, 4,288 words at eight channels: tens of microseconds); while the
+     * stream is off nothing else touches the ring (the render's put and the start of frame both wait for it) */
+    for (uint32_t i = 0; i < (AUDIO_RING + AUDIO_TAIL) * words; i++) {
         audio_ring[i] = 0; /* the frames ahead of the lead, laid out for the other width: silence, not noise */
     }
+    audio_live = audio_zeroed = 0; /* all zero now; the stream is off, so the render's put isn't here */
+    __asm__ volatile("SSYNC; CLI %0;" : "=d"(mask));
     audio_read = audio_write - (on ? AUDIO_LEAD : 0u);
     audio_acc = 0;
     audio_streaming = on && interrupt_on;
@@ -1635,6 +1757,7 @@ void jim_op1_usb_poll(void)
             disk_configured = 0;
             audio_alternate = audio_in_alternate = 0;
             audio_streaming = in_streaming = 0;
+            audio_dma_stop(); /* issue #125 */
             screen_on = 0;
             screen_reset();
         }
