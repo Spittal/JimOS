@@ -1686,6 +1686,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
                 if (os.setting_col) {
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_3, 0, "change it", 0);
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_3, 1, "do it (an action)", 0);
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
                 } else {
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
@@ -2359,6 +2360,24 @@ static void apply_safe_area(int32_t value)
     os.dirty = 1;
 }
 
+/* The top-level keys (the owner, 2026-12-20): tempo, the four modes, the sequencer, the input (mic) and the album
+ * (com). Each works from anywhere: from settings, it leaves them first. */
+static int top_key(int key)
+{
+    return key == JIM_KEY_TEMPO || (key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) || key == JIM_KEY_SEQ ||
+           key == JIM_KEY_MIC || key == JIM_KEY_USB;
+}
+
+static void leave_settings(void)
+{
+    close_utility();
+    os.utilities = 0;
+    os.settings = 0;
+    storage.open = 0;
+    os.over = OVER_NONE; /* the key opens its page, never closes one left under settings */
+    jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
+}
+
 static int settings_input(const jim_input *event)
 {
     if (os.utility) { /* its page: the encoders, and the keys it asks for; blue's click goes back to the list */
@@ -2423,6 +2442,10 @@ static int settings_input(const jim_input *event)
             const jim_event ev = { 0, JIM_EVENT_SETTING, 0, 0, os.setting_row2, (q15)v };
             to_module(unit, 0, &ev);
             jim_hal_log(JIM_LOG_INFO, "settings", m->settings[os.setting_row2].choices[v]);
+        } else if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC3 && os.setting_row2 < settings_of(m)) {
+            const jim_event ev = { 0, JIM_EVENT_SETTING_PRESS, 0, 0, os.setting_row2, 0 }; /* issue #78: an action */
+            to_module(unit, 0, &ev);
+            jim_hal_log(JIM_LOG_INFO, "settings", m->settings[os.setting_row2].name);
         } else if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
             os.setting_col = 0;
         }
@@ -3158,6 +3181,17 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
+    if (os.settings && event->kind == JIM_INPUT_KEY_DOWN && top_key(event->id)) {
+        leave_settings(); /* the owner (2026-12-20): every top-level key works from settings, as from anywhere */
+        if (event->id >= JIM_KEY_SYNTH && event->id <= JIM_KEY_MIXER) { /* the mode's page, nothing more (not its
+                                                                          * MODE key, not the master's flip) */
+            jim_browser_close();
+            switch_mode(event->id - JIM_KEY_SYNTH);
+            jim_hal_log(JIM_LOG_INFO, "os", mode_names[os.mode]);
+            os.dirty = 1;
+            return;
+        }
+    }
     if (os.settings && settings_input(event)) {
         os.dirty = 1;
         return;
@@ -3379,13 +3413,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
-        if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
-            close_utility();
-            os.utilities = 0;
-            os.settings = 0;
-            storage.open = 0;
-            jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
-        }
         switch_mode(key - JIM_KEY_SYNTH);
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);

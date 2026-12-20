@@ -74,14 +74,25 @@ expect ui status.output == speaker off  cable  volume 50 %
 jack
 wait 200ms
 expect ui status.output == speaker  volume 50 %
-press mic                                                      # the input heard: it reaches the master
+press mic                                                      # the input heard: it reaches the master (mic leaves
+down shift                                                     # settings for the input's page, E439: back to status)
+press help
+up shift
+press enc4
+press enc4
 wait 50ms
 input wav two_hits.wav
 wait 40ms
 expect ui status.input == mic  0 dB  heard
 expect ui status.output_level == -18 dB                        # what leaves the core: the hit, falling
 expect ui status.input_level == -18 dB                         # the same sound on its way in
+press mic                                                      # the input's page, then off
 press mic
+down shift
+press help
+up shift
+press enc4
+press enc4
 wait 1s
 expect ui status.output_level == silent
 expect screen golden/status.png

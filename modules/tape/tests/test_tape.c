@@ -684,7 +684,7 @@ static void f_reset(void)
 
 static void stems_go(void)
 {
-    send(JIM_EVENT_SETTING, 2, 0, 0, 1);
+    send(JIM_EVENT_SETTING_PRESS, 2, 0, 0, 0);
 }
 
 static uint32_t stems_shown(void)
@@ -756,7 +756,7 @@ static void test_stems_stopped(void)
     idle_passes();
     idle_passes();
     CHECK(f.open);
-    send(JIM_EVENT_SETTING, 2, 0, 0, 0); /* turned back */
+    send(JIM_EVENT_SETTING_PRESS, 2, 0, 0, 0); /* pressed again */
     idle_passes();
     idle_passes();
     CHECK(!f.open);

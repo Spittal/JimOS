@@ -1671,7 +1671,7 @@ static void set_semis(tape_state *s, int semis)
     s->speed = (int32_t)(((uint32_t)h.step_whole << 16) | (h.step_fraction >> 16));
 }
 
-static JIM_COLD void stems_turned(tape_state *s, unsigned v);
+static JIM_COLD void stems_pressed(tape_state *s);
 
 static void handle_event(void *state, const jim_event *e)
 {
@@ -1749,9 +1749,9 @@ static void handle_event(void *state, const jim_event *e)
             s->inertia = (uint8_t)(v < INERTIAS ? v : INERTIAS - 1);
         } else if (e->param == 1) {
             s->loop_dub = v ? 1u : 0u;
-        } else if (e->param == 2) {
-            stems_turned(s, v);
         }
+    } else if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 2) {
+        stems_pressed(s); /* white pressed on "bounce stems" (the owner: an action, not a turn) */
     } else if (e->type == JIM_EVENT_TAP && e->param == JIM_PARAM_SHIFT + 1u) {
         s->loop_dub = !s->loop_dub; /* shift + green's click: recording goes on round the loop, or stops at its end */
     } else if (e->type == JIM_EVENT_PARAM) {
@@ -3005,7 +3005,7 @@ static const char *const stem_names[STEMS_FAILED + 2] = { "ready", "track 1", "t
 static const jim_setting_info tape_settings[] = {
     { "stop inertia", inertia_names },
     { "loop's end", loop_end_names },
-    { "bounce stems", stem_names }, /* issue #78: white turned starts it; turned back while it runs stops it */
+    { "bounce stems", stem_names }, /* issue #78: white pressed starts it; pressed again while it runs stops it */
     { 0, 0 },
 };
 
@@ -3463,16 +3463,16 @@ static JIM_COLD void reclaim_step(tape_state *s)
 
 /* ---- issue #78: the stems ---- */
 
-/* White turned on "bounce stems": started, when nothing runs (the tape stopped, no recording open, nothing being
- * taken back: the tables copied as they are); stopped, turned back while it runs. */
-static JIM_COLD void stems_turned(tape_state *s, unsigned v)
+/* White pressed on "bounce stems": started, when nothing runs (the tape stopped, no recording open, nothing being
+ * taken back: the tables copied as they are); stopped, pressed again while it runs. */
+static JIM_COLD void stems_pressed(tape_state *s)
 {
     stems *st = stems_of(s);
     if (!st) {
         return;
     }
     if (st->phase != STEM_IDLE) {
-        st->cancel = v < st->shown; /* turned back: stopped at the next step, the file being written dropped */
+        st->cancel = 1; /* pressed again while it runs: stopped at the next step, the file being written dropped */
         return;
     }
     if (!s->store || s->loading || s->rec_open || s->transport != STOPPED || s->reclaim != RECLAIM_NONE) {
@@ -3657,7 +3657,7 @@ static JIM_COLD void stems_step(tape_state *s)
         }
         return;
     }
-    if (st->cancel) { /* turned back */
+    if (st->cancel) { /* pressed again */
         if (st->phase == STEM_BODY || st->phase == STEM_CLOSE || (st->phase == STEM_OPEN && answered && r == 0)) {
             stem_drop(s, st, STEMS_READY, seen);
         } else {

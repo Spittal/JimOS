@@ -1,4 +1,4 @@
-# Issue #78 (the owner, 2026-12-18): settings -> tape -> "bounce stems": a white turn renders each track whole, from
+# Issue #78 (the owner, 2026-12-18): settings -> tape -> "bounce stems": a white press renders each track whole, from
 # the tape's start, into a WAV in the tape's folder (data/org.jimos.tape/track1.wav ... track8.wav), seen in disk mode;
 # an empty track gets none. The tape as it was when turned: what is played meanwhile doesn't change it.
 
@@ -34,7 +34,9 @@ expect ui left.selected == tape
 press enc4
 turn enc4 2
 expect ui right.selected == bounce stems: ready
-turn enc3 1                       # white: go; the page follows it, a track at a time
+turn enc3 1                       # a turn is no action: nothing happens
+expect ui right.selected == bounce stems: ready
+press enc3                        # white pressed: go; the page follows it, a track at a time
 wait 6s
 expect ui right.selected == bounce stems: done
 expect store data/org.jimos.tape/track1.wav riff

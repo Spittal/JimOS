@@ -99,3 +99,38 @@ expect ui hint.0 == blue turn: level
 expect ui hint.1 == white turn: three
 expect ui hint.2 == orange turn: four
 up help
+
+# Every top-level key leaves settings for its page, as from anywhere (the owner, 2026-12-20): tempo, the four modes,
+# the sequencer, the input (mic) and the album (com); even from a module's settings, and never as that page's own key
+press mixer
+down shift
+press help
+up shift
+turn enc4 10                     # a module's row, into its settings
+press enc4
+expect ui columns.active == right
+press mixer                      # the mixer key, in mixer mode: the page, not the master's flip (M1 to M2)
+expect no ui columns.active
+expect ui bar.mode == master
+expect no log master M2
+down shift
+press help
+up shift
+press tempo
+expect no ui list.rows
+expect ui bar.mode == tempo
+down shift
+press help
+up shift
+press usb
+expect ui bar.mode == album
+down shift
+press help
+up shift
+press seq
+expect ui bar.mode == sequencer
+down shift
+press help
+up shift
+press mic
+expect ui bar.mode == input

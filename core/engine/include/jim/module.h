@@ -160,6 +160,8 @@ typedef enum jim_event_type {
                            * ignores it, as it must every event type it doesn't know */
     JIM_EVENT_SETTING = 11, /* one of its `settings` changed on the settings page: `param` which, `value` the choice
                              * (0..n-1) */
+    JIM_EVENT_SETTING_PRESS = 12, /* white pressed on one of its `settings` (issue #78): `param` which; a setting
+                                   * that is an action (the tape's "bounce stems") starts on it, the rest ignore it */
 } jim_event_type;
 /* JIM_EVENT_EXPRESSION's `param` (jim/dsp/voice.h's jim_voice_expression, the same numbers). */
 enum {
@@ -1332,7 +1334,9 @@ typedef struct jim_controls {
 
 /* A setting, one of a few named choices, that isn't played (how long the tape's reels run down). The
  * module keeps its value in its state (so its save and load keep it); the settings page lists each loaded module with
- * settings, shows each one's choice (`setting`) and sends a change as JIM_EVENT_SETTING. */
+ * settings, shows each one's choice (`setting`) and sends a change (white turned) as JIM_EVENT_SETTING, a white
+ * press as JIM_EVENT_SETTING_PRESS. An action is a setting whose choices are what it shows (ready, done...): it ignores
+ * the turn and starts on the press. */
 #define JIM_SETTINGS_MAX 8u
 typedef struct jim_setting_info {
     const char *name;            /* at most JIM_NAME_MAX characters; null ends the list */
