@@ -1338,6 +1338,9 @@ typedef struct jim_controls {
  * press as JIM_EVENT_SETTING_PRESS. An action is a setting whose choices are what it shows (ready, done...): it ignores
  * the turn and starts on the press. */
 #define JIM_SETTINGS_MAX 8u
+/* setting()'s answer with this bit too: the setting is at work (an action running, the tape's bounce): the settings
+ * page shows its row loading, the UI kit's spinner beside it (JIM_UI_MARK_BUSY), until the bit goes. */
+#define JIM_SETTING_BUSY 0x80000000u
 typedef struct jim_setting_info {
     const char *name;            /* at most JIM_NAME_MAX characters; null ends the list */
     const char *const *choices;  /* the choices' names, null-terminated, at most JIM_NAME_MAX characters each */
@@ -1434,7 +1437,7 @@ typedef struct jim_module {
     /* Its settings (up to JIM_SETTINGS_MAX, ending at a null name), or null; and the choice each has now (main loop,
      * reads state as draw does). */
     const jim_setting_info *settings;
-    uint32_t (*setting)(const void *state, uint32_t index);
+    uint32_t (*setting)(const void *state, uint32_t index); /* the choice, | JIM_SETTING_BUSY while at work */
     /* The core's standard page, for a module without draw(), is the UI kit's blocks, one an encoder
      * (issue #30, "Blocks"). Both optional; main loop only, reading state as draw() does, in its style and
      * budget (docs/drawing.md). */

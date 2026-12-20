@@ -57,9 +57,8 @@ down help
 expect ui help == settings / storage
 expect ui hint.0 == orange turn: scroll list
 expect ui hint.1 == blue click: back to settings
-expect ui hint.2 == a mode key leaves settings
-expect ui hint.3 == 3: disk mode
-expect ui hint.4 == 4.0 MB of free is kept for te-boot
+expect ui hint.2 == 3: disk mode
+expect ui hint.3 == 4.0 MB of free is kept for te-boot
 up help
 
 turn enc3 3                               # nothing to change here

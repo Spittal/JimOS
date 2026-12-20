@@ -687,6 +687,9 @@ static void stems_go(void)
     send(JIM_EVENT_SETTING_PRESS, 2, 0, 0, 0);
 }
 
+/* "bounce stems"' choices: ready, track 1-8, done, failed; while it runs, busy too (JIM_SETTING_BUSY) */
+#define SHOWN_DONE 9u
+#define SHOWN_FAILED 10u
 static uint32_t stems_shown(void)
 {
     return jim_engine_tape.setting(state, 2);
@@ -726,11 +729,11 @@ static void test_stems_bounced(void)
     f.busy_once = 1;
     CHECK_EQ_I(stems_shown(), 0); /* "ready" */
     stems_go();
-    CHECK_EQ_I(stems_shown(), 1); /* track 1 */
-    for (int i = 0; i < 400 && stems_shown() != 9u; i++) {
+    CHECK_EQ_I(stems_shown(), 1u | JIM_SETTING_BUSY); /* track 1, busy: its row shows loading */
+    for (int i = 0; i < 400 && stems_shown() != SHOWN_DONE; i++) {
         idle_passes();
     }
-    CHECK_EQ_I(stems_shown(), 9); /* done */
+    CHECK_EQ_I(stems_shown(), SHOWN_DONE); /* done */
     CHECK_EQ_I(f.wrong, 0);
     CHECK_EQ_I(f.whole[0], 1000);
     CHECK_EQ_I(f.whole[1], 800);
@@ -765,20 +768,20 @@ static void test_stems_stopped(void)
     CHECK_EQ_I(f.whole[0], 0);
     press(JIM_MKEY_PLAY, 0);
     stems_go();
-    CHECK_EQ_I(stems_shown(), 10); /* failed: the tape runs */
+    CHECK_EQ_I(stems_shown(), SHOWN_FAILED); /* failed: the tape runs */
     press(JIM_MKEY_STOP, 0);
     press(JIM_MKEY_STOP, 0);
     f.take_most = 3001u;
     stems_go();
-    for (int i = 0; i < 400 && stems_shown() != 9u; i++) {
+    for (int i = 0; i < 400 && stems_shown() != SHOWN_DONE; i++) {
         idle_passes();
     }
-    CHECK_EQ_I(stems_shown(), 9);
+    CHECK_EQ_I(stems_shown(), SHOWN_DONE);
     CHECK_EQ_I(f.whole[0], 1000);
     /* no folder: refused */
     start();
     stems_go();
-    CHECK_EQ_I(stems_shown(), 10);
+    CHECK_EQ_I(stems_shown(), SHOWN_FAILED);
 }
 
 static void test_settings(void)
@@ -2022,11 +2025,11 @@ static void test_song_stems(void)
     f_expect = song_take;
     f.take_most = 8192u;
     stems_go();
-    for (uint32_t i = 0; i < 400000u && stems_shown() != 9u; i++) {
+    for (uint32_t i = 0; i < 400000u && stems_shown() != SHOWN_DONE; i++) {
         song_run(BLOCK, 0, 0);
         pass();
     }
-    CHECK_EQ_I(stems_shown(), 9);
+    CHECK_EQ_I(stems_shown(), SHOWN_DONE);
     CHECK_EQ_I(f.wrong, 0);
     CHECK_EQ_I(f.whole[0], 20u * 44100u);
     CHECK(f.nonzero > 19u * 44100u);

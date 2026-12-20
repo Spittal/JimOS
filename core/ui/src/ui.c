@@ -240,6 +240,21 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
     }
 }
 
+/* JIM_UI_MARK_BUSY's spinner, 10 x 10 pixels, (x, y) its top left: eight places round a ring, a white dot (2 x 2)
+ * going round clockwise a place every 128 ms (jim_ui_time) with two grey ones behind it. It moves: the frame is marked
+ * as moving (jim_ui_animated), so frames keep coming while it shows. */
+static void spinner(const jim_canvas *c, int x, int y)
+{
+    static const int8_t ring[8][2] = { { 4, 0 }, { 7, 1 }, { 8, 4 }, { 7, 7 }, { 4, 8 }, { 1, 7 }, { 0, 4 }, { 1, 1 } };
+    const unsigned head = (jim_ui_time() >> 7) & 7u; /* 128 ms a place: powers of two only, no division here */
+    ui->icons_drawn = 1;
+    for (unsigned behind = 0; behind < 3u; behind++) {
+        const unsigned i = (head - behind) & 7u;
+        jim_fill(c, x + ring[i][0], y + ring[i][1], x + ring[i][0] + 2, y + ring[i][1] + 2,
+                 behind ? JIM_UI_DIM : JIM_UI_TEXT);
+    }
+}
+
 /* One column of jim_ui_columns, between x0 and x1; `side` "left" or "right". */
 static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1, int y0, int y1, int active,
                    int arrow, const char *side)
@@ -278,6 +293,9 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
             const int ux = x0 + 8 + jim_text_width(1, text) + 4;
             jim_frame(c, ux, ty + 1, ux + 4, ty + 5, JIM_UI_DIM);
         }
+        if (mark & JIM_UI_MARK_BUSY) {
+            spinner(c, x0 + 8 + jim_text_width(1, text) + 5, ty - 1);
+        }
         jim_str_copy(name, JIM_UI_NAME_MAX, side);
         jim_str_append(name, JIM_UI_NAME_MAX, ".");
         jim_decimal(n, i);
@@ -290,6 +308,11 @@ static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1
             if (!arrow) {
                 jim_ui_note("right.user", mark & JIM_UI_MARK_USER ? "yes" : "no", x0, y, x1 - x0, ROW_H - 2);
             }
+        }
+        if (mark & JIM_UI_MARK_BUSY) {
+            jim_str_copy(name, JIM_UI_NAME_MAX, side);
+            jim_str_append(name, JIM_UI_NAME_MAX, ".busy");
+            jim_ui_note(name, text, x0, y, x1 - x0, ROW_H - 2);
         }
         if (!arrow && (mark & JIM_UI_MARK_CURRENT)) {
             jim_ui_note("right.current", text, x0, y, x1 - x0, ROW_H - 2);

@@ -3018,7 +3018,11 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 {
     const tape_state *s = state;
     const stems *st = stems_of(s);
-    return index == 0 ? s->inertia : index == 1 ? s->loop_dub : index == 2 && st ? st->shown : 0u;
+    if (index != 2u) {
+        return index == 0 ? s->inertia : index == 1 ? s->loop_dub : 0u;
+    }
+    /* the track being bounced, and busy: the settings page shows its row loading (the UI kit's spinner) */
+    return !st ? STEMS_READY : st->shown | (st->phase != STEM_IDLE ? JIM_SETTING_BUSY : 0u);
 }
 
 /* ---- the window: the main loop (E303) ---- */

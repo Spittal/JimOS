@@ -1618,7 +1618,6 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             hints[h++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
             hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
             hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "open it", 0);
-            hints[h++] = jim_ui_note_hint("a mode key leaves settings");
             jim_ui_hints(c, "settings / utilities", hints, h, 0);
         }
         return 1;
@@ -1661,12 +1660,14 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             const unsigned n = settings_of(m);
             static char lines[JIM_SETTINGS_MAX][JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
             const char *left[SETTINGS + 8], *right[JIM_SETTINGS_MAX];
+            uint8_t marks[JIM_SETTINGS_MAX];
             for (int i = 0; i < count; i++) {
                 left[i] = rows[i].name;
             }
             for (unsigned i = 0; i < n; i++) {
-                const uint32_t v = st ? jim_module_call_setting(m, st, i) : 0u;
+                const uint32_t raw = st ? jim_module_call_setting(m, st, i) : 0u, v = raw & ~JIM_SETTING_BUSY;
                 const unsigned k = choices_of(m->settings[i].choices);
+                marks[i] = raw & JIM_SETTING_BUSY ? JIM_UI_MARK_BUSY : 0u; /* at work: the kit's spinner */
                 jim_str_copy(lines[i], JIM_UI_VALUE_MAX, m->settings[i].name);
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, ": ");
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, v < k ? m->settings[i].choices[v] : "?");
@@ -1674,7 +1675,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             }
             os.setting_row2 = (uint8_t)(os.setting_row2 < n ? os.setting_row2 : 0u);
             const jim_ui_column l = { left, 0, count, os.setting };
-            const jim_ui_column r = { right, 0, (int)n, os.setting_row2 };
+            const jim_ui_column r = { right, marks, (int)n, os.setting_row2 };
             jim_ui_columns(c, &l, &r, os.setting_col);
             jim_ui_bar(c, "settings", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.setting_col, 0);
             if (os.help) {
@@ -1692,8 +1693,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
                     hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "its settings", 0);
                 }
-                hints[h++] = jim_ui_note_hint("a mode key leaves settings");
-                jim_ui_hints(c, title, hints, h, 0);
+                    jim_ui_hints(c, title, hints, h, 0);
             }
             return 1;
         }
@@ -1714,7 +1714,6 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             if (opens) {
                 hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "open it", 0);
             }
-            hints[n++] = jim_ui_note_hint("a mode key leaves settings"); /* the owner: a key on the unit, not blue */
             jim_ui_hints(c, title, hints, n, 0);
         }
         return 1;
@@ -2438,7 +2437,8 @@ static int settings_input(const jim_input *event)
         } else if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_3 && os.setting_row2 < settings_of(m)) {
             const void *st = jim_audio_slot_state(unit, 0);
             const int k = (int)choices_of(m->settings[os.setting_row2].choices);
-            const int v = clamp((int)(st ? jim_module_call_setting(m, st, os.setting_row2) : 0u) + event->delta, 0, k - 1);
+            const uint32_t now = st ? jim_module_call_setting(m, st, os.setting_row2) & ~JIM_SETTING_BUSY : 0u;
+            const int v = clamp((int)now + event->delta, 0, k - 1);
             const jim_event ev = { 0, JIM_EVENT_SETTING, 0, 0, os.setting_row2, (q15)v };
             to_module(unit, 0, &ev);
             jim_hal_log(JIM_LOG_INFO, "settings", m->settings[os.setting_row2].choices[v]);

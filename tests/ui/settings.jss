@@ -17,7 +17,7 @@ down help                       # help: the row's controls, blue then orange
 expect ui help == settings / screen timeout
 expect ui hint.0 == white turn: change it
 expect ui hint.1 == orange turn: scroll list
-expect ui hint.2 == a mode key leaves settings
+expect no ui hint.2                # the keys that leave aren't listed (the owner, 2026-12-20)
 up help
 turn enc3 -5                    # 10 min -> 10 s
 expect ui list.value == 10 s

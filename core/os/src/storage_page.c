@@ -214,7 +214,6 @@ JIM_COLD int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *h
         hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back to settings", 0);
     }
     if (n < max) {
-        hints[n++] = jim_ui_note_hint("a mode key leaves settings");
     }
     if (n < max && view->state == JIM_STORAGE_READY) {
         hints[n++] = jim_ui_key_hint(JIM_UI_KEY_T3, "disk mode", 0);

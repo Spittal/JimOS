@@ -162,6 +162,52 @@ static void test_text_entry(void)
     CHECK(jim_ui_animated());
 }
 
+/* Issue #78 (the owner, 2026-12-20): a list's row can be loading, JIM_UI_MARK_BUSY: the kit's spinner beside it, turning
+ * with the kit's clock, recorded as "right.busy"; the frame moves while it shows. */
+static jim_rgb565 wide_pixels[160 * 80];
+static const jim_canvas wide = { wide_pixels, 160, 80, 160, 0, 0, 0 };
+
+static unsigned lit_hash(void)
+{
+    unsigned h = 0;
+    for (unsigned i = 0; i < 160u * 80u; i++) {
+        h = h * 31u + wide_pixels[i];
+    }
+    return h;
+}
+
+static void test_busy_row(void)
+{
+    static const char *const left[] = { "tape" }, *const right[] = { "inertia: 1 s", "stems: 2" };
+    static const uint8_t marks[] = { 0, JIM_UI_MARK_BUSY };
+    const jim_ui_column l = { left, 0, 1, 0 }, r = { right, marks, 2, 0 }, idle = { right, 0, 2, 0 };
+    jim_ui_set_time(0);
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &idle, 1);
+    CHECK(jim_ui_find("right.busy") == 0);
+    CHECK(!jim_ui_animated());
+    const unsigned still = lit_hash();
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &r, 1);
+    const jim_ui_item *busy = jim_ui_find("right.busy");
+    CHECK(busy != 0 && jim_str_equal(busy->value, "stems: 2"));
+    CHECK(jim_ui_animated()); /* the spinner moves: frames keep coming */
+    const unsigned at0 = lit_hash();
+    CHECK(at0 != still);
+    jim_ui_set_time(128); /* 128 ms on: the spinner a place round */
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &r, 1);
+    CHECK(lit_hash() != at0);
+    jim_ui_set_time(1024); /* round once: as it was */
+    jim_ui_begin();
+    jim_fill(&wide, 0, 0, 160, 80, JIM_BLACK);
+    jim_ui_columns(&wide, &l, &r, 1);
+    CHECK(lit_hash() == at0);
+}
+
 int main(void)
 {
     RUN(test_fill_clips);
@@ -170,5 +216,6 @@ int main(void)
     RUN(test_names);
     RUN(test_record);
     RUN(test_text_entry);
+    RUN(test_busy_row);
     return test_summary();
 }

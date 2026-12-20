@@ -109,11 +109,14 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
  * highlighted with the orange marker; the other's selected row stays highlighted, without it, and its text dim. The left
  * column's selected row has the orange arrow (an orange click enters the right one). Each column scrolls on its own so
  * its selected row shows. Marks per row: JIM_UI_MARK_CURRENT, a small yellow dot (what is loaded now);
- * JIM_UI_MARK_USER, a small hollow square (the user's own, not built in). Records "columns.active" ("left" or "right"),
+ * JIM_UI_MARK_USER, a small hollow square (the user's own, not built in); JIM_UI_MARK_BUSY, loading: a small spinner
+ * after the name, turning by jim_ui_time() (it keeps frames coming: jim_ui_animated), recorded as "left.busy" or
+ * "right.busy" (the row's name). Records "columns.active" ("left" or "right"),
  * "left.rows", "right.rows", "left.selected", "right.selected", "left.N" and "right.N" (each shown row's name),
  * "right.current" (the right row marked current, if shown) and "right.user" ("yes" or "no", for the selected row). */
 #define JIM_UI_MARK_CURRENT 0x1u
 #define JIM_UI_MARK_USER 0x2u
+#define JIM_UI_MARK_BUSY 0x4u
 typedef struct jim_ui_column {
     const char *const *names;
     const uint8_t *marks; /* per row (JIM_UI_MARK_*), or null */

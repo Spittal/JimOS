@@ -36,9 +36,12 @@ turn enc4 2
 expect ui right.selected == bounce stems: ready
 turn enc3 1                       # a turn is no action: nothing happens
 expect ui right.selected == bounce stems: ready
-press enc3                        # white pressed: go; the page follows it, a track at a time
+press enc3                        # white pressed: go; the page follows it, a track at a time, loading (the kit's spinner)
+wait 50ms
+expect ui right.busy == bounce stems: track 1
 wait 6s
 expect ui right.selected == bounce stems: done
+expect no ui right.busy
 expect store data/org.jimos.tape/track1.wav riff
 expect store data/org.jimos.tape/track3.wav riff
 expect no store data/org.jimos.tape/track2.wav
