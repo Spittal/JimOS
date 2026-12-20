@@ -91,8 +91,8 @@ up shift
 press stop
 press stop
 
-# The tape erased (settings, "erase tape", pressed twice: issue #127): every take's chunks leave the storage after
-# the table
+# The tape erased (settings, "erase tape", pressed twice: issue #127). The erase is a step that can be undone, so
+# every take's chunks stay on the storage while it is in the history; undone, the takes are back, from them.
 down shift
 press help
 up shift
@@ -105,11 +105,24 @@ press enc3
 expect ui right.selected == erase tape: erased
 press tape
 wait 2s
-expect no store tape/00/0000
-expect no store tape/00/0001
-expect no store tape/00/0002
-expect no store tape/00/0003
-expect no store tape/00/0004
+expect store tape/00/0000         # kept: the erase can be undone
+expect store tape/00/0004
 expect ui tape.takes == 0
+press t1
+expect ui tape.takes == 0
+down shift                        # undone: both takes back on the tape
+press stop
+up shift
+expect ui popup.label == tape: erase tape
+expect ui tape.takes == 1
 press t2
-expect ui tape.takes == 0
+expect ui tape.takes == 1
+down stop
+press left
+up stop
+press t1
+press play
+wait 1s
+expect audio active               # the first take plays, from the storage's chunks
+press stop
+press stop

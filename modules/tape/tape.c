@@ -143,6 +143,29 @@ typedef struct seg {
     uint8_t rev, wide;
 } seg;
 
+/* The history (issue #127; the owner, 2026-12-20: the tape steps "change tape speed" and "recorded track 2", never the
+ * blue seek). A step is the eight tables as they were before it and after it, or the speed's two values: undoing it
+ * puts the first back, doing it again the second. Made by the main loop (background) once the tables changed and
+ * nothing records (a take, loop passes and all, one step), a slide's or the speed's turns once they rest. Kept in the
+ * big memory, HIST_MAX at most; the audio a kept step's tables name is kept as the tables' own is (pool_reclaim, the
+ * storage's chunks in use), till the step leaves the core's history (JIM_EVENT_HISTORY_GONE). */
+#define HIST_MAX 50u
+#define HIST_SETTLE (RATE * 6u / 10u) /* 0.6 s: as the core's parameter steps */
+enum { HK_NONE, HK_TABLES, HK_SPEED };
+enum { ED_NONE, ED_REC, ED_LIFT, ED_DROP, ED_SPLIT, ED_JOIN, ED_SLIDE, ED_ERASE };
+typedef struct tables {
+    uint8_t count[TRACKS];
+    seg segs[TRACKS][SEGS];
+} tables;
+typedef struct hist_rec {
+    uint16_t id;
+    uint8_t kind;     /* HK_* */
+    int8_t semis[2];  /* HK_SPEED: before, after */
+    uint8_t pad[3];
+    uint32_t need;    /* one past the last pool sample either table names */
+    tables was[2];    /* HK_TABLES: before, after */
+} hist_rec;
+
 typedef struct cursor { /* what a track holds over [lo, hi): one segment's samples in one slot, or silence */
     uint32_t lo, hi;
     int32_t base;                /* the index from `pool` of tape sample p: base + p, or base - p if rev */
@@ -273,6 +296,16 @@ typedef struct tape_state {
     const jim_usb_out_status *usb_out;
     /* issue #78: its own folder (capability "storage"), where the stems go; null: none */
     const jim_storage_service *store;
+    /* issue #127: the history service (null: none, and no steps kept); `hist_gen`: table_gen when last stepped or put
+     * back; `quiet`: frames since a slide or the speed last moved; `hist_next`: the next step's id; `edit`, `edit_track`:
+     * what changed the tables last (ED_*), for the step's name; `hist_fresh`: the tables begin again (a start, a song
+     * read): taken as they are, no step; `hist_semis`: the speed as last stepped */
+    const jim_history_service *history;
+    uint32_t hist_gen, quiet;
+    uint16_t hist_next;
+    uint8_t edit, edit_track, hist_fresh;
+    int8_t hist_semis;
+    uint8_t hist_freed; /* a step left the history: the storage told again which chunks are used, the pool reclaimed */
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -321,6 +354,7 @@ typedef struct window {
     uint32_t best_d, best_k; /* this pass: the nearest chunk wanted that isn't here */
     uint32_t peaks_at, peaks_gen; /* issue #79: where the kept peaks are; the tables' count when none was missing */
     uint32_t stems_at;            /* issue #78: the stems' bounce (stems) */
+    uint32_t hist_at, hist_n;     /* issue #127: the history: the tables as last stepped, then hist_n steps */
     ask_note pending_note, note[ASKS];
 } window;
 
@@ -357,6 +391,19 @@ typedef struct stems {
 static slot_info *slot_infos(const window *w)
 {
     return (slot_info *)(void *)((uint8_t *)(uintptr_t)w + w->info_at);
+}
+
+/* Issue #127: the history's room in the big memory (window_init). */
+#define TABLES_BYTES ((((uint32_t)sizeof(tables)) + 3u) & ~3u)
+
+static tables *hist_base(const window *w) /* the tables as last stepped or put back */
+{
+    return (tables *)(void *)((uint8_t *)(uintptr_t)w + w->hist_at);
+}
+
+static hist_rec *hist_recs(const window *w)
+{
+    return (hist_rec *)(void *)((uint8_t *)(uintptr_t)w + w->hist_at + TABLES_BYTES);
 }
 
 static table_file *table_buffer(const tape_state *s)
@@ -414,7 +461,12 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     const jim_tracks_service *tr = s->svc;
     const int song = tr && tr->song && tr->fetch && tr->keep && tr->commit && tr->table;
     const uint32_t head = ((uint32_t)sizeof(window) + 31u) & ~31u;
-    const uint32_t fixed = head + 64u + STEMS_BYTES +
+    /* issue #127: with the history service, as many steps as a sixteenth of the memory holds, HIST_MAX at most (the
+     * unit's: all 50, 410 KB); fewer than two, none */
+    uint32_t hist_n = s->history && bulk ? (bytes >> 4) / (uint32_t)sizeof(hist_rec) : 0u;
+    hist_n = hist_n > HIST_MAX ? HIST_MAX : hist_n < 2u ? 0u : hist_n;
+    const uint32_t hist_bytes = hist_n ? TABLES_BYTES + hist_n * (uint32_t)sizeof(hist_rec) : 0u;
+    const uint32_t fixed = head + 64u + STEMS_BYTES + hist_bytes +
                            (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u + PEAK_BYTES : 0u);
     uint32_t slots = bulk && bytes > fixed ? (bytes - fixed) / (SLOT_BYTES + (uint32_t)sizeof(slot_info) + 2u) : 0u;
     slots = slots > 0x7FFFu ? 0x7FFFu : slots;
@@ -442,7 +494,18 @@ static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
     w->used_at = w->table_at + (song ? TABLE_MAX : 0u);
     w->peaks_at = w->used_at + (song ? JIM_SONG_CHUNKS / 8u : 0u);
     w->stems_at = (w->peaks_at + (song ? PEAK_BYTES : 0u) + 3u) & ~3u;
-    w->slots_at = (w->stems_at + STEMS_BYTES + 31u) & ~31u;
+    w->hist_at = (w->stems_at + STEMS_BYTES + 3u) & ~3u;
+    w->hist_n = hist_n;
+    w->slots_at = (w->hist_at + hist_bytes + 31u) & ~31u;
+    for (uint32_t i = 0; i < hist_n; i++) { /* issue #127: no step kept; the tape as it starts, empty */
+        hist_recs(w)[i].kind = HK_NONE;
+    }
+    for (unsigned t = 0; hist_n && t < TRACKS; t++) {
+        hist_base(w)->count[t] = 0;
+    }
+    s->hist_gen = s->table_gen;
+    s->hist_semis = s->semis;
+    s->hist_fresh = (uint8_t)song; /* with a song: the tables it holds, once read */
     for (uint32_t i = 0; i < (uint32_t)offsetof(stems, count); i++) { /* issue #78: none running */
         bulk[w->stems_at + i] = 0;
     }
@@ -477,6 +540,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     tape_state *s = state;
     s->svc = config->tracks;
+    s->history = config->history; /* issue #127: before the window, which keeps the steps */
     window_init(s, config->bulk, config->bulk ? config->bulk_bytes : 0u);
     s->speed = UNITY;
     s->rec_level = Q15_MAX; /* what is heard is what is recorded */
@@ -906,6 +970,8 @@ static void rec_close(tape_state *s, int ending)
               s->rec_rev ? (int32_t)(s->rec_pool + (s->rec_start << w)) : (int32_t)s->rec_pool - (int32_t)(s->rec_start << w),
               0, s->rec_rev, (uint8_t)w };
     s->pool_used = s->rec_pool + (n << w);
+    s->edit = ED_REC; /* issue #127: the step's name, "record 3" (a pair's "record 3+4") */
+    s->edit_track = (uint8_t)(t0 | (w ? 0x80u : 0u));
     for (unsigned side = 0; side <= w; side++) {
         if (place(s, t0 + side, g, 1)) {
             s->warn = WARN_TAKES; /* the table is full: this recording is lost */
@@ -1239,6 +1305,10 @@ static JIM_COLD void pool_reclaim(tape_state *s)
             const uint32_t end = seg_pool_lo(g, g->start, seg_end(g)) + seg_pool_span(g, g->start, seg_end(g));
             need = end > need ? end : need;
         }
+        for (uint32_t i = 0; s->win && i < s->win->hist_n; i++) { /* issue #127: what a kept step puts back */
+            const hist_rec *r = &hist_recs(s->win)[i];
+            need = r->kind == HK_TABLES && r->need > need ? r->need : need;
+        }
         need = (need + CHUNK - 1u) & ~(CHUNK - 1u);
         if (s->rec_open || need >= s->pool_used) {
             s->reclaim = RECLAIM_NONE;
@@ -1268,6 +1338,7 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
     s->rec_lo = NO_REC;
     if (s->halt || s->apply) {
         s->reclaim = RECLAIM_NONE; /* the tables replaced or gone: a reclaim under way is dropped */
+        s->hist_fresh = 1;         /* issue #127: and the steps kept before them */
     }
     if (s->halt) {
         s->halt = 0;
@@ -1382,12 +1453,79 @@ static void slide(tape_state *s, int detents)
 static void erase_all(tape_state *s)
 {
     stop_recording(s);
+    s->edit = ED_ERASE;
     for (unsigned t = 0; t < TRACKS; t++) {
         s->count[t] = 0;
         invalidate(s, t);
     }
     s->table_gen++;
     update_end(s);
+}
+
+/* ---- issue #127: the history (hist_rec) ---- */
+
+static void set_semis(tape_state *s, int semis);
+
+static void tables_copy(tables *to, const tables *from)
+{
+    for (unsigned t = 0; t < TRACKS; t++) {
+        to->count[t] = from->count[t];
+        for (unsigned i = 0; i < from->count[t] && i < SEGS; i++) {
+            to->segs[t][i] = from->segs[t][i];
+        }
+    }
+}
+
+/* The step `id` undone (`back`) or done again: its tables, or its speed, put back. From the core (JIM_EVENT_UNDO), in
+ * the audio path, as every edit is: a recording open is ended first (what it took is kept on the tape as it was
+ * before the step, or after it: the step's own tables, as the core asked). A step the tape no longer keeps (more
+ * than it has room for, or from before a song was read): nothing. */
+static void hist_apply(tape_state *s, uint16_t id, int back)
+{
+    const window *w = s->win;
+    if (!w || !w->hist_n || s->loading || s->hist_fresh) {
+        return;
+    }
+    const hist_rec *r = &hist_recs(w)[id % w->hist_n];
+    if (r->id != id || r->kind == HK_NONE) {
+        return;
+    }
+    if (r->kind == HK_SPEED) {
+        set_semis(s, r->semis[back ? 0 : 1]);
+        s->hist_semis = s->semis;
+        return;
+    }
+    stop_recording(s);
+    const tables *from = &r->was[back ? 0 : 1];
+    s->any_wide = 0;
+    for (unsigned t = 0; t < TRACKS; t++) {
+        s->count[t] = from->count[t] <= SEGS ? from->count[t] : SEGS;
+        for (unsigned i = 0; i < s->count[t]; i++) {
+            s->segs[t][i] = from->segs[t][i];
+            s->any_wide |= from->segs[t][i].wide;
+        }
+        invalidate(s, t);
+    }
+    tables_copy(hist_base(w), from); /* the next step's "before" */
+    s->slide_take = s->slide_take2 = 0;
+    s->edit = ED_NONE;
+    s->table_gen++;
+    s->hist_gen = s->table_gen; /* put back: no step of its own */
+    update_end(s);
+}
+
+/* The step `id` left the core's history: what its tables kept may be recorded over (pool_reclaim asked again). */
+static void hist_gone(tape_state *s, uint16_t id)
+{
+    const window *w = s->win;
+    if (!w || !w->hist_n) {
+        return;
+    }
+    hist_rec *r = &hist_recs(w)[id % w->hist_n];
+    if (r->id == id && r->kind != HK_NONE) {
+        r->kind = HK_NONE;
+        s->hist_freed = 1; /* the main loop: the storage told, the pool's top measured again (hist_step) */
+    }
 }
 
 /* E353: tracks 2p + 1 and 2p + 2 linked as a stereo pair, or no longer: what is recorded from now (an open recording
@@ -1629,11 +1767,13 @@ static void key(tape_state *s, const jim_event *e)
         if (down) {
             stop_recording(s);
             lift(s, shift);
+            s->edit = ED_LIFT;
         }
         break;
     case JIM_MKEY_DROP:
         if (down) {
             drop(s);
+            s->edit = ED_DROP;
         }
         break;
     case JIM_MKEY_SPLIT:
@@ -1644,6 +1784,7 @@ static void key(tape_state *s, const jim_event *e)
             } else {
                 split(s);
             }
+            s->edit = shift ? ED_JOIN : ED_SPLIT;
         }
         break;
     case JIM_MKEY_S1: case JIM_MKEY_S2: case JIM_MKEY_S3: case JIM_MKEY_S4:
@@ -1683,9 +1824,12 @@ static void handle_event(void *state, const jim_event *e)
             s->push = s->push > PUSH_MAX ? PUSH_MAX : s->push < -PUSH_MAX ? -PUSH_MAX : s->push;
         } else if (e->param == P_SLIDE) {
             slide(s, e->value);
+            s->edit = ED_SLIDE;
+            s->quiet = 0; /* issue #127: one step once the take rests */
         } else if (e->param == P_SPEED) { /* white: a semitone a detent (the tape keeps it, the core's rate) */
             const int to = (int)s->semis + e->value;
             set_semis(s, to < -SEMIS ? -SEMIS : to > SEMIS ? SEMIS : to);
+            s->quiet = 0; /* issue #127: one step once the speed rests */
         } else if (e->param == P_STEPS) { /* shift + white: the next interval up or down (octave, fifth, fourth) */
             int to = s->semis;
             for (int n = e->value; n > 0; n--) {
@@ -1705,6 +1849,7 @@ static void handle_event(void *state, const jim_event *e)
                 }
             }
             set_semis(s, to);
+            s->quiet = 0;
         } else if (e->param == P_ZOOM) {
             const int z = (int)s->zoom + e->value;
             s->zoom = (uint8_t)(z < 0 ? 0 : z >= ZOOMS ? ZOOMS - 1 : z);
@@ -1749,6 +1894,10 @@ static void handle_event(void *state, const jim_event *e)
         stems_pressed(s); /* white pressed on "bounce stems" (the owner: an action, not a turn) */
     } else if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 3) {
         erase_pressed(s);
+    } else if (e->type == JIM_EVENT_UNDO) { /* issue #127: one of its steps undone (velocity 1) or done again */
+        hist_apply(s, (uint16_t)e->value, e->velocity != 0);
+    } else if (e->type == JIM_EVENT_HISTORY_GONE) {
+        hist_gone(s, (uint16_t)e->value);
     } else if (e->type == JIM_EVENT_TAP && e->param == JIM_PARAM_SHIFT + 1u) {
         s->loop_dub = !s->loop_dub; /* shift + green's click: recording goes on round the loop, or stops at its end */
     } else if (e->type == JIM_EVENT_PARAM) {
@@ -2249,6 +2398,7 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
     s->snap_flash = s->snap_flash > frames ? s->snap_flash - frames : 0u;
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
     s->link_flash = s->link_flash > frames ? s->link_flash - frames : 0u;
+    s->quiet = s->quiet < HIST_SETTLE ? s->quiet + frames : s->quiet; /* issue #127 */
     if (s->erase_left) { /* "erase tape" asked and not pressed again in time, or "erased" shown long enough: ready */
         s->erase_left = s->erase_left > frames ? s->erase_left - frames : 0u;
         s->erase_ask = s->erase_left ? s->erase_ask : (uint8_t)ERASE_READY;
@@ -3436,6 +3586,16 @@ static JIM_COLD int ask_commit(tape_state *s)
     for (unsigned i = 0; i < f->clip_count; i++) {
         used_mark(used, &f->clip[i]);
     }
+    for (uint32_t k = 0; k < w->hist_n; k++) { /* issue #127: the chunks a kept step puts back stay too */
+        const hist_rec *r = &hist_recs(w)[k];
+        for (unsigned b = 0; r->kind == HK_TABLES && b < 2u; b++) {
+            for (unsigned t = 0; t < TRACKS; t++) {
+                for (unsigned i = 0; i < r->was[b].count[t] && i < SEGS; i++) {
+                    used_mark(used, &r->was[b].segs[t][i]);
+                }
+            }
+        }
+    }
     w->committing = 1;
     w->commit_pass = w->pass;
     w->pending_no = s->svc->song->asked;
@@ -3762,6 +3922,148 @@ static JIM_COLD void stems_step(tape_state *s)
     stem_begin(s, st, seen);
 }
 
+/* ---- issue #127: the history's steps, made in the main loop ---- */
+
+/* One past the last pool sample `t` names (0: none). */
+static JIM_COLD uint32_t tables_need(const tables *t)
+{
+    uint32_t need = 0;
+    for (unsigned k = 0; k < TRACKS; k++) {
+        for (unsigned i = 0; i < t->count[k] && i < SEGS; i++) {
+            const seg *g = &t->segs[k][i];
+            const uint32_t end = seg_pool_lo(g, g->start, seg_end(g)) + seg_pool_span(g, g->start, seg_end(g));
+            need = end > need ? end : need;
+        }
+    }
+    return need;
+}
+
+/* 1 if the tables now are `b` (read while the audio path may change them: the caller checks table_gen after). */
+static JIM_COLD int tables_now_same(const tape_state *s, const tables *b)
+{
+    for (unsigned t = 0; t < TRACKS; t++) {
+        if (s->count[t] != b->count[t] || s->count[t] > SEGS) {
+            return 0;
+        }
+        const uint8_t *p = (const uint8_t *)s->segs[t], *q = (const uint8_t *)b->segs[t];
+        for (uint32_t i = 0; i < s->count[t] * (uint32_t)sizeof(seg); i++) {
+            if (p[i] != q[i]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* The tables as they are now, into `to`: 1 if the audio path changed none of them meanwhile. */
+static JIM_COLD int tables_take(const tape_state *s, tables *to)
+{
+    const uint32_t g = s->table_gen;
+    for (unsigned t = 0; t < TRACKS; t++) {
+        to->count[t] = s->count[t] <= SEGS ? s->count[t] : SEGS;
+        for (unsigned i = 0; i < to->count[t]; i++) {
+            to->segs[t][i] = s->segs[t][i];
+        }
+    }
+    return g == s->table_gen;
+}
+
+static JIM_COLD void hist_name(const tape_state *s, char *out)
+{
+    static const char *const names[] = { "change", "record ", "lift", "drop", "split", "join", "slide", "erase tape" };
+    const char *n = names[s->edit <= ED_ERASE ? s->edit : ED_NONE];
+    unsigned i = 0;
+    for (; n[i]; i++) {
+        out[i] = n[i];
+    }
+    if (s->edit == ED_REC) { /* "record 3", a pair's "record 3+4" */
+        out[i++] = (char)('1' + (s->edit_track & 7u));
+        if (s->edit_track & 0x80u) {
+            out[i++] = '+';
+            out[i++] = (char)('2' + (s->edit_track & 7u));
+        }
+    }
+    out[i] = 0;
+}
+
+/* The next step's record: the one after the last made (the oldest kept, when all are). */
+static JIM_COLD hist_rec *hist_take(tape_state *s)
+{
+    hist_rec *r = &hist_recs(s->win)[s->hist_next % s->win->hist_n];
+    r->kind = HK_NONE;
+    r->id = s->hist_next;
+    return r;
+}
+
+static JIM_COLD void hist_made(tape_state *s, hist_rec *r, uint8_t kind, const char *name)
+{
+    r->kind = kind;
+    if (jim_history_step(s->history, r->id, name) != 0) {
+        r->kind = HK_NONE; /* refused: kept nowhere, so not here either */
+    }
+    s->hist_next++;
+}
+
+static JIM_COLD void hist_step(tape_state *s)
+{
+    const window *w = s->win;
+    if (!w || !w->hist_n || s->loading) {
+        return;
+    }
+    tables *base = hist_base(w);
+    if (s->hist_freed) { /* a step left: what only it kept goes (with a song: once the storage has the tables again) */
+        s->hist_freed = 0;
+        s->reclaim_gen = s->table_gen - 1u;
+        s->win->committed_gen = s->table_gen - 1u;
+    }
+    if (s->hist_fresh) { /* the tape begins again: the tables as they are, the steps kept before them gone */
+        const uint32_t g = s->table_gen;
+        if (!tables_take(s, base)) {
+            return;
+        }
+        for (uint32_t i = 0; i < w->hist_n; i++) {
+            hist_recs(w)[i].kind = HK_NONE;
+        }
+        s->hist_gen = g;
+        s->hist_semis = s->semis;
+        s->hist_fresh = 0;
+        return;
+    }
+    if (s->semis != s->hist_semis && s->quiet >= HIST_SETTLE) { /* the speed, once its turns rest */
+        hist_rec *r = hist_take(s);
+        r->semis[0] = s->hist_semis;
+        r->semis[1] = s->semis;
+        r->need = 0;
+        s->hist_semis = s->semis;
+        hist_made(s, r, HK_SPEED, "speed");
+    }
+    if (s->table_gen == s->hist_gen || s->rec_open || recording(s) || s->transport == COUNTING ||
+        (s->edit == ED_SLIDE && s->quiet < HIST_SETTLE)) {
+        return; /* nothing new; a take still going (its passes are one step); a slide still moving */
+    }
+    const uint32_t g = s->table_gen;
+    const int same = tables_now_same(s, base);
+    if (g != s->table_gen) {
+        return; /* changed while read: the next pass */
+    }
+    if (same) {
+        s->hist_gen = g; /* nothing the tables hold changed (the pool's top brought down) */
+        return;
+    }
+    hist_rec *r = hist_take(s);
+    if (!tables_take(s, &r->was[1])) {
+        return; /* changed while copied: the next pass (this record kept nothing) */
+    }
+    tables_copy(&r->was[0], base);
+    const uint32_t a = tables_need(&r->was[0]), b = tables_need(&r->was[1]);
+    r->need = a > b ? a : b;
+    tables_copy(base, &r->was[1]);
+    s->hist_gen = g;
+    char name[JIM_NAME_MAX + 1u];
+    hist_name(s, name);
+    hist_made(s, r, HK_TABLES, name);
+}
+
 /* Every main-loop pass (E303): what the storage answered; then one request at most: the chunk the head is about to
  * reach; else a chunk to keep; else the nearest chunk wanted; else the table, once every chunk it names is kept. */
 static JIM_COLD void background(void *state)
@@ -3775,6 +4077,7 @@ static JIM_COLD void background(void *state)
         return;
     }
     if (!w->song) {
+        hist_step(s); /* issue #127: a step, before a reclaim measures what the steps keep */
         reclaim_step(s); /* issue #80: every chunk has its slot, nothing to keep */
         stems_step(s);
         return;
@@ -3813,6 +4116,7 @@ static JIM_COLD void background(void *state)
     if (w->phase != W_RUN) {
         return;
     }
+    hist_step(s); /* issue #127: a step, before a reclaim measures what the steps keep */
     reclaim_step(s); /* issue #80: before the wants, so the slots it empties are mapped again from empty */
     const uint32_t top = s->pool_top; /* read before rec_open: closed after it, everything below is final */
     const int closed = !s->rec_open;

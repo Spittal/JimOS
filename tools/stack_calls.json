@@ -267,6 +267,10 @@
       "core/os/src/services.c:tracks_link",
       "core/os/src/services.c:iso_tracks_link"
     ],
+    "core/engine/include/jim/module.h step": [
+      "core/os/src/services.c:history_step",
+      "core/os/src/services.c:iso_history_step"
+    ],
     "core/engine/include/jim/module.h remove": [
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
@@ -492,6 +496,10 @@
     "link": [
       "core/os/src/services.c:tracks_link",
       "core/os/src/services.c:iso_tracks_link"
+    ],
+    "step": [
+      "core/os/src/services.c:history_step",
+      "core/os/src/services.c:iso_history_step"
     ],
     "send": [
       "core/os/src/services.c:midi_send",

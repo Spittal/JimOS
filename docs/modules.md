@@ -1033,7 +1033,9 @@ your next `background()`. You keep what undoing it needs. The core sends `JIM_EV
 leaves the history (the oldest past 50, or an undone step when a new one is made), so you can let go of what you kept.
 Steps are the place's: the same module in two places has two histories in one list, and a step whose module leaves
 its place leaves the history. Installing, removing or swapping a module is never a step. The core's test multitrack
-(tests/modules/reel.c) is the example: its "clean heads" setting is a step.
+(tests/modules/reel.c) is the small example: its "clean heads" setting is a step. The tape (modules/tape/tape.c) is the
+full one: it keeps its tables from before and after each step in its big memory, makes a take a step once it ends and
+a slide or its speed once their turns rest, and keeps the sound a kept step needs until the step leaves.
 
 ```c
 s->history = config->history;                           /* in init */

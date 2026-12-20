@@ -16,6 +16,7 @@
     "transport",
     "tracks",
     "usb-out",
-    "storage"
+    "storage",
+    "history"
   ]
 }

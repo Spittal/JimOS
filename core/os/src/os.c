@@ -1497,8 +1497,9 @@ static int undo_input(const jim_input *event, uint32_t now_ms)
         undo.at = now_ms;
         return 1;
     }
-    if (up && undo.down) { /* a tap: one step back */
+    if (up && undo.down) { /* a tap: one step back, from where the history is once steps whose module left are gone */
         undo.down = 0;
+        jim_history_prune(step_gone);
         undo_to(jim_history_cursor() ? jim_history_cursor() - 1u : 0u);
         return 1;
     }

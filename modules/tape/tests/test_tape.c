@@ -39,6 +39,24 @@ static void input(uint32_t i, int32_t v)
 
 static const jim_clock *use_clock; /* the next start() gives the core's state with this clock, or none */
 static const jim_storage_service *use_store; /* issue #78: the next start() gives the tape this folder, or none */
+/* Issue #127: the history service, as the core's (main loop only), its steps recorded; the next start() gives it */
+static int use_history;
+static struct {
+    unsigned made;
+    uint32_t id[16];
+    char name[16][16];
+} steps;
+static int h_step(const jim_history_service *h, uint32_t id, const char *name)
+{
+    (void)h;
+    if (steps.made < 16u) {
+        steps.id[steps.made] = id;
+        jim_str_copy(steps.name[steps.made], sizeof steps.name[0], name);
+    }
+    steps.made++;
+    return 0;
+}
+static const jim_history_service h_service = { h_step };
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
 static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
@@ -71,7 +89,8 @@ static void start(void)
     lent.lent = 0; /* no mixer: the tape sums its tracks */
     const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
                                        .transport = use_clock ? jim_host_transport_alone(use_clock) : 0, .tracks = &lent_service,
-                                       .storage = use_store };
+                                       .storage = use_store, .history = use_history ? &h_service : 0 };
+    steps.made = 0;
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -196,6 +215,11 @@ static int32_t faded(int32_t x, uint32_t i, uint32_t len)
 static int32_t forwards(uint32_t frame)
 {
     return frame < 1000u ? faded((int32_t)(frame + 1u), frame, 1000u) : 0;
+}
+
+static int32_t forwards_4000(uint32_t frame)
+{
+    return frame < 4000u ? faded((int32_t)(frame + 1u), frame, 4000u) : 0;
 }
 
 static int32_t forwards_long(uint32_t frame)
@@ -392,6 +416,34 @@ static void erase_tape(void)
 {
     send(JIM_EVENT_SETTING_PRESS, 3, 0, 0, 0);
     send(JIM_EVENT_SETTING_PRESS, 3, 0, 0, 0);
+}
+
+/* Issue #127: the core undoes (`back`) or does again the step `id` */
+static void undo_step(uint32_t id, int back)
+{
+    const jim_event e = { 0, JIM_EVENT_UNDO, 0, (uint8_t)back, 0, (q15)(uint16_t)id };
+    jim_engine_tape.handle_event(state, &e);
+}
+
+static void step_gone(uint32_t id)
+{
+    const jim_event e = { 0, JIM_EVENT_HISTORY_GONE, 0, 0, 0, (q15)(uint16_t)id };
+    jim_engine_tape.handle_event(state, &e);
+}
+
+static int step_is(unsigned n, const char *name)
+{
+    if (steps.made <= n || !jim_str_equal(steps.name[n], name)) {
+        test_print("    step ");
+        test_print_int((int32_t)n);
+        test_print(": ");
+        test_print(steps.made > n ? steps.name[n] : "(none)");
+        test_print(" (wanted ");
+        test_print(name);
+        test_print(")\n");
+        return 0;
+    }
+    return 1;
 }
 
 static void test_erased_room_recorded_again(void)
@@ -859,6 +911,136 @@ static void test_erase_tape(void)
 }
 
 /* Rec held while the tape plays records at once, until let go; the tape plays on (the owner, 2026-12-04). */
+/* Issue #127: the tape's steps (the history service). A take is a step once it ends, named by its track; the core
+ * undoing it takes it off, doing it again puts it back; put back is no step of its own. Only with the service. */
+static void test_history_takes(void)
+{
+    start(); /* no history service: no steps */
+    record(4000);
+    idle_passes();
+    CHECK_EQ_I(steps.made, 0);
+    use_history = 1;
+    start();
+    record(4000);
+    CHECK_EQ_I(steps.made, 0); /* the main loop makes it */
+    idle_passes();
+    CHECK_EQ_I(steps.made, 1);
+    CHECK(step_is(0, "record 1"));
+    press(JIM_MKEY_T2, 0);
+    to_start();
+    record(4000);
+    idle_passes();
+    CHECK(step_is(1, "record 2"));
+    CHECK(note_is("tape.takes", "1"));
+    undo_step(steps.id[1], 1);
+    CHECK(note_is("tape.takes", "0"));
+    idle_passes();
+    CHECK_EQ_I(steps.made, 2); /* put back: no step */
+    undo_step(steps.id[1], 0);
+    CHECK(note_is("tape.takes", "1"));
+    undo_step(steps.id[1], 1);
+    undo_step(steps.id[0], 1);
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "0"));
+    undo_step(steps.id[0], 0); /* done again: the take, as recorded */
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(plays_back(1100, forwards_4000));
+    /* the edits: lift, and the clipboard keeps what it took when the lift is undone */
+    to_start();
+    press(JIM_MKEY_LIFT, 0);
+    idle_passes();
+    CHECK(step_is(2, "lift"));
+    CHECK(note_is("tape.takes", "0"));
+    undo_step(steps.id[2], 1);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.clip", "1"));
+    /* the test's memory keeps two steps: the oldest's record is the third's now, and its undo does nothing */
+    undo_step(steps.id[0], 1);
+    CHECK(note_is("tape.takes", "1"));
+    use_history = 0;
+}
+
+/* The speed (white, endless: the tape keeps it) and a slide (shift + blue): one step once the turns rest. */
+static void test_history_speed_and_slide(void)
+{
+    use_history = 1;
+    start();
+    char was[16], now[16];
+    jim_str_copy(was, sizeof was, note("tape.speed"));
+    send(JIM_EVENT_TURN, 2, 0, 0, 1); /* P_SPEED */
+    run(BLOCK, 0);
+    send(JIM_EVENT_TURN, 2, 0, 0, 1);
+    jim_str_copy(now, sizeof now, note("tape.speed"));
+    CHECK(!jim_str_equal(was, now));
+    idle_passes();
+    CHECK_EQ_I(steps.made, 0); /* still turning */
+    run(JIM_SAMPLE_RATE * 7u / 10u, 0);
+    idle_passes();
+    CHECK_EQ_I(steps.made, 1);
+    CHECK(step_is(0, "speed"));
+    undo_step(steps.id[0], 1);
+    CHECK(note_is("tape.speed", was));
+    undo_step(steps.id[0], 0);
+    CHECK(note_is("tape.speed", now));
+
+    record(4000);
+    idle_passes();
+    CHECK(step_is(1, "record 1"));
+    to_start();
+    char at[24];
+    jim_str_copy(at, sizeof at, note("tape.take"));
+    for (int i = 0; i < 3; i++) { /* three detents of a slide */
+        send(JIM_EVENT_TURN, 4, 0, 0, 1);
+        run(BLOCK, 0);
+        jim_engine_tape.background(state);
+    }
+    CHECK_EQ_I(steps.made, 2);
+    run(JIM_SAMPLE_RATE * 7u / 10u, 0);
+    idle_passes();
+    CHECK_EQ_I(steps.made, 3);
+    CHECK(step_is(2, "slide"));
+    to_start();
+    CHECK(!jim_str_equal(note("tape.take"), at));
+    undo_step(steps.id[2], 1); /* the three detents, one undo */
+    CHECK(note_is("tape.take", at));
+    use_history = 0;
+}
+
+/* What a kept step puts back is kept: erased, the room isn't recorded into while the erase can be undone; once both
+ * steps leave the history it is. */
+static void test_history_keeps_its_sound(void)
+{
+    use_history = 1;
+    start();
+    reclaim_first = (uint32_t)ramp;
+    record(2u * 44100u);
+    idle_passes();
+    erase_tape();
+    idle_passes();
+    CHECK(step_is(1, "erase tape"));
+    press(JIM_MKEY_T2, 0); /* recorded after the erase: not over the first take's sound */
+    to_start();
+    record(22050);
+    idle_passes();
+    CHECK(step_is(2, "record 2"));
+    undo_step(steps.id[2], 1);
+    undo_step(steps.id[1], 1);
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(plays_back(2u * 44100u + 100u, from_ramp));
+    /* gone from the history (the core dropped them): the room is the next recording's */
+    undo_step(steps.id[1], 0);
+    step_gone(steps.id[1]);
+    step_gone(steps.id[2]);
+    idle_passes();
+    to_start();
+    reclaim_first = (uint32_t)ramp;
+    record(2u * 44100u);
+    CHECK(note_is("tape.say", "none"));
+    CHECK(plays_back(2u * 44100u + 100u, from_ramp));
+    use_history = 0;
+}
+
 static void test_punch_in(void)
 {
     start();
@@ -1860,7 +2042,9 @@ static void song_start(int wipe)
     lent.stereo = 0;
     lent.lent = 0;
     const jim_module_config config = { .max_frames = BLOCK, .bulk = s_bulk, .bulk_bytes = sizeof s_bulk,
-                                       .tracks = &song_service, .storage = use_store };
+                                       .tracks = &song_service, .storage = use_store,
+                                       .history = use_history ? &h_service : 0 };
+    steps.made = 0;
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX };
@@ -2007,6 +2191,51 @@ static void test_song_erased_room_recorded_again(void)
     play_from_start(heard.len + 100u);
     CHECK_EQ_I(heard.wrong, 0);
     CHECK(heard.right > heard.len - RAMP_UP - 200u);
+}
+
+/* Issue #127, with a song: what a kept step puts back stays on the storage. 2 s recorded (chunks 0 and 1) and erased:
+ * the erase can be undone, so the chunks stay and the pool's top stays up; recorded again, it goes past them; both
+ * steps undone, the first take plays back as recorded. */
+static void test_song_history_keeps_its_files(void)
+{
+    use_history = 1;
+    song_start(1);
+    song_settle();
+    const uint32_t first = (uint32_t)ramp;
+    song_record(2u * 44100u);
+    song_settle();
+    erase_tape();
+    song_settle(); /* the erase kept: the chunks it took off the tape stay, the undo needs them */
+    CHECK(step_is(1, "erase tape"));
+    CHECK(s_have[0] && s_have[1]);
+    press(JIM_MKEY_T2, 0);
+    to_start();
+    song_record(44100u);
+    song_settle();
+    CHECK(step_is(2, "record 2"));
+    CHECK(s_have[0] && s_have[1]); /* not recorded over */
+    undo_step(steps.id[2], 1);
+    undo_step(steps.id[1], 1);
+    press(JIM_MKEY_T1, 0);
+    song_settle();
+    heard.first = first;
+    heard.len = 2u * 44100u;
+    heard.loop = 0;
+    play_from_start(heard.len + 100u);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK(heard.right > heard.len - RAMP_UP - 200u);
+    /* done again, and the first two steps gone from the history: the erased take's chunk leaves the storage; the
+     * second take's (on the tape, from 88,200: chunks 1 and 2) stay */
+    undo_step(steps.id[1], 0);
+    undo_step(steps.id[2], 0);
+    song_settle();
+    CHECK(s_have[0]); /* still in the history: kept */
+    step_gone(steps.id[0]);
+    step_gone(steps.id[1]);
+    song_settle();
+    CHECK(!s_have[0]);
+    CHECK(s_have[1] && s_have[2]);
+    use_history = 0;
 }
 
 /* Issue #79: a take whose chunks are out of the window is drawn from its kept peaks, not as a thin band: 20 s
@@ -2449,6 +2678,9 @@ int main(void)
     RUN(test_stems_bounced);
     RUN(test_stems_stopped);
     RUN(test_erase_tape);
+    RUN(test_history_takes);
+    RUN(test_history_speed_and_slide);
+    RUN(test_history_keeps_its_sound);
     RUN(test_tracks_and_zoom);
     RUN(test_bounce_meter);
     RUN(test_cue);
@@ -2476,6 +2708,7 @@ int main(void)
     RUN(test_song_longer_than_the_memory);
     RUN(test_song_stems);
     RUN(test_song_erased_room_recorded_again);
+    RUN(test_song_history_keeps_its_files);
     RUN(test_song_peaks_out_of_the_window);
     RUN(test_song_overdub_across_chunks);
     RUN(test_song_loop_and_reverse);
