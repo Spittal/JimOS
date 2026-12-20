@@ -2056,6 +2056,9 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     if (slot == PENDING || !room_for(4u + JIM_PARAM_COUNT)) {
         return -1;
     }
+    /* issue #127: what was done in this place leaves the history, a module there told while it still is (the owner,
+     * 2026-12-20: a multitrack, a master, a sound loaded: "just wipe out the old modules") */
+    jim_history_forget(unit, place);
     if (view[unit][place].module) { /* the old one: its notes stop now; its memory goes once the audio has let go */
         const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
         push(CMD_EVENT, unit, place, &stop, 0, 0);

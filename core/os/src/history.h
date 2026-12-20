@@ -60,6 +60,9 @@ const jim_history_entry *jim_history_at(unsigned i); /* 0 the oldest; null past 
 void jim_history_set_cursor(unsigned cursor);
 /* Steps for which `gone` says yes leave the history (each to the drop callback), the cursor kept on the same steps. */
 void jim_history_prune(int (*gone)(const jim_history_entry *step));
+/* A module put in place `place` of `unit` (another, or the same one again: a fresh state): the steps made there leave
+ * the history (the owner, 2026-12-20: "just wipe out the old modules"). */
+void jim_history_forget(unsigned unit, unsigned place);
 /* A unit's chain changed (audio.c's view_follow, as the routes follow it): `how` > 0, a module put at `place` (the
  * steps at it and after it one place on); < 0, the one at `place` removed (its steps leave, the ones after it one
  * place back); 0, `place` and `other` swapped. Only the chain's places, 1..JIM_CHAIN_MAX. */

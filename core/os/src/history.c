@@ -156,6 +156,13 @@ JIM_COLD static int at_removed(const jim_history_entry *step)
     return step->unit == follow_unit && step->place == follow_place;
 }
 
+JIM_COLD void jim_history_forget(unsigned unit, unsigned place)
+{
+    follow_unit = unit;
+    follow_place = place;
+    jim_history_prune(at_removed);
+}
+
 JIM_COLD void jim_history_follow(unsigned unit, unsigned place, unsigned other, int how)
 {
     if (how < 0) { /* its steps leave with it (nothing to tell: it is gone) */

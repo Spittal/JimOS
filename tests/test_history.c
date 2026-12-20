@@ -159,6 +159,27 @@ static void test_follow(void)
     CHECK_EQ_I(jim_history_at(1)->place, 3);
 }
 
+/* A module put in a place (another, or the same again): the steps made there leave, each told; the cursor stays on
+ * the same steps (the owner, 2026-12-20: a multitrack or a master loaded wipes out the old one's). */
+static void test_forget(void)
+{
+    jim_history_clear();
+    jim_history_on_drop(on_drop);
+    dropped_count = 0;
+    jim_history_module(&mod_a, 3, 0, 1, "tape", "x");   /* the tape's place */
+    jim_history_module(&mod_a, 0, 0, 2, "tone", "x");   /* the synth's: untouched */
+    jim_history_module(&mod_a, 3, 0, 3, "tape", "x");
+    jim_history_set_cursor(2);                          /* the last undone */
+    jim_history_forget(3, 0);
+    CHECK_EQ_I(jim_history_count(), 1);
+    CHECK_EQ_I(jim_history_at(0)->before, 2);
+    CHECK_EQ_I(jim_history_cursor(), 1);
+    CHECK_EQ_I(dropped_count, 2);
+    CHECK_EQ_I(dropped_ids[0], 1);
+    CHECK_EQ_I(dropped_ids[1], 3);
+    jim_history_on_drop(0);
+}
+
 int main(void)
 {
     RUN(test_a_turn_is_one_step);
@@ -167,5 +188,6 @@ int main(void)
     RUN(test_prune);
     RUN(test_module_steps);
     RUN(test_follow);
+    RUN(test_forget);
     return test_summary();
 }
