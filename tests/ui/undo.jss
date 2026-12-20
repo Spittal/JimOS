@@ -43,7 +43,7 @@ expect ui encoder.enc1 == 75
 down shift
 down stop
 wait 600ms
-expect ui bar.mode == undo
+expect ui bar.mode == history
 expect ui modal == history
 expect ui list.rows == 4
 expect ui row.0 == start

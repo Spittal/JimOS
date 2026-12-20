@@ -1535,7 +1535,7 @@ static void __attribute__((noinline)) draw_undo_list(const jim_canvas *c)
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK); /* as help: the page isn't drawn under it */
     jim_ui_modal_list(c, "history", rows, (int)n + 1, (int)undo.marker);
-    jim_ui_bar(c, "undo", "let go of stop", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+    jim_ui_bar(c, "history", 0, (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
 }
 
