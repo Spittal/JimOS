@@ -19,7 +19,7 @@ target_link_libraries(jimos-stage PRIVATE jim_stage)
 # so and the rest builds as before.
 find_package(SDL2 CONFIG QUIET)
 if(SDL2_FOUND)
-  add_executable(jimos-watch watch_main.c watch_macos.c)
+  add_executable(jimos-watch watch_main.c sound.c watch_macos.c)
   target_link_libraries(jimos-watch PRIVATE jim_stage SDL2::SDL2)
   if(APPLE) # its sound through the HAL's audio units (watch_macos.c)
     target_link_libraries(jimos-watch PRIVATE "-framework AudioToolbox" "-framework CoreAudio"
