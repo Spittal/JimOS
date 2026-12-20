@@ -15,6 +15,7 @@
 #define MARGIN_MM 1.5f
 #define LIT_ALPHA 0.85f
 #define TURN_LIT_MS 150u /* an encoder lit after a turn, as the simulator's old drawing lit it */
+#define PRESS_LIT_MS 100u /* a key lit at least this long: a quick tap's press and release often come together */
 #define DETENT_DEGREES 15.0f
 #define FRAMELESS_SCALE 4
 #define WHITE 0xFFFFFFu
@@ -28,6 +29,8 @@ typedef struct {
     int detents;
     uint32_t turned_at;
     int turned; /* a turn seen: turned_at is valid */
+    uint32_t pressed_at;
+    int pressed; /* a press seen: pressed_at is valid */
     int lit;    /* as last drawn */
     box area;   /* the lit shape's box and its mark's */
 } control_state;
@@ -285,7 +288,8 @@ static void settle(stage *s, int changed)
     }
     for (int i = 0; i < stage_control_count; i++) {
         control_state *c = &s->controls[i];
-        const int lit = c->held || (c->turned && s->now - c->turned_at < TURN_LIT_MS);
+        const int lit = c->held || (c->turned && s->now - c->turned_at < TURN_LIT_MS) ||
+                        (c->pressed && s->now - c->pressed_at < PRESS_LIT_MS);
         if (lit != c->lit || i == changed) {
             c->lit = lit;
             redraw(s, c->area);
@@ -324,6 +328,8 @@ void stage_apply(stage *s, const stage_packet *p)
             control_state *c = &s->controls[i];
             if (p->payload[0] == STAGE_DOWN) {
                 c->held = 1;
+                c->pressed = 1;
+                c->pressed_at = p->time_ms;
             } else if (p->payload[0] == STAGE_UP) {
                 c->held = 0;
             } else if (p->payload[0] == STAGE_TURN) {

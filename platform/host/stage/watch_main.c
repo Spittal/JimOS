@@ -27,8 +27,13 @@
 #include "stream.h"
 
 #define RATE 44100
-#define SOUND_START_MS 50 /* gathered before playing (and again after running dry) */
-#define SOUND_MOST_MS 150 /* past this behind, a packet is dropped: the delay never grows */
+#define RING_FRAMES 16384u     /* the sound between its source and the output: 371 ms at most */
+#define DEVICE_TARGET_MS 12    /* held this far behind a recording device at first (its blocks: 256 frames, 5.8 ms) */
+#define STREAM_TARGET_MS 24    /* and behind the stream (the simulator's blocks: a frame, 24 ms, and a pipe's jitter) */
+#define TARGET_STEP_MS 6       /* each time it runs dry once playing, the delay held grows by this */
+#define TARGET_MOST_MS 120
+#define SETTLING_MS 1000u      /* its first second: a device's start comes in bursts, and doesn't count */
+#define AUDIO_BLOCK 256        /* frames a callback, in and out */
 
 typedef struct {
     SDL_Scancode code;
@@ -68,9 +73,10 @@ static const key_map KEYS[] = {
 static stage *the_stage;
 static SDL_mutex *lock;
 static SDL_AudioDeviceID out_dev, in_dev;
-static int stream_sound = 1, primed;
+static int stream_sound = 1;
 static volatile int ended; /* stdin's end */
 static uint32_t last_time, last_tick; /* the stream's time at the last packet, and SDL's ticks then */
+static SDL_mutex *save_lock;          /* the file and the clock below: the stream's reader and the recording device */
 static FILE *save;                    /* --save */
 static int64_t offset;                /* SDL's ticks less the stream's time: the least any packet came with */
 static int have_offset;
@@ -140,25 +146,63 @@ static void command(const char *text)
     }
 }
 
-/* Sound into the output's queue, unless it is already SOUND_MOST_MS behind; played once SOUND_START_MS gathered. */
-static void sound(const void *pcm, uint32_t bytes)
+/* The sound from its source (the stream's JAUD, or the recording device's callback) to the output's callback, through
+ * a ring held near `target` frames: played once that much is there (and again after running dry); past twice that
+ * (the two clocks apart, or a burst from the stream), the oldest dropped back to it, so the delay never grows. Each
+ * time it runs dry once settled, `target` grows a step: the least delay this computer's sound can keep, found as it
+ * plays (a device's blocks can come in bursts tens of ms apart, whatever block size was asked for). */
+static int16_t ring[RING_FRAMES * 2];
+static uint32_t ring_in, ring_out, target; /* frames written, read; the delay held */
+static int primed;
+static uint32_t playing_since; /* SDL's ticks when it first played */
+static SDL_SpinLock ring_lock;
+static uint32_t dry, trimmed, heard_gap, heard_frames; /* for JIMOS_WATCH_TRACE */
+
+static void ring_push(const int16_t *pcm, uint32_t frames)
 {
-    if (!out_dev) {
-        return;
+    SDL_AtomicLock(&ring_lock);
+    for (uint32_t i = 0; i < frames; i++, ring_in++) {
+        ring[(ring_in % RING_FRAMES) * 2] = pcm[i * 2];
+        ring[(ring_in % RING_FRAMES) * 2 + 1] = pcm[i * 2 + 1];
     }
-    const uint32_t queued = SDL_GetQueuedAudioSize(out_dev);
-    if (queued == 0 && primed) { /* ran dry: gather again first */
-        SDL_PauseAudioDevice(out_dev, 1);
-        primed = 0;
+    if (ring_in - ring_out > RING_FRAMES) {
+        ring_out = ring_in - RING_FRAMES;
     }
-    if (queued > RATE * 4u * SOUND_MOST_MS / 1000u) {
-        return;
-    }
-    SDL_QueueAudio(out_dev, pcm, bytes);
-    if (!primed && queued + bytes >= RATE * 4u * SOUND_START_MS / 1000u) {
-        SDL_PauseAudioDevice(out_dev, 0);
+    SDL_AtomicUnlock(&ring_lock);
+}
+
+static void play(void *unused, Uint8 *out, int bytes)
+{
+    (void)unused;
+    int16_t *o = (int16_t *)out;
+    uint32_t want = (uint32_t)bytes / 4u, n = 0;
+    SDL_AtomicLock(&ring_lock);
+    uint32_t fill = ring_in - ring_out;
+    if (!primed && fill >= target) {
         primed = 1;
+        playing_since = playing_since ? playing_since : SDL_GetTicks() | 1u;
     }
+    if (primed) {
+        if (fill > 2 * target + want) {
+            ring_out = ring_in - target;
+            fill = target;
+            trimmed++;
+        }
+        n = fill < want ? fill : want;
+        for (uint32_t i = 0; i < n; i++, ring_out++) {
+            o[i * 2] = ring[(ring_out % RING_FRAMES) * 2];
+            o[i * 2 + 1] = ring[(ring_out % RING_FRAMES) * 2 + 1];
+        }
+        if (n < want) {
+            primed = 0;
+            dry++;
+            if (SDL_GetTicks() - playing_since > SETTLING_MS && target < (uint32_t)RATE * TARGET_MOST_MS / 1000u) {
+                target += (uint32_t)RATE * TARGET_STEP_MS / 1000u;
+            }
+        }
+    }
+    SDL_AtomicUnlock(&ring_lock);
+    memset(o + n * 2, 0, (want - n) * 4u);
 }
 
 static int reader(void *unused)
@@ -166,14 +210,21 @@ static int reader(void *unused)
     (void)unused;
     stage_packet p;
     while (stage_stream_read(stdin, &p) > 0) {
-        SDL_LockMutex(lock); /* saved as it came (and not once the file is closed) */
+        SDL_LockMutex(save_lock); /* saved as it came (and not once the file is closed) */
         if (save) {
             stage_stream_write(save, p.tag, p.time_ms, p.payload, p.size);
         }
-        SDL_UnlockMutex(lock);
+        if (strcmp(p.tag, "JAUD")) {
+            const int64_t late = (int64_t)SDL_GetTicks() - p.time_ms;
+            if (!have_offset || late < offset) {
+                offset = late;
+                have_offset = 1;
+            }
+        }
+        SDL_UnlockMutex(save_lock);
         if (!strcmp(p.tag, "JAUD")) {
-            if (stream_sound) {
-                sound(p.payload, p.size & ~3u);
+            if (stream_sound && out_dev) {
+                ring_push((const int16_t *)p.payload, p.size / 4u);
             }
             continue;
         }
@@ -186,15 +237,35 @@ static int reader(void *unused)
         }
         last_time = p.time_ms;
         last_tick = SDL_GetTicks();
-        const int64_t late = (int64_t)last_tick - p.time_ms;
-        if (!have_offset || late < offset) {
-            offset = late;
-            have_offset = 1;
-        }
         SDL_UnlockMutex(lock);
     }
     ended = 1;
     return 0;
+}
+
+/* What the recording device has, as it comes: played, and saved at the stream's time it was heard (its last frame
+ * now). */
+static void heard(void *unused, Uint8 *in, int bytes)
+{
+    (void)unused;
+    const uint32_t frames = (uint32_t)bytes / 4u;
+    static uint32_t last, most_gap, most_frames;
+    const uint32_t t = SDL_GetTicks();
+    if (last && t - last > most_gap) {
+        most_gap = t - last;
+    }
+    most_frames = frames > most_frames ? frames : most_frames;
+    last = t;
+    heard_gap = most_gap, heard_frames = most_frames;
+    if (out_dev) {
+        ring_push((const int16_t *)in, frames);
+    }
+    SDL_LockMutex(save_lock);
+    if (save && have_offset) {
+        const int64_t at = (int64_t)SDL_GetTicks() - offset - (int64_t)frames * 1000 / RATE;
+        stage_stream_write(save, "JAUD", (uint32_t)at, in, frames * 4u);
+    }
+    SDL_UnlockMutex(save_lock);
 }
 
 /* The sound from a recording device named like `part` (the unit's USB audio): played on the default output (unless
@@ -224,8 +295,14 @@ static int open_device_sound(const char *part)
     }
     SDL_free(out_name);
 #endif
-    const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = 512 };
-    in_dev = SDL_OpenAudioDevice(found, 1, &want, NULL, 0);
+    const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = AUDIO_BLOCK,
+                                 .callback = heard };
+    SDL_AudioSpec got;
+    in_dev = SDL_OpenAudioDevice(found, 1, &want, &got, 0);
+    if (in_dev && tracing) {
+        fprintf(stderr, "jimos-watch: %s gives %d frames a block\n", found, got.samples);
+    }
+    target = (uint32_t)RATE * DEVICE_TARGET_MS / 1000u;
     if (!in_dev) {
         fprintf(stderr, "jimos-watch: can't open %s: %s: no sound\n", found, SDL_GetError());
         return -1;
@@ -233,23 +310,6 @@ static int open_device_sound(const char *part)
     SDL_PauseAudioDevice(in_dev, 0);
     fprintf(stderr, "jimos-watch: sound from %s\n", found);
     return 0;
-}
-
-/* What the recording device has: played, and saved at the stream's time it was heard (its last frame now). */
-static void pass_device_sound(void)
-{
-    static uint8_t pcm[16384];
-    uint32_t got;
-    while (in_dev && (got = SDL_DequeueAudio(in_dev, pcm, sizeof pcm)) > 0) {
-        got &= ~3u;
-        sound(pcm, got);
-        SDL_LockMutex(lock);
-        if (save && have_offset) {
-            const int64_t at = (int64_t)SDL_GetTicks() - offset - (int64_t)(got / 4u) * 1000 / RATE;
-            stage_stream_write(save, "JAUD", (uint32_t)at, pcm, got);
-        }
-        SDL_UnlockMutex(lock);
-    }
 }
 
 static int usage(void)
@@ -306,13 +366,20 @@ int main(int argc, char **argv)
     }
     the_stage = stage_new(frameless ? STAGE_VIEW_SCREEN : STAGE_VIEW_UNIT);
     lock = SDL_CreateMutex();
-    if (!the_stage || !lock) {
+    save_lock = SDL_CreateMutex();
+    if (!the_stage || !lock || !save_lock) {
         fprintf(stderr, "jimos-watch: out of memory\n");
         return 1;
     }
     if (!no_sound) {
-        const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = 512 };
-        out_dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+        const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = AUDIO_BLOCK,
+                                     .callback = play };
+        target = (uint32_t)RATE * STREAM_TARGET_MS / 1000u;
+        SDL_AudioSpec got;
+        out_dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+        if (out_dev && tracing) {
+            fprintf(stderr, "jimos-watch: the output takes %d frames a block\n", got.samples);
+        }
         if (!out_dev) {
             fprintf(stderr, "jimos-watch: no sound output: %s\n", SDL_GetError());
         }
@@ -320,6 +387,9 @@ int main(int argc, char **argv)
     if (sound_device) {
         stream_sound = 0;
         open_device_sound(sound_device);
+    }
+    if (out_dev) {
+        SDL_PauseAudioDevice(out_dev, 0); /* silent until the ring has its target */
     }
     const int w = stage_width(the_stage), h = stage_height(the_stage);
     SDL_Window *window = NULL;
@@ -350,6 +420,7 @@ int main(int argc, char **argv)
     const char *held_by_mouse = NULL;
     float wheel = 0;
     int quit = 0;
+    uint32_t traced = 0;
     while (!quit && !ended) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -405,7 +476,16 @@ int main(int argc, char **argv)
                 }
             }
         }
-        pass_device_sound();
+        if (tracing && SDL_GetTicks() - traced >= 2000u) {
+            SDL_AtomicLock(&ring_lock);
+            const uint32_t fill = ring_in - ring_out;
+            SDL_AtomicUnlock(&ring_lock);
+            fprintf(stderr, "jimos-watch: sound %.1f ms behind (held at %.1f), ran dry %u times, caught up %u; "
+                    "heard in blocks of at most %u frames, at most %u ms apart\n", fill * 1000.0 / RATE,
+                    target * 1000.0 / RATE, (unsigned)dry, (unsigned)trimmed, (unsigned)heard_frames,
+                    (unsigned)heard_gap);
+            traced = SDL_GetTicks();
+        }
         if (renderer) {
             int x0, y0, x1, y1, dirty;
             SDL_LockMutex(lock);
@@ -431,16 +511,17 @@ int main(int argc, char **argv)
             SDL_Delay(10);
         }
     }
-    SDL_LockMutex(lock);
-    pass_device_sound(); /* the last of it */
-    if (save && fclose(save) != 0) {
+    if (in_dev) {
+        SDL_CloseAudioDevice(in_dev); /* its callbacks over: the last of its sound saved */
+    }
+    SDL_LockMutex(save_lock);
+    const int unsaved = save && fclose(save) != 0;
+    save = NULL;
+    SDL_UnlockMutex(save_lock);
+    if (unsaved) {
         fprintf(stderr, "jimos-watch: --save %s: can't write it\n", save_path);
-        save = NULL;
-        SDL_UnlockMutex(lock);
         return 1;
     }
-    save = NULL;
-    SDL_UnlockMutex(lock);
     SDL_Quit();
     return 0;
 }
