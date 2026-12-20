@@ -1731,6 +1731,8 @@ static int live_read(live_source *src)
     return n < 0 && (errno == EAGAIN || errno == EINTR);
 }
 
+#define LIVE_STEP_MS 5u
+
 static int live(FILE *in)
 {
     signal(SIGINT, live_signal);
@@ -1787,7 +1789,8 @@ static int live(FILE *in)
                 from[n++] = 1 + i;
             }
         }
-        const uint32_t now_wall = wall_ms() - start, next = now_ms + FRAME_MS;
+        /* the clock moves every LIVE_STEP_MS, so the sound goes out in small blocks (a watch holds it less behind) */
+        const uint32_t now_wall = wall_ms() - start, next = now_ms + LIVE_STEP_MS;
         const int wait = (int32_t)(next - now_wall) > 0 ? (int)(next - now_wall) : 0;
         if (poll(fds, (nfds_t)n, wait) <= 0) {
             continue;

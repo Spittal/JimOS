@@ -32,6 +32,27 @@ LOG_REQUEST, INPUT_REQUEST, STREAM_REQUEST, HEADER = 3, 6, 14, 16  # tools/jimos
 SIZE = HEADER + 320 * 160 * 2
 STAGE_STREAM_VERSION, STAGE_DOWN, STAGE_UP, STAGE_TURN = 1, 0, 1, 2  # platform/host/stage/stream.h
 LINE = re.compile(r"\[\s*(\d+)\.(\d{3})\] \w+\s+input: (\S+) (down|up|turned [+-]\d+)$")
+STAMP = re.compile(r"\[\s*(\d+)\.(\d{3})\]")
+
+
+class UnitClock:
+    """The unit's milliseconds since boot. Its log's lines carry them in full; a screen's header carries microseconds
+    in 32 bits, which wrap every 71.6 minutes (2^32 us): a screen's time is put in the lap the log's clock says it is
+    in, or after 71 minutes of uptime the screens were 4,295 s behind the keys."""
+
+    def __init__(self) -> None:
+        self.ms: int | None = None  # the last log line's time, and the computer's then
+        self.at = 0.0
+
+    def saw(self, ms: int) -> None:
+        self.ms, self.at = ms, time.monotonic()
+
+    def screen_ms(self, us: int) -> int:
+        if self.ms is None:
+            return us // 1000
+        now_us = (self.ms + (time.monotonic() - self.at) * 1000) * 1000
+        laps = round((now_us - us) / 2 ** 32)
+        return (us + max(laps, 0) * 2 ** 32) // 1000
 SOUND = "JimOS"  # the unit's USB audio device
 
 
@@ -69,8 +90,9 @@ def run_commands(dev, commands: str, stop: threading.Event) -> None:
             print(f"jimos: watch: unknown command {command!r} (down, up, tap, turn, wait)", file=sys.stderr)
 
 
-def log_keys(dev, pos: int, partial: str) -> tuple[list[bytes], int, str]:
-    """The log's new input lines as JKEY packets; the log's position and an unfinished line."""
+def log_keys(dev, pos: int, partial: str, clock: UnitClock | None = None) -> tuple[list[bytes], int, str]:
+    """The log's new input lines as JKEY packets; the log's position and an unfinished line. `clock`: told each line's
+    time."""
     keys = []
     while True:
         reply = dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)
@@ -78,6 +100,9 @@ def log_keys(dev, pos: int, partial: str) -> tuple[list[bytes], int, str]:
         partial += reply[4:].decode("ascii", errors="replace")
         *lines, partial = partial.split("\n")
         for line in lines:
+            stamp = STAMP.search(line)
+            if stamp and clock:
+                clock.saw(int(stamp[1]) * 1000 + int(stamp[2]))
             m = LINE.match(line.strip())
             if m:
                 ms, key, what = int(m[1]) * 1000 + int(m[2]), m[3], m[4]
@@ -133,6 +158,7 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
     writing = threading.Lock()  # the screens' thread and the log's both write to the window
     count = {"frames": 0, "keys": 0, "lost": 0}
     began = threading.Event()  # the stream starts at the unit's time of its first screen
+    clock = UnitClock()
 
     def send(data: bytes) -> None:
         with writing:
@@ -166,10 +192,11 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
                 if len(pending) < size:
                     continue
                 frame, pending = pending[:size], pending[size:]
+                ms = clock.screen_ms(us)
                 if not began.is_set():
-                    send(packet(b"JSTR", us // 1000, struct.pack("<I", STAGE_STREAM_VERSION)))
+                    send(packet(b"JSTR", ms, struct.pack("<I", STAGE_STREAM_VERSION)))
                     began.set()
-                send(packet(b"JSCR", us // 1000, frame[12:]))
+                send(packet(b"JSCR", ms, frame[12:]))
                 count["frames"] += 1
         except (OSError, ValueError):
             pass
@@ -177,7 +204,7 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
 
     try:
         dev.claim(0)
-        _, pos, partial = log_keys(dev, 0, "")  # the log up to now: only what comes next counts
+        _, pos, partial = log_keys(dev, 0, "", clock)  # the log up to now: only what comes next counts
         partial = ""
         dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
         threading.Thread(target=from_window, daemon=True).start()
@@ -188,8 +215,8 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
               ("" if "--no-screen" in flags else " or close the window") + " to stop", flush=True)
         started = time.monotonic()
         while not stop.is_set() and shown.poll() is None and (not seconds or time.monotonic() - started < seconds):
-            time.sleep(0.02)  # the keys pressed, from the log's input lines, 50 times a second
-            got, pos, partial = log_keys(dev, pos, partial)
+            time.sleep(0.01)  # the keys pressed, from the log's input lines, 100 times a second
+            got, pos, partial = log_keys(dev, pos, partial, clock)
             if got and began.is_set():
                 send(b"".join(got))
                 count["keys"] += len(got)

@@ -15,7 +15,7 @@
 #define MARGIN_MM 1.5f
 #define LIT_ALPHA 0.85f
 #define TURN_LIT_MS 150u /* an encoder lit after a turn, as the simulator's old drawing lit it */
-#define PRESS_LIT_MS 100u /* a key lit at least this long: a quick tap's press and release often come together */
+#define PRESS_LIT_MS 40u /* a key lit at least this long: two display frames, a video frame and more */
 #define DETENT_DEGREES 15.0f
 #define FRAMELESS_SCALE 4
 #define WHITE 0xFFFFFFu

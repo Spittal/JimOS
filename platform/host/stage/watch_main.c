@@ -25,15 +25,18 @@
 
 #include "stage.h"
 #include "stream.h"
+#include "watch_macos.h"
 
 #define RATE 44100
 #define RING_FRAMES 16384u     /* the sound between its source and the output: 371 ms at most */
-#define DEVICE_TARGET_MS 12    /* held this far behind a recording device at first (its blocks: 256 frames, 5.8 ms) */
-#define STREAM_TARGET_MS 24    /* and behind the stream (the simulator's blocks: a frame, 24 ms, and a pipe's jitter) */
-#define TARGET_STEP_MS 6       /* each time it runs dry once playing, the delay held grows by this */
-#define TARGET_MOST_MS 120
+#define DEVICE_SPARE_MS 2      /* the sound kept spare at its lowest, behind a recording device, at first */
+#define STREAM_SPARE_MS 4      /* and behind the stream */
+#define SPARE_STEP_MS 3        /* each time it runs dry once playing, the spare grows by this */
+#define SPARE_MOST_MS 100
+#define WINDOW_BLOCKS 43       /* the output's blocks a window: 250 ms */
+#define SHED_MOST 64           /* frames shed a window once settled (1.5 ms: a small step, never a gap) */
 #define SETTLING_MS 1000u      /* its first second: a device's start comes in bursts, and doesn't count */
-#define AUDIO_BLOCK 256        /* frames a callback, in and out */
+#define AUDIO_BLOCK 128        /* frames a callback, in and out */
 
 typedef struct {
     SDL_Scancode code;
@@ -72,14 +75,47 @@ static const key_map KEYS[] = {
 
 static stage *the_stage;
 static SDL_mutex *lock;
-static SDL_AudioDeviceID out_dev, in_dev;
+static SDL_AudioDeviceID out_dev, in_dev; /* SDL's, where the sound isn't native (watch_macos.c) */
+static int have_out, have_in;              /* an output fed from the ring; a recording device heard */
 static int stream_sound = 1;
 static volatile int ended; /* stdin's end */
-static uint32_t last_time, last_tick; /* the stream's time at the last packet, and SDL's ticks then */
+/* The picture is shown on the stream's clock, `shown_delay` behind it: a packet when its time comes, so a quick tap is
+ * lit for as long as it was held and the picture is in step with the sound (held as far behind, below). The stream's
+ * clock: SDL's ticks less `offset`. */
+typedef struct queued {
+    struct queued *next;
+    uint64_t came; /* SDL's performance counter (JIMOS_WATCH_TRACE) */
+    stage_packet p;
+} queued;
+static queued *waiting, **waiting_end = &waiting; /* arrival order; `lock` */
+static uint32_t shown_delay;                       /* ms */
+static int showing;                                /* a window: the packets wait to be shown */
 static SDL_mutex *save_lock;          /* the file and the clock below: the stream's reader and the recording device */
 static FILE *save;                    /* --save */
 static int64_t offset;                /* SDL's ticks less the stream's time: the least any packet came with */
 static int have_offset;
+static int64_t offset_least;          /* the least in this OFFSET_WINDOW_MS: the clocks drift apart, slowly */
+static uint32_t offset_window;
+#define OFFSET_WINDOW_MS 5000u
+
+/* How far behind the stream the picture is shown: as far as the sound is heard (the ring's mean and the blocks in
+ * and out; the unit's own lead before its USB sound, 256 frames), so a key is seen as it is heard; without sound, the
+ * unit's log lines' jitter (read 100 times a second) or the simulator's. Estimated: the devices' own latency isn't
+ * known here. */
+#define BLOCK_MS ((AUDIO_BLOCK * 1000u + RATE - 1u) / RATE) /* AUDIO_BLOCK's, rounded up */
+#define UNIT_LEAD_MS 6u    /* platform/op1/src/usb.c's AUDIO_LEAD */
+#define LOG_JITTER_MS 15u /* tools/device_watch.py reads the unit's log every 10 ms */
+#define STREAM_JITTER_MS 5u
+static void set_shown_delay(void);
+
+/* The stream's time now, as shown. */
+static uint32_t shown_now(void)
+{
+    SDL_LockMutex(save_lock);
+    const uint32_t t = (uint32_t)((int64_t)SDL_GetTicks() - offset - shown_delay);
+    SDL_UnlockMutex(save_lock);
+    return t;
+}
 
 /* The presses and releases shown here before the source said so: its own JKEY for each is not shown again (a quick
  * tap would light the key a second time). Forgotten after ECHO_MS, if the source never says (a refused key). */
@@ -128,7 +164,7 @@ static void command(const char *text)
         const size_t n = strlen(name) < 16 ? strlen(name) : 16;
         memcpy(payload + 2, name, n);
         SDL_LockMutex(lock);
-        stage_packet p = { "JKEY", last_time + (SDL_GetTicks() - last_tick), (uint32_t)(2 + n), payload };
+        stage_packet p = { "JKEY", shown_now(), (uint32_t)(2 + n), payload };
         stage_apply(the_stage, &p);
         for (int i = 0; i < ECHOES; i++) {
             if (!echoes[i].at) {
@@ -147,16 +183,19 @@ static void command(const char *text)
 }
 
 /* The sound from its source (the stream's JAUD, or the recording device's callback) to the output's callback, through
- * a ring held near `target` frames: played once that much is there (and again after running dry); past twice that
- * (the two clocks apart, or a burst from the stream), the oldest dropped back to it, so the delay never grows. Each
- * time it runs dry once settled, `target` grows a step: the least delay this computer's sound can keep, found as it
- * plays (a device's blocks can come in bursts tens of ms apart, whatever block size was asked for). */
+ * a ring. Played once a block and `spare` are there (and again after running dry). Its delay is steered by its lowest:
+ * the fill just before a read, least over a window. Above a block and `spare`, the delay is more than the source's
+ * bursts need: the excess is shed, all of it in the first second, at most SHED_MOST frames a window after (the two
+ * clocks drift a few parts a million). Each time it runs dry once settled, `spare` grows a step. So it keeps the least
+ * delay this computer's sound allows, found as it plays (a device's blocks can come in bursts tens of ms apart,
+ * whatever block size was asked for). */
 static int16_t ring[RING_FRAMES * 2];
-static uint32_t ring_in, ring_out, target; /* frames written, read; the delay held */
+static uint32_t ring_in, ring_out, spare; /* frames written, read; kept spare at the lowest */
 static int primed;
 static uint32_t playing_since; /* SDL's ticks when it first played */
 static SDL_SpinLock ring_lock;
-static uint32_t dry, trimmed, heard_gap, heard_frames; /* for JIMOS_WATCH_TRACE */
+static uint32_t window_blocks, window_least, window_sum, held_ms; /* held_ms: the mean delay in the ring, last window */
+static uint32_t dry, shed, heard_gap, heard_frames;               /* for JIMOS_WATCH_TRACE */
 
 static void ring_push(const int16_t *pcm, uint32_t frames)
 {
@@ -175,20 +214,28 @@ static void play(void *unused, Uint8 *out, int bytes)
 {
     (void)unused;
     int16_t *o = (int16_t *)out;
-    uint32_t want = (uint32_t)bytes / 4u, n = 0;
+    const uint32_t want = (uint32_t)bytes / 4u;
+    uint32_t n = 0;
     SDL_AtomicLock(&ring_lock);
-    uint32_t fill = ring_in - ring_out;
-    if (!primed && fill >= target) {
+    const uint32_t fill = ring_in - ring_out;
+    if (!primed && fill >= want + spare) {
         primed = 1;
         playing_since = playing_since ? playing_since : SDL_GetTicks() | 1u;
     }
     if (primed) {
-        if (fill > 2 * target + want) {
-            ring_out = ring_in - target;
-            fill = target;
-            trimmed++;
+        window_least = window_blocks && window_least < fill ? window_least : fill;
+        window_sum += fill;
+        if (++window_blocks == WINDOW_BLOCKS) {
+            const int settled = SDL_GetTicks() - playing_since > SETTLING_MS;
+            const uint32_t excess = window_least > want + spare ? window_least - (want + spare) : 0;
+            const uint32_t d = settled && excess > SHED_MOST ? SHED_MOST : excess;
+            ring_out += d;
+            shed += d;
+            held_ms = (window_sum / WINDOW_BLOCKS - d) * 1000u / RATE;
+            window_blocks = window_sum = 0;
         }
-        n = fill < want ? fill : want;
+        const uint32_t have = ring_in - ring_out;
+        n = have < want ? have : want;
         for (uint32_t i = 0; i < n; i++, ring_out++) {
             o[i * 2] = ring[(ring_out % RING_FRAMES) * 2];
             o[i * 2 + 1] = ring[(ring_out % RING_FRAMES) * 2 + 1];
@@ -196,8 +243,9 @@ static void play(void *unused, Uint8 *out, int bytes)
         if (n < want) {
             primed = 0;
             dry++;
-            if (SDL_GetTicks() - playing_since > SETTLING_MS && target < (uint32_t)RATE * TARGET_MOST_MS / 1000u) {
-                target += (uint32_t)RATE * TARGET_STEP_MS / 1000u;
+            window_blocks = window_sum = 0;
+            if (SDL_GetTicks() - playing_since > SETTLING_MS && spare < (uint32_t)RATE * SPARE_MOST_MS / 1000u) {
+                spare += (uint32_t)RATE * SPARE_STEP_MS / 1000u;
             }
         }
     }
@@ -215,28 +263,48 @@ static int reader(void *unused)
             stage_stream_write(save, p.tag, p.time_ms, p.payload, p.size);
         }
         if (strcmp(p.tag, "JAUD")) {
-            const int64_t late = (int64_t)SDL_GetTicks() - p.time_ms;
+            const uint32_t now = SDL_GetTicks();
+            const int64_t late = (int64_t)now - p.time_ms;
             if (!have_offset || late < offset) {
                 offset = late;
                 have_offset = 1;
             }
+            if (!offset_window || late < offset_least) {
+                offset_least = late;
+            }
+            if (!offset_window || now - offset_window >= OFFSET_WINDOW_MS) {
+                /* the least of a window above the offset: the source's clock runs slow; follow it a ms at most (a
+                 * window of late log lines alone must not move the picture) */
+                if (offset_window && offset_least > offset) {
+                    offset++;
+                }
+                offset_window = now | 1u;
+                offset_least = late;
+            }
         }
         SDL_UnlockMutex(save_lock);
         if (!strcmp(p.tag, "JAUD")) {
-            if (stream_sound && out_dev) {
+            if (stream_sound && have_out) {
                 ring_push((const int16_t *)p.payload, p.size / 4u);
             }
             continue;
         }
+        queued *q = showing ? malloc(sizeof *q + p.size) : NULL;
+        if (!q) {
+            continue;
+        }
+        q->next = NULL;
+        q->came = SDL_GetPerformanceCounter();
+        q->p = p;
+        q->p.payload = (uint8_t *)(q + 1);
+        memcpy(q->p.payload, p.payload, p.size);
         SDL_LockMutex(lock);
-        if (!echoed(&p)) {
-            stage_apply(the_stage, &p);
+        if (echoed(&p)) {
+            free(q);
+        } else {
+            *waiting_end = q;
+            waiting_end = &q->next;
         }
-        if (tracing && !shown_since && !strcmp(p.tag, "JKEY")) {
-            shown_since = SDL_GetPerformanceCounter();
-        }
-        last_time = p.time_ms;
-        last_tick = SDL_GetTicks();
         SDL_UnlockMutex(lock);
     }
     ended = 1;
@@ -249,15 +317,14 @@ static void heard(void *unused, Uint8 *in, int bytes)
 {
     (void)unused;
     const uint32_t frames = (uint32_t)bytes / 4u;
-    static uint32_t last, most_gap, most_frames;
+    static uint32_t last; /* for JIMOS_WATCH_TRACE: the most since it last said (it sets both to 0) */
     const uint32_t t = SDL_GetTicks();
-    if (last && t - last > most_gap) {
-        most_gap = t - last;
+    if (last && t - last > heard_gap) {
+        heard_gap = t - last;
     }
-    most_frames = frames > most_frames ? frames : most_frames;
+    heard_frames = frames > heard_frames ? frames : heard_frames;
     last = t;
-    heard_gap = most_gap, heard_frames = most_frames;
-    if (out_dev) {
+    if (have_out) {
         ring_push((const int16_t *)in, frames);
     }
     SDL_LockMutex(save_lock);
@@ -292,6 +359,7 @@ static int open_device_sound(const char *part)
         fprintf(stderr, "jimos-watch: this computer's output is the unit itself: none played (it would go round)\n");
         SDL_CloseAudioDevice(out_dev);
         out_dev = 0;
+        have_out = 0;
     }
     SDL_free(out_name);
 #endif
@@ -302,14 +370,26 @@ static int open_device_sound(const char *part)
     if (in_dev && tracing) {
         fprintf(stderr, "jimos-watch: %s gives %d frames a block\n", found, got.samples);
     }
-    target = (uint32_t)RATE * DEVICE_TARGET_MS / 1000u;
     if (!in_dev) {
         fprintf(stderr, "jimos-watch: can't open %s: %s: no sound\n", found, SDL_GetError());
         return -1;
     }
     SDL_PauseAudioDevice(in_dev, 0);
+    have_in = 1;
     fprintf(stderr, "jimos-watch: sound from %s\n", found);
     return 0;
+}
+
+static void set_shown_delay(void)
+{
+    SDL_AtomicLock(&ring_lock);
+    const uint32_t held = held_ms ? held_ms : (AUDIO_BLOCK + spare) * 1000u / RATE;
+    SDL_AtomicUnlock(&ring_lock);
+    const uint32_t heard = !have_out ? 0 : have_in ? held + 2u * BLOCK_MS + UNIT_LEAD_MS : held + BLOCK_MS;
+    const uint32_t jitter = have_in ? LOG_JITTER_MS : STREAM_JITTER_MS;
+    SDL_LockMutex(save_lock);
+    shown_delay = heard > jitter ? heard : jitter;
+    SDL_UnlockMutex(save_lock);
 }
 
 static int usage(void)
@@ -371,25 +451,29 @@ int main(int argc, char **argv)
         fprintf(stderr, "jimos-watch: out of memory\n");
         return 1;
     }
-    if (!no_sound) {
-        const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = AUDIO_BLOCK,
-                                     .callback = play };
-        target = (uint32_t)RATE * STREAM_TARGET_MS / 1000u;
-        SDL_AudioSpec got;
-        out_dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
-        if (out_dev && tracing) {
-            fprintf(stderr, "jimos-watch: the output takes %d frames a block\n", got.samples);
+    stream_sound = !sound_device;
+    spare = (uint32_t)RATE * (sound_device ? DEVICE_SPARE_MS : STREAM_SPARE_MS) / 1000u;
+    if ((!no_sound || sound_device) &&
+        watch_native_sound(no_sound ? NULL : play, sound_device, heard, AUDIO_BLOCK, &have_out, &have_in) < 0) {
+        if (!no_sound) { /* SDL's sound */
+            const SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16LSB, .channels = 2, .samples = AUDIO_BLOCK,
+                                         .callback = play };
+            SDL_AudioSpec got;
+            out_dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+            if (out_dev && tracing) {
+                fprintf(stderr, "jimos-watch: the output takes %d frames a block\n", got.samples);
+            }
+            if (!out_dev) {
+                fprintf(stderr, "jimos-watch: no sound output: %s\n", SDL_GetError());
+            }
+            have_out = out_dev != 0;
         }
-        if (!out_dev) {
-            fprintf(stderr, "jimos-watch: no sound output: %s\n", SDL_GetError());
+        if (sound_device) {
+            open_device_sound(sound_device);
         }
-    }
-    if (sound_device) {
-        stream_sound = 0;
-        open_device_sound(sound_device);
-    }
-    if (out_dev) {
-        SDL_PauseAudioDevice(out_dev, 0); /* silent until the ring has its target */
+        if (out_dev) {
+            SDL_PauseAudioDevice(out_dev, 0); /* silent until the ring has a block and its spare */
+        }
     }
     const int w = stage_width(the_stage), h = stage_height(the_stage);
     SDL_Window *window = NULL;
@@ -416,6 +500,7 @@ int main(int argc, char **argv)
         SDL_UpdateTexture(texture, NULL, stage_pixels(the_stage), w * 3);
         stage_dirty(the_stage, &(int){ 0 }, &(int){ 0 }, &(int){ 0 }, &(int){ 0 });
     }
+    showing = renderer != NULL;
     SDL_CreateThread(reader, "stream", NULL);
     const char *held_by_mouse = NULL;
     float wheel = 0;
@@ -480,16 +565,35 @@ int main(int argc, char **argv)
             SDL_AtomicLock(&ring_lock);
             const uint32_t fill = ring_in - ring_out;
             SDL_AtomicUnlock(&ring_lock);
-            fprintf(stderr, "jimos-watch: sound %.1f ms behind (held at %.1f), ran dry %u times, caught up %u; "
-                    "heard in blocks of at most %u frames, at most %u ms apart\n", fill * 1000.0 / RATE,
-                    target * 1000.0 / RATE, (unsigned)dry, (unsigned)trimmed, (unsigned)heard_frames,
-                    (unsigned)heard_gap);
+            fprintf(stderr, "jimos-watch: sound %.1f ms in the ring now, %u ms on average, %.1f ms spare; ran dry %u "
+                    "times, %u frames shed; heard in blocks of at most %u frames, at most %u ms apart; the picture "
+                    "%u ms behind\n", fill * 1000.0 / RATE, (unsigned)held_ms, spare * 1000.0 / RATE, (unsigned)dry,
+                    (unsigned)shed, (unsigned)heard_frames, (unsigned)heard_gap, (unsigned)shown_delay);
             traced = SDL_GetTicks();
+            heard_gap = heard_frames = 0;
         }
         if (renderer) {
             int x0, y0, x1, y1, dirty;
             SDL_LockMutex(lock);
-            stage_time(the_stage, last_time + (SDL_GetTicks() - last_tick)); /* a turn's light goes out on time */
+            set_shown_delay();
+            const uint32_t now = shown_now();
+            for (queued **at = &waiting; *at;) { /* each packet whose time has come, in the order they came */
+                queued *q = *at;
+                if ((int32_t)(q->p.time_ms - now) > 0) {
+                    at = &q->next;
+                    continue;
+                }
+                stage_apply(the_stage, &q->p);
+                if (tracing && !strcmp(q->p.tag, "JKEY") && !shown_since) {
+                    shown_since = q->came;
+                }
+                *at = q->next;
+                if (waiting_end == &q->next) {
+                    waiting_end = at;
+                }
+                free(q);
+            }
+            stage_time(the_stage, now); /* a light goes out on time */
             dirty = stage_dirty(the_stage, &x0, &y0, &x1, &y1);
             if (dirty) {
                 const SDL_Rect r = { x0, y0, x1 - x0, y1 - y0 };
@@ -511,8 +615,9 @@ int main(int argc, char **argv)
             SDL_Delay(10);
         }
     }
+    watch_native_stop(); /* the recording device's callbacks over: the last of its sound saved */
     if (in_dev) {
-        SDL_CloseAudioDevice(in_dev); /* its callbacks over: the last of its sound saved */
+        SDL_CloseAudioDevice(in_dev);
     }
     SDL_LockMutex(save_lock);
     const int unsaved = save && fclose(save) != 0;
