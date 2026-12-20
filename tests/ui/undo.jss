@@ -1,0 +1,82 @@
+# The undo (issue #127; the owner, 2026-12-20): shift + stop, from any page. A tap takes back the last step and says
+# which, big in the middle; held, the history is a list, orange moves its marker (down: further back, up: done again)
+# and letting go of stop goes there. A step is a parameter's turn, the core's own record: one turn is one step until
+# it settles or something else is touched. On the core's test synth (tests/modules/tone.c: level, shape).
+boot seed tests
+press synth
+expect ui encoder.enc1 == 70
+down shift                                  # nothing done yet: nothing to undo
+press stop
+up shift
+expect ui undo == undo
+expect ui popup.label == nothing to undo
+
+turn enc1 3                                 # level: one turn, three detents, one step
+turn enc1 2
+expect ui encoder.enc1 == 75
+wait 1s                                     # settled
+turn enc1 5                                 # a second step
+expect ui encoder.enc1 == 80
+press t2                                    # something else touched: the next turn is a new step
+press synth
+turn enc2 4                                 # shape
+expect ui label.enc2 == shape
+wait 1s
+
+down shift                                  # a tap: the shape's turn undone
+press stop
+up shift
+expect ui undo == undo                      # "undo" big, the step small above it
+expect ui popup.label == tone: shape
+expect ui encoder.enc1 == 80
+expect screen golden/undo-popup.png
+expect log undo: tone: shape
+
+down shift                                  # again: level's second step
+press stop
+up shift
+expect ui popup.label == tone: level
+expect ui encoder.enc1 == 75
+
+# Held: the list. Newest at the top: shape (undone), level (undone), level (done: the marker), start
+down shift
+down stop
+wait 600ms
+expect ui bar.mode == undo
+expect ui list.rows == 4
+expect ui row.0 == tone: shape
+expect ui row.1 == tone: level
+expect ui list.selected == tone: level
+expect screen golden/undo-list.png
+turn enc4 -2                                # up: both done again
+expect ui list.selected == tone: shape
+up stop
+up shift
+expect no ui list.rows
+expect ui redo == redo                      # the pop-up: done again
+expect ui popup.label == tone: shape
+expect ui encoder.enc1 == 80
+
+# Held, down to the start: every step undone, in order
+down shift
+down stop
+wait 600ms
+turn enc4 9                                 # past the end: the start
+expect ui list.selected == start
+up stop
+up shift
+expect ui encoder.enc1 == 70
+expect ui popup.label == tone: level
+
+# Back in time, then a change: what was undone is gone
+turn enc2 1
+wait 1s
+down shift
+down stop
+wait 600ms
+expect ui list.rows == 2
+expect ui row.0 == tone: shape
+expect ui list.selected == tone: shape
+up stop                                     # let go where it opened: nothing changes
+up shift
+expect no ui undo

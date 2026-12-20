@@ -12,6 +12,7 @@
 #include "audio.h"
 #include "sdram.h"
 #include "browser.h"
+#include "history.h" /* issue #127: the undo */
 #include "live.h"
 #include "log.h"
 #include "mpe.h"
@@ -171,7 +172,7 @@ static struct {
 
 /* The pop-up's words (flash): main loop only, so in SDRAM on the unit (sdram.h). */
 static struct {
-    char label[16], value[16];
+    char label[28], value[16], record[16]; /* record: the name it is recorded by (the label, or one without spaces) */
 } popup_text MAIN_LOOP_DATA;
 
 static struct {
@@ -627,8 +628,13 @@ static void page_turn(const jim_input *event)
         page_send(&ev);
         return;
     }
+    const uint16_t before = pg.values[p];
     pg.values[p] = (uint16_t)step(pg.values[p], event->delta, pg.module->choices[p], fine_turn(&k, p));
     page_param(p); /* both layers, the module ABI */
+    if (!pg.loose && pg.values[p] != before) { /* issue #127: a step the undo can take back (a utility's isn't) */
+        jim_history_param(pg.module, pg.unit, pg.place, (unsigned)p, before, pg.values[p], os.last_input,
+                          pg.module->name, k.params[p].name);
+    }
     os.dirty = 1;
 }
 
@@ -1380,10 +1386,141 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
 /* The pop-up (jim_ui_big): `label` small, `value` big, in the middle for a moment over any page (the OP-1's octave). */
 static void flash(const char *label, const char *value)
 {
+    jim_str_copy(popup_text.record, sizeof popup_text.record, label);
     jim_str_copy(popup_text.label, sizeof popup_text.label, label);
     jim_str_copy(popup_text.value, sizeof popup_text.value, value);
     os.popup = 1;
     os.popup_until = os.now_ms + JIM_UI_POPUP_MS;
+}
+
+/* ---- The undo (issue #127; the owner, 2026-12-20): shift + stop, from any page ----
+ * A tap (stop let go before UNDO_HOLD_MS): the last step undone, the pop-up says which. Held past it: the history as a
+ * list over everything, newest at the top, the marker on what is done now; orange moves it (down: further back,
+ * up: what was undone, done again) and letting go of stop goes there, every step between applied in order. Nothing
+ * happens while it scrolls; let go where it opened and nothing changes. The history: history.c. */
+#define UNDO_HOLD_MS 400u /* a starting guess (the plan): tuned on the unit */
+static struct {
+    uint8_t down; /* shift + stop pressed, stop not let go yet */
+    uint8_t list; /* held long enough: the list is open */
+    uint32_t at;  /* when it was pressed */
+    unsigned marker; /* the list's: the steps that will be done once stop is let go (0..count) */
+} undo MAIN_LOOP_DATA;
+
+/* A step whose module is no longer in its place: nothing to undo it into. */
+static int step_gone(const jim_history_step *s)
+{
+    return jim_os_slot_module((jim_unit)s->unit, s->place) != s->module || !jim_audio_values((jim_unit)s->unit, s->place);
+}
+
+/* A step's parameter set to `v`: kept by the host, sent to its module (as a turn of it does). */
+static void step_value(const jim_history_step *s, uint16_t v)
+{
+    uint16_t *values = jim_audio_values((jim_unit)s->unit, s->place);
+    if (values) {
+        values[s->param] = v;
+        send_param((jim_unit)s->unit, s->place, s->param);
+    }
+}
+
+/* Back or on to `target` steps done, each step between applied in order; the pop-up says the last one applied. */
+static void undo_to(unsigned target)
+{
+    jim_history_prune(step_gone);
+    unsigned at = jim_history_cursor();
+    target = target > jim_history_count() ? jim_history_count() : target;
+    if (target == at) {
+        if (!at) {
+            flash("nothing to undo", "undo");
+            jim_str_copy(popup_text.record, sizeof popup_text.record, "undo");
+        }
+        return;
+    }
+    const int back = target < at;
+    const jim_history_step *last = 0;
+    for (; at > target; at--) {
+        last = jim_history_at(at - 1u);
+        step_value(last, last->before);
+    }
+    for (; at < target; at++) {
+        last = jim_history_at(at);
+        step_value(last, last->after);
+    }
+    jim_history_set_cursor(target);
+    /* the pop-up, as the octave's: "undo" (or "redo") big, the step small above it ("tone: shape") */
+    char label[sizeof popup_text.label];
+    jim_str_copy(label, sizeof label, last->module_name);
+    jim_str_append(label, sizeof label, ": ");
+    jim_str_append(label, sizeof label, last->name);
+    flash(label, back ? "undo" : "redo");
+    jim_str_copy(popup_text.record, sizeof popup_text.record, back ? "undo" : "redo");
+    jim_hal_log(JIM_LOG_INFO, back ? "undo" : "redo", label);
+    os.dirty = 1;
+}
+
+/* Shift + stop and, while the list is open, everything: 1 if it took `event`. */
+static int undo_input(const jim_input *event, uint32_t now_ms)
+{
+    const int down = event->kind == JIM_INPUT_KEY_DOWN, up = event->kind == JIM_INPUT_KEY_UP;
+    if (undo.list) {
+        if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4) {
+            const int to = (int)undo.marker - event->delta; /* orange down the list: further back */
+            undo.marker = (unsigned)clamp(to, 0, (int)jim_history_count());
+        } else if (up && event->id == JIM_KEY_STOP) {
+            undo.list = undo.down = 0;
+            undo_to(undo.marker);
+        } else if (event->id == JIM_KEY_SHIFT && event->kind != JIM_INPUT_TURN) {
+            return 0; /* shift is followed as ever */
+        }
+        os.dirty = 1;
+        return 1; /* the rest does nothing while the list is open */
+    }
+    if (event->kind == JIM_INPUT_TURN || event->id != JIM_KEY_STOP) {
+        return 0;
+    }
+    if (down && os.shift) {
+        undo.down = 1;
+        undo.at = now_ms;
+        return 1;
+    }
+    if (up && undo.down) { /* a tap: one step back */
+        undo.down = 0;
+        undo_to(jim_history_cursor() ? jim_history_cursor() - 1u : 0u);
+        return 1;
+    }
+    return 0;
+}
+
+/* Shift + stop held past UNDO_HOLD_MS: the list opens, the marker where things are. */
+static void undo_tick(uint32_t now_ms)
+{
+    if (undo.down && !undo.list && now_ms - undo.at >= UNDO_HOLD_MS) {
+        jim_history_prune(step_gone);
+        undo.list = 1;
+        undo.marker = jim_history_cursor();
+        os.dirty = 1;
+    }
+}
+
+/* The list: newest at the top, "start" (nothing done) at the bottom; the marker's row selected. A step undone says so.
+ * A row's value is never empty (an empty one would draw the arrow of a row that opens something). */
+static void __attribute__((noinline)) draw_undo_list(const jim_canvas *c)
+{
+    static jim_ui_row rows[JIM_HISTORY_MAX + 1u] MAIN_LOOP_DATA;
+    static char names[JIM_HISTORY_MAX][JIM_HISTORY_NAME * 2u + 2u] MAIN_LOOP_DATA;
+    const unsigned n = jim_history_count(), done = jim_history_cursor();
+    for (unsigned r = 0; r < n; r++) {
+        const unsigned i = n - 1u - r;
+        const jim_history_step *s = jim_history_at(i);
+        jim_str_copy(names[r], sizeof names[r], s->module_name);
+        jim_str_append(names[r], sizeof names[r], ": ");
+        jim_str_append(names[r], sizeof names[r], s->name);
+        rows[r] = (jim_ui_row){ names[r], i < done ? " " : "undone", { 0, 0, 0 } };
+    }
+    rows[n] = (jim_ui_row){ "start", " ", { 0, 0, 0 } };
+    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    jim_ui_list(c, rows, (int)n + 1, (int)(n - undo.marker));
+    jim_ui_bar(c, "undo", "let go of stop", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+               (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
 }
 
 static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
@@ -1392,7 +1529,8 @@ static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
         return;
     }
     const jim_ui_popup p = { popup_text.label, popup_text.value, 0, 0, 0, 0 };
-    jim_ui_big(c, &p, popup_text.label);
+    jim_ui_big(c, &p, popup_text.record);
+    jim_ui_note("popup.label", popup_text.label, 0, 0, 0, 0); /* what it is about ("tone: shape", "octave") */
 }
 
 /* Issue #124: the places whose module declares "usb-out" (what a computer may hear in the master's place), in the
@@ -1593,7 +1731,7 @@ void jim_os_draw(const jim_canvas *c)
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
     if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.settings && !os.crash_lines &&
-        !os.help) {
+        !os.help && !undo.list) {
         draw_popup(c);
     }
 }
@@ -1824,6 +1962,10 @@ static void draw_scene(const jim_canvas *c)
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_logo(c, os.logo_x, os.logo_y, jim_ui_encoder_colour((jim_encoder)os.colour));
         jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, JIM_UI_LOGO_W, JIM_UI_LOGO_H);
+        return;
+    }
+    if (undo.list) { /* issue #127: shift + stop held, over everything */
+        draw_undo_list(c);
         return;
     }
     if (disk.on) { /* disk mode's page: nothing else until it's left */
@@ -3016,8 +3158,13 @@ static int stack_turn(const jim_input *event)
         const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_1));
         if (values && lp >= 0) { /* a list's row has no click on blue, green and white: held, they turn finely */
             const int fine = (os.enc_held >> (event->id - JIM_ENCODER_1)) & 1;
+            const uint16_t before = values[lp];
             values[lp] = (uint16_t)step(values[lp], event->delta, m->choices[lp], fine);
             send_param(unit, place, lp);
+            if (values[lp] != before) { /* issue #127: as on its page */
+                jim_history_param(m, unit, place, (unsigned)lp, before, values[lp], os.last_input, m->name,
+                                  m->params[lp].name);
+            }
         }
     }
     os.dirty = 1;
@@ -3185,6 +3332,13 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (event->kind == JIM_INPUT_TURN && event->id >= JIM_ENCODER_COUNT) {
         return;
     }
+    if (undo_input(event, now_ms)) { /* issue #127: shift + stop, from any page */
+        os.dirty = 1;
+        return;
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN && event->id != JIM_KEY_SHIFT) {
+        jim_history_close(); /* anything touched ends a turn's step */
+    }
     if (os.help && event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4 && jim_ui_hints_scroll_max() > 0) {
         os.help_scroll = clamp(os.help_scroll + event->delta, 0, jim_ui_hints_scroll_max()); /* E104 */
         os.dirty = 1;
@@ -3282,7 +3436,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* The owner (2026-12-03): the transport works from every page. ADR 0012: the key reaches every loaded module
          * that asks for it (by its `keys`, not by its slot), then the transport's action is posted, so a module hearing
          * the key reads the state from before it (stop with the transport stopped: a second stop). Shift + stop is
-         * the undo (issue #127), not a stop; shift + rec still holds rec. The module on screen gets the key below. */
+         * the undo (issue #127), taken before this (undo_input): no stop, and no module hears it; shift + rec still holds rec. The module on screen gets the key below. */
         if (key == JIM_KEY_REC) {
             os.rec_held = down;
         }
@@ -3531,6 +3685,7 @@ void jim_os_restore_mode(int mode)
 void jim_os_tick(uint32_t now_ms)
 {
     os.now_ms = now_ms;
+    undo_tick(now_ms);
     { /* the setup kept across restarts (live.c): restored once the store is ready, saved when it settles */
         int held = 0;
         for (int k = 0; k < 24; k++) {

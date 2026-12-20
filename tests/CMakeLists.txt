@@ -32,6 +32,7 @@ set(JIM_TESTS
     test_log_service:jim_gfx,jim_dsp
     test_services:jim_os
     test_mpe:jim_os
+    test_history:jim_os
     test_modstore:jim_os
 )
 
