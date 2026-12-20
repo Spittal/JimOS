@@ -250,7 +250,6 @@ int main(int argc, char **argv)
             return 1;
         }
         SDL_RenderSetLogicalSize(renderer, w, h); /* letterboxed, and the mouse in the stage's pixels */
-        SDL_RaiseWindow(window);                   /* started from a terminal: in front, with the keys */
         SDL_UpdateTexture(texture, NULL, stage_pixels(the_stage), w * 3);
         stage_dirty(the_stage, &(int){ 0 }, &(int){ 0 }, &(int){ 0 }, &(int){ 0 });
     }

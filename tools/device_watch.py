@@ -32,9 +32,14 @@ def packet(tag: bytes, ms: int, payload: bytes) -> bytes:
     return tag + struct.pack("<II", ms & 0xFFFFFFFF, len(payload)) + payload
 
 
-def listen(window: Path, flags: list[str], seconds: float | None) -> int:
-    """--no-screen: the unit's sound on the computer's output, no window, nothing asked of the unit."""
+def listen(window: Path, flags: list[str], seconds: float | None, commands: str = "") -> int:
+    """--no-screen: the unit's sound on the computer's output, no window, no screen asked of the unit; `commands`
+    sent meanwhile."""
     player = stage_window.window(window, flags)
+    stop = threading.Event()
+    if commands:
+        dev = op1_usb.Device("jimos watch")
+        threading.Thread(target=device_stream.run_commands, args=(dev, commands, stop), daemon=True).start()
     print("jimos: listening (no screen); Ctrl-C to stop", flush=True)
     until = time.monotonic() + (seconds or float("inf"))
     try:
@@ -43,6 +48,7 @@ def listen(window: Path, flags: list[str], seconds: float | None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         try:
             player.stdin.close()  # its end: the player stops
         except BrokenPipeError:
@@ -67,7 +73,7 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
     sound = [] if "--no-sound" in flags else ["--sound-device", SOUND]
     flags = [f for f in flags if f != "--no-sound"] + sound + ["--title", "JimOS: the unit"]
     if "--no-screen" in flags:
-        return listen(window, flags, seconds)
+        return listen(window, flags, seconds, commands)
     dev = op1_usb.Device("jimos watch")
     shown = stage_window.window(window, flags)
     stop = threading.Event()
