@@ -1,7 +1,11 @@
 {
   "about": "Calls through pointers that aren't a jim_module field (tools/check_stack.py, issue #34): for each file, the called pointer's name and what it can be. A target is FILE:FUNCTION for a static function, or FUNCTION for an extern one. A module field (process, draw, ...) needs no entry: it counts as every module's function in that field.",
   "calls": {
+    "core/os/src/history.c dropped": [
+      "core/os/src/os.c:step_dropped"
+    ],
     "core/os/src/history.c gone": [
+      "core/os/src/history.c:at_removed",
       "core/os/src/os.c:step_gone"
     ],
     "core/os/src/signal.c effect": [

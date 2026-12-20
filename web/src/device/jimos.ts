@@ -46,7 +46,7 @@ export function crc32(data: Uint8Array): number {
 const KINDS: Record<number, string> = { 1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator",
   7: "mixer", 8: "recorder", 9: "clock", 10: "utility", 11: "drum", 12: "synth-expression", 13: "drum-expression", 14: "master" };
 const CAPS = ["log", "radio", "power", "time", "input", "output", "transport", "screen", "system", "screen-set", "motion",
-  "samples", "storage", "time-set", "tracks", "expression", "album", "midi", "sends", "levels", "usb-out"]; // bit 8 up, mkjmod's order
+  "samples", "storage", "time-set", "tracks", "expression", "album", "midi", "sends", "levels", "usb-out", "history"]; // bit 8 up, mkjmod's order
 
 /** One unit, its transfers one at a time (a page may ask for several things at once). */
 export class Unit {

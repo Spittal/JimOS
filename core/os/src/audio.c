@@ -12,6 +12,7 @@
 #include "album.h"
 #include "log.h"
 #include "services.h"
+#include "history.h" /* issue #127: the undo's steps follow their places */
 #include "modules.h"
 #include "song.h"
 #include "jim/store.h"
@@ -1255,7 +1256,9 @@ JIM_COLD void jim_audio_collect(void)
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *e = view[u][p].module;
             if (e && e->background && !is_moving(u, p)) {
+                jim_services_calling(u, p); /* issue #127: whose a history step is */
                 jim_module_call_background(e, view[u][p].state);
+                jim_services_calling(JIM_UNITS, 0);
             }
         }
     }
@@ -1561,6 +1564,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     record(unit, place, bulk_bytes, sample, loaded);
     push(CMD_INSERT, unit, place, 0, e, state);
     view_follow(unit, place, 0, +1);
+    jim_history_follow(unit, place, 0, +1); /* issue #127: the undo's steps follow their places too */
     send_values(unit, place, values); /* it starts where its screen does */
     links_revive(unit, place);
     char line[64];
@@ -1586,6 +1590,7 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     }
     push(CMD_REMOVE, unit, place, 0, 0, 0);
     view_follow(unit, place, 0, -1);
+    jim_history_follow(unit, place, 0, -1);
     pending[slot].state = view[unit][place].state;
     pending[slot].bulk = view[unit][place].bulk;
     pending[slot].mark = head;
@@ -1698,6 +1703,7 @@ JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
     const unsigned first = place < other ? place : other;
     push(CMD_SWAP, unit, first, 0, 0, 0); /* the audio path swaps `first` and the one after it */
     view_follow(unit, first, first + 1u, 0);
+    jim_history_follow(unit, first, first + 1u, 0);
     const struct jim_view_place t = view[unit][first];
     view[unit][first] = view[unit][first + 1u];
     view[unit][first + 1u] = t;

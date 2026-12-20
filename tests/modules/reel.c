@@ -3,7 +3,8 @@
  * tracks, all silent; the live sound passed on. It takes rec, play and stop (the core asks the transport for them
  * after each), and its picture says what the transport does and moves while it runs. Blue a value. Three settings
  * for the settings page (its speed, what its end does, kept in its state and said on its page; and an action, "clean
- * heads", done by a white press).
+ * heads", done by a white press). With "history" (issue #127), a press of "clean heads" is a step, made from
+ * background(): an undo puts it back to "ready", a redo cleans again; its page counts the steps that left the history.
  * Built with TEST_HUM ("reel hum", test.reel.hum): track 1 carries a 220 Hz square at -18 dBFS while the transport
  * runs, and nothing at rest: for a session that must hear a track (a mute scene, a send, a meter).
  * Built with TEST_PAIRS ("reel pairs", test.reel.pairs): eight tracks that link in pairs, for a session about a mixer's
@@ -28,10 +29,13 @@
 typedef struct reel_state {
     const jim_transport_service *transport;
     const jim_tracks_service *tracks;
+    const jim_history_service *history;
     uint32_t keys; /* rec, play and stop presses, counted */
     uint32_t hum; /* TEST_HUM: the square's phase; TEST_NOISE: the noise's last value */
     uint8_t setting[2];
     uint8_t cleaned; /* "clean heads" pressed */
+    uint8_t step; /* cleaned, the step not yet made (background() makes it) */
+    uint8_t gone; /* steps that left the history */
     uint8_t stereo; /* TEST_PAIRS: the pairs it wants linked (bit p: tracks 2p and 2p + 1) */
 } reel_state;
 
@@ -40,6 +44,7 @@ static void init(void *state, const jim_module_config *config)
     reel_state *s = state;
     s->transport = config ? config->transport : 0;
     s->tracks = config ? config->tracks : 0;
+    s->history = config ? config->history : 0;
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -49,9 +54,14 @@ static void handle_event(void *state, const jim_event *e)
     if (e->type == JIM_EVENT_SETTING && e->param < 2u) {
         s->setting[e->param] = (uint8_t)e->value;
     }
-    if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 2u) {
+    if (e->type == JIM_EVENT_SETTING_PRESS && e->param == 2u && !s->cleaned) {
         s->cleaned = 1;
+        s->step = 1;
     }
+    if (e->type == JIM_EVENT_UNDO && (uint16_t)e->value == 1u) {
+        s->cleaned = e->velocity ? 0u : 1u;
+    }
+    s->gone += e->type == JIM_EVENT_HISTORY_GONE ? 1u : 0u;
 #ifdef TEST_PAIRS
     if (e->type == JIM_EVENT_KEY && e->velocity && e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) {
         s->stereo ^= (uint8_t)(1u << (e->param - JIM_MKEY_T1));
@@ -60,15 +70,19 @@ static void handle_event(void *state, const jim_event *e)
 #endif
 }
 
-#ifdef TEST_PAIRS
 static JIM_COLD void background(void *state)
 {
-    const reel_state *s = state;
+    reel_state *s = state;
+    if (s->step) { /* a step is made off the audio path */
+        s->step = 0;
+        (void)jim_history_step(s->history, 1, "clean heads");
+    }
+#ifdef TEST_PAIRS
     if (s->tracks && s->tracks->state->stereo != s->stereo) { /* an isolated one's request lands after the call */
         (void)jim_tracks_link(s->tracks, s->stereo);
     }
-}
 #endif
+}
 
 static const char *const speeds[] = { "slow", "fast", 0 };
 static const char *const ends[] = { "stops", "loops", "falls off", 0 };
@@ -147,6 +161,9 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
     jim_ui_note("reel.state", word, x0 + 4, y0 + 4, jim_text_width(1, word), JIM_GLYPH_H);
     jim_ui_note("reel.keys", keys, x0 + 4, y0 + 4, 1, 1);
     jim_ui_note("reel.end", ends[s->setting[1]], x0 + 4, y0 + 4, 1, 1);
+    char gone[12];
+    jim_decimal(gone, s->gone);
+    jim_ui_note("reel.gone", gone, x0 + 4, y0 + 4, 1, 1);
 #ifdef TEST_PAIRS
     char pairs[12];
     jim_decimal(pairs, s->tracks ? s->tracks->state->stereo : -1); /* the core's word, as a mixer reads it */
@@ -166,11 +183,11 @@ const jim_module jim_test_reel = {
     .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP) |
             JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) | JIM_MKEY_BIT(JIM_MKEY_T4),
     .tracks = 8,
-    .background = background,
 #else
     .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP),
     .tracks = 4,
 #endif
+    .background = background,
     .params = { { "value", 16384 } },
     .help = { "the core's test multitrack" },
     .init = init,

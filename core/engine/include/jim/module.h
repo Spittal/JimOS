@@ -162,6 +162,11 @@ typedef enum jim_event_type {
                              * (0..n-1) */
     JIM_EVENT_SETTING_PRESS = 12, /* white pressed on one of its `settings` (issue #78): `param` which; a setting
                                    * that is an action (the tape's "bounce stems") starts on it, the rest ignore it */
+    /* the undo (the history service, issue #127): only to a module with "history", only for its own steps */
+    JIM_EVENT_UNDO = 13, /* one of its steps: `value` its id ((uint16_t)value), `velocity` 1 to undo it, 0 to do it
+                          * again. Undo it as the player would see it put back; a step done again is as it was done */
+    JIM_EVENT_HISTORY_GONE = 14, /* one of its steps left the history (the oldest past the limit, or undone and a new
+                                  * step made): `value` its id. What it kept to undo or redo it may go */
 } jim_event_type;
 /* JIM_EVENT_EXPRESSION's `param` (jim/dsp/voice.h's jim_voice_expression, the same numbers). */
 enum {
@@ -484,6 +489,26 @@ typedef struct jim_log_service {
 static inline int jim_log(const jim_log_service *log, uint32_t level, const char *text)
 {
     return log ? log->write(log, level, text) : -1;
+}
+
+/* The undo's history (capability "history"; issue #127). Shift + stop takes back the last step, from any page; held,
+ * the history is a list to go back through and forward again. Every parameter the host keeps a value for is a step on
+ * its own, recorded by the core: a module needs nothing for those. This is for the rest, a module's own changes (a
+ * take recorded, an edit, a pattern's notes): step() says one was made, with the module's own id for it (0..65535)
+ * and its name for the list and the pop-up ("take", "lift"; at most JIM_NAME_MAX characters). The module keeps what
+ * undoing it needs; the core sends JIM_EVENT_UNDO to undo it (velocity 1) or do it again (0), and
+ * JIM_EVENT_HISTORY_GONE when the step leaves the history. Steps are in the order made; one undo is the last.
+ * From the main loop only, background() or idle(), and only the module's own (the core knows which place called):
+ * -1 from process(), handle_event() or init(), so a change made there is recorded from the next background(). A step
+ * whose module leaves its place leaves the history. No state, no change signal. */
+typedef struct jim_history_service {
+    int (*step)(const struct jim_history_service *history, uint32_t id, const char *name);
+} jim_history_service;
+
+/* config->history's step, checking for null. */
+static inline int jim_history_step(const jim_history_service *history, uint32_t id, const char *name)
+{
+    return history ? history->step(history, id, name) : -1;
 }
 
 /* How every service is shaped (ADR 0020, section 2): `state`, a small struct the core keeps current, read anywhere
@@ -1313,6 +1338,7 @@ typedef struct jim_module_config {
     const jim_tracks_service *tracks;         /* the multitrack's tracks ("tracks") */
     const jim_album_service *album;           /* a recorder's ring over a long recording ("album") */
     const jim_usb_out_service *usb_out;       /* what a computer hears over USB audio, when chosen ("usb-out") */
+    const jim_history_service *history;       /* its own steps for the undo ("history") */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

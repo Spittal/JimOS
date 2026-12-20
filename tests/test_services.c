@@ -465,6 +465,33 @@ static const jim_module drone = { .abi_version = JIM_MODULE_ABI_VERSION, .kind =
 static const jim_module bad_id = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
                                    .id = "BAD/../id", .name = "bad" };
 
+/* The places (audio.c's) and the history (history.c's), recorded: issue #127 */
+static const jim_module *slot_module; /* at every place */
+const jim_module *jim_os_slot_module(jim_unit unit, unsigned place)
+{
+    (void)unit;
+    (void)place;
+    return slot_module;
+}
+
+static struct {
+    unsigned calls, unit, place;
+    const void *module;
+    uint16_t id;
+    char module_name[13], name[13];
+} stepped;
+void jim_history_module(const void *module, unsigned unit, unsigned place, uint16_t id, const char *module_name,
+                        const char *name)
+{
+    stepped.calls++;
+    stepped.module = module;
+    stepped.unit = unit;
+    stepped.place = place;
+    stepped.id = id;
+    jim_str_copy(stepped.module_name, sizeof stepped.module_name, module_name);
+    jim_str_copy(stepped.name, sizeof stepped.name, name);
+}
+
 /* An isolated call from the main loop, ended: its asks handed to the services, as isolate.c's end() does. */
 static void asks_carried(const jim_module *who)
 {
@@ -2346,6 +2373,57 @@ static void usb_out_only_with_the_capability(void)
     CHECK(c.usb_out == 0); /* isolating gives nothing that wasn't given */
 }
 
+/* Issue #127: a step is the calling place's module's, only with "history", only off the audio path; an isolated
+ * module's is asked and carried, and only for the module at the place being called. */
+static void history_only_with_the_capability(void)
+{
+    jim_module_config c = { 0 };
+    stepped.calls = 0;
+    slot_module = &hum;
+    CHECK_EQ_I(jim_history_step(0, 1, "x"), -1); /* the helper takes a null table */
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_HISTORY;
+    jim_services_config(&hum, &c);
+    CHECK(c.history == 0);
+    caps = JIM_MODFILE_CAP_HISTORY;
+    jim_services_config(&hum, &c);
+    CHECK(c.history != 0);
+
+    CHECK_EQ_I(jim_history_step(c.history, 7, "fold"), -1); /* no place is being called */
+    jim_services_calling(2, 3);
+    in_audio_path = 1;
+    CHECK_EQ_I(jim_history_step(c.history, 7, "fold"), -1); /* not on the audio path */
+    in_audio_path = 0;
+    CHECK_EQ_I(jim_history_step(c.history, 0x10000u, "fold"), -1); /* an id is 16 bits */
+    CHECK_EQ_I(stepped.calls, 0);
+    CHECK_EQ_I(jim_history_step(c.history, 7, "fold"), 0);
+    CHECK_EQ_I(stepped.calls, 1);
+    CHECK(stepped.module == &hum && stepped.unit == 2 && stepped.place == 3 && stepped.id == 7);
+    CHECK(jim_str_equal(stepped.module_name, "hum"));
+    CHECK(jim_str_equal(stepped.name, "fold"));
+    caps = 0; /* the module at the place without the capability */
+    CHECK_EQ_I(jim_history_step(c.history, 7, "fold"), -1);
+    caps = JIM_MODFILE_CAP_HISTORY;
+
+    jim_services_isolated(&hum, &c); /* isolated: asked, then carried at the call's end */
+    asks_open = 1;
+    CHECK_EQ_I(jim_history_step(c.history, 9, "spin"), 0);
+    CHECK_EQ_I(stepped.calls, 1);
+    asks_carried(&hum);
+    CHECK_EQ_I(stepped.calls, 2);
+    CHECK(stepped.id == 9 && stepped.place == 3);
+    CHECK(jim_str_equal(stepped.name, "spin"));
+    asks_open = 1; /* another module's ask for this place is refused */
+    CHECK_EQ_I(jim_history_step(c.history, 4, "spin"), 0);
+    asks_carried(&drone);
+    CHECK_EQ_I(stepped.calls, 2);
+    jim_services_calling(JIM_UNITS, 0);
+    asks_open = 1; /* carried after the place is let go: nobody's */
+    CHECK_EQ_I(jim_history_step(c.history, 4, "spin"), 0);
+    asks_carried(&hum);
+    CHECK_EQ_I(stepped.calls, 2);
+    slot_module = 0;
+}
+
 static void midi_only_with_the_capability(void)
 {
     midi_fresh();
@@ -2686,6 +2764,7 @@ int main(void)
     RUN(midi_only_with_the_capability);
     RUN(sends_only_with_the_capability);
     RUN(usb_out_only_with_the_capability);
+    RUN(history_only_with_the_capability);
     RUN(album_name_is_the_recorders);
     RUN(album_tell_is_the_recorders);
     RUN(midi_every_kind_round_trips);

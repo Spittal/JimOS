@@ -69,7 +69,7 @@ static void test_undone_dropped_by_a_change(void)
     CHECK_EQ_I(jim_history_cursor(), 4); /* kept within the steps */
 }
 
-static int gone_b(const jim_history_step *s)
+static int gone_b(const jim_history_entry *s)
 {
     return s->module == &mod_b;
 }
@@ -91,11 +91,81 @@ static void test_prune(void)
     CHECK_EQ_I(jim_history_at(2)->param, 4);
 }
 
+static unsigned dropped_count;
+static uint16_t dropped_ids[8];
+
+static void on_drop(const jim_history_entry *s)
+{
+    if (s->kind == JIM_HISTORY_MODULE && dropped_count < 8u) {
+        dropped_ids[dropped_count] = s->before;
+    }
+    dropped_count++;
+}
+
+/* A module's own steps (the history service): never joined, their ids kept; the module told when one leaves, by being
+ * undone then replaced, or by being the oldest past the limit. */
+static void test_module_steps(void)
+{
+    jim_history_clear();
+    dropped_count = 0;
+    jim_history_on_drop(on_drop);
+    turn(&mod_a, 0, 70, 71, 0); /* a turn still open */
+    jim_history_module(&mod_b, 4, 0, 7, "reel", "take");
+    jim_history_module(&mod_b, 4, 0, 8, "reel", "take");
+    turn(&mod_a, 0, 71, 72, 10); /* within the settle time, but a module's step came between: a new step */
+    CHECK_EQ_I(jim_history_count(), 4);
+    CHECK_EQ_I(jim_history_at(1)->kind, JIM_HISTORY_MODULE);
+    CHECK_EQ_I(jim_history_at(1)->before, 7);
+    CHECK(jim_str_equal(jim_history_at(2)->name, "take"));
+    jim_history_set_cursor(1); /* both takes and the turn undone */
+    jim_history_module(&mod_b, 4, 0, 9, "reel", "lift");
+    CHECK_EQ_I(dropped_count, 3); /* the two takes and the turn left: told */
+    CHECK_EQ_I(dropped_ids[0], 7);
+    CHECK_EQ_I(dropped_ids[1], 8);
+    CHECK_EQ_I(jim_history_count(), 2);
+    CHECK_EQ_I(jim_history_cursor(), 2);
+    dropped_count = 0;
+    for (unsigned i = 0; i < JIM_HISTORY_MAX; i++) {
+        jim_history_module(&mod_b, 4, 0, (uint16_t)(100u + i), "reel", "take");
+    }
+    CHECK_EQ_I(dropped_count, 2); /* the oldest two: the turn, then lift 9 */
+    CHECK_EQ_I(dropped_ids[1], 9);
+    jim_history_on_drop(0);
+}
+
+/* A chain's places change (an effect put, removed, moved): the steps follow their effect; a removed one's leave. */
+static void test_follow(void)
+{
+    jim_history_clear();
+    jim_history_module(&mod_a, 0, 1, 1, "gain", "x");
+    jim_history_module(&mod_a, 0, 2, 2, "gain", "x");
+    jim_history_module(&mod_a, 0, 3, 3, "gain", "x");
+    jim_history_module(&mod_a, 1, 2, 4, "gain", "x"); /* another unit: untouched */
+    jim_history_module(&mod_a, 0, 0, 5, "tone", "x"); /* the source, place 0: untouched */
+    jim_history_follow(0, 2, 0, +1); /* one put at 2 */
+    CHECK_EQ_I(jim_history_at(0)->place, 1);
+    CHECK_EQ_I(jim_history_at(1)->place, 3);
+    CHECK_EQ_I(jim_history_at(2)->place, 4);
+    CHECK_EQ_I(jim_history_at(3)->place, 2);
+    CHECK_EQ_I(jim_history_at(4)->place, 0);
+    jim_history_follow(0, 1, 3, 0); /* 1 and 3 swapped */
+    CHECK_EQ_I(jim_history_at(0)->place, 3);
+    CHECK_EQ_I(jim_history_at(1)->place, 1);
+    jim_history_follow(0, 3, 0, -1); /* the one at 3 removed: its step leaves, the one at 4 comes back to 3 */
+    CHECK_EQ_I(jim_history_count(), 4);
+    CHECK_EQ_I(jim_history_cursor(), 4);
+    CHECK_EQ_I(jim_history_at(0)->before, 2);
+    CHECK_EQ_I(jim_history_at(0)->place, 1);
+    CHECK_EQ_I(jim_history_at(1)->place, 3);
+}
+
 int main(void)
 {
     RUN(test_a_turn_is_one_step);
     RUN(test_oldest_dropped);
     RUN(test_undone_dropped_by_a_change);
     RUN(test_prune);
+    RUN(test_module_steps);
+    RUN(test_follow);
     return test_summary();
 }

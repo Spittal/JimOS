@@ -143,7 +143,7 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m)
 static const char *const cap_names[] = { "log",    "radio",  "power",      "time",   "input",   "output", "transport",
                                          "screen", "system", "screen-set", "motion", "samples", "storage",
                                          "time-set", "tracks", "expression", "album",  "midi",   "sends",
-                                         "levels", "usb-out" };
+                                         "levels", "usb-out", "history" };
 
 /* Modules the platform linked in and declared (jim_os_module_declare): what a file's header would say of each. */
 #define DECLARED 8u

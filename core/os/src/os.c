@@ -173,6 +173,7 @@ static struct {
 /* The pop-up's words (flash): main loop only, so in SDRAM on the unit (sdram.h). */
 static struct {
     char label[28], value[16], record[16]; /* record: the name it is recorded by (the label, or one without spaces) */
+    uint8_t anywhere; /* the undo's: shown over the settings too (shift + stop works from every page) */
 } popup_text MAIN_LOOP_DATA;
 
 static struct {
@@ -1389,6 +1390,7 @@ static void flash(const char *label, const char *value)
     jim_str_copy(popup_text.record, sizeof popup_text.record, label);
     jim_str_copy(popup_text.label, sizeof popup_text.label, label);
     jim_str_copy(popup_text.value, sizeof popup_text.value, value);
+    popup_text.anywhere = 0;
     os.popup = 1;
     os.popup_until = os.now_ms + JIM_UI_POPUP_MS;
 }
@@ -1407,18 +1409,33 @@ static struct {
 } undo MAIN_LOOP_DATA;
 
 /* A step whose module is no longer in its place: nothing to undo it into. */
-static int step_gone(const jim_history_step *s)
+static int step_gone(const jim_history_entry *s)
 {
-    return jim_os_slot_module((jim_unit)s->unit, s->place) != s->module || !jim_audio_values((jim_unit)s->unit, s->place);
+    return jim_os_slot_module((jim_unit)s->unit, s->place) != s->module;
 }
 
-/* A step's parameter set to `v`: kept by the host, sent to its module (as a turn of it does). */
-static void step_value(const jim_history_step *s, uint16_t v)
+/* A step applied: a parameter's value (`back`: from before it) kept by the host and sent to its module, as a turn
+ * of it does; a module's own step undone (`back`) or done again, by its module (the history service). */
+static void step_apply(const jim_history_entry *s, int back)
 {
+    if (s->kind == JIM_HISTORY_MODULE) {
+        const jim_event ev = { 0, JIM_EVENT_UNDO, 0, (uint8_t)(back ? 1 : 0), 0, (q15)s->before };
+        to_module((jim_unit)s->unit, s->place, &ev);
+        return;
+    }
     uint16_t *values = jim_audio_values((jim_unit)s->unit, s->place);
     if (values) {
-        values[s->param] = v;
+        values[s->param] = back ? s->before : s->after;
         send_param((jim_unit)s->unit, s->place, s->param);
+    }
+}
+
+/* A module's step leaving the history while its module is there: what it kept for it may go. */
+static void step_dropped(const jim_history_entry *s)
+{
+    if (s->kind == JIM_HISTORY_MODULE && !step_gone(s)) {
+        const jim_event ev = { 0, JIM_EVENT_HISTORY_GONE, 0, 0, 0, (q15)s->before };
+        to_module((jim_unit)s->unit, s->place, &ev);
     }
 }
 
@@ -1432,18 +1449,19 @@ static void undo_to(unsigned target)
         if (!at) {
             flash("nothing to undo", "undo");
             jim_str_copy(popup_text.record, sizeof popup_text.record, "undo");
+            popup_text.anywhere = 1;
         }
         return;
     }
     const int back = target < at;
-    const jim_history_step *last = 0;
+    const jim_history_entry *last = 0;
     for (; at > target; at--) {
         last = jim_history_at(at - 1u);
-        step_value(last, last->before);
+        step_apply(last, 1);
     }
     for (; at < target; at++) {
         last = jim_history_at(at);
-        step_value(last, last->after);
+        step_apply(last, 0);
     }
     jim_history_set_cursor(target);
     /* the pop-up, as the octave's: "undo" (or "redo") big, the step small above it ("tone: shape") */
@@ -1453,6 +1471,7 @@ static void undo_to(unsigned target)
     jim_str_append(label, sizeof label, last->name);
     flash(label, back ? "undo" : "redo");
     jim_str_copy(popup_text.record, sizeof popup_text.record, back ? "undo" : "redo");
+    popup_text.anywhere = 1;
     jim_hal_log(JIM_LOG_INFO, back ? "undo" : "redo", label);
     os.dirty = 1;
 }
@@ -1510,7 +1529,7 @@ static void __attribute__((noinline)) draw_undo_list(const jim_canvas *c)
     const unsigned n = jim_history_count(), done = jim_history_cursor();
     for (unsigned r = 0; r < n; r++) {
         const unsigned i = n - 1u - r;
-        const jim_history_step *s = jim_history_at(i);
+        const jim_history_entry *s = jim_history_at(i);
         jim_str_copy(names[r], sizeof names[r], s->module_name);
         jim_str_append(names[r], sizeof names[r], ": ");
         jim_str_append(names[r], sizeof names[r], s->name);
@@ -1730,8 +1749,8 @@ void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
-    if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.settings && !os.crash_lines &&
-        !os.help && !undo.list) {
+    if (!os.standby && !os.low_since && !os.splash && !os.asleep && (!os.settings || popup_text.anywhere) &&
+        !os.crash_lines && !os.help && !undo.list) {
         draw_popup(c);
     }
 }
@@ -2254,6 +2273,8 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.splash_from = now_ms;
     os.splash_drawn = 0;
     jim_signals_init(); /* ADR 0017: what the OS shows and acts on, and what a change does */
+    jim_history_clear(); /* issue #127: the undo's, empty at start */
+    jim_history_on_drop(step_dropped);
     jim_signal_effect(JIM_SIGNAL_INPUT_ROUTE, input_route_effect); /* E212 */
     jim_signal_effect(JIM_SIGNAL_JACKS, output_jack_effect);
     jim_signal_effect(JIM_SIGNAL_SPEAKER, speaker_effect);
@@ -3916,7 +3937,9 @@ void jim_os_tick(uint32_t now_ms)
             void *state = pg.loose ? utility_state : jim_audio_slot_state_idle(pg.unit, pg.place);
             if (state) {
                 jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
+                jim_services_calling(pg.loose ? JIM_UNITS : pg.unit, pg.place); /* issue #127: whose a step is */
                 jim_module_call_idle(module, state);
+                jim_services_calling(JIM_UNITS, 0);
             }
         }
         jim_services_asked(); /* E270: what an idle() asked of the storage */

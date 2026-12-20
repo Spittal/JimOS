@@ -123,6 +123,7 @@ enum {
 #define JIM_MODFILE_CAP_SENDS 0x4000000u /* "sends": the buses to the master's two send effects (E357) */
 #define JIM_MODFILE_CAP_LEVELS 0x8000000u /* "levels": the live sound's and each tape track's level, read only (E356) */
 #define JIM_MODFILE_CAP_USB_OUT 0x10000000u /* "usb-out": streams a computer hears over USB audio, when chosen (#124) */
+#define JIM_MODFILE_CAP_HISTORY 0x20000000u /* "history": its own steps for the undo, shift + stop (#127) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
  * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the

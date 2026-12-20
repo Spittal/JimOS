@@ -227,8 +227,8 @@ own shape:
     also says what the new one declares beyond it; a privileged module asks the owner for a yes before it is written
     (`--yes`, `-y`, answers it; with no terminal and no `--yes` it is refused). `push` never asks (issue #99).
   - The capabilities: `log`, `radio`, `power`, `time`, `time-set`, `input`, `output`, `transport`, `screen`,
-    `screen-set`, `system`, `motion`, `samples`, `storage`, `expression`, and for a tape, a mixer and a recorder
-    `tracks` and `album` ("The services", below, has each).
+    `screen-set`, `system`, `motion`, `samples`, `storage`, `expression`, `midi`, `sends`, `levels`, `usb-out`,
+    `history`, and for a tape, a mixer and a recorder `tracks` and `album` ("The services", below, has each).
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -244,7 +244,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi`, `sends`, `levels`, `usb_out` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi`, `sends`, `levels`, `usb_out`, `history` | the services, each null without its capability ("The services", below) |
 
 ## module.json
 
@@ -626,6 +626,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 | `config->sends` | `sends` | `lent`, `bus[send][side]`: the two buses to the master's send effects, inside `process()` | none: add into a bus |
 | `config->usb_out` | `usb-out` | `lent`, `pairs`, `stream[pair][side]`: what a computer hears while settings' "usb out" chooses you, inside `process()` | none: add into a stream (`jim_usb_out_add`) |
+| `config->history` | `history` | none | `jim_history_step(history, id, name)`: one of your steps, for the undo |
 | `config->levels` | `levels` | `chunks`, `live`, `tracks`, `track[]`: a peak a chunk of the live sound and of each tape track | none |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
@@ -1018,6 +1019,26 @@ render about 95 per mille more at eight channels: the three pairs past the first
 ```c
 s->usb_out = config->usb_out ? config->usb_out->state : 0;          /* in init */
 (void)jim_usb_out_add(s->usb_out, 0, out_left, out_right, frames);  /* in process(): sent only while chosen */
+```
+
+**`history`**: the undo (issue #127). Shift + stop takes back the last step, from any page; held, the history is a
+list (orange moves through it, up does steps again), and letting go of stop goes there. It keeps 50 steps. A turn of
+one of your parameters is a step for free, without this capability: the core keeps the value, so it puts it back
+(an endless parameter is not: a seek, a scroll). What is yours alone (a take recorded, an edit, a pattern's notes, an
+action) you make a step with `jim_history_step(config->history, id, name)`: `id` your own number for it (0 to 65535),
+`name` what the list and the pop-up say ("take", "lift"; with your name before it, "tape: lift"). Call it from
+`background()` or `idle()`, never from `process()` or `handle_event()`: note the change there and make the step in
+your next `background()`. You keep what undoing it needs. The core sends `JIM_EVENT_UNDO` (`value` the id, as
+`(uint16_t)value`; `velocity` 1 to undo it, 0 to do it again) and `JIM_EVENT_HISTORY_GONE` (`value` the id) when it
+leaves the history (the oldest past 50, or an undone step when a new one is made), so you can let go of what you kept.
+Steps are the place's: the same module in two places has two histories in one list, and a step whose module leaves
+its place leaves the history. Installing, removing or swapping a module is never a step. The core's test multitrack
+(tests/modules/reel.c) is the example: its "clean heads" setting is a step.
+
+```c
+s->history = config->history;                           /* in init */
+if (e->type == JIM_EVENT_UNDO && (uint16_t)e->value == STEP_CLEAN) { s->clean = !e->velocity; }  /* handle_event */
+if (s->made) { s->made = 0; (void)jim_history_step(s->history, STEP_CLEAN, "clean"); }         /* background */
 ```
 
 **`midi`**: USB MIDI (E313). What arrives from a keyboard or a computer, as the core took it, and messages sent out.

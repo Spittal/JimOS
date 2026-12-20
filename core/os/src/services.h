@@ -80,6 +80,9 @@ void jim_services_tick(uint32_t now_ms);
 void jim_services_config(const jim_module *m, jim_module_config *config);
 /* The same for an isolated module (isolate.c's jim_isolate_config): tables whose requests go through its call's queue. */
 void jim_services_isolated(const jim_module *m, jim_module_config *config);
+/* Issue #127: the place whose background() or idle() the core is calling now (JIM_UNITS: none), so the history
+ * service knows whose a step is. */
+void jim_services_calling(unsigned unit, unsigned place);
 
 /* E270, E272: a request the core must carry out with its own hands (storage), from an isolated module: what the
  * module's side of the table leaves in its call's queue (isolate.c's jim_isolate_ask, in the module's user mode), and
@@ -104,6 +107,7 @@ enum {
     JIM_ASK_STORAGE_OPEN,     /* issue #78: a file written as it grows. text: the name; a: its header's bytes */
     JIM_ASK_STORAGE_APPEND,   /* p: the data; b: its bytes */
     JIM_ASK_STORAGE_CLOSE,    /* p: the header (null: dropped) */
+    JIM_ASK_HISTORY_STEP,     /* issue #127: the history service's step(). text: its name; a: its id */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

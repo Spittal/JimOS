@@ -26,6 +26,7 @@
 #include "jim/ui.h"
 
 #include "albumname.h"
+#include "history.h" /* issue #127 */
 #include "audio.h"
 #include "bytes.h"
 #include "signal.h"
@@ -678,6 +679,44 @@ JIM_COLD static int iso_album_tell(const jim_album_service *a, const char *name)
 static const jim_album_service album_table = { &jim_service_album, album_name, album_tell };
 static const jim_album_service iso_album_table = { &jim_service_album, iso_album_name, iso_album_tell };
 
+/* Issue #127: the history service. A step is the calling place's: the core says which place it is calling, around
+ * background() and the shown page's idle() (jim_services_calling), so one module in two places makes steps of each. */
+static struct {
+    uint8_t unit, place; /* JIM_UNITS: no place is being called */
+} calling MAIN_LOOP_DATA = { JIM_UNITS, 0 };
+
+JIM_COLD void jim_services_calling(unsigned unit, unsigned place)
+{
+    calling.unit = (uint8_t)(unit < JIM_UNITS ? unit : JIM_UNITS);
+    calling.place = (uint8_t)place;
+}
+
+/* `who`'s step `id`, named `name`, if it is the module at the place being called and declared "history". */
+JIM_COLD static int history_now(const jim_module *who, uint32_t id, const char *name)
+{
+    const jim_module *m = calling.unit < JIM_UNITS ? jim_os_slot_module((jim_unit)calling.unit, calling.place) : 0;
+    if (!m || (who && m != who) || !(jim_os_module_capabilities(m) & JIM_MODFILE_CAP_HISTORY) || id > 0xFFFFu) {
+        return -1;
+    }
+    jim_history_module(m, calling.unit, calling.place, (uint16_t)id, m->name, name);
+    return 0;
+}
+
+JIM_COLD static int history_step(const jim_history_service *history, uint32_t id, const char *name)
+{
+    (void)history;
+    return jim_audio_in_path() ? -1 : history_now(0, id, name ? name : "");
+}
+
+JIM_COLD static int iso_history_step(const jim_history_service *history, uint32_t id, const char *name)
+{
+    (void)history;
+    return jim_isolate_ask(JIM_ASK_HISTORY_STEP, name ? name : "", 0, id, 0) == JIM_ASKED ? 0 : -1;
+}
+
+static const jim_history_service history_table = { history_step };
+static const jim_history_service iso_history_table = { iso_history_step };
+
 static given_t *given_of(const jim_module *m);
 
 /* ---- E270: storage, a module's own folder (modstore.c does the files) ---- */
@@ -918,6 +957,10 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         if ((caps & JIM_MODFILE_CAP_ALBUM) && who->kind == JIM_MODULE_RECORDER) {
             album_name_asked = 1;
         }
+        return;
+    }
+    if (ask->op == JIM_ASK_HISTORY_STEP) { /* issue #127: a step of the place being called, if it is `who` */
+        (void)history_now(who, ask->a, ask->text);
         return;
     }
     if (ask->op == JIM_ASK_ALBUM_TELL) { /* E362: the recorder's name, for the WAV (the text ended by the core) */
@@ -1239,6 +1282,7 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->midi = caps & JIM_MODFILE_CAP_MIDI ? &midi_table : 0;
     config->sends = caps & JIM_MODFILE_CAP_SENDS ? &sends_table : 0; /* E357 */
     config->usb_out = caps & JIM_MODFILE_CAP_USB_OUT ? &usb_out_table : 0; /* issue #124 */
+    config->history = caps & JIM_MODFILE_CAP_HISTORY ? &history_table : 0; /* issue #127 */
     /* E356: the live sound's and the tracks' levels, measured from the first module given them (as the master's) */
     config->levels = caps & JIM_MODFILE_CAP_LEVELS ? &levels_table : 0;
     if (config->levels) {
@@ -1270,6 +1314,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->sends = config->sends ? &iso_sends_table : 0;
     config->usb_out = config->usb_out ? &iso_usb_out_table : 0;
     config->album = config->album ? &iso_album_table : 0; /* E360: its name asked through the call's queue */
+    config->history = config->history ? &iso_history_table : 0; /* issue #127: its steps, the same way */
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
                                              * function that reads the core's constants, nothing of another module's */

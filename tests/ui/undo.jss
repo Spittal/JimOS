@@ -80,3 +80,40 @@ expect ui list.selected == tone: shape
 up stop                                     # let go where it opened: nothing changes
 up shift
 expect no ui undo
+
+# A module's own step (the history service): the core's test multitrack (tests/modules/reel.c) makes "clean heads" a
+# step from background(); the core sends it back to undo it or do it again, and says when it leaves the history.
+down shift
+press help
+up shift
+turn enc4 6                                 # its row in the settings
+expect ui left.selected == reel
+press enc4
+turn enc4 2
+press enc3                                  # clean heads: a step
+expect ui right.2 == clean heads: cleaned
+wait 100ms
+down shift
+press stop
+up shift
+expect ui undo == undo
+expect ui popup.label == reel: clean heads
+expect screen golden/undo-settings.png     # the undo's pop-up shows over the settings too
+expect ui right.2 == clean heads: ready     # the module put it back
+down shift                                  # held: it is in the list, undone; up, done again
+down stop
+wait 600ms
+expect ui row.0 == reel: clean heads
+turn enc4 -1
+up stop
+up shift
+expect ui redo == redo
+expect ui right.2 == clean heads: cleaned
+down shift
+press stop
+up shift
+expect ui right.2 == clean heads: ready
+press synth                                 # a new step: the undone one leaves the history
+turn enc1 2
+press tape
+expect ui reel.gone == 1
