@@ -98,7 +98,7 @@ press stop
 up shift
 expect ui undo == undo
 expect ui popup.label == reel: clean heads
-expect screen golden/undo-settings.png     # the undo's pop-up shows over the settings too
+expect screen golden/undo-settings.png     # the pop-up shows over the settings as over any page
 expect ui right.2 == clean heads: ready     # the module put it back
 down shift                                  # held: it is in the list, undone; up, done again
 down stop

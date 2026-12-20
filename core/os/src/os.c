@@ -173,7 +173,6 @@ static struct {
 /* The pop-up's words (flash): main loop only, so in SDRAM on the unit (sdram.h). */
 static struct {
     char label[28], value[16], record[16]; /* record: the name it is recorded by (the label, or one without spaces) */
-    uint8_t anywhere; /* the undo's: shown over the settings too (shift + stop works from every page) */
 } popup_text MAIN_LOOP_DATA;
 
 static struct {
@@ -1390,7 +1389,6 @@ static void flash(const char *label, const char *value)
     jim_str_copy(popup_text.record, sizeof popup_text.record, label);
     jim_str_copy(popup_text.label, sizeof popup_text.label, label);
     jim_str_copy(popup_text.value, sizeof popup_text.value, value);
-    popup_text.anywhere = 0;
     os.popup = 1;
     os.popup_until = os.now_ms + JIM_UI_POPUP_MS;
 }
@@ -1449,7 +1447,6 @@ static void undo_to(unsigned target)
         if (!at) {
             flash("nothing to undo", "undo");
             jim_str_copy(popup_text.record, sizeof popup_text.record, "undo");
-            popup_text.anywhere = 1;
         }
         return;
     }
@@ -1471,7 +1468,6 @@ static void undo_to(unsigned target)
     jim_str_append(label, sizeof label, last->name);
     flash(label, back ? "undo" : "redo");
     jim_str_copy(popup_text.record, sizeof popup_text.record, back ? "undo" : "redo");
-    popup_text.anywhere = 1;
     jim_hal_log(JIM_LOG_INFO, back ? "undo" : "redo", label);
     os.dirty = 1;
 }
@@ -1749,8 +1745,8 @@ void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
-    if (!os.standby && !os.low_since && !os.splash && !os.asleep && (!os.settings || popup_text.anywhere) &&
-        !os.crash_lines && !os.help && !undo.list) {
+    /* over every page, the settings' too (the owner, 2026-12-20: no page is special) */
+    if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.crash_lines && !os.help && !undo.list) {
         draw_popup(c);
     }
 }
