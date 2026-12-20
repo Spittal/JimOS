@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""`jimos watch [--scale N] [--no-sound]`: the unit live on this Mac, until Ctrl-C or the window is closed: its
-screen in a window as it streams over USB (E188; 42 frames a second since E190), its sound from its USB audio input
-(E184) on the Mac's output. Nothing is recorded; `jimos record --target device` makes a video.
+"""`jimos watch [--scale N] [--no-sound | --no-screen]`: the unit live on this Mac, until Ctrl-C or the window is
+closed: its screen in a window as it streams over USB (E188; 42 frames a second since E190), its sound from its USB
+audio input (E184) on the Mac's output. Nothing is recorded; `jimos record --target device` makes a video.
+--no-screen: the sound alone, no window; the unit isn't asked for its screen stream, so it spends nothing on it.
 
 This reads the stream (libusb) and passes each frame as it comes to build/usb_watch (tools/macos/usb_watch.swift),
 which draws it and plays the sound. Starting and stopping the stream is a developer command (SAFETY.md S5).
 """
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,9 +29,32 @@ def viewer() -> Path:
     return out
 
 
-def watch(scale: int = 4, sound: bool = True) -> int:
+def listen() -> int:
+    """--no-screen: the unit's sound on the Mac's output, no window, nothing asked of the unit, until Ctrl-C."""
+    player = subprocess.Popen([str(viewer()), "JimOS", "--no-screen"], stdin=subprocess.PIPE)
+    print("jimos: listening (no screen); Ctrl-C to stop", flush=True)
+    try:
+        while player.poll() is None:
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            player.stdin.close()  # its end: the player stops
+        except BrokenPipeError:
+            pass
+        try:
+            player.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            player.kill()
+    return 0 if player.returncode in (0, None, -9) else player.returncode
+
+
+def watch(scale: int = 4, sound: bool = True, screen: bool = True) -> int:
     if sys.platform != "darwin":
         sys.exit("jimos: watch runs on macOS (its window and sound are Core Audio and AppKit)")
+    if not screen:
+        return listen()
     command = [str(viewer()), "JimOS", "--scale", str(scale)] + ([] if sound else ["--no-sound"])
     dev = op1_usb.Device("jimos watch")
     window = subprocess.Popen(command, stdin=subprocess.PIPE)

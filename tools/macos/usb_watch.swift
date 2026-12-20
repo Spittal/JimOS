@@ -7,6 +7,8 @@
 //   xcrun swiftc -O tools/macos/usb_watch.swift -o build/usb_watch
 //   build/usb_watch "JimOS" [--scale N] [--no-sound] [--png LAST.png]   # frames on stdin; ends at their end or
 //                                                                          # when closed; --png keeps the last
+//   build/usb_watch "JimOS" --no-screen                                  # the sound alone, no window, until stdin
+//                                                                          # closes
 import AppKit
 import AVFoundation
 import CoreAudio
@@ -183,7 +185,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 2 else { fail("usage: usb_watch DEVICE [--scale N] [--no-sound] [--png LAST.png] (frames on stdin)") }
+guard args.count >= 2 else {
+    fail("usage: usb_watch DEVICE [--scale N] [--no-sound] [--png LAST.png] (frames on stdin) | DEVICE --no-screen")
+}
+let noScreen = args.contains("--no-screen")
 var scale = 4
 if let i = args.firstIndex(of: "--scale"), i + 1 < args.count, let s = Int(args[i + 1]), s >= 1 { scale = s }
 let png = args.firstIndex(of: "--png").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
@@ -196,6 +201,17 @@ func saveLast() {
 }
 
 let app = NSApplication.shared
+if noScreen { // the sound alone: no window, no Dock icon; it plays until stdin closes (device_watch.py's Ctrl-C)
+    app.setActivationPolicy(.prohibited)
+    startSound(device: args[1])
+    Thread {
+        while !FileHandle.standardInput.readData(ofLength: 4096).isEmpty {}
+        DispatchQueue.main.async { app.terminate(nil) }
+    }.start()
+    signal(SIGINT, SIG_IGN)
+    app.run()
+    exit(0)
+}
 app.setActivationPolicy(.regular)
 let delegate = Delegate()
 app.delegate = delegate

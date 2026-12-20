@@ -26,9 +26,11 @@ usage:
                                            its USB sound, the keys pressed and the encoders turned (its log); until
                                            Ctrl-C without --for; --do: input events meanwhile. --frameless (either
                                            target): the screen alone at 4x
-  jimos watch [--scale N] [--no-sound]     the unit live on this Mac (macOS): its screen in a window as it
+  jimos watch [--scale N] [--no-sound | --no-screen]
+                                           the unit live on this Mac (macOS): its screen in a window as it
                                            streams (E190, 42 a second), its USB sound on the Mac's output; until
-                                           Ctrl-C or the window closes. Records nothing
+                                           Ctrl-C or the window closes. Records nothing. --no-screen: the sound
+                                           alone, the unit asked for no screen stream
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos screenshot OUT.png --target device
@@ -971,9 +973,11 @@ def main(argv: list[str]) -> int:
         return image_verbs[verb](args)
     if verb == "watch":
         scale = int(option(args, "--scale", "4"))
-        if scale < 1 or set(positional(args)) - {option(args, "--scale", "")}:
-            usage("jimos: watch [--scale N] [--no-sound]")
-        return tool("device_watch").watch(scale, sound="--no-sound" not in args)
+        flags = {a for a in args if a.startswith("--")} - {"--scale", "--no-sound", "--no-screen"}
+        both = "--no-sound" in args and "--no-screen" in args
+        if scale < 1 or flags or both or set(positional(args)) - {option(args, "--scale", "")}:
+            usage("jimos: watch [--scale N] [--no-sound | --no-screen]")
+        return tool("device_watch").watch(scale, sound="--no-sound" not in args, screen="--no-screen" not in args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
         paths = positional(args)
         if len(paths) != 1:
