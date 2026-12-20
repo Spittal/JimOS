@@ -130,7 +130,14 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
     dev = op1_usb.Device("jimos watch")
     shown = stage_window.window(window, flags)
     stop = threading.Event()
-    frames = keys = 0
+    writing = threading.Lock()  # the screens' thread and the log's both write to the window
+    count = {"frames": 0, "keys": 0, "lost": 0}
+    began = threading.Event()  # the stream starts at the unit's time of its first screen
+
+    def send(data: bytes) -> None:
+        with writing:
+            shown.stdin.write(data)
+            shown.stdin.flush()
 
     def from_window() -> None:
         for line in shown.stdout:
@@ -140,35 +147,52 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
                 print(f"jimos: watch: {e}", file=sys.stderr)
         stop.set()
 
+    def screens() -> None:
+        """The screens as they come, on their own thread so nothing waits behind them. A frame is sent once and only
+        when the screen changed: one cut by a read's timeout is put back together, not dropped (a dropped one left the
+        old screen up until the next change)."""
+        pending = b""
+        try:
+            while not stop.is_set():
+                pending += dev.bulk_in(0x87, SIZE + 512, 200)
+                if len(pending) < HEADER:
+                    continue
+                if pending[:4] != b"JSCR":
+                    pending = b""  # not a frame's start: wait for the next
+                    count["lost"] += 1
+                    continue
+                _, us, width, height = struct.unpack("<IIHH", pending[4:HEADER])
+                size = HEADER + width * height * 2
+                if len(pending) < size:
+                    continue
+                frame, pending = pending[:size], pending[size:]
+                if not began.is_set():
+                    send(packet(b"JSTR", us // 1000, struct.pack("<I", STAGE_STREAM_VERSION)))
+                    began.set()
+                send(packet(b"JSCR", us // 1000, frame[12:]))
+                count["frames"] += 1
+        except (OSError, ValueError):
+            pass
+        stop.set()
+
     try:
         dev.claim(0)
         _, pos, partial = log_keys(dev, 0, "")  # the log up to now: only what comes next counts
         partial = ""
         dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
         threading.Thread(target=from_window, daemon=True).start()
+        threading.Thread(target=screens, daemon=True).start()
         if commands:
             threading.Thread(target=run_commands, args=(dev, commands, stop), daemon=True).start()
         print("jimos: " + ("recording" if save else "watching") + "; Ctrl-C" +
               ("" if "--no-screen" in flags else " or close the window") + " to stop", flush=True)
-        started, polled, began = time.monotonic(), 0.0, False
+        started = time.monotonic()
         while not stop.is_set() and shown.poll() is None and (not seconds or time.monotonic() - started < seconds):
-            data = dev.bulk_in(0x87, SIZE + 512, 50)  # a still screen sends nothing: time out and read the log
-            if len(data) >= HEADER and data[:4] == b"JSCR":
-                _, us, width, height = struct.unpack("<IIHH", data[4:HEADER])
-                if len(data) == HEADER + width * height * 2:
-                    if not began:  # the stream starts at the unit's time of its first screen
-                        shown.stdin.write(packet(b"JSTR", us // 1000, struct.pack("<I", STAGE_STREAM_VERSION)))
-                        began = True
-                    shown.stdin.write(packet(b"JSCR", us // 1000, data[12:]))
-                    frames += 1
-            if time.monotonic() - polled >= 0.05:  # the keys pressed, from the log's input lines
-                polled = time.monotonic()
-                got, pos, partial = log_keys(dev, pos, partial)
-                if began:
-                    for k in got:
-                        shown.stdin.write(k)
-                    keys += len(got)
-            shown.stdin.flush()
+            time.sleep(0.02)  # the keys pressed, from the log's input lines, 50 times a second
+            got, pos, partial = log_keys(dev, pos, partial)
+            if got and began.is_set():
+                send(b"".join(got))
+                count["keys"] += len(got)
     except (KeyboardInterrupt, BrokenPipeError):
         pass
     finally:
@@ -176,9 +200,12 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
         try:
             dev.vendor_out(STREAM_REQUEST, 0, 0, b"")
         finally:
+            time.sleep(0.25)  # the screens' thread out of its last read
             dev.close()
             end(shown)
+    frames, keys = count["frames"], count["keys"]
     if frames == 0:
         sys.exit("jimos: watch: no frame came from the unit (an image before E188?)")
-    print(f"jimos: from the unit {frames} screens, {keys} key events and turns")
+    lost = f" ({count['lost']} pieces of a frame lost)" if count["lost"] else ""
+    print(f"jimos: from the unit {frames} screens, {keys} key events and turns{lost}")
     return 0

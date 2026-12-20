@@ -75,11 +75,69 @@ static FILE *save;                    /* --save */
 static int64_t offset;                /* SDL's ticks less the stream's time: the least any packet came with */
 static int have_offset;
 
+/* The presses and releases shown here before the source said so: its own JKEY for each is not shown again (a quick
+ * tap would light the key a second time). Forgotten after ECHO_MS, if the source never says (a refused key). */
+#define ECHOES 32
+#define ECHO_MS 1000u
+static struct {
+    char name[17];
+    uint8_t action;
+    uint32_t at; /* SDL's ticks; 0 free */
+} echoes[ECHOES];
+
+static int echoed(const stage_packet *p)
+{
+    if (strcmp(p->tag, "JKEY") || p->size < 3 || p->payload[0] == STAGE_TURN) {
+        return 0;
+    }
+    const uint32_t now = SDL_GetTicks();
+    for (int i = 0; i < ECHOES; i++) {
+        if (echoes[i].at && now - echoes[i].at > ECHO_MS) {
+            echoes[i].at = 0;
+        }
+        if (echoes[i].at && echoes[i].action == p->payload[0] && strlen(echoes[i].name) == p->size - 2 &&
+            !memcmp(echoes[i].name, p->payload + 2, p->size - 2)) {
+            echoes[i].at = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint64_t shown_since; /* JIMOS_WATCH_TRACE: when a key came or was pressed here, until it is presented */
+static int tracing;
+
+/* A person's command to the source; a press or release shown at once, not when the source says it happened (a round
+ * trip through the unit and its log takes tens of ms). The source's own JKEY for it changes nothing more. A turn
+ * waits for the source: shown here too, it would turn twice. */
 static void command(const char *text)
 {
     fputs(text, stdout);
     fputc('\n', stdout);
     fflush(stdout);
+    const int down = !strncmp(text, "down ", 5), up = !strncmp(text, "up ", 3);
+    if (down || up) {
+        const char *name = text + (down ? 5 : 3);
+        uint8_t payload[2 + 16] = { down ? STAGE_DOWN : STAGE_UP, 0 };
+        const size_t n = strlen(name) < 16 ? strlen(name) : 16;
+        memcpy(payload + 2, name, n);
+        SDL_LockMutex(lock);
+        stage_packet p = { "JKEY", last_time + (SDL_GetTicks() - last_tick), (uint32_t)(2 + n), payload };
+        stage_apply(the_stage, &p);
+        for (int i = 0; i < ECHOES; i++) {
+            if (!echoes[i].at) {
+                memcpy(echoes[i].name, name, n);
+                echoes[i].name[n] = 0;
+                echoes[i].action = payload[0];
+                echoes[i].at = SDL_GetTicks() | 1u;
+                break;
+            }
+        }
+        if (tracing && !shown_since) {
+            shown_since = SDL_GetPerformanceCounter();
+        }
+        SDL_UnlockMutex(lock);
+    }
 }
 
 /* Sound into the output's queue, unless it is already SOUND_MOST_MS behind; played once SOUND_START_MS gathered. */
@@ -120,7 +178,12 @@ static int reader(void *unused)
             continue;
         }
         SDL_LockMutex(lock);
-        stage_apply(the_stage, &p);
+        if (!echoed(&p)) {
+            stage_apply(the_stage, &p);
+        }
+        if (tracing && !shown_since && !strcmp(p.tag, "JKEY")) {
+            shown_since = SDL_GetPerformanceCounter();
+        }
         last_time = p.time_ms;
         last_tick = SDL_GetTicks();
         const int64_t late = (int64_t)last_tick - p.time_ms;
@@ -233,6 +296,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "jimos-watch: --save %s: can't write it\n", save_path);
         return 1;
     }
+    tracing = getenv("JIMOS_WATCH_TRACE") != NULL;
 #ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN); /* the source gone: its stdin's end says so */
 #endif
@@ -356,6 +420,13 @@ int main(int argc, char **argv)
             SDL_RenderClear(renderer);
             SDL_RenderCopy(renderer, texture, NULL, NULL);
             SDL_RenderPresent(renderer); /* paced by the display (vsync) */
+            SDL_LockMutex(lock);
+            if (shown_since) {
+                fprintf(stderr, "jimos-watch: a key presented %.1f ms after it came\n",
+                        (double)(SDL_GetPerformanceCounter() - shown_since) * 1000.0 / SDL_GetPerformanceFrequency());
+                shown_since = 0;
+            }
+            SDL_UnlockMutex(lock);
         } else {
             SDL_Delay(10);
         }
