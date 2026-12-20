@@ -106,11 +106,18 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "jim/date.h"
@@ -141,12 +148,62 @@ static FILE *wav;
 static uint32_t wav_frames;
 static FILE *stream; /* --stream: the stage's stream (issue #107, platform/host/stage/stream.h) */
 
+/* --listen: the watches attached (`jimos watch --target sim`), each given the stream and read for commands. A watch
+ * slow to read loses whole packets past WATCH_BEHIND bytes waiting, never the simulator's time. */
+#define WATCHES 8
+#define WATCH_BEHIND (8u << 20)
+typedef struct {
+    int fd; /* -1: none */
+    uint8_t *out;
+    size_t out_len;
+    uint32_t dropped;
+} watch_client;
+static watch_client watches[WATCHES];
+static int streaming; /* a file or a watch takes the stream */
+
+static void watch_queue(watch_client *w, const uint8_t *bytes, size_t n)
+{
+    if (w->out_len + n > WATCH_BEHIND) {
+        w->dropped++;
+        return;
+    }
+    uint8_t *more = realloc(w->out, w->out_len + n);
+    if (!more) {
+        w->dropped++;
+        return;
+    }
+    w->out = more;
+    memcpy(w->out + w->out_len, bytes, n);
+    w->out_len += n;
+}
+
+static void watch_packet(watch_client *w, const char *tag, const void *payload, uint32_t size)
+{
+    uint8_t h[STAGE_PACKET_HEADER];
+    memcpy(h, tag, 4);
+    for (int i = 0; i < 4; i++) {
+        h[4 + i] = (uint8_t)(now_ms >> (8 * i));
+        h[8 + i] = (uint8_t)(size >> (8 * i));
+    }
+    if (w->out_len + sizeof h + size > WATCH_BEHIND) {
+        w->dropped++;
+        return;
+    }
+    watch_queue(w, h, sizeof h);
+    watch_queue(w, payload, size);
+}
+
 static void stream_packet(const char *tag, const void *payload, uint32_t size)
 {
     if (stream && stage_stream_write(stream, tag, now_ms, payload, size) != 0) {
         fprintf(stderr, "jimos-sim: --stream: can't write: %s\n", strerror(errno));
         fclose(stream);
         stream = NULL;
+    }
+    for (int i = 0; i < WATCHES; i++) {
+        if (watches[i].fd >= 0) {
+            watch_packet(&watches[i], tag, payload, size);
+        }
     }
 }
 #define PEAK_WINDOW 4410u
@@ -211,12 +268,15 @@ static void present(int x0, int y0, int x1, int y1)
     }
 }
 
+static uint8_t screen_sent[4 + MAX_W * MAX_H * 2]; /* the last screen streamed: a new watch is given it first */
+static uint32_t screen_sent_size;
+
 uint32_t jim_hal_present(void)
 {
     present(0, 0, screen_w, screen_h);
     shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 };
-    if (stream) { /* the screen as the unit streams it (E188): column by column, only when it changed */
-        static uint8_t sent[4 + MAX_W * MAX_H * 2], next[sizeof sent];
+    if (streaming) { /* the screen as the unit streams it (E188): column by column, only when it changed */
+        static uint8_t next[sizeof screen_sent];
         const uint32_t size = 4u + (uint32_t)(screen_w * screen_h * 2);
         next[0] = (uint8_t)screen_w;
         next[1] = (uint8_t)(screen_w >> 8);
@@ -230,10 +290,9 @@ uint32_t jim_hal_present(void)
                 *o++ = (uint8_t)(v >> 8);
             }
         }
-        static int any;
-        if (!any || memcmp(sent, next, size)) {
-            memcpy(sent, next, size);
-            any = 1;
+        if (!screen_sent_size || memcmp(screen_sent, next, size)) {
+            memcpy(screen_sent, next, size);
+            screen_sent_size = size;
             stream_packet("JSCR", next, size);
         }
     }
@@ -461,11 +520,17 @@ static void fail(const char *fmt, const char *a, const char *b)
     failures++;
 }
 
+static jmp_buf *live_recover; /* --realtime: a bad command from a watch or a person is said and skipped */
+
 static void bad_command(const char *fmt, const char *a)
 {
     fprintf(stdout, "%s:%d: ", script_name, line_number);
     fprintf(stdout, fmt, a);
     fputc('\n', stdout);
+    fflush(stdout);
+    if (live_recover) {
+        longjmp(*live_recover, 1);
+    }
     exit(2);
 }
 
@@ -579,7 +644,7 @@ static void render_audio(void)
                 wav_frames++;
             }
         }
-        if (stream) {
+        if (streaming) {
             static uint8_t pcm[JIM_OS_AUDIO_MAX * 4];
             for (uint32_t i = 0; i < n; i++) {
                 const int32_t l = left[i] >> 16, r = right[i] >> 16;
@@ -866,15 +931,21 @@ static jim_key key_named(const char *name)
             strcat(list, " ");
         }
         strcat(list, "f3 f3# g3 ... e5");
-        fprintf(stdout, "%s:%d: unknown key '%s'; keys: %s\n", script_name, line_number, name, list);
-        exit(2);
+        char text[1200];
+        snprintf(text, sizeof text, "unknown key '%%s'; keys: %s", list);
+        bad_command(text, name);
     }
     return key;
 }
 
-static void send(jim_input_kind kind, int id, int delta)
+static uint8_t held[JIM_KEY_COUNT];
+
+static void send_input(jim_input_kind kind, int id, int delta)
 {
-    if (stream) { /* every control, from a session, stdin or a watch (issue #107) */
+    if (id >= 0 && id < JIM_KEY_COUNT && kind != JIM_INPUT_TURN) {
+        held[id] = kind == JIM_INPUT_KEY_DOWN; /* a new watch is told what is held */
+    }
+    if (streaming) { /* every control, from a session, stdin or a watch (issue #107) */
         char turn_name[8];
         snprintf(turn_name, sizeof turn_name, "enc%d", id + 1);
         const char *name = kind == JIM_INPUT_TURN ? turn_name : jim_key_name((jim_key)id);
@@ -1106,13 +1177,13 @@ static void run_line(char *line)
     if (!strcmp(command, "press") && a) {
         char *ms = strtok(NULL, " \t");
         const jim_key key = key_named(a);
-        send(JIM_INPUT_KEY_DOWN, key, 0);
+        send_input(JIM_INPUT_KEY_DOWN, key, 0);
         advance(ms ? duration(ms) : 50);
-        send(JIM_INPUT_KEY_UP, key, 0);
+        send_input(JIM_INPUT_KEY_UP, key, 0);
     } else if (!strcmp(command, "down") && a) {
-        send(JIM_INPUT_KEY_DOWN, key_named(a), 0);
+        send_input(JIM_INPUT_KEY_DOWN, key_named(a), 0);
     } else if (!strcmp(command, "up") && a) {
-        send(JIM_INPUT_KEY_UP, key_named(a), 0);
+        send_input(JIM_INPUT_KEY_UP, key_named(a), 0);
     } else if (!strcmp(command, "turn") && a) {
         const jim_encoder e = jim_encoder_from_name(a);
         char *n = strtok(NULL, " \t");
@@ -1124,7 +1195,7 @@ static void run_line(char *line)
         }
         for (int left = atoi(n); left;) {
             const int step = left > 127 ? 127 : left < -127 ? -127 : left;
-            send(JIM_INPUT_TURN, e, step);
+            send_input(JIM_INPUT_TURN, e, step);
             left -= step;
         }
     } else if (!strcmp(command, "wait") && a) {
@@ -1476,9 +1547,288 @@ static void run_line(char *line)
     }
 }
 
+/* ---- --realtime (issue #107): the clock on the wall's, for a person watching ---- */
+
+/* Where commands come from: stdin (or the script), and each watch. A source's `wait` holds only its own lines, and a
+ * `press` lets its key up when its time comes, so nothing waits for anything else. */
+typedef struct {
+    int fd; /* -1: closed */
+    char line[4096];
+    size_t len;
+    uint32_t hold_until; /* its next line runs at this time */
+    jim_key release;     /* a press's key, up at hold_until; JIM_KEY_NONE */
+} live_source;
+
+static volatile sig_atomic_t live_stop;
+static const char *listen_path;
+static int listen_fd = -1;
+
+static void live_signal(int sig)
+{
+    (void)sig;
+    live_stop = 1;
+}
+
+static uint32_t wall_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)((uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u);
+}
+
+static void listen_end(void)
+{
+    if (listen_fd >= 0) {
+        close(listen_fd);
+        unlink(listen_path);
+    }
+}
+
+/* The socket a watch attaches to. Refused if a simulator already listens there; a file left by one that ended is
+ * replaced. */
+static int listen_open(const char *path)
+{
+    struct sockaddr_un a = { 0 };
+    a.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof a.sun_path) {
+        fprintf(stderr, "jimos-sim: --listen: the path is too long: %s\n", path);
+        return -1;
+    }
+    strcpy(a.sun_path, path);
+    const int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (probe >= 0 && connect(probe, (struct sockaddr *)&a, sizeof a) == 0) {
+        close(probe);
+        fprintf(stderr, "jimos-sim: a simulator is already running at %s (jimos watch --target sim attaches to it)\n",
+                path);
+        return -1;
+    }
+    if (probe >= 0) {
+        close(probe);
+    }
+    unlink(path);
+    listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (listen_fd < 0 || bind(listen_fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(listen_fd, 4) != 0) {
+        fprintf(stderr, "jimos-sim: --listen %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    fcntl(listen_fd, F_SETFL, O_NONBLOCK);
+    listen_path = path;
+    atexit(listen_end);
+    return 0;
+}
+
+/* A new watch: the stream's start, the screen as it is, and what is held, so it begins in step. */
+static void watch_attach(int fd)
+{
+    for (int i = 0; i < WATCHES; i++) {
+        if (watches[i].fd < 0) {
+            fcntl(fd, F_SETFL, O_NONBLOCK);
+            watches[i] = (watch_client){ fd, NULL, 0, 0 };
+            const uint8_t version[4] = { STAGE_STREAM_VERSION, 0, 0, 0 };
+            watch_packet(&watches[i], "JSTR", version, sizeof version);
+            if (screen_sent_size) {
+                watch_packet(&watches[i], "JSCR", screen_sent, screen_sent_size);
+            }
+            for (int k = 1; k < JIM_KEY_COUNT; k++) {
+                const char *name = jim_key_name((jim_key)k);
+                if (held[k] && *name) {
+                    uint8_t p[2 + 16] = { STAGE_DOWN, 0 };
+                    const size_t n = strlen(name);
+                    memcpy(p + 2, name, n);
+                    watch_packet(&watches[i], "JKEY", p, (uint32_t)(2 + n));
+                }
+            }
+            jim_hal_log(JIM_LOG_INFO, "sim", "a watch attached");
+            return;
+        }
+    }
+    close(fd);
+    jim_hal_log(JIM_LOG_WARN, "sim", "a watch refused: eight are attached");
+}
+
+static void watch_end(watch_client *w)
+{
+    close(w->fd);
+    free(w->out);
+    *w = (watch_client){ -1, NULL, 0, 0 };
+    jim_hal_log(JIM_LOG_INFO, "sim", "a watch detached");
+}
+
+static void watch_flush(watch_client *w)
+{
+    while (w->out_len) {
+        const ssize_t n = write(w->fd, w->out, w->out_len);
+        if (n <= 0) {
+            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                watch_end(w);
+            }
+            return;
+        }
+        memmove(w->out, w->out + n, w->out_len - (size_t)n);
+        w->out_len -= (size_t)n;
+    }
+}
+
+/* A source's lines that may run now: each run, a `wait` holding the rest, a `press` letting its key up later. */
+static void live_lines(live_source *src)
+{
+    jmp_buf recover;
+    for (;;) {
+        if ((int32_t)(now_ms - src->hold_until) < 0) {
+            return;
+        }
+        if (src->release != JIM_KEY_NONE) {
+            send_input(JIM_INPUT_KEY_UP, src->release, 0);
+            src->release = JIM_KEY_NONE;
+        }
+        char *nl = memchr(src->line, '\n', src->len);
+        if (!nl) {
+            return;
+        }
+        char text[sizeof src->line];
+        const size_t n = (size_t)(nl - src->line);
+        memcpy(text, src->line, n);
+        text[n] = 0;
+        memmove(src->line, nl + 1, src->len - n - 1);
+        src->len -= n + 1;
+        line_number++;
+        char words[sizeof text], *command, *a, *b;
+        memcpy(words, text, n + 1);
+        command = strtok(words, " \t\r");
+        a = command ? strtok(NULL, " \t\r") : NULL;
+        b = a ? strtok(NULL, " \t\r") : NULL;
+        live_recover = &recover;
+        if (setjmp(recover) == 0) {
+            if (command && !strcmp(command, "wait") && a) {
+                src->hold_until = now_ms + duration(a);
+            } else if (command && !strcmp(command, "press") && a) {
+                const jim_key key = key_named(a);
+                send_input(JIM_INPUT_KEY_DOWN, key, 0);
+                src->release = key;
+                src->hold_until = now_ms + (b ? duration(b) : 50);
+            } else if (command && !strcmp(command, "quit")) {
+                live_stop = 1;
+            } else {
+                run_line(text);
+            }
+        }
+        live_recover = NULL;
+        fflush(stdout);
+    }
+}
+
+/* Reads what came; 0 at its end. */
+static int live_read(live_source *src)
+{
+    if (src->len == sizeof src->line) { /* a line longer than the buffer: dropped */
+        src->len = 0;
+    }
+    const ssize_t n = read(src->fd, src->line + src->len, sizeof src->line - src->len);
+    if (n > 0) {
+        src->len += (size_t)n;
+        return 1;
+    }
+    return n < 0 && (errno == EAGAIN || errno == EINTR);
+}
+
+static int live(FILE *in)
+{
+    signal(SIGINT, live_signal);
+    signal(SIGTERM, live_signal);
+    signal(SIGPIPE, SIG_IGN);
+    live_source sources[1 + WATCHES];
+    for (int i = 0; i < 1 + WATCHES; i++) {
+        sources[i] = (live_source){ -1, "", 0, 0, JIM_KEY_NONE };
+    }
+    sources[0].fd = fileno(in);
+    const uint32_t start = wall_ms() - now_ms;
+    uint32_t late = 0, late_said = 0;
+    while (!live_stop) {
+        for (int i = 0; i < 1 + WATCHES; i++) {
+            if (sources[i].fd >= 0 || sources[i].len) {
+                live_lines(&sources[i]);
+            }
+        }
+        const uint32_t wall = wall_ms() - start;
+        if ((int32_t)(wall - now_ms) > 0) {
+            if (wall - now_ms > 2 * FRAME_MS) {
+                late++;
+            }
+            advance(wall - now_ms);
+        }
+        if (late != late_said && now_ms - late_said > 5000u) { /* said now and then, not every frame */
+            char text[80];
+            snprintf(text, sizeof text, "late: %u frames behind the wall's clock so far", (unsigned)late);
+            jim_hal_log(JIM_LOG_WARN, "sim", text);
+            late_said = late;
+        }
+        for (int i = 0; i < WATCHES; i++) {
+            if (watches[i].fd >= 0) {
+                watch_flush(&watches[i]);
+            }
+            if (watches[i].fd < 0 && sources[1 + i].fd >= 0) {
+                sources[1 + i] = (live_source){ -1, "", 0, 0, JIM_KEY_NONE };
+            }
+        }
+        /* until the next frame, or what comes */
+        struct pollfd fds[2 + WATCHES * 2];
+        int n = 0, from[2 + WATCHES * 2];
+        if (sources[0].fd >= 0) {
+            fds[n] = (struct pollfd){ sources[0].fd, POLLIN, 0 };
+            from[n++] = 0;
+        }
+        if (listen_fd >= 0) {
+            fds[n] = (struct pollfd){ listen_fd, POLLIN, 0 };
+            from[n++] = -1;
+        }
+        for (int i = 0; i < WATCHES; i++) {
+            if (watches[i].fd >= 0) {
+                fds[n] = (struct pollfd){ watches[i].fd, (short)(POLLIN | (watches[i].out_len ? POLLOUT : 0)), 0 };
+                from[n++] = 1 + i;
+            }
+        }
+        const uint32_t now_wall = wall_ms() - start, next = now_ms + FRAME_MS;
+        const int wait = (int32_t)(next - now_wall) > 0 ? (int)(next - now_wall) : 0;
+        if (poll(fds, (nfds_t)n, wait) <= 0) {
+            continue;
+        }
+        for (int k = 0; k < n; k++) {
+            if (!fds[k].revents) {
+                continue;
+            }
+            if (from[k] < 0) {
+                const int fd = accept(listen_fd, NULL, NULL);
+                if (fd >= 0) {
+                    watch_attach(fd);
+                    for (int i = 0; i < WATCHES; i++) {
+                        if (watches[i].fd == fd) {
+                            sources[1 + i] = (live_source){ fd, "", 0, now_ms, JIM_KEY_NONE };
+                        }
+                    }
+                }
+            } else if (fds[k].revents & (POLLIN | POLLHUP | POLLERR)) {
+                live_source *src = &sources[from[k]];
+                if (src->fd >= 0 && !live_read(src)) {
+                    if (from[k] == 0) {
+                        src->fd = -1; /* stdin ended: the simulator runs on, for its watches */
+                    } else if (watches[from[k] - 1].fd >= 0) {
+                        watch_end(&watches[from[k] - 1]);
+                        src->fd = -1;
+                    }
+                }
+            }
+        }
+    }
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *script = NULL, *store_dir = NULL, *seed_name = NULL;
+    int realtime = 0;
+    for (int i = 0; i < WATCHES; i++) {
+        watches[i].fd = -1;
+    }
     update_goldens = getenv("JIMOS_UPDATE_GOLDENS") && !strcmp(getenv("JIMOS_UPDATE_GOLDENS"), "1");
     {
         const char *slash = strrchr(argv[0], '/');
@@ -1507,7 +1857,15 @@ int main(int argc, char **argv)
                 return 2;
             }
             const uint8_t version[4] = { STAGE_STREAM_VERSION, 0, 0, 0 };
+            streaming = 1;
             stream_packet("JSTR", version, sizeof version);
+        } else if (!strcmp(argv[i], "--realtime")) {
+            realtime = 1;
+        } else if (!strcmp(argv[i], "--listen") && i + 1 < argc) {
+            if (listen_open(argv[++i]) != 0) {
+                return 2;
+            }
+            streaming = 1;
         } else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             if (load_input(argv[++i]) != 0) {
                 fprintf(stderr, "jimos-sim: --input needs a 16-bit 44.1 kHz WAV: %s\n", argv[i]);
@@ -1610,6 +1968,20 @@ int main(int argc, char **argv)
     jim_os_module_start_now(); /* the store is ready at once: seeded and read before the first frame */
     jim_os_start(screen_w, screen_h, safe, now_ms);
     watch_modules(); /* what the watched folder holds already is there for the session's first command (E322) */
+    if (realtime) { /* the rest of the script, or stdin, as a live source (issue #107) */
+        if (in != stdin) {
+            fflush(in);
+        }
+        const int done = live(in);
+        if (stream) {
+            fclose(stream);
+        }
+        if (wav) {
+            wav_header(wav, wav_frames);
+            fclose(wav);
+        }
+        return done;
+    }
     while (fgets(line, sizeof line, in)) {
         line_number++;
         run_line(line);

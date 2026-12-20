@@ -13,14 +13,16 @@ usage:
   jimos bootstrap [--clean]                build the Blackfin toolchain into .cache/toolchain
                                            (tools/bootstrap-toolchain.sh; finished steps are skipped)
 
-  jimos sim [--record OUT.mp4 [--frameless]] [--do "CMDS"] [jimos-sim options]
-                                           the simulator, its commands from --do or stdin (or --script FILE). It,
-                                           ui and screenshot load the modules `jimos module push --target sim` put
-                                           in build/host/sim-modules (`jimos test` never does). --record: a video
-                                           of the session, the screen in the website's drawing of the unit, the
-                                           keys lit as pressed, the sound; on the simulator's virtual clock, so it
-                                           is quick and the same every time (needs ffmpeg). --frameless: the
-                                           screen alone at 4x
+  jimos sim [--watch] [--record OUT.mp4] [--frameless] [--do "CMDS"] [jimos-sim options]
+                                           the simulator. It, ui and screenshot load the modules `jimos module
+                                           push --target sim` put in build/host/sim-modules (`jimos test` never
+                                           does). At a terminal, with no --do: in real time, its commands typed,
+                                           `jimos watch --target sim` attaching a window. --watch: that, with a
+                                           window (SDL2; closing it ends the simulator). --record without
+                                           --watch: the session of --do or stdin as a video, on the simulator's
+                                           virtual clock, so it is quick and the same every time (needs ffmpeg).
+                                           Otherwise the commands from --do or stdin (or --script FILE), on the
+                                           virtual clock. --frameless: the screen alone at 4x
   jimos ui [--do "CMDS"]                   what is on screen as JSON, after the commands
   jimos screenshot OUT.png [--bezel] [--do "CMDS"]
                                            the screen as a PNG, after the commands; --bezel dims what the
@@ -28,16 +30,15 @@ usage:
   jimos screenshot OUT.png --target device
                                            what a running jimos-os image shows (E64, vendor request 7; reads
                                            only), about 1,600 requests
-  jimos watch [--scale N] [--no-sound | --no-screen]
-                                           the unit live on this Mac (macOS): its screen in a window as it
-                                           streams (E190, 42 a second), its USB sound on the Mac's output; until
-                                           Ctrl-C or the window closes. --no-screen: the sound alone, the unit
-                                           asked for no screen stream
-  jimos watch --record OUT.mp4 [--for SECONDS] [--frameless] [--do "CMDS"]
-                                           the unit as it plays, as a video (macOS): its screen streamed (E188)
-                                           in the website's drawing of the unit, the keys pressed and the
-                                           encoders turned (its log), its USB sound; until Ctrl-C without --for;
-                                           --do: input events meanwhile. --frameless: the screen alone at 4x
+  jimos watch [--target device|sim] [--record OUT.mp4] [--for SECONDS] [--frameless]
+              [--no-sound | --no-screen] [--do "CMDS"] [--keys]
+                                           the unit (or a running `jimos sim`) live in a window (SDL2): its
+                                           screen in the website's drawing of the unit, the keys lit as pressed,
+                                           its sound played; a click, the wheel or the computer's keys (--keys
+                                           lists them) play it. Until Ctrl-C, the window closes or --for passes.
+                                           --no-screen: the sound alone (the unit asked for no screen stream).
+                                           --record: kept as a video too (needs ffmpeg; the unit's: no window,
+                                           macOS); --do: commands meanwhile. --frameless: the screen alone
   jimos test [--update-goldens] [NAME...]  the core's simulator sessions, tests/ui (all, or the NAMEd ones)
                                            A module's sessions are in its folder: jimos module test DIR
   jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
@@ -153,6 +154,8 @@ SIM = ROOT / "host" / "sim" / "jimos-sim" if IN_SDK else \
     ROOT / "build" / "host" / "platform" / "sim" / ("jimos-sim.exe" if os.name == "nt" else "jimos-sim")
 STAGE = ROOT / "host" / "sim" / "jimos-stage" if IN_SDK else \
     ROOT / "build" / "host" / "platform" / "host" / "stage" / ("jimos-stage.exe" if os.name == "nt" else "jimos-stage")
+WATCH_WINDOW = ROOT / "host" / "sim" / "jimos-watch" if IN_SDK else \
+    ROOT / "build" / "host" / "platform" / "host" / "stage" / ("jimos-watch.exe" if os.name == "nt" else "jimos-watch")
 SESSIONS = ROOT / "tests" / "ui"
 
 
@@ -162,6 +165,19 @@ def build() -> None:
     if not (ROOT / "build" / "host" / "CMakeCache.txt").exists():
         run_quiet(["cmake", "--preset", "host"])
     run_quiet(["cmake", "--build", "--preset", "host", "--target", "jimos-sim", "jimos-stage"])
+
+
+def build_window() -> None:
+    """jimos-watch, the window: built when SDL2 is found (platform/host/stage/CMakeLists.txt); looked for again, in
+    case it was installed since."""
+    if IN_SDK:
+        return
+    build()
+    target = ["cmake", "--build", "--preset", "host", "--target", "jimos-watch"]
+    if subprocess.run(target, cwd=ROOT, capture_output=True).returncode != 0:
+        run_quiet(["cmake", "--preset", "host"])
+        if subprocess.run(target, cwd=ROOT, capture_output=True).returncode != 0:
+            sys.exit(tool("stage_window").SDL_HINT)
 
 
 def usage(text: str) -> None:
@@ -912,24 +928,64 @@ def clock(args: list[str]) -> int:
     return 0
 
 
+SIM_HOME = ROOT if IN_SDK else ROOT / "build" / "host"  # where `jimos sim` listens for a watch: SIM_HOME/sim.sock
+
+
+def take_flag(args: list[str], name: str) -> tuple[bool, list[str]]:
+    return name in args, [a for a in args if a != name]
+
+
+def take_value(args: list[str], name: str) -> tuple[str, list[str]]:
+    value = option(args, name, "")
+    if name in args:
+        i = args.index(name)
+        args = args[:i] + args[i + 2:]
+    return value, args
+
+
+def video_out(out: str) -> Path:
+    if not out.endswith((".mp4", ".mov", ".mkv")):
+        usage(f"jimos: --record OUT.mp4: a video file, not '{out}'")
+    return Path(out).resolve()
+
+
+def window_flags(frameless: bool, no_sound: bool, no_screen: bool) -> list[str]:
+    if no_sound and no_screen:
+        usage("jimos: --no-sound and --no-screen: nothing would be left to watch")
+    return (["--frameless"] if frameless else []) + (["--no-sound"] if no_sound else []) + \
+        (["--no-screen"] if no_screen else [])
+
+
 def sim(args: list[str]) -> int:
-    """jimos sim [--record OUT.mp4 [--frameless]] [--do "CMDS"] [jimos-sim options]: the simulator, its commands from
-    --do or stdin. --record: the session as a video (issue #107), on the simulator's virtual clock, so it is made as
-    fast as the simulator runs and the same every time; the stream (--stream) drawn by jimos-stage."""
+    """jimos sim [--watch] [--record OUT.mp4 [--frameless]] [--do "CMDS"] [jimos-sim options] (issue #107).
+    Typed at a terminal, with no --do: in real time, listening for `jimos watch --target sim`. --watch: that, with a
+    window attached; closing it ends the simulator. --record without --watch: the session as a video on the
+    simulator's virtual clock, as fast as it runs and the same every time. Otherwise the commands from --do or stdin,
+    on the virtual clock."""
     commands, rest = take_do(args)
-    out = option(rest, "--record", "")
-    frameless = "--frameless" in rest
-    rest = [a for a in rest if a != "--frameless"]
-    if "--record" in rest:
-        i = rest.index("--record")
-        rest = rest[:i] + rest[i + 2:]
-    elif frameless:
-        usage("jimos: sim: --frameless goes with --record OUT.mp4")
-    if out and not out.endswith((".mp4", ".mov", ".mkv")):
-        usage(f"jimos: sim --record OUT.mp4: a video file, not '{out}'")
+    out, rest = take_value(rest, "--record")
+    frameless, rest = take_flag(rest, "--frameless")
+    watching, rest = take_flag(rest, "--watch")
+    if frameless and not (out or watching):
+        usage("jimos: sim: --frameless goes with --record OUT.mp4 or --watch")
+    record = video_out(out) if out else None
     command = [str(SIM)] + ([] if "--modules" in rest else WATCH) + rest
     script = "\n".join(c.strip() for c in commands.split(";")) + "\n" if commands else None
-    if not out:
+    windows = tool("stage_window")
+    if watching:
+        build_window()
+        with tempfile.TemporaryDirectory(prefix="jimos-sim-") as tmp:
+            stream = Path(tmp) / "sim.jstr" if record else None
+            done = windows.run_sim(command, windows.socket_path(SIM_HOME), WATCH_WINDOW,
+                                   window_flags(frameless, False, False), commands, stream)
+            if done or not record:
+                return done
+            return tool("stage_video").video(STAGE, stream, record, frameless)
+    if not record and not script and sys.stdin.isatty() and "--realtime" not in rest:
+        path = windows.socket_path(SIM_HOME)
+        print("jimos: the simulator in real time; `jimos watch --target sim` shows it, `quit` ends it", flush=True)
+        return subprocess.run(command + ["--realtime", "--listen", str(path)]).returncode
+    if not record:
         return subprocess.run(command, input=script, text=True).returncode
     with tempfile.TemporaryDirectory(prefix="jimos-sim-") as tmp:
         stream = Path(tmp) / "sim.jstr"
@@ -938,32 +994,55 @@ def sim(args: list[str]) -> int:
                               input=(script + "wait 500ms\n") if script else None, text=True, cwd=os.getcwd())
         if done.returncode != 0:
             return done.returncode
-        return tool("stage_video").video(STAGE, stream, Path(out).resolve(), frameless)
+        return tool("stage_video").video(STAGE, stream, record, frameless)
+
+
+WATCH_USAGE = ('jimos watch [--target device|sim] [--record OUT.mp4] [--for SECONDS] [--frameless] '
+               '[--no-sound | --no-screen] [--do "CMDS"] [--keys]')
 
 
 def watch(args: list[str]) -> int:
-    """jimos watch: the unit live (a window, its sound), or recorded (--record) in the stage's drawing (issue #107)."""
+    """jimos watch: the unit (or, --target sim, a running simulator) live in a window in the stage's drawing, its
+    sound played, the window's keys and clicks sent back to it; --record: kept as a video (issue #107)."""
     commands, rest = take_do(args)
-    if option(rest, "--target", "device") != "device":
-        usage("jimos: watch --target sim: not yet (issue #107); jimos sim --record OUT.mp4 --do \"CMDS\" records one")
-    out = option(rest, "--record", "")
-    if out:
-        seconds = float(option(rest, "--for", "0")) or None  # none: until Ctrl-C
-        known = {"--record", "--for", "--target", "--frameless"}
-        values = {out, option(rest, "--for", ""), option(rest, "--target", "")}
-        if [a for a in rest if a not in known and a not in values]:
-            usage('jimos: watch --record OUT.mp4 [--for SECONDS] [--frameless] [--do "CMDS"] (no --for: until Ctrl-C)')
+    target, rest = take_value(rest, "--target")
+    out, rest = take_value(rest, "--record")
+    seconds, rest = take_value(rest, "--for")
+    frameless, rest = take_flag(rest, "--frameless")
+    no_sound, rest = take_flag(rest, "--no-sound")
+    no_screen, rest = take_flag(rest, "--no-screen")
+    keys, rest = take_flag(rest, "--keys")
+    if rest or (target or "device") not in ("device", "sim"):
+        usage(WATCH_USAGE)
+    try:
+        limit = float(seconds) if seconds else None
+    except ValueError:
+        usage(WATCH_USAGE)
+    record = video_out(out) if out else None
+    if keys:
+        build_window()
+        return subprocess.run([str(WATCH_WINDOW), "--keys"]).returncode
+    if target == "sim":
+        build_window()
+        windows = tool("stage_window")
+        path = windows.socket_path(SIM_HOME)
+        sock = windows.connect(path)
+        if sock is None:
+            sys.exit("jimos: watch --target sim: no simulator is running (`jimos sim` starts one; "
+                     "`jimos sim --watch` starts one with a window)")
+        flags = window_flags(frameless, no_sound, no_screen)
+        with tempfile.TemporaryDirectory(prefix="jimos-watch-") as tmp:
+            stream = Path(tmp) / "sim.jstr" if record else None
+            windows.attach(sock, WATCH_WINDOW, flags, commands, stream, limit)
+            return tool("stage_video").video(STAGE, stream, record, frameless) if record else 0
+    if record:
+        if no_sound or no_screen:
+            usage("jimos: watch --record: the sound and the screen are both recorded")
         if not STAGE.exists() or not IN_SDK:
             build()
-        return tool("device_stream").record(Path(out).resolve(), seconds, commands, STAGE,
-                                            frameless="--frameless" in rest)
-    scale = int(option(rest, "--scale", "4"))
-    flags = {a for a in rest if a.startswith("--")} - {"--scale", "--no-sound", "--no-screen", "--target"}
-    both = "--no-sound" in rest and "--no-screen" in rest
-    if scale < 1 or flags or both or commands or set(positional(rest)) - {option(rest, "--scale", "")}:
-        usage("jimos: watch [--scale N] [--no-sound | --no-screen] | watch --record OUT.mp4 [--for SECONDS] "
-              "[--frameless] [--do \"CMDS\"]")
-    return tool("device_watch").watch(scale, sound="--no-sound" not in rest, screen="--no-screen" not in rest)
+        return tool("device_stream").record(record, limit, commands, STAGE, frameless=frameless)
+    build_window()
+    return tool("device_watch").watch(WATCH_WINDOW, window_flags(frameless, no_sound, no_screen), commands, limit)
 
 
 def main(argv: list[str]) -> int:

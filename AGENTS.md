@@ -186,6 +186,7 @@ Good to know before you write one (docs/modules.md has the rest):
 ./jimos ui --do "press drum; turn enc1 5"           # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"         # the screen as a PNG: look at it
 ./jimos sim --record out.mp4 --do "down c4; wait 1s; up c4"   # a video with the sound, the unit drawn
+./jimos sim --watch                                 # the simulator in real time in a window, for a person (SDL2)
 ./jimos sdk check --all                             # every module built and tested with the SDK alone (~30 s)
 ./jimos perf sim --only core                        # the core's cycle benchmark; perf diff A B
 python3 -I tools/audio_stats.py out.wav             # levels, clipping, DC, stereo, brightness
@@ -198,6 +199,7 @@ With the unit (set `JIMOS_AGENT`; one holder at a time):
 ./jimos run build/bfin-sim/platform/op1/jimos-os.ldr    # build, safety check, package check, run from RAM
 ./jimos log --target device --for 20                # the unit's log (--once: what's there now)
 ./jimos do "down c4; wait 500; up c4"               # input events over USB
+./jimos watch [--record out.mp4 --for 10]           # the unit live in a window (SDL2), played from it; or a video
 ./jimos screenshot out.png --target device          # what the unit shows
 ./jimos crash --target device                       # the last crash, decoded
 ./jimos perf capture run.json                       # the unit's meters as a run

@@ -241,6 +241,11 @@ if(JIM_TARGET STREQUAL "host")
     add_test(NAME stage COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/stage/test_stage.py $<TARGET_FILE:jimos-sim>
              $<TARGET_FILE:jimos-stage>)
     set_tests_properties(stage PROPERTIES LABELS ui TIMEOUT 120)
+    if(NOT WIN32) # the simulator in real time, a watch attached through its socket (a Unix socket)
+        add_test(NAME stage_live COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/stage/test_live.py
+                 $<TARGET_FILE:jimos-sim>)
+        set_tests_properties(stage_live PROPERTIES LABELS ui TIMEOUT 60)
+    endif()
 endif()
 
 # ADR 0020's module SDK (E241, E321): `jimos module new` for every type an author writes, each in a folder outside the

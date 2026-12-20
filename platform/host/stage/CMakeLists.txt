@@ -13,3 +13,14 @@ endif()
 add_executable(jimos-stage stage_main.c ${PROJECT_SOURCE_DIR}/platform/sim/png.c)
 target_include_directories(jimos-stage PRIVATE ${PROJECT_SOURCE_DIR}/platform/sim)
 target_link_libraries(jimos-stage PRIVATE jim_stage)
+
+# jimos-watch: the stage in a window, live, with its sound and the keys, mouse and wheel sent back (SDL2: macOS, Linux,
+# Windows). Built when SDL2 is installed (brew install sdl2, the libsdl2-dev package); without it, `jimos watch` says
+# so and the rest builds as before.
+find_package(SDL2 CONFIG QUIET)
+if(SDL2_FOUND)
+  add_executable(jimos-watch watch_main.c)
+  target_link_libraries(jimos-watch PRIVATE jim_stage SDL2::SDL2)
+else()
+  message(STATUS "SDL2 not found: jimos-watch (the window of jimos watch) is not built")
+endif()

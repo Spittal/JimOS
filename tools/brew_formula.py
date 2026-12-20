@@ -57,6 +57,7 @@ class Jimos < Formula
   on_linux do
 {linux}  end
 
+  depends_on "sdl2"  # the window: `jimos watch`, `jimos sim --watch`
   uses_from_macos "python"
 
   def install

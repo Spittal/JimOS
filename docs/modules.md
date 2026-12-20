@@ -129,14 +129,18 @@ jimos module test hum   # its tests, on this computer: "test_hum.c: passed"
 jimos module push hum                 # built as a host library, into the simulator's folder
 jimos ui --do "instrument synth hum; down c4; wait 300ms"   # the log, then the screen as JSON
 jimos screenshot hum.png --do "instrument synth hum; press synth"   # its page: look at it
+jimos sim --watch --do "instrument synth hum; press synth"   # a window: play it with the mouse or the keyboard
 jimos sim --record hum.mp4 --do "instrument synth hum; down c4; wait 1s; up c4"   # needs ffmpeg
 jimos module remove com.example.hum   # out of that folder again
 ```
 
 - The log says `loaded com.example.hum (sim), isolated`, then your line: `com.example.hum: hello from hum`.
-- `jimos sim` (commands on stdin; its usage is in `platform/sim/main.c`) watches the same folder while it
-  runs: push again and the new build replaces the old at once.
-- In a checkout the same are `./jimos module push ~/hum --target sim`, `./jimos ui`, `screenshot`, `record`, `sim`.
+- `jimos sim --watch` is the simulator in real time in a window (SDL2: `brew install sdl2`, or `libsdl2-dev`), the
+  unit drawn around its screen. A click holds a key, the wheel turns an encoder, and the computer's keys play it
+  (`jimos watch --keys` lists them). It watches the same folder while it runs: push again and the new build
+  replaces the old at once, sound and all. `jimos sim` alone, at a terminal, runs it in real time with commands
+  typed (its usage is in `platform/sim/main.c`), and `jimos watch --target sim` attaches a window to it.
+- In a checkout the same are `./jimos module push ~/hum --target sim`, `./jimos ui`, `screenshot`, `sim`.
 - `instrument synth NAME` (or `drum`; a name or an id) is the simulator's shortcut for an instrument. Any other
   type is chosen as its owner chooses it, with the keys in the table: an effect with
   `--do "press synth; down shift; press t3; up shift; press enc4; turn enc4 40; press enc4"`.

@@ -48,7 +48,7 @@ From nothing to a module playing on your OP-1: install the SDK, make a module, h
 
 ## Hear it
 
-- In the simulator: `jimos module push NAME`, then `jimos screenshot`, `jimos sim --record`.
+- In the simulator: `jimos module push NAME`, then `jimos sim --watch` (a window to play it in), `jimos screenshot`, `jimos sim --record`.
 - On the unit: `jimos module push NAME --target device`. Where it shows up (synth mode, shift + T1).
 
 ## Change the sound

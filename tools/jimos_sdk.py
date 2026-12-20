@@ -110,7 +110,7 @@ TOOLS = ["mkjmod.py", "mkseed.py", "check_stack.py", "check_modules.py", "jimos_
          # the simulator's and the unit's commands (`jimos ui|screenshot|sim|watch|log|do`, push, install
          # and remove --target device): JimOS's own, run from the SDK
          "jimos.py", "jimos_module_loader.py", "op1_usb.py", "device_lock.py", "device_stream.py", "device_watch.py",
-         "stage_video.py", "screen_stream.py", "macos/usb_record.swift", "macos/usb_watch.swift"]
+         "stage_video.py", "stage_window.py", "screen_stream.py", "macos/usb_record.swift"]
 # The SDK's test support (tests/support): what a module's test may include, each building against the SDK's headers
 # and libraries alone. Not here, the core's own: reference.h (the fixed-point sweeps' 64-bit reference), nand_ram
 # (the storage tests' NAND), hal_none.c (a library: libjim_hal_none), test_io_sim.c (the Blackfin simulator's output).
@@ -131,7 +131,8 @@ README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
   bin/jimos module build DIR           DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos module test DIR            its tests/test_*.c on this computer, then its sessions (tests/ui/*.jss) in the
                                        simulator against their goldens (tests/ui/golden/; --update-goldens writes them)
-  bin/jimos module push DIR            into the simulator's folder; then ui, screenshot, record (ffmpeg), sim
+  bin/jimos module push DIR            into the simulator's folder; then sim --watch (a window, SDL2), ui,
+                                       screenshot, sim --record (ffmpeg)
   bin/jimos module push|install DIR --target device, log, do, screenshot --target device: the unit (libusb)
   bin/jimos login, publish DIR         the module registry, jimos.biz: this computer approved, then the module
 
@@ -238,6 +239,9 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
         say("building what it holds (the host libraries, the simulator, the image it measures stacks against)")
         build(preset, [*HOST_LIBS, "jimos-sim", "jimos-stage", "jim_sim_seed", "jim_test_seeds"])
         build("bfin-sim", ["jimos-os-empty"])
+        # the window (`jimos watch`, `sim --watch`): built where SDL2 is found, else the SDK goes without it
+        subprocess.run(["cmake", "--build", "--preset", preset, "--target", "jimos-watch"], cwd=ROOT,
+                       capture_output=True)
     if out.exists():
         shutil.rmtree(out)
     for base, names in HEADERS.items():
@@ -262,6 +266,8 @@ def export(out: Path, host_only: bool = False, host: Path = HOST, preset: str = 
     (out / "host/sim/jmod").mkdir(parents=True)
     shutil.copy2(host / SIM / "jimos-sim", out / "host/sim/jimos-sim")
     shutil.copy2(host / STAGE / "jimos-stage", out / "host/sim/jimos-stage")  # `sim --record`, `watch --record`
+    if (host / STAGE / "jimos-watch").exists():  # the window: `watch`, `sim --watch` (SDL2, the formula's dependency)
+        shutil.copy2(host / STAGE / "jimos-watch", out / "host/sim/jimos-watch")
     shutil.copyfile(host / SIM / "seed.bin", out / "host/sim/seed.bin")
     for jmod in sorted((host / SIM / "jmod").glob("*.jmod")):
         shutil.copyfile(jmod, out / "host/sim/jmod" / jmod.name)

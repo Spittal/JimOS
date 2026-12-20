@@ -53,14 +53,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential ninja-build zlib1g-dev m4 xz-utils bzip2
+          sudo apt-get install -y --no-install-recommends build-essential ninja-build zlib1g-dev m4 xz-utils bzip2 libsdl2-dev
           cmake --version | head -1
           python3 --version
 
       - name: prerequisites (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ninja || true
+          brew install ninja sdl2 || true
           cmake --version | head -1
 
       - name: the toolchain, from the cache
