@@ -3,7 +3,7 @@
 Every JimOS screen speaks one language, whether the core draws it or a module does. This page collects that language
 in one place. Until now it lived in the UI kit's plan ([issue #30](https://github.com/Spittal/JimOS/issues/30)),
 the comments in `jim/ui.h` and the commit log. [docs/drawing.md](drawing.md) covers what pictures look like and what
-makes them fast. This page covers how a screen
+makes them fast. [The widget gallery](ui-gallery.md) shows each widget. This page covers how a screen
 *behaves*: what the colours, clicks, keys and words mean.
 
 The conventions take their cues from the OP-1's own workflow (the owner, 2026-12-03: read the OP-1 guide first).

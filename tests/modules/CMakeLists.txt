@@ -41,6 +41,7 @@ set(JIM_TEST_MODULES
     "disc2|disc|recorder||test.disc2|disc 2|"
     "count|count|utility||test.count|count|"
     "card|card|utility||test.card|card|"
+    "gallery|gallery|utility||test.gallery|gallery|"   # the UI kit's widgets, a page each (tests/ui/gallery.jss)
     "desk|desk|mixer|tracks|test.desk|desk|"
     "desk2|desk|mixer|tracks|test.desk2|desk 2|"
     "tick|tick|clock|transport|test.tick|tick|"

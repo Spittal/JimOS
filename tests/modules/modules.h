@@ -23,6 +23,7 @@ extern const jim_module jim_test_trim;   /* master: a level */
 extern const jim_module jim_test_feed;   /* input: the platform's input, routed and passed on */
 extern const jim_module jim_test_count;  /* utility on the kit's blocks: counts detents */
 extern const jim_module jim_test_card;   /* utility with its own draw() */
+extern const jim_module jim_test_gallery; /* utility: the UI kit's widgets, a page each (simulator only) */
 extern const jim_module jim_test_style;  /* expression page (the synth's; TEST_DRUM: the drum's) */
 extern const jim_module jim_test_reel;   /* tape: four silent tracks, the live sound passed on */
 extern const jim_module jim_test_desk;   /* mixer: the tracks and the live sound summed */

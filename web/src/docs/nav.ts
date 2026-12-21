@@ -23,6 +23,7 @@ export const NAV: NavSection[] = [
       { id: "modules", label: "WRITING A MODULE" },
       { id: "drawing", label: "DRAWING A SCREEN" },
       { id: "ui-guidelines", label: "UI GUIDELINES" },
+      { id: "ui-gallery", label: "WIDGET GALLERY" },
     ],
   },
   {
