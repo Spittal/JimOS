@@ -735,6 +735,67 @@ JIM_COLD int jim_sounds_current(jim_unit channel)
     return channel == JIM_UNIT_DRUM || channel == JIM_UNIT_SYNTH ? current_slot[index_of(channel)] : 0;
 }
 
+/* "MMDD HHMM" from the clock, or "" when it was never set (the date then means nothing). */
+JIM_COLD static void dated_name(char *out)
+{
+    jim_hal_datetime now;
+    out[0] = 0;
+    if (jim_hal_clock(&now) != 0 || !now.set) {
+        return;
+    }
+    const uint8_t parts[4] = { now.month, now.day, now.hour, now.minute };
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (i == 2) {
+            out[n++] = ' ';
+        }
+        out[n++] = (char)('0' + parts[i] / 10u % 10u);
+        out[n++] = (char)('0' + parts[i] % 10u);
+    }
+    out[n] = 0;
+}
+
+JIM_COLD int jim_sounds_save(jim_unit channel, char out[JIM_NAME_MAX + 1u])
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || b.open) {
+        return -1; /* the browser's sound is the browser's to save */
+    }
+    ensure_ready(channel);
+    const jim_unit keep = b.channel;
+    b.channel = channel;
+    int r = -1;
+    const jim_module *m = jim_os_slot_module(channel, 0);
+    char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u], dated[JIM_NAME_MAX + 1u];
+    if (m && jim_sound_capture(channel, &loading) == 0) {
+        dir_of(m, dir);
+        dated_name(dated);
+        if ((dated[0] ? typed_name(dir, dated, loading.name) : free_name(m, dir, loading.name)) != 0) {
+            jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
+        } else {
+            for (char *p = loading.name; *p; p++) { /* in capitals, as a name typed is (E363) */
+                *p = *p >= 'a' && *p <= 'z' ? (char)(*p - 'a' + 'A') : *p;
+            }
+            const int32_t n = jim_sound_encode(&loading, file, sizeof file);
+            file_of(loading.name, f);
+            if (n < 0 || jim_store_write(dir, f, file, (uint32_t)n) != 0) {
+                jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be saved");
+            } else {
+                origin *o = &came_from[index_of(channel)];
+                o->module = m;
+                o->user = 1;
+                jim_str_copy(o->name, (int)sizeof o->name, loading.name);
+                jim_str_copy(out, (int)JIM_NAME_MAX + 1, loading.name);
+                b.users_of = 0; /* the browser reads its list anew */
+                generation++;
+                say("saved ", loading.name, 0);
+                r = 0;
+            }
+        }
+    }
+    b.channel = keep;
+    return r;
+}
+
 /* ---- the browser ---- */
 
 JIM_COLD void jim_browser_open(jim_unit channel)

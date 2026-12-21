@@ -62,6 +62,7 @@ static void switch_mode(int mode);
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
 #define SETTINGS 5 /* rows on the settings page */
+#define SOUND_SAVE_MS 5000u /* a number key held this long saves its sound (the guide v2.2, 5.8: "five seconds") */
 #define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or a module that sends (issue #124) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
 #define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
@@ -81,6 +82,8 @@ static struct {
     uint8_t scene_held;              /* the scene whose T key is held with shift (1-4), or 0 */
     uint8_t scene_edited;            /* a number key pressed while held */
     uint32_t scene_at;               /* ms: when its T key went down */
+    uint8_t sound_held;              /* 1 + the number key held to save its sound (the guide, 5.8), or 0 */
+    uint32_t sound_held_at;          /* ms: when it went down */
     int page[MODE_COUNT];           /* PAGE_SOURCE (T1), PAGE_EFFECTS (T3) or PAGE_MODS (T4) (ADR 0008) */
     int view;                       /* E100: VIEW_PAGE, or the page's list, the ones to add, the delete pop-up */
     uint8_t shown[STACKS][JIM_UNITS]; /* the effect T3 shows, the modulator T4 shows: the last one shown (0..) */
@@ -3467,9 +3470,17 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* Sounds 1-8 (ADR 0009; the owner, 2026-12-03: from any mode, for the synth or drum page shown last, unless a
          * module on screen takes the number keys, as the tape does); shift + a number key: that sound, in the
          * browser (the OP-1's way) */
-        if (down) {
+        if (!down) {
+            if (os.sound_held == 1u + (unsigned)(key - JIM_KEY_S1)) {
+                os.sound_held = 0;
+            }
+        } else {
             const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
             const int was_open = jim_browser_is_open(), was_sound = jim_sounds_current(unit);
+            /* The guide (5.8, 6.7): held for five seconds, the sound is saved (jim_os_tick); not with shift, not over
+             * the browser */
+            os.sound_held = os.shift || was_open ? 0u : (uint8_t)(1u + (unsigned)(key - JIM_KEY_S1));
+            os.sound_held_at = os.now_ms;
             jim_sounds_select(unit, key - JIM_KEY_S1);
             if (jim_sounds_current(unit) != was_sound) {
                 sound_changed_unit = unit;
@@ -3753,6 +3764,13 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_os_pass_mark("live");
+    if (os.sound_held && now_ms - os.sound_held_at >= SOUND_SAVE_MS) { /* a number key held: its sound saved, once */
+        os.sound_held = 0;
+        char name[JIM_NAME_MAX + 1u];
+        if (jim_sounds_save(os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, name) == 0) {
+            jim_os_say("saved ", name);
+        }
+    }
     if (os.usb_out_module && jim_os_slot_module(os.usb_out_unit, os.usb_out_place) != os.usb_out_module) {
         usb_out_choose(0, JIM_UNITS, 0, " (the sender left its place)"); /* issue #124 */
     }
