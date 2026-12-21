@@ -62,7 +62,11 @@ static void switch_mode(int mode);
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
 #define SETTINGS 5 /* rows on the settings page */
-#define SOUND_SAVE_MS 5000u /* a number key held this long saves its sound (the guide v2.2, 5.8: "five seconds") */
+/* A number key held saves its sound as a preset (the guide v2.2, 5.8; the owner, 2026-12-20: the octave's pop-up,
+ * "saving preset", counting 3 2 1): the pop-up from SOUND_HOLD_MS (a tap shows nothing), a number a SOUND_COUNT_MS. */
+#define SOUND_HOLD_MS 500u
+#define SOUND_COUNT_MS 1000u
+#define SOUND_COUNT 3u
 #define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or a module that sends (issue #124) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
 #define ROW_UTILITIES 4 /* the utilities (the owner, 2026-12-07): an orange click opens their list */
@@ -83,6 +87,7 @@ static struct {
     uint8_t scene_edited;            /* a number key pressed while held */
     uint32_t scene_at;               /* ms: when its T key went down */
     uint8_t sound_held;              /* 1 + the number key held to save its sound (the guide, 5.8), or 0 */
+    uint8_t sound_counting;          /* the countdown's number on the pop-up now (SOUND_COUNT..1), or 0: none shown */
     uint32_t sound_held_at;          /* ms: when it went down */
     int page[MODE_COUNT];           /* PAGE_SOURCE (T1), PAGE_EFFECTS (T3) or PAGE_MODS (T4) (ADR 0008) */
     int view;                       /* E100: VIEW_PAGE, or the page's list, the ones to add, the delete pop-up */
@@ -3472,7 +3477,12 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
          * browser (the OP-1's way) */
         if (!down) {
             if (os.sound_held == 1u + (unsigned)(key - JIM_KEY_S1)) {
-                os.sound_held = 0;
+                os.sound_held = 0; /* let go before the count ran out: nothing saved */
+                if (os.sound_counting) {
+                    os.sound_counting = 0;
+                    os.popup = 0;
+                    os.dirty = 1;
+                }
             }
         } else {
             const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
@@ -3764,11 +3774,24 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_os_pass_mark("live");
-    if (os.sound_held && now_ms - os.sound_held_at >= SOUND_SAVE_MS) { /* a number key held: its sound saved, once */
-        os.sound_held = 0;
-        char name[JIM_NAME_MAX + 1u];
-        if (jim_sounds_save(os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, name) == 0) {
-            jim_os_say("saved ", name);
+    if (os.sound_held && now_ms - os.sound_held_at >= SOUND_HOLD_MS) { /* a number key held: the countdown */
+        const uint32_t counted = (now_ms - os.sound_held_at - SOUND_HOLD_MS) / SOUND_COUNT_MS;
+        if (counted >= SOUND_COUNT) { /* run out: its sound saved, once */
+            os.sound_held = 0;
+            os.sound_counting = 0;
+            os.popup = 0;
+            os.dirty = 1;
+            char name[JIM_NAME_MAX + 1u];
+            if (jim_sounds_save(os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, name) == 0) {
+                jim_os_say("saved ", name);
+            }
+        } else {
+            const uint8_t n = (uint8_t)(SOUND_COUNT - counted);
+            const char number[2] = { (char)('0' + n), 0 };
+            flash("saving preset", number); /* kept up while the key is held: each pass puts it up again */
+            jim_str_copy(popup_text.record, sizeof popup_text.record, "saving");
+            os.dirty |= n != os.sound_counting;
+            os.sound_counting = n;
         }
     }
     if (os.usb_out_module && jim_os_slot_module(os.usb_out_unit, os.usb_out_place) != os.usb_out_module) {
