@@ -50,7 +50,9 @@ expect ui right.rows == 7                   # init, the three built in, two of t
 turn enc4 -1
 expect ui right.selected == TONE 01
 down help
-expect ui hint.2 == orange click: keep it | shift: delete it
+expect ui hint.1 == green click: rename it
+expect ui hint.2 == white click: overwrite it
+expect ui hint.4 == orange click: keep it | shift: delete it
 up help
 down shift
 press enc4

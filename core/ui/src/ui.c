@@ -1182,12 +1182,20 @@ void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hin
 
 void jim_ui_confirm(const jim_canvas *c, const char *name)
 {
-    char title[JIM_UI_VALUE_MAX];
-    jim_str_copy(title, sizeof title, "delete ");
+    jim_ui_ask(c, "delete", name);
+}
+
+void jim_ui_ask(const jim_canvas *c, const char *verb, const char *name)
+{
+    char title[JIM_UI_VALUE_MAX], action[JIM_UI_VALUE_MAX];
+    jim_str_copy(title, sizeof title, verb);
+    jim_str_append(title, sizeof title, " ");
     jim_str_append(title, sizeof title, name ? name : "");
     jim_str_append(title, sizeof title, "?");
+    jim_str_copy(action, sizeof action, verb);
+    jim_str_append(action, sizeof action, " it");
     const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "keep it", 0),
-                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, "delete it", 0),
+                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, action, 0),
                                   jim_ui_note_hint("any other key: keep it") };
     jim_ui_hints(c, title, hints, 3, 0);
     jim_ui_note("confirm", title, 0, 0, 0, 0);

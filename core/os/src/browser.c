@@ -21,6 +21,8 @@
 #define EXT ".jsnd"
 
 enum { ROW_INIT, ROW_FACTORY, ROW_USER, ROW_SAVE };
+enum { ASK_NONE, ASK_DELETE, ASK_OVERWRITE };  /* b.confirm: the pop-up asking */
+enum { NAME_NONE, NAME_NEW, NAME_RENAME };     /* b.naming: what the text entry names */
 
 /* Where a sound came from: an engine's init (row 0), a factory preset or a user's, by name. */
 typedef struct origin {
@@ -42,6 +44,7 @@ static const char *left_names[ENGINES_MAX] MAIN_LOOP_DATA;
 static const char *right_names[ROWS_MAX] MAIN_LOOP_DATA;
 static uint8_t left_marks[ENGINES_MAX] MAIN_LOOP_DATA, right_marks[ROWS_MAX] MAIN_LOOP_DATA;
 static jim_ui_text naming MAIN_LOOP_DATA; /* E355: the new preset's name, while b.naming */
+static char renaming[JIM_NAME_MAX + 1u] MAIN_LOOP_DATA; /* issue #85: the user's preset being renamed */
 
 /* L1: small, zeroed at start. */
 static uint8_t ready[2];
@@ -373,27 +376,16 @@ JIM_COLD static void ask_name(void)
     b.naming = 1;
 }
 
-/* Then the sound as it was when the browser opened, as a new preset of its engine, named `typed`. */
-JIM_COLD static void save(const char *typed)
+/* The sound as it was when the browser opened, written as the preset `opened.name` of its engine (in `dir`), whose
+ * file is made or replaced; then it plays again, from that preset. 0, or -1 (with a log line). */
+JIM_COLD static int write_opened(const jim_module *m, const char *dir)
 {
-    const jim_module *m = b.opened_module;
-    if (!m) {
-        return;
-    }
-    if (!b.replaced) {
-        jim_sound_capture(b.channel, &opened); /* nothing auditioned: its sample (if any) to the library now */
-    }
-    char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u];
-    dir_of(m, dir);
-    if (typed_name(dir, typed, opened.name) != 0) {
-        jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
-        return;
-    }
+    char f[JIM_STORE_NAME_MAX + 1u];
     const int32_t n = jim_sound_encode(&opened, file, sizeof file);
     file_of(opened.name, f);
     if (n < 0 || jim_store_write(dir, f, file, (uint32_t)n) != 0) {
         jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be saved");
-        return;
+        return -1;
     }
     if (b.replaced && jim_sound_apply(b.channel, &opened, 1) == 0) {
         b.replaced = 0; /* the saved sound plays again, as it was */
@@ -405,7 +397,129 @@ JIM_COLD static void save(const char *typed)
     refresh_users(m);
     const int row = current_row(m);
     b.row = row >= 0 ? (unsigned)row : b.row;
-    say("saved ", opened.name, 0);
+    return 0;
+}
+
+/* Then the sound as it was when the browser opened, as a new preset of its engine, named `typed`. */
+JIM_COLD static void save(const char *typed)
+{
+    const jim_module *m = b.opened_module;
+    if (!m) {
+        return;
+    }
+    if (!b.replaced) {
+        jim_sound_capture(b.channel, &opened); /* nothing auditioned: its sample (if any) to the library now */
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u];
+    dir_of(m, dir);
+    if (typed_name(dir, typed, opened.name) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
+        return;
+    }
+    if (write_opened(m, dir) == 0) {
+        say("saved ", opened.name, 0);
+    }
+}
+
+/* Issue #85: a user's preset can be overwritten with the sound the browser opened with (only in that sound's engine's
+ * column, the one that saves). */
+JIM_COLD static int can_overwrite(const jim_module *m, unsigned row)
+{
+    return m && m == b.opened_module && row_kind(m, row) == ROW_USER;
+}
+
+/* The highlighted preset, overwritten (after asking): the same name and file, the sound the browser opened with. */
+JIM_COLD static void overwrite_highlighted(void)
+{
+    const jim_module *m = engine();
+    if (!can_overwrite(m, b.row)) {
+        return;
+    }
+    if (!b.replaced) {
+        jim_sound_capture(b.channel, &opened);
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u];
+    dir_of(m, dir);
+    jim_str_copy(opened.name, (int)sizeof opened.name, row_name(m, b.row));
+    if (write_opened(m, dir) == 0) {
+        say("overwrote ", opened.name, 0);
+    }
+}
+
+/* Issue #85: a user's preset renamed: a name asked for, prefilled with its own. */
+JIM_COLD static void ask_rename(void)
+{
+    const jim_module *m = engine();
+    if (!m || row_kind(m, b.row) != ROW_USER) {
+        return;
+    }
+    jim_str_copy(renaming, (int)sizeof renaming, row_name(m, b.row));
+    jim_ui_text_begin(&naming, renaming, (int)JIM_NAME_MAX);
+    b.naming = NAME_RENAME;
+}
+
+/* Wherever a sound is marked as from preset `was` of engine m (the one in play, sounds 1-8), it is from `now`. */
+JIM_COLD static void rename_origin(origin *o, const jim_module *m, const char *was, const char *now)
+{
+    if (o->module == m && o->user && same(o->name, was)) {
+        jim_str_copy(o->name, (int)sizeof o->name, now);
+    }
+}
+
+JIM_COLD static void renamed(const jim_module *m, const char *was, const char *now)
+{
+    const int c = index_of(b.channel);
+    rename_origin(&came_from[c], m, was, now);
+    for (int i = 0; i < JIM_SOUNDS; i++) {
+        rename_origin(&slot_origin[c][i], m, was, now);
+    }
+    generation++;
+}
+
+/* Then renamed to `typed`: the file read, its NAME changed, written under the new name, the old file removed. A
+ * name another preset's file has gets " NN", as when saving. */
+JIM_COLD static void rename_preset(const char *typed)
+{
+    const jim_module *m = engine();
+    if (!m) {
+        return;
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u], was_f[JIM_STORE_NAME_MAX + 1u], now_f[JIM_STORE_NAME_MAX + 1u];
+    char name[JIM_NAME_MAX + 1u];
+    dir_of(m, dir);
+    file_of(renaming, was_f);
+    file_of(typed, now_f);
+    if (same(renaming, typed)) {
+        return; /* unchanged */
+    }
+    const int same_file = same(was_f, now_f); /* only what the file's name drops changed: the same file, again */
+    if (same_file) {
+        jim_str_copy(name, (int)sizeof name, typed);
+    } else if (typed_name(dir, typed, name) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
+        return;
+    }
+    if (read_sound(dir, renaming) != 0) {
+        return;
+    }
+    jim_str_copy(loading.name, (int)sizeof loading.name, name);
+    file_of(name, now_f);
+    const int32_t n = jim_sound_encode(&loading, file, sizeof file);
+    if (n < 0 || jim_store_write(dir, now_f, file, (uint32_t)n) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be renamed");
+        return;
+    }
+    if (!same_file && jim_store_remove(dir, was_f) != 0) { /* written first: a failure here leaves two, never none */
+        jim_hal_log(JIM_LOG_WARN, "sound", "the old preset couldn't be removed");
+    }
+    renamed(m, renaming, name);
+    refresh_users(m);
+    for (unsigned r = 0; r < row_count(m); r++) {
+        if (row_kind(m, r) == ROW_USER && same(row_name(m, r), name)) {
+            b.row = r;
+        }
+    }
+    say("renamed ", renaming, name);
 }
 
 JIM_COLD static void delete_highlighted(void)
@@ -634,8 +748,8 @@ JIM_COLD void jim_browser_open(jim_unit channel)
     b.engine = 0;
     b.row = 0;
     b.column = 0;
-    b.confirm = 0;
-    b.naming = 0;
+    b.confirm = ASK_NONE;
+    b.naming = NAME_NONE;
     b.replaced = 0;
     b.users_of = 0;
     const jim_module *source = jim_os_slot_module(channel, 0);
@@ -711,17 +825,22 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
     if (!b.open) {
         return 0;
     }
-    if (b.naming) { /* E355: the new preset's name: the text entry takes its keys, the keyboard still plays */
+    if (b.naming) { /* E355: a preset's name: the text entry takes its keys, the keyboard still plays */
         const int r = jim_ui_text_input(&naming, event, shift);
         if (r == JIM_UI_TEXT_DONE) {
-            b.naming = 0;
-            save(naming.text);
+            const int what = b.naming;
+            b.naming = NAME_NONE;
+            if (what == NAME_RENAME) {
+                rename_preset(naming.text);
+            } else {
+                save(naming.text);
+            }
         } else if (r == JIM_UI_TEXT_CANCEL) {
-            b.naming = 0;
+            b.naming = NAME_NONE;
         }
         return r != JIM_UI_TEXT_IGNORED;
     }
-    if (b.confirm) { /* the delete pop-up: every key answers it (orange click deletes), every turn waits */
+    if (b.confirm) { /* the pop-up: every key answers it (an orange click does it), every turn waits */
         if (event->kind == JIM_INPUT_TURN) {
             return 1;
         }
@@ -730,9 +849,13 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         }
         if (event->kind == JIM_INPUT_KEY_DOWN) {
             if (event->id == JIM_KEY_ENC4 && !shift) {
-                delete_highlighted();
+                if (b.confirm == ASK_OVERWRITE) {
+                    overwrite_highlighted();
+                } else {
+                    delete_highlighted();
+                }
             }
-            b.confirm = 0;
+            b.confirm = ASK_NONE;
         }
         return 1;
     }
@@ -752,8 +875,9 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         }
         return 1;
     }
-    if (event->id != JIM_KEY_ENC1 && event->id != JIM_KEY_ENC4) {
-        return 0;
+    if (event->id != JIM_KEY_ENC1 && event->id != JIM_KEY_ENC2 && event->id != JIM_KEY_ENC3 &&
+        event->id != JIM_KEY_ENC4) {
+        return 0; /* every click is the browser's: the page under it is hidden */
     }
     if (event->kind != JIM_INPUT_KEY_DOWN) {
         return 1;
@@ -764,8 +888,16 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
             return 1;
         }
         enter_presets();
+    } else if (event->id == JIM_KEY_ENC2) { /* issue #85: a user's preset: rename it */
+        if (b.column == 1 && !shift) {
+            ask_rename();
+        }
+    } else if (event->id == JIM_KEY_ENC3) { /* issue #85: a user's preset: overwrite it, after asking */
+        if (b.column == 1 && !shift && can_overwrite(m, b.row)) {
+            b.confirm = ASK_OVERWRITE;
+        }
     } else if (event->id == JIM_KEY_ENC4 && shift) { /* a user's preset: delete it, after asking */
-        b.confirm = m && row_kind(m, b.row) == ROW_USER;
+        b.confirm = m && row_kind(m, b.row) == ROW_USER ? ASK_DELETE : ASK_NONE;
     } else if (event->id == JIM_KEY_ENC4 && m && row_kind(m, b.row) == ROW_SAVE) {
         ask_name();
     } else if (event->id == JIM_KEY_ENC4) { /* keep it */
@@ -800,12 +932,14 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
         jim_str_append(place, sizeof place, " / ");
         jim_str_append(place, sizeof place, m->name);
     }
-    if (b.naming) { /* E355: the new preset's name, in place of the columns */
-        jim_ui_text_draw(c, &naming, "name the new preset");
+    if (b.naming) { /* E355: a preset's name, in place of the columns */
+        const int rename = b.naming == NAME_RENAME;
+        jim_ui_text_draw(c, &naming, rename ? "rename the preset" : "name the new preset");
         jim_ui_bar(c, mode, place, battery, charging, 1, 0); /* a blue click: not saved */
         if (help) {
             jim_ui_hint text_hints[JIM_UI_TEXT_HINTS];
-            jim_ui_hints(c, "save / name", text_hints, jim_ui_text_hints(text_hints, "save it"), help_scroll);
+            jim_ui_hints(c, rename ? "rename / name" : "save / name", text_hints,
+                         jim_ui_text_hints(text_hints, rename ? "rename it" : "save it"), help_scroll);
         }
         return;
     }
@@ -824,7 +958,7 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     jim_ui_hint hints[8];
     int count = 0;
     if (b.confirm) { /* as the effects list's (E100): a pop-up */
-        jim_ui_confirm(c, row_name(m, b.row));
+        jim_ui_ask(c, b.confirm == ASK_OVERWRITE ? "overwrite" : "delete", row_name(m, b.row));
         return;
     }
     if (!help) {
@@ -843,6 +977,12 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, row_name(m, b.row));
         hints[count++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "engines", 0);
+        if (kind == ROW_USER) { /* issue #85 */
+            hints[count++] = jim_ui_enc_hint(JIM_ENCODER_2, 1, "rename it", 0);
+        }
+        if (can_overwrite(m, b.row)) {
+            hints[count++] = jim_ui_enc_hint(JIM_ENCODER_3, 1, "overwrite it", 0);
+        }
         hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll presets", 0);
         if (kind == ROW_SAVE) {
             hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "save it", 0);
@@ -850,6 +990,9 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
         } else {
             hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "keep it", kind == ROW_USER ? "delete it" : 0);
             hints[count++] = jim_ui_note_hint("each plays as you scroll");
+            if (can_overwrite(m, b.row)) {
+                hints[count++] = jim_ui_note_hint("overwrite: with the sound you opened with");
+            }
             if (kind == ROW_FACTORY) {
                 hints[count++] = jim_ui_note_hint("built in: can't be deleted");
             }

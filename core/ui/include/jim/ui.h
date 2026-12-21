@@ -300,6 +300,9 @@ void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hin
  * pop-up titled "delete <name>?", a blue click keeps it, an orange click deletes it, any other key keeps it. Records
  * "confirm" (the title) and its hints as jim_ui_hints. The caller answers the keys. */
 void jim_ui_confirm(const jim_canvas *c, const char *name);
+/* The same pop-up for another action (issue #85: "overwrite <name>?"): titled "<verb> <name>?", an orange click
+ * "<verb> it". jim_ui_confirm is jim_ui_ask with "delete". */
+void jim_ui_ask(const jim_canvas *c, const char *verb, const char *name);
 /* A list's cursor moved `delta` rows, kept on one of `count` rows (0 when there are none): every list scrolls so. */
 static inline int jim_ui_scroll(int at, int delta, int count)
 {
