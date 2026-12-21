@@ -165,7 +165,10 @@ From [docs/drawing.md](drawing.md), which has the reasons and the measurements:
 - **Motion follows the sound, not the keys**: smoothed over about 0.2 s, exponential along decibels and octaves. It
   stops when the sound stops.
 - **Time, never frames.** The frame rate is 42, 21 or 14 a second and changes with the load. Animate by
-  `jim_ui_time()` or the audio's frames.
+  `jim_ui_time()` or the audio's frames. `jim/anim.h`'s easing curves, tween and spring all take time.
+- **Ease what arrives and what leaves.** Something arriving eases out (fast, then settling: `JIM_EASE_OUT`), something
+  leaving eases in, and something moving from one place to another eases at both ends. A value that follows a moving
+  target (a needle, a part following a parameter) is a spring, which never overshoots.
 - **A still screen asks for nothing.** A page draws frames only while it moves (`animating`, an icon on screen).
 - **Nothing strobes.** Repeating features stay under about 21 a second.
 

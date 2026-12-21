@@ -16,6 +16,7 @@ set(JIM_TESTS
     test_scope:jim_dsp
     test_test_signal:jim_dsp
     test_ui:jim_ui
+    test_anim:jim_ui
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
     test_gfx_text:jim_gfx

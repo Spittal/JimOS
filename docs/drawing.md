@@ -103,7 +103,7 @@ and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, unti
 6. **Don't draw what doesn't show:** a part hidden behind another, off the screen, or below an opacity of a few
    percent. (Which strip a shape falls in is the core's business: it skips them there.)
 7. **Never time anything by counting frames.** The frame rate is 42, 21 or 14 and changes with the load: use time
-   (the audio's frames, or the core's clock).
+   (the audio's frames, or the core's clock). `jim/anim.h`'s tweens and springs go by time.
 8. **Keep big arrays out of `draw()`'s stack: make them static.** `draw()` runs inside the present, on the unit's 4 KB
    stack, which the audio interrupt shares. Gears' point rings on the stack overflowed it, a crash (E170); help's line
    tables left 128 bytes free (E179). A few hundred bytes of locals is the most to allow.

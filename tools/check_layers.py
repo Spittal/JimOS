@@ -42,7 +42,7 @@ def module_of_include(header: str) -> str | None:
         return "gfx"
     if header in ("jim/hal.h", "jim/input.h"):
         return "hal"
-    if header == "jim/ui.h":
+    if header in ("jim/ui.h", "jim/anim.h"):
         return "ui"
     if header == "jim/os.h":
         return "os"

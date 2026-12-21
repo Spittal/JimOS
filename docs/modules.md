@@ -1535,6 +1535,10 @@ In both cases:
   more when it becomes zero: the frame that shows what you came to rest at (a meter at zero, a transport that reached
   its end). So `animating` is all a page needs to follow a change `process()` makes.
 - Work too heavy for a frame (an FFT) goes in `idle()`, in `config->idle_scratch`.
+- Motion goes by time, never frames. `jim/anim.h` has easing curves, a tween (from here to there in a set time) and
+  a critically damped spring (a value following a moving target). They are header only, in integers, and their
+  state holds no pointers, so it can live in your state. Advance a spring in `idle()`, read it in `draw()`, and say
+  `animating` while `jim_tween_moving` or `jim_spring_moving` is true.
 
 The style and the budget are [docs/drawing.md](drawing.md)'s: line widths, the encoders' colours, motion, and under
 about 15 ms a frame. Read it before your first screen.
