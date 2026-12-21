@@ -584,6 +584,16 @@ uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *ar
     l->busy = 1;
     if (current != d || current_ctx != ctx) {
         install(d, ctx);
+    } else if (DCPLB_DATA(VIEW)) {
+        /* Issue #131: entry 10 (the core's 1 KB view, supervisor writes only) out, as install() takes it out, though the
+         * windows are already this call's. The core may have reached a page of this domain's outside its windows
+         * since (a new state cleared under 4 KB: jim_op1_isolate_wipe), and the module's access to that 1 KB would hit
+         * entry 10 and be refused (EXCAUSE 0x23, PRM rev 2.2 Table 4-13, p4-77) instead of missing into a window
+         * (0x26: crash_entry.S's .Lmiss_page). Invalid with interrupts off and synchronised, as install() does (E156). */
+        uint32_t mask;
+        __asm__ volatile("CLI %0;" : "=d"(mask));
+        DCPLB_DATA(VIEW) = 0;
+        __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
     }
     /* E286: what this domain is lent, writable for this call; what the last call's domain was lent, no longer. It
      * stays so after the call (as the windows do): nothing runs in user mode until the next call, which sets its own. */

@@ -47,6 +47,7 @@
 
 #include <stdint.h>
 
+extern jim_op1_domain *jim_op1_domain_now; /* isolate.c's: the domain whose windows are in */
 void jim_op1_isolate_test_init(void);
 void jim_op1_isolate_test_audio(const int32_t *in);
 void jim_op1_isolate_test_main(uint32_t now_ms);
@@ -217,11 +218,11 @@ static void bad_image_mmr(const void *state, const jim_canvas *c)
 
 /* The core's side. */
 enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, BUS_AUDIO, BUS_MAIN, DEEP_AUDIO,
-       BAD_DEEP_AUDIO, DEEP_MAIN, BAD_DEEP_MAIN, WALK, BAD_NEIGHBOUR, DONE, MODS };
+       BAD_DEEP_AUDIO, DEEP_MAIN, BAD_DEEP_MAIN, WALK, BAD_NEIGHBOUR, FRESH, DONE, MODS };
 static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
                                          "bad_clock", "draws", "stack_main", "bad_bus", "bad_bus_main",
                                          "deep_audio", "bad_deep_audio", "deep_main", "bad_deep_main", "walk",
-                                         "bad_neighbour", "done" };
+                                         "bad_neighbour", "fresh", "done" };
 /* E331: deep()'s levels that fit each stack with room to spare (about 276 bytes a level), and the guards' addresses */
 #define DEEP_AUDIO_LEVELS 3u
 #define DEEP_MAIN_LEVELS 900u
@@ -711,7 +712,26 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
             ok = run(WALK, (const void *)walk, a, 3, 40000000u, &r);
             say("main loop: walk again after it right (1 yes) ", ok == 0 && r == 3000u * 10u);
         }
+        stage = BAD_NEIGHBOUR;
+    } else if (t >= 25000u && stage == BAD_NEIGHBOUR) { /* issue #131 */
         stage = DONE;
+        /* A module's new state, as the core makes it: a page of its domain's, cleared by the core under 4 KB through
+         * entry 10 (supervisor writes only), while that domain's windows are in. Its next call must take the page as
+         * a miss into a window, not meet entry 10's 1 KB of it (a protection violation, EXCAUSE 0x23). */
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: fresh writes a new page of its own the core just cleared");
+        uint32_t got = 0, r = 0;
+        const uint32_t page = jim_op1_isolate_take(&domains[FRESH], 1792u, 0, &got);
+        say("main loop: fresh's new page, bytes (4096) ", got);
+        if (page) {
+            int ok = run(FRESH, (const void *)empty, 0, 0, 40000000u, &r); /* its domain in, without the new page */
+            jim_op1_isolate_wipe(&domains[FRESH], page, 1792u);              /* through entry 10: under 4 KB */
+            const uint32_t same = jim_op1_domain_now == &domains[FRESH];
+            uint32_t a[1] = { page + 0x5FCu }; /* in the 1 KB entry 10 was left on (the clear's last) */
+            ok |= run(FRESH, (const void *)bad_write, a, 1, 40000000u, &r);
+            say("main loop: fresh's domain was still in at its call (1: the case was made) ", same);
+            say("main loop: fresh wrote its new page (1 yes) ",
+                ok == 0 && *(volatile uint32_t *)(page + 0x5FCu) == 0xDEADBEEFu);
+        }
     }
     report();
 }
