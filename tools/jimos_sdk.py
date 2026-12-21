@@ -464,7 +464,7 @@ def leaks(folder: Path) -> list[str]:
 
 def too_new(folder: Path) -> list[str]:
     """On a Mac, each program of `folder` that needs a macOS newer than 13, or a library outside the system's (one of
-    Homebrew's, say): it would not run on another Mac."""
+    Homebrew's, say): it would not run on another Mac. The window's SDL2 is allowed (the formula depends on it)."""
     if platform.system() != "Darwin":
         return []
     out = []
@@ -479,6 +479,8 @@ def too_new(folder: Path) -> list[str]:
         libs = subprocess.run(["otool", "-L", str(f)], capture_output=True, text=True).stdout.splitlines()[1:]
         for lib in libs:
             path = lib.split()[0]
+            if f.name == "jimos-watch" and Path(path).name.startswith("libSDL2"):
+                continue  # the window's SDL2: the formula's dependency, and named by `jimos watch` when it is missing
             if not path.startswith(("/usr/lib/", "/System/")):
                 out.append(f"{f.relative_to(folder)}: links {path}")
     return out

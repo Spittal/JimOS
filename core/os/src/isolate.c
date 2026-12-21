@@ -405,9 +405,12 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
     const int sends = r && r->sends && jim_service_sends.lent;
     const int usb_on = r && r->usb_out && jim_service_usb_out.lent;
     unsigned buses = 0;
+    /* the lent buses' loops test their flag outside, here and below: GCC 11 drops an unroll annotation over an && */
+    if (sends || usb_on) {
 #pragma GCC unroll 1 /* here and below: a dozen copies of the body would only crowd the instruction cache */
-    for (unsigned b = 0; (sends || usb_on) && b < LENDS; b++) {
-        buses += lend_from(b, sends, usb_on) != 0;
+        for (unsigned b = 0; b < LENDS; b++) {
+            buses += lend_from(b, sends, usb_on) != 0;
+        }
     }
     if (buses) { /* nothing lent (all but a send's or the chosen sender's call): SDRAM untouched */
         jim_service_sends_lent.lent = (uint8_t)sends;
@@ -421,13 +424,15 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         const uint32_t n = frames - done < room ? frames - done : room;
         q31 *xr = xl + n;
         q31 *at = xr + n;
+        if (buses) {
 #pragma GCC unroll 1
-        for (unsigned b = 0; buses && b < LENDS; b++) {
-            q31 *const f = lend_from(b, sends, usb_on);
-            *lend_to(b) = f ? at : 0;
-            if (f) {
-                copy_words(at, f + done, n);
-                at += n;
+            for (unsigned b = 0; b < LENDS; b++) {
+                q31 *const f = lend_from(b, sends, usb_on);
+                *lend_to(b) = f ? at : 0;
+                if (f) {
+                    copy_words(at, f + done, n);
+                    at += n;
+                }
             }
         }
         const q31 *il = in_l ? in_l + done : 0, *ir = in_r ? in_r + done : 0;
@@ -443,11 +448,13 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
         if (r && run(r, FN(m->process), a, 6, 1, 0) == 0) {
             copy_words(out_l + done, xl, n);
             copy_words(out_r + done, xr, n);
+            if (buses) {
 #pragma GCC unroll 1
-            for (unsigned b = 0; buses && b < LENDS; b++) {
-                q31 *const f = lend_from(b, sends, usb_on);
-                if (f) {
-                    copy_words(f + done, *lend_to(b), n);
+                for (unsigned b = 0; b < LENDS; b++) {
+                    q31 *const f = lend_from(b, sends, usb_on);
+                    if (f) {
+                        copy_words(f + done, *lend_to(b), n);
+                    }
                 }
             }
         } else { /* dead: bypassed (an effect's input passed, a source silent) */
@@ -480,9 +487,11 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
     /* issue #124: the USB out's streams too, after the tracks, while it is the chosen sender (as jim_isolated_process) */
     const int usb_on = r_ && r_->usb_out && jim_service_usb_out.lent;
     unsigned streams = 0;
+    if (usb_on) {
 #pragma GCC unroll 1
-    for (unsigned b = 2u * JIM_SENDS; usb_on && b < LENDS; b++) {
-        streams += lend_from(b, 0, usb_on) != 0;
+        for (unsigned b = 2u * JIM_SENDS; b < LENDS; b++) {
+            streams += lend_from(b, 0, usb_on) != 0;
+        }
     }
     if (streams) {
         jim_service_usb_out_lent.lent = 1;
@@ -500,13 +509,15 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
             lent->track[t] = xr + (t + 1u) * n;
         }
         q31 *at = xr + (count + 1u) * n;
+        if (streams) {
 #pragma GCC unroll 1
-        for (unsigned b = 2u * JIM_SENDS; streams && b < LENDS; b++) {
-            q31 *const f = lend_from(b, 0, usb_on);
-            *lend_to(b) = f ? at : 0;
-            if (f) {
-                copy_words(at, f + done, n);
-                at += n;
+            for (unsigned b = 2u * JIM_SENDS; b < LENDS; b++) {
+                q31 *const f = lend_from(b, 0, usb_on);
+                *lend_to(b) = f ? at : 0;
+                if (f) {
+                    copy_words(at, f + done, n);
+                    at += n;
+                }
             }
         }
         lent->count = lent->lent = (uint8_t)count;
@@ -517,11 +528,13 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
             for (uint32_t t = 0; t < count; t++) {
                 copy_words(tracks[t] + done, xr + (t + 1u) * n, n);
             }
+            if (streams) {
 #pragma GCC unroll 1
-            for (unsigned b = 2u * JIM_SENDS; streams && b < LENDS; b++) {
-                q31 *const f = lend_from(b, 0, usb_on);
-                if (f) {
-                    copy_words(f + done, *lend_to(b), n);
+                for (unsigned b = 2u * JIM_SENDS; b < LENDS; b++) {
+                    q31 *const f = lend_from(b, 0, usb_on);
+                    if (f) {
+                        copy_words(f + done, *lend_to(b), n);
+                    }
                 }
             }
         } else { /* dead: no tape, the live sound as it came */

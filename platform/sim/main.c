@@ -946,7 +946,7 @@ static void send_input(jim_input_kind kind, int id, int delta)
         held[id] = kind == JIM_INPUT_KEY_DOWN; /* a new watch is told what is held */
     }
     if (streaming) { /* every control, from a session, stdin or a watch (issue #107) */
-        char turn_name[8];
+        char turn_name[16]; /* "enc" and any int: GCC 11 checks the room */
         snprintf(turn_name, sizeof turn_name, "enc%d", id + 1);
         const char *name = kind == JIM_INPUT_TURN ? turn_name : jim_key_name((jim_key)id);
         uint8_t p[2 + 16];
@@ -1692,7 +1692,7 @@ static void live_lines(live_source *src)
         memmove(src->line, nl + 1, src->len - n - 1);
         src->len -= n + 1;
         line_number++;
-        char words[sizeof text], *command, *a, *b;
+        char words[sizeof text], *command, *volatile a, *volatile b; /* read after the setjmp below (GCC's -Wclobbered) */
         memcpy(words, text, n + 1);
         command = strtok(words, " \t\r");
         a = command ? strtok(NULL, " \t\r") : NULL;
