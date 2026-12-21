@@ -93,7 +93,10 @@ typedef struct jim_action {
  * joins jim_state_work's `midi_out` (dropped and counted there when that is full), which the main loop hands to the
  * platform. */
 #define JIM_ACTION_HOST_MIDI_SEND (JIM_ACTION_COUNT + 13)
-#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 14)
+/* The radio's de-emphasis (issue #66): 50 or 75 microseconds, anything else refused. The radio service's state takes it
+ * when the main loop hands it to the platform, and the core keeps it across restarts (live.c). */
+#define JIM_ACTION_HOST_RADIO_DEEMPHASIS (JIM_ACTION_COUNT + 14)
+#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 15)
 #define JIM_MIDI_ACTION(status, data1, data2)                                                                      \
     ((int32_t)((uint32_t)(uint8_t)(status) | ((uint32_t)(uint8_t)(data1) << 8) | ((uint32_t)(uint8_t)(data2) << 16)))
 /* Whether `word` (a JIM_MIDI_ACTION) is a message a module may send: a channel message (8n to En) with data bytes
@@ -153,6 +156,7 @@ typedef struct jim_state_work {
     int32_t radio_value;
     uint8_t clock;          /* E278: a TIME_SET came: `clock_value` for the main loop to hand to the platform (the last) */
     int32_t clock_value;
+    uint8_t deemphasis;     /* issue #66: a radio de-emphasis came (50 or 75): for the main loop (the last); 0 none */
     /* E283: each channel's expression, the core's (jim/module.h's jim_expression_status says what the settings are);
      * `style_changed`: bit `channel` when one of its settings changed, for the publisher. `style_staged`: where the
      * main loop leaves a whole row before it posts JIM_ACTION_HOST_EXPRESSION_ALL (the caller's; may be null). */

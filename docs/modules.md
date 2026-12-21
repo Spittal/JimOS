@@ -612,7 +612,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | Service | Capability | State (`->state`) | Requests |
 |---|---|---|---|
 | `config->log` | `log` | none | `jim_log(log, level, text)` |
-| `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
+| `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy`, `deemphasis` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)`, `jim_radio_deemphasis(radio, us)` |
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
 | `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock is its own capability: `time-set`) |
 | `config->time_set` | `time-set` | none | `jim_time_set(set, year, month, day, hour, minute, second)` |
@@ -673,6 +673,7 @@ jim_log(s->log, JIM_LOG_INFO, "hello from hum");        /* JIM_LOG_DEBUG, _INFO,
 s->radio = config->radio;                               /* in init */
 jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz */
 jim_radio_seek(s->radio, +1);                           /* the next station up */
+jim_radio_deemphasis(s->radio, JIM_RADIO_DEEMPHASIS_50); /* the region's de-emphasis: 50 or 75 us */
 ```
 
 - Frequencies are in 10 kHz. `state->freq` is what the receiver is tuned to (0 until it has said), within
@@ -680,6 +681,8 @@ jim_radio_seek(s->radio, +1);                           /* the next station up *
 - `state->rssi` (dBuV) and `state->snr` (dB) are the signal; `state->busy` is 1 while it powers up, tunes or seeks.
 - The receiver is powered while the input's route is the radio. The state follows what it reports, ten times a
   second then.
+- `state->deemphasis` is the FM de-emphasis in microseconds: 75 (the Americas, Korea; the receiver's own) until 50
+  (Europe, Asia, Australia) is asked for. The core keeps it across restarts, whichever input is chosen.
 - The FM input module (`modules/input_radio`) is built on it.
 
 **`power`** (null on a platform with no battery): the battery, read only.

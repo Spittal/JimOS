@@ -155,6 +155,11 @@ static volatile uint32_t radio_count;
 /* E278: a time for the real-time clock, for the main loop (jim_audio_time_set), the same way. */
 static volatile int32_t clock_value;
 static volatile uint32_t clock_count;
+/* Issue #66: the radio's de-emphasis for the main loop (jim_audio_radio_deemphasis), the same way; in big memory, as
+ * the audio path writes them only when one was asked for. */
+static volatile uint8_t deemphasis_value MAIN_LOOP_DATA;
+static volatile uint32_t deemphasis_count MAIN_LOOP_DATA;
+static uint32_t deemphasis_seen MAIN_LOOP_DATA;
 #define ACTIONS 16u
 /* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
 static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
@@ -509,6 +514,24 @@ JIM_COLD int jim_audio_radio_request(uint8_t *type, int32_t *value)
     return 1;
 }
 
+JIM_COLD int jim_audio_radio_deemphasis(uint8_t *us)
+{
+    uint32_t count;
+    uint8_t got;
+    do {
+        count = deemphasis_count;
+        __asm__ volatile("" ::: "memory");
+        got = deemphasis_value;
+        __asm__ volatile("" ::: "memory");
+    } while (count != deemphasis_count);
+    if (count == deemphasis_seen) {
+        return 0;
+    }
+    deemphasis_seen = count;
+    *us = got;
+    return 1;
+}
+
 JIM_COLD int jim_audio_take(int32_t *id)
 {
     static uint32_t seen;
@@ -611,6 +634,12 @@ static void reduce_and_publish(void)
         clock_value = work.clock_value;
         __asm__ volatile("" ::: "memory");
         clock_count = clock_count + 1u;
+    }
+    if (work.deemphasis) { /* issue #66: the radio's de-emphasis: the main loop's to hand to the platform */
+        deemphasis_value = work.deemphasis;
+        work.deemphasis = 0;
+        __asm__ volatile("" ::: "memory");
+        deemphasis_count = deemphasis_count + 1u;
     }
     clock_counter.beats_per_bar = work.state.clock.beats_per_bar;
     clock_counter.running = work.state.clock.running;

@@ -668,6 +668,11 @@ int jim_hal_radio_seek(int up)
     return jim_op1_radio_seek(up);
 }
 
+int jim_hal_radio_deemphasis(unsigned us)
+{
+    return jim_op1_radio_deemphasis(us);
+}
+
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
 {
     return jim_op1_radio_status(freq, rssi, snr, busy);

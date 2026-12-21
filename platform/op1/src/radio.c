@@ -1,8 +1,8 @@
 /*
  * The FM receiver: an Si4704 at 0x11 (radio.h; E208-E210, E213). A service the main loop steps, never waiting in
- * place: powered up when asked (POWER_UP, the crystal's 500 ms, GET_REV, TE-BOOT's properties but its 50 us
- * de-emphasis: the chip's default, 75 us, is North America's), then a tune or a seek at a time, its signal read
- * every half second while tuned; powered down when asked.
+ * place: powered up when asked (POWER_UP, the crystal's 500 ms, GET_REV, TE-BOOT's properties with the de-emphasis
+ * asked for: 75 us, the chip's default, until the core asks for 50; issue #66), then a tune or a seek at a time, its
+ * signal read every half second while tuned, a new de-emphasis between them; powered down when asked.
  *
  * Every byte sent is one of SAFETY.md S4's listed commands (twi_allowlist.def; the tune's frequency within its listed
  * range), every read a listed status read (twi_reads.def): the driver refuses anything else. AN332's protocol: a
@@ -31,22 +31,27 @@ static const uint8_t power_up[] = { 0x01, 0x50, 0x05 };
 static const uint8_t power_down[] = { 0x11 };
 static const uint8_t get_rev[] = { 0x10 };
 static const uint8_t debug_off[] = { 0x12, 0x00, 0xFF, 0x00, 0x00, 0x00 };
-/* TE-BOOT's (E208), in its order, but two: its de-emphasis (0x1100 = 50 us), and its 0x3302 = 0, which is
- * AM_SOFT_MUTE_MAX_ATTENUATION (AN332 207003A Table 9, p70: the AM receivers' properties). The Si4704 is FM only: it
- * answered ERR to it at every power-up (status bit 6, Table 6, p13; E210, E263) and ignored it. */
-static const uint8_t properties[][6] = {
-    { 0x12, 0x00, 0x00, 0x01, 0x00, 0x01 }, { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 },
-    { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 }, { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 },
-    { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 }, { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F },
-    { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 },
-};
+/* TE-BOOT's (E208), in its order, but two: its de-emphasis is the one asked for (FM_DEEMPHASIS, AN332 207003A p39:
+ * DEEMPH 1 = 50 us, 2 = 75 us, the default; set only while powered up), and its 0x3302 = 0, which is
+ * AM_SOFT_MUTE_MAX_ATTENUATION (AN332 207003A Table 9, p70: the AM receivers' properties), isn't sent: the Si4704 is
+ * FM only, it answered ERR to it at every power-up (status bit 6, Table 6, p13; E210, E263) and ignored it. */
+static const uint8_t gpo_ien[] = { 0x12, 0x00, 0x00, 0x01, 0x00, 0x01 };
+static const uint8_t deemphasis_50[] = { 0x12, 0x00, 0x11, 0x00, 0x00, 0x01 };
+static const uint8_t deemphasis_75[] = { 0x12, 0x00, 0x11, 0x00, 0x00, 0x02 };
+static const uint8_t soft_mute_snr[] = { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 };
+static const uint8_t seek_snr[] = { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 };
+static const uint8_t seek_rssi[] = { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 };
+static const uint8_t volume[] = { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F };
+static const uint8_t antenna[] = { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 };
+#define DEEMPHASIS_AT 1u /* the de-emphasis's place in the list: deemphasis() */
+static const uint8_t *const properties[] = { gpo_ien, 0, soft_mute_snr, seek_snr, seek_rssi, volume, antenna };
 static const uint8_t int_status[] = { 0x14 };
 static const uint8_t seek_up[] = { 0x21, 0x08 };
 static const uint8_t seek_down[] = { 0x21, 0x00 };
 static const uint8_t tune_status[] = { 0x22, 0x01 };
 static const uint8_t rsq_status[] = { 0x23, 0x00 };
 
-enum { OFF, POWERING, CRYSTAL, REV, PROPS, READY, MOVING, FAILED };
+enum { OFF, POWERING, CRYSTAL, REV, PROPS, READY, MOVING, SETTING, FAILED };
 
 static struct {
     int state;
@@ -65,9 +70,16 @@ static struct {
     uint8_t rssi, snr;
     int moving;           /* a tune or seek running */
     int on;               /* asked to be on */
+    uint8_t deemphasis_50; /* issue #66: 50 us asked for (0: 75 us, the chip's default) */
+    uint8_t want_deemphasis; /* and not yet sent since it was asked for while powered up */
     uint8_t sent[4];      /* the last command's first bytes, to name it if it answers ERR */
     uint8_t sent_length;
 } r __attribute__((section(".sdram"))); /* main loop only */
+
+static const uint8_t *deemphasis(void)
+{
+    return r.deemphasis_50 ? deemphasis_50 : deemphasis_75;
+}
 
 static void say(const char *text)
 {
@@ -202,6 +214,16 @@ int jim_op1_radio_seek(int up)
     return 0;
 }
 
+int jim_op1_radio_deemphasis(unsigned us)
+{
+    if (us != 50u && us != 75u) {
+        return -1;
+    }
+    r.deemphasis_50 = us == 50u;
+    r.want_deemphasis = 1; /* powered down, the next power-up's properties send it, and this is dropped there */
+    return 0;
+}
+
 int jim_op1_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
 {
     if (r.state == FAILED) {
@@ -248,7 +270,11 @@ void jim_op1_radio_poll(uint32_t now_ms)
             if (r.prop == 0 && !(r.firmware[0] == '6' && r.firmware[1] == '0')) {
                 r.prop = 1;
             }
-            send(r.prop == 0 ? debug_off : properties[r.prop - 1], 6, now_ms);
+            if (r.prop - 1u == DEEMPHASIS_AT) {
+                r.want_deemphasis = 0; /* sent now, whichever was asked last */
+            }
+            send(r.prop == 0 ? debug_off : r.prop - 1u == DEEMPHASIS_AT ? deemphasis() : properties[r.prop - 1], 6,
+                 now_ms);
         } else if (cts(now_ms) > 0) {
             r.waiting = 0;
             if (++r.prop > sizeof properties / sizeof properties[0]) {
@@ -257,7 +283,12 @@ void jim_op1_radio_poll(uint32_t now_ms)
         }
         break;
     case READY:
-        if (r.want_tune || r.want_seek) {
+        if (r.want_deemphasis) { /* issue #66: between tunes, and before the next (AN332 p39: CTS when taken) */
+            r.want_deemphasis = 0;
+            if (send(deemphasis(), 6, now_ms)) {
+                r.state = SETTING;
+            }
+        } else if (r.want_tune || r.want_seek) {
             int ok;
             if (r.want_tune) { /* a tune first; a seek asked after it waits for it to end, and goes from there */
                 const uint8_t tune[] = { 0x20, 0x00, (uint8_t)(r.want_freq >> 8), (uint8_t)r.want_freq, 0x00 };
@@ -277,6 +308,12 @@ void jim_op1_radio_poll(uint32_t now_ms)
                 r.rssi = s[4];
                 r.snr = s[5];
             }
+        }
+        break;
+    case SETTING:
+        if (cts(now_ms) > 0) {
+            r.waiting = 0;
+            r.state = READY;
         }
         break;
     case MOVING:

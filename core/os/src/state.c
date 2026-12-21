@@ -80,6 +80,7 @@ JIM_COLD void jim_state_init(jim_state_work *w)
     w->radio_value = 0;
     w->clock = 0;
     w->clock_value = 0;
+    w->deemphasis = 0;
     for (unsigned c = 0; c < JIM_EXPRESSION_CHANNELS; c++) {
         for (unsigned i = 0; i < JIM_EXPRESSION_MAX; i++) {
             w->style[c][i] = jim_state_style_initial(c, i);
@@ -224,6 +225,12 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         }
         w->radio = JIM_ACTION_HOST_RADIO_SEEK;
         w->radio_value = v;
+        break;
+    case JIM_ACTION_HOST_RADIO_DEEMPHASIS: /* issue #66: for the main loop to hand to the platform */
+        if (v != (int32_t)JIM_RADIO_DEEMPHASIS_50 && v != (int32_t)JIM_RADIO_DEEMPHASIS_75) {
+            return;
+        }
+        w->deemphasis = (uint8_t)v;
         break;
     case JIM_ACTION_HOST_TIME_SET: /* E278: for the main loop to hand to the platform's clock: no state changes */
         if (!jim_date_packed_ok((uint32_t)v)) {

@@ -94,6 +94,9 @@ int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from);
 /* E212: the last radio tune or seek (JIM_ACTION_HOST_RADIO_*) the reducer let through since the last call (its type
  * and value): 1, or 0 if none. Main loop. */
 int jim_audio_radio_request(uint8_t *type, int32_t *value);
+/* Issue #66: the last radio de-emphasis (50 or 75 microseconds) the reducer let through since the last call: 1 and it,
+ * or 0. Main loop. */
+int jim_audio_radio_deemphasis(uint8_t *us);
 /* E278: a TIME_SET the reducer let through since the last call: 1 and its value (jim/date.h's packed time; the last
  * one), or 0. Main loop. */
 int jim_audio_time_set(int32_t *value);

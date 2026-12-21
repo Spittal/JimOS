@@ -9,6 +9,10 @@
  * module asked for last; process() follows the state's (the receiver's frequency, the input's gain: whoever moved them,
  * a seek included) once a request has landed, or after a while at the most (0.5 s for a tune, the receiver being slower;
  * 0.1 s for the gain). So quick turns add up. The frequency stops at the band's ends.
+ *
+ * The de-emphasis (issue #66), a setting on the settings page: 50 us (Europe, Asia, Australia) or 75 us (the Americas,
+ * Korea). The core's, kept across restarts whichever input is chosen: the setting shows the radio service's state and
+ * a change is its request.
  */
 #include "jim/engines/input_radio.h"
 
@@ -48,6 +52,18 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     (void)jim_input_route(s->input, JIM_ROUTE_RADIO);
 }
 
+/* Its one setting (issue #66): the choices in the order of their microseconds. */
+enum { DEEMPHASIS_50, DEEMPHASIS_75 };
+static const char *const deemphasis_choices[] = { "50 us", "75 us", 0 };
+static const jim_setting_info radio_settings[] = { { "de-emphasis", deemphasis_choices }, { 0, 0 } };
+
+static JIM_COLD uint32_t setting(const void *state, uint32_t index)
+{
+    const input_radio *s = state;
+    (void)index;
+    return s->radio && s->radio->state->deemphasis == JIM_RADIO_DEEMPHASIS_50 ? DEEMPHASIS_50 : DEEMPHASIS_75;
+}
+
 static void tune(input_radio *s, int32_t by)
 {
     if (!s->radio) {
@@ -67,6 +83,10 @@ static void handle_event(void *state, const jim_event *e)
     input_radio *s = state;
     if (e->type == JIM_EVENT_SHOWN && e->value) {
         (void)jim_input_route(s->input, JIM_ROUTE_RADIO); /* its page shown: the platform's input is this one */
+        return;
+    }
+    if (e->type == JIM_EVENT_SETTING && e->param == 0) { /* the settings page: asked of the core, which keeps it */
+        (void)jim_radio_deemphasis(s->radio, e->value == DEEMPHASIS_50 ? JIM_RADIO_DEEMPHASIS_50 : JIM_RADIO_DEEMPHASIS_75);
         return;
     }
     if (e->type != JIM_EVENT_TURN || !s->input || !e->value) {
@@ -235,6 +255,8 @@ const jim_module jim_engine_input_radio = {
         [JIM_INPUT_RADIO_FINE] = { "fine tuning", 0 },
     },
     .help = { "the fm receiver, 64 to 108 mhz", "heard while monitoring" },
+    .settings = radio_settings,
+    .setting = setting,
     .init = init,
     .handle_event = handle_event,
     .process = process,

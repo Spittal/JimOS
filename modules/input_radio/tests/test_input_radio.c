@@ -26,8 +26,8 @@ static q31 noise(void)
 /* The radio service (E243), the test's own: the band's limits as the core's, the rest the test's to set; a tune inside
  * the band and a seek are taken and counted, their last values kept. */
 static jim_radio_status radio_status;
-static unsigned tunes, seeks;
-static int32_t tuned, sought;
+static unsigned tunes, seeks, deemphases;
+static int32_t tuned, sought, deemphasis;
 static int radio_tune(const jim_radio_service *radio, uint32_t freq)
 {
     (void)radio;
@@ -48,13 +48,23 @@ static int radio_seek(const jim_radio_service *radio, int direction)
     sought = direction > 0 ? 1 : -1;
     return 0;
 }
-static const jim_radio_service radio_service = { &radio_status, radio_tune, radio_seek };
+static int radio_deemphasis(const jim_radio_service *radio, uint32_t us)
+{
+    (void)radio;
+    if (us != 50u && us != 75u) {
+        return -1;
+    }
+    deemphases++;
+    deemphasis = (int32_t)us;
+    return 0;
+}
+static const jim_radio_service radio_service = { &radio_status, radio_tune, radio_seek, radio_deemphasis };
 
 static void radio_reset(void)
 {
-    radio_status = (jim_radio_status){ 0, 6400, 10800, 0, 0, 0 }; /* 64 to 108 MHz, nothing tuned yet */
-    tunes = seeks = 0;
-    tuned = sought = 0;
+    radio_status = (jim_radio_status){ 0, 6400, 10800, 0, 0, 0, 75 }; /* 64 to 108 MHz, nothing tuned yet; 75 us */
+    tunes = seeks = deemphases = 0;
+    tuned = sought = deemphasis = 0;
 }
 
 static void put(void)
@@ -164,6 +174,39 @@ static void test_descriptor(void)
     jim_test_descriptor(m, JIM_MODULE_INPUT, sizeof state);
     jim_test_named(m, JIM_INPUT_RADIO_TUNE, 3);
     jim_test_named(m, JIM_INPUT_RADIO_FINE, 1);
+    CHECK(jim_str_equal(m->settings[0].name, "de-emphasis")); /* issue #66: its one setting */
+    CHECK(m->settings[1].name == 0);
+}
+
+/* Issue #66: the de-emphasis setting shows the radio service's state and asks for a change; nothing without one. */
+static void test_deemphasis(void)
+{
+    put();
+    CHECK_EQ_I(m->setting(state, 0), 1); /* "75 us", the core's */
+    CHECK(jim_str_equal(m->settings[0].choices[1], "75 us"));
+    const jim_event to_50 = { 0, JIM_EVENT_SETTING, 0, 0, 0, 0 }, to_75 = { 0, JIM_EVENT_SETTING, 0, 0, 0, 1 };
+    m->handle_event(state, &to_50);
+    CHECK_EQ_I(deemphases, 1);
+    CHECK_EQ_I(deemphasis, 50);
+    CHECK_EQ_I(m->setting(state, 0), 1); /* asked: the state hasn't moved yet */
+    radio_status.deemphasis = 50;        /* the core took it */
+    CHECK_EQ_I(m->setting(state, 0), 0);
+    CHECK(jim_str_equal(m->settings[0].choices[0], "50 us"));
+    m->handle_event(state, &to_75);
+    CHECK_EQ_I(deemphases, 2);
+    CHECK_EQ_I(deemphasis, 75);
+    const jim_event press = { 0, JIM_EVENT_SETTING_PRESS, 0, 0, 0, 0 }; /* not an action: ignored */
+    m->handle_event(state, &press);
+    CHECK_EQ_I(deemphases, 2);
+    CHECK_EQ_I(tunes + seeks, 0);
+    /* no receiver here: the chip's default shown, nothing asked */
+    jim_module_config config = { 0 };
+    config.max_frames = 256u;
+    config.input = &jim_test_input;
+    m->init(state, &config);
+    CHECK_EQ_I(m->setting(state, 0), 1);
+    m->handle_event(state, &to_50);
+    CHECK_EQ_I(deemphases, 2);
 }
 
 /* Turns quicker than the state (an input service that only keeps the requests, as on the unit within a chunk): each
@@ -255,5 +298,6 @@ int main(void)
     RUN(test_gain);
     RUN(test_quick_turns);
     RUN(test_radio);
+    RUN(test_deemphasis);
     return test_summary();
 }

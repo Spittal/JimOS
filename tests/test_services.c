@@ -105,6 +105,17 @@ int jim_audio_radio_request(uint8_t *type, int32_t *value)
     return 1;
 }
 
+static uint8_t deemphasis_waiting; /* issue #66: the reducer's de-emphasis for the main loop, or 0 */
+int jim_audio_radio_deemphasis(uint8_t *us)
+{
+    if (!deemphasis_waiting) {
+        return 0;
+    }
+    *us = deemphasis_waiting;
+    deemphasis_waiting = 0;
+    return 1;
+}
+
 static int clock_waiting; /* E278: the reducer's answer for the main loop (jim_audio_time_set): one waiting */
 static int32_t clock_waiting_value;
 int jim_audio_time_set(int32_t *value)
@@ -123,8 +134,9 @@ typedef struct {
     int has;
     uint16_t freq;
     uint8_t rssi, snr, busy;
-    unsigned tunes, seeks, asked;
+    unsigned tunes, seeks, asked, deemphases;
     int seek_up;
+    unsigned deemphasis; /* the last the platform took */
 } hal_radio_t;
 static hal_radio_t hal_radio;
 
@@ -140,6 +152,16 @@ int jim_hal_radio_seek(int up)
     hal_radio.seeks++;
     hal_radio.seek_up = up;
     return hal_radio.has ? 0 : -1;
+}
+
+int jim_hal_radio_deemphasis(unsigned us)
+{
+    hal_radio.deemphases++;
+    if (!hal_radio.has || (us != 50u && us != 75u)) {
+        return -1;
+    }
+    hal_radio.deemphasis = us;
+    return 0;
 }
 
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
@@ -532,6 +554,7 @@ static void fresh(void)
     posts = queue_used = 0;
     queue_full = 0;
     radio_type = 0;
+    deemphasis_waiting = 0;
     hal_radio = (hal_radio_t){ .has = 1, .freq = 8750, .rssi = 8, .snr = 2 };
     hal_percent = -1;
     hal_low = 0;
@@ -766,6 +789,16 @@ static void radio_requests_checked_and_posted(void)
     CHECK_EQ_I(posted[3].type, JIM_ACTION_HOST_RADIO_SEEK);
     CHECK_EQ_I(posted[3].value, 1);
     CHECK_EQ_I(posted[4].value, -1);
+    /* issue #66: the de-emphasis, 50 or 75 us, nothing else */
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 50), 0);
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 75), 0);
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 0), -1);
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 2), -1); /* the chip's own code for 75 us: not what is asked */
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 100), -1);
+    CHECK_EQ_I(posts, 7);
+    CHECK_EQ_I(posted[5].type, JIM_ACTION_HOST_RADIO_DEEMPHASIS);
+    CHECK_EQ_I(posted[5].value, 50);
+    CHECK_EQ_I(posted[6].value, 75);
     queue_full = 1;
     CHECK_EQ_I(jim_radio_tune(c.radio, 9370), -1); /* the core's queue full: said */
 }
@@ -780,14 +813,22 @@ static void radio_isolated_requests_need_the_capability(void)
     CHECK_EQ_I(jim_radio_tune(c.radio, 9370), 0);
     CHECK_EQ_I(jim_radio_tune(c.radio, 64), -1); /* checked in the module's own call too */
     CHECK_EQ_I(jim_radio_seek(c.radio, -1), 0);
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 51), -1); /* issue #66: checked in its call too */
+    CHECK_EQ_I(jim_radio_deemphasis(c.radio, 50), 0);
     CHECK_EQ_I(posts, 0);      /* nothing reaches the core during the call */
-    CHECK_EQ_I(queue_used, 2); /* only its queue is written */
+    CHECK_EQ_I(queue_used, 3); /* only its queue is written */
     call_ended(&hum);
-    CHECK_EQ_I(posts, 2);
+    CHECK_EQ_I(posts, 3);
     CHECK_EQ_I(posted[0].type, JIM_ACTION_HOST_RADIO_TUNE);
     CHECK_EQ_I(posted[0].value, 9370);
     CHECK_EQ_I(posted[1].type, JIM_ACTION_HOST_RADIO_SEEK);
     CHECK_EQ_I(posted[1].value, -1);
+    CHECK_EQ_I(posted[2].type, JIM_ACTION_HOST_RADIO_DEEMPHASIS);
+    CHECK_EQ_I(posted[2].value, 50);
+    const jim_action forged_deemphasis = { JIM_ACTION_HOST_RADIO_DEEMPHASIS, 0, 0, 50 };
+    caps = 0; /* the de-emphasis is the radio's too */
+    CHECK_EQ_I(jim_services_request(&hum, &forged_deemphasis), -1);
+    caps = JIM_MODFILE_CAP_RADIO;
     /* a module that wrote a service's request into its queue without the capability: refused */
     caps = 0;
     const jim_action forged = { JIM_ACTION_HOST_RADIO_TUNE, 0, 0, 9000 };
@@ -800,7 +841,7 @@ static void radio_isolated_requests_need_the_capability(void)
     CHECK_EQ_I(jim_services_request(&hum, &host_only), -1);
     const jim_action none = { 0, 0, 0, 12000 }; /* not an action at all */
     CHECK_EQ_I(jim_services_request(&hum, &none), -1);
-    CHECK_EQ_I(posts, 2);
+    CHECK_EQ_I(posts, 3);
 }
 
 static void radio_state_follows_the_receiver(void)
@@ -851,6 +892,32 @@ static void radio_state_follows_the_receiver(void)
     jim_services_radio_asked();
     CHECK_EQ_I(hal_radio.tunes, 2);
     CHECK_EQ_I(hal_radio.freq, 9370);
+}
+
+/* Issue #66: the de-emphasis starts at 75 us (the receiver's own); one the reducer let through is handed to the
+ * platform whatever the route, and is the state's once the platform took it. */
+static void radio_deemphasis_handed_on(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_service_radio.deemphasis, 75);
+    jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, JIM_ROUTE_MIC); /* not the radio: handed on all the same */
+    deemphasis_waiting = 50;
+    jim_services_tick(10);
+    CHECK_EQ_I(hal_radio.deemphases, 1);
+    CHECK_EQ_I(hal_radio.deemphasis, 50);
+    CHECK_EQ_I(jim_service_radio.deemphasis, 50);
+    deemphasis_waiting = 50; /* what it is already: the platform isn't asked */
+    jim_services_tick(20);
+    CHECK_EQ_I(hal_radio.deemphases, 1);
+    deemphasis_waiting = 75;
+    jim_services_tick(30);
+    CHECK_EQ_I(hal_radio.deemphasis, 75);
+    CHECK_EQ_I(jim_service_radio.deemphasis, 75);
+    hal_radio.has = 0; /* a platform that refuses it: the state stays */
+    deemphasis_waiting = 50;
+    jim_services_tick(40);
+    CHECK_EQ_I(hal_radio.deemphases, 3);
+    CHECK_EQ_I(jim_service_radio.deemphasis, 75);
 }
 
 /* ---- the input (E246) ---- */
@@ -2849,6 +2916,7 @@ int main(void)
     RUN(system_follows_the_memory);
     RUN(radio_only_with_the_capability_and_a_receiver);
     RUN(radio_requests_checked_and_posted);
+    RUN(radio_deemphasis_handed_on);
     RUN(radio_isolated_requests_need_the_capability);
     RUN(radio_state_follows_the_receiver);
     RUN(power_only_with_the_capability_and_a_battery);

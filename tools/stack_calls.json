@@ -162,6 +162,10 @@
       "core/os/src/services.c:radio_seek",
       "core/os/src/services.c:iso_radio_seek"
     ],
+    "core/engine/include/jim/module.h deemphasis": [
+      "core/os/src/services.c:radio_deemphasis",
+      "core/os/src/services.c:iso_radio_deemphasis"
+    ],
     "core/engine/include/jim/module.h set_route": [
       "core/os/src/services.c:input_set_route",
       "core/os/src/services.c:iso_input_set_route"
@@ -384,6 +388,10 @@
     "seek": [
       "core/os/src/services.c:radio_seek",
       "core/os/src/services.c:iso_radio_seek"
+    ],
+    "deemphasis": [
+      "core/os/src/services.c:radio_deemphasis",
+      "core/os/src/services.c:iso_radio_deemphasis"
     ],
     "set_route": [
       "core/os/src/services.c:input_set_route",

@@ -18,6 +18,7 @@
  *       came from (the browser's dot)
  *   'S' four u16, little-endian: the mute scenes (E358), each a mask of tape tracks
  *   'N' u8 which master snapshot is in use (0 M1, 1 M2), u32 length, the other's chain as a sound file (E359)
+ *   'R' u8 the radio's de-emphasis, microseconds (50 or 75; issue #66): the core's, whatever input is chosen
  *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). A mode
  *       change alone isn't saved (a write at each press of a mode key); it goes with the next save, and the power
  *       switch's.
@@ -46,7 +47,7 @@
 #define LIVE_VERSION 1u /* the one version: the records in the order above; any other number starts fresh */
 #define LIVE_MAX                                                                                                       \
     (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 10u * (12u + JIM_SOUND_MAX) + 2048u + 6u + JIM_SOUND_MAX +       \
-     6u) /* the last: the transport's 'T' */
+     6u + 2u) /* the last: the transport's 'T', the radio's 'R' */
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 #define P_ON 1u         /* a 'P' record's marks: a note effect is on */
@@ -242,6 +243,7 @@ JIM_COLD static uint32_t signature(void)
                                    jim_service_transport.clock.beats_per_bar, jim_service_transport.groove.type,
                                    (uint8_t)jim_service_transport.groove.amount }; /* issue #87 */
     h = mix(h, transport, sizeof transport);
+    h = mix(h, &jim_service_radio.deemphasis, 1u); /* issue #66 */
     h = mix(h, &live.master_now, 1u); /* E359: the master snapshot in use, and the other */
     h = mix(h, other_master, other_bytes);
     part[PART_ORIGINS] = h;
@@ -372,7 +374,7 @@ JIM_COLD static int32_t make(void)
             }
         }
     }
-    if (LIVE_MAX - at < 1u + 2u * JIM_OS_SCENES + 6u + other_bytes + 2u + 4u) {
+    if (LIVE_MAX - at < 1u + 2u * JIM_OS_SCENES + 6u + other_bytes + 2u + 2u + 4u) {
         return -1;
     }
     uint16_t scenes[JIM_OS_SCENES];
@@ -389,6 +391,8 @@ JIM_COLD static int32_t make(void)
     for (uint32_t i = 0; i < other_bytes; i++) {
         file[at++] = other_master[i];
     }
+    file[at++] = 'R'; /* issue #66: the radio's de-emphasis */
+    file[at++] = jim_service_radio.deemphasis;
     file[at++] = 'W'; /* the mode on screen */
     file[at++] = (uint8_t)jim_os_mode_now();
     jim_put32(file + at, jim_crc32(file, at));
@@ -499,6 +503,7 @@ JIM_COLD static uint32_t record_bytes(uint32_t at, uint32_t end)
     case 'T':
         head = 6u;
         break;
+    case 'R':
     case 'W':
         head = 2u;
         break;
@@ -648,6 +653,9 @@ JIM_COLD static void restore(uint32_t bytes)
             at += 1u + 2u * JIM_OS_SCENES;
         } else if (file[at] == 'F' && record_bytes(at, end)) { /* a fixed place's module: taken as it was filled */
             at += record_bytes(at, end);
+        } else if (file[at] == 'R' && end - at >= 2u) { /* issue #66: asked for as a module would (the reducer checks) */
+            (void)jim_audio_request(JIM_ACTION_HOST_RADIO_DEEMPHASIS, file[at + 1u]);
+            at += 2u;
         } else if (file[at] == 'W' && end - at >= 2u) {
             live.saved_mode = file[at + 1u];
             jim_os_restore_mode(file[at + 1u]);

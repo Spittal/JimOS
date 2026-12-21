@@ -158,6 +158,12 @@ NONE int jim_hal_radio_seek(int up)
     return -1;
 }
 
+NONE int jim_hal_radio_deemphasis(unsigned us)
+{
+    (void)us;
+    return -1;
+}
+
 NONE int jim_hal_usb_power(void)
 {
     return -1;

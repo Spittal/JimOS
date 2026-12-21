@@ -113,7 +113,8 @@ static struct {
 /* The states before the platform has said anything: the band's limits, a battery not known yet, no date. */
 JIM_COLD static void starting_values(void)
 {
-    jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
+    jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0,
+                                            JIM_RADIO_DEEMPHASIS_75 }; /* the receiver's own until asked (hal.h) */
     jim_service_power = (jim_power_status){ -1, 0, 0, 0, 0 };
     jim_service_time = (jim_time_status){ 0 };
     jim_service_output.speaker = 1;
@@ -148,6 +149,17 @@ JIM_COLD static int radio_seek(const jim_radio_service *radio, int direction)
     return direction ? jim_audio_request(JIM_ACTION_HOST_RADIO_SEEK, direction > 0 ? 1 : -1) : -1;
 }
 
+static int radio_deemphasis_ok(uint32_t us)
+{
+    return us == JIM_RADIO_DEEMPHASIS_50 || us == JIM_RADIO_DEEMPHASIS_75;
+}
+
+JIM_COLD static int radio_deemphasis(const jim_radio_service *radio, uint32_t us)
+{
+    (void)radio;
+    return radio_deemphasis_ok(us) ? jim_audio_request(JIM_ACTION_HOST_RADIO_DEEMPHASIS, (int32_t)us) : -1;
+}
+
 /* The isolated tables' requests run in the module's user mode: they write only its call's queue. */
 static int iso_radio_tune(const jim_radio_service *radio, uint32_t freq)
 {
@@ -159,6 +171,12 @@ static int iso_radio_seek(const jim_radio_service *radio, int direction)
 {
     (void)radio;
     return direction ? jim_isolate_request(JIM_ACTION_HOST_RADIO_SEEK, direction > 0 ? 1 : -1) : -1;
+}
+
+static int iso_radio_deemphasis(const jim_radio_service *radio, uint32_t us)
+{
+    (void)radio;
+    return radio_deemphasis_ok(us) ? jim_isolate_request(JIM_ACTION_HOST_RADIO_DEEMPHASIS, (int32_t)us) : -1;
 }
 
 /* The input's (E246). A gain outside the range is kept within it by the reducer, as it always was. */
@@ -518,8 +536,9 @@ static const jim_input_service input_table = { &jim_service_input, input_set_rou
                                                input_take_sample };
 static const jim_input_service iso_input_table = { &jim_service_input, iso_input_set_route, iso_input_set_gain,
                                                    iso_input_set_monitor, iso_input_take_sample };
-static const jim_radio_service radio_table = { &jim_service_radio, radio_tune, radio_seek };
-static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio_tune, iso_radio_seek };
+static const jim_radio_service radio_table = { &jim_service_radio, radio_tune, radio_seek, radio_deemphasis };
+static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio_tune, iso_radio_seek,
+                                                   iso_radio_deemphasis };
 /* Read only: one table for a privileged and an isolated module alike (its state is the core's, readable by both). */
 static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
@@ -1119,6 +1138,7 @@ static uint32_t capability_of(uint8_t type)
     switch (type) {
     case JIM_ACTION_HOST_RADIO_TUNE:
     case JIM_ACTION_HOST_RADIO_SEEK:
+    case JIM_ACTION_HOST_RADIO_DEEMPHASIS:
         return JIM_MODFILE_CAP_RADIO;
     case JIM_ACTION_HOST_INPUT_ROUTE:
     case JIM_ACTION_HOST_INPUT_GAIN:
@@ -1386,11 +1406,18 @@ JIM_COLD void jim_services_radio_asked(void)
 
 /* E212, E243: the receiver's requests (the radio service's tune and seek, through the reducer) handed to the platform,
  * and what it reports into the service's state: asked right after a request, and every 100 ms while the input's route
- * is the radio. */
+ * is the radio. Issue #66: a de-emphasis, handed on whatever the route (the receiver keeps it for its next power-up),
+ * is the state's once the platform has taken it. */
 JIM_COLD static void radio_step(uint32_t now_ms)
 {
-    uint8_t type;
+    uint8_t type, us;
     int32_t value;
+    if (jim_audio_radio_deemphasis(&us) && us != jim_service_radio.deemphasis) {
+        if (jim_hal_radio_deemphasis(us) == 0) {
+            jim_service_radio.deemphasis = us;
+            jim_hal_log(JIM_LOG_INFO, "radio", us == JIM_RADIO_DEEMPHASIS_50 ? "de-emphasis 50 us" : "de-emphasis 75 us");
+        }
+    }
     if (jim_audio_radio_request(&type, &value)) {
         if (type == JIM_ACTION_HOST_RADIO_TUNE) {
             (void)jim_hal_radio_tune((uint16_t)value);

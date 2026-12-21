@@ -206,6 +206,35 @@ static void test_radio(void)
     CHECK_EQ_I(w.radio_value, 1);
 }
 
+/* Issue #66: the radio's de-emphasis, 50 or 75 us, for the main loop, apart from a tune or seek in the same chunk (so
+ * neither drops the other); anything else refused. No state changes. */
+static void test_radio_deemphasis(void)
+{
+    static const struct {
+        int32_t value, kept;
+    } steps[] = { { 50, 50 }, { 75, 75 }, { 0, 0 }, { 1, 0 }, { 2, 0 }, { 74, 0 }, { -50, 0 }, { 256 + 50, 0 } };
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        jim_state_work w;
+        jim_state_init(&w);
+        const jim_action a = act(JIM_ACTION_HOST_RADIO_DEEMPHASIS, steps[i].value, 4);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.deemphasis, steps[i].kept);
+        CHECK_EQ_I(w.radio, 0);
+        CHECK_EQ_I(w.state.changed_by, 0);
+    }
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_HOST_RADIO_DEEMPHASIS, 50, 1);
+    jim_state_reduce(&w, &a);
+    a = act(JIM_ACTION_HOST_RADIO_TUNE, 9030, 1);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.deemphasis, 50); /* both kept */
+    CHECK_EQ_I(w.radio, JIM_ACTION_HOST_RADIO_TUNE);
+    a = act(JIM_ACTION_HOST_RADIO_DEEMPHASIS, 75, 1); /* the last wins */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.deemphasis, 75);
+}
+
 /* The input's TAKE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */
 static void test_take(void)
 {
@@ -472,6 +501,7 @@ int main(void)
     RUN(test_input);
     RUN(test_route);
     RUN(test_radio);
+    RUN(test_radio_deemphasis);
     RUN(test_take);
     RUN(test_time_set);
     RUN(test_changed_by);

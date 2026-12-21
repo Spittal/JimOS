@@ -530,18 +530,24 @@ static inline int jim_history_wipe(const jim_history_service *history)
 
 /* The FM receiver (capability "radio"; null on a platform without one). The receiver is the core's, powered
  * while the input's route is the radio (JIM_ROUTE_RADIO): tune and seek are requests, and the state follows what the
- * receiver reports, a few times a second. Frequencies in 10 kHz (9370: 93.7 MHz). */
+ * receiver reports, a few times a second. Frequencies in 10 kHz (9370: 93.7 MHz). The de-emphasis (issue #66) is the
+ * region's: 75 us in the Americas and Korea, 50 us elsewhere. The core keeps it across restarts and the receiver
+ * takes it at once, powered or not; the state says it as soon as the core has taken the request. */
+#define JIM_RADIO_DEEMPHASIS_50 50u /* microseconds */
+#define JIM_RADIO_DEEMPHASIS_75 75u /* the core's until asked otherwise */
 typedef struct jim_radio_status {
     uint16_t freq;               /* tuned to; 0: not known yet */
     uint16_t freq_min, freq_max; /* the band's limits (6400 and 10800: 64 to 108 MHz) */
     uint8_t rssi;                /* the received signal, dBuV */
     uint8_t snr;                 /* its signal to noise, dB */
     uint8_t busy;                /* powering up, tuning or seeking */
+    uint8_t deemphasis;          /* the de-emphasis, microseconds: 50 or 75 (issue #66) */
 } jim_radio_status;
 typedef struct jim_radio_service {
     const jim_radio_status *state;
     int (*tune)(const struct jim_radio_service *radio, uint32_t freq); /* within the band, else refused */
     int (*seek)(const struct jim_radio_service *radio, int direction); /* the next station up (> 0) or down (< 0) */
+    int (*deemphasis)(const struct jim_radio_service *radio, uint32_t us); /* 50 or 75, else refused (issue #66) */
 } jim_radio_service;
 static inline int jim_radio_tune(const jim_radio_service *radio, uint32_t freq)
 {
@@ -550,6 +556,10 @@ static inline int jim_radio_tune(const jim_radio_service *radio, uint32_t freq)
 static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
 {
     return radio ? radio->seek(radio, direction) : -1;
+}
+static inline int jim_radio_deemphasis(const jim_radio_service *radio, uint32_t us)
+{
+    return radio ? radio->deemphasis(radio, us) : -1;
 }
 
 /* The power (capability "power"; null on a platform without a battery): read only. The core keeps it from the

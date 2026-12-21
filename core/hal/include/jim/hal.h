@@ -107,6 +107,9 @@ int jim_hal_sound_in_select(jim_sound_in source);
 int jim_hal_radio_tune(uint16_t freq);
 int jim_hal_radio_seek(int up);
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy);
+/* Issue #66: the receiver's FM de-emphasis, 50 or 75 microseconds (the region's): taken at its next step if powered,
+ * and kept for every power-up after. 0, or -1 if the platform has no receiver or `us` is neither. Main loop only. */
+int jim_hal_radio_deemphasis(unsigned us);
 /* M7 (E198): the audio jacks holding a cable now, JIM_JACK_IN | JIM_JACK_OUT, or -1 when the platform can't tell (the
  * simulator until a "jack" command). Main loop only; must not block. */
 #define JIM_JACK_IN 1

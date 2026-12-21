@@ -457,6 +457,16 @@ int jim_hal_radio_seek(int up)
     return 0;
 }
 
+/* Issue #66: the pretend receiver takes either de-emphasis, and says so (the sound here is the script's: unchanged). */
+int jim_hal_radio_deemphasis(unsigned us)
+{
+    if (us != 50u && us != 75u) {
+        return -1;
+    }
+    jim_hal_log(JIM_LOG_INFO, "sim", us == 50u ? "radio: de-emphasis 50 us" : "radio: de-emphasis 75 us");
+    return 0;
+}
+
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
 {
     if (radio.seek_to && (int32_t)(now_ms - radio.seek_end) >= 0) {

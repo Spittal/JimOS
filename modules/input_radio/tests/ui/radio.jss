@@ -86,3 +86,26 @@ expect ui input.gain == +3 dB
 # all of it isolated (ADR 0020, E243): its file declares "radio" and "input", and its tune, seek and
 # gain left its calls as requests the core took after each call
 expect log module: loaded org.jimos.input.radio (disk), isolated
+
+# Issue #66: the de-emphasis, a setting (settings -> fm radio): 75 us (the Americas, the receiver's own) until 50 us
+# (Europe, Asia, Australia) is chosen. The core's: handed to the receiver at once, and kept in the setup ('R', then
+# the mode's 'W'; 50 is the byte "2").
+down shift
+press help
+up shift
+turn enc4 5
+expect ui left.selected == fm radio
+press enc4
+expect ui right.selected == de-emphasis: 75 us
+turn enc3 -1
+wait 100ms
+expect log radio: de-emphasis 50 us
+expect log sim: radio: de-emphasis 50 us
+expect ui right.selected == de-emphasis: 50 us
+wait 8s
+expect log setup saved
+expect store live/setup holds R2W
+turn enc3 1
+wait 100ms
+expect log radio: de-emphasis 75 us
+expect ui right.selected == de-emphasis: 75 us
