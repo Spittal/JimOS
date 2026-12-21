@@ -3,7 +3,8 @@
 The rules for drawing any JimOS screen, a module's own or the core's, learned taking Gears from a ragged 15-17 frames
 a second to the panel's full 42 (experiments E164-E179) and approved by the owner (2026-12-07). Read this before you
 draw anything. The UI kit (`jim/ui.h`, [issue #30](https://github.com/Spittal/JimOS/issues/30)) covers widgets, help and the OP-1's conventions; this
-covers how pictures should look and what makes them fast. The two go together.
+covers how pictures should look and what makes them fast. The two go together. How a screen behaves (what the
+colours, clicks and keys mean) is [docs/ui-guidelines.md](ui-guidelines.md).
 
 ## Style: what the owner chose
 

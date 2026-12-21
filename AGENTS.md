@@ -42,7 +42,7 @@ If a task seems to need anything else the rules cover, stop and ask.
 |---|---|---|---|
 | Writing or changing a module | its folder | docs/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
 | Changing the core | `core/`, `tests/` | docs/architecture.md | `./jimos check --device` |
-| Drawing a screen, UI | the simulator | docs/drawing.md, issue #30 | sessions and their goldens |
+| Drawing a screen, UI | the simulator | docs/ui-guidelines.md, docs/drawing.md | sessions and their goldens |
 | Changing a driver | `platform/op1` | SAFETY.md, the chip's manual | the above, then the unit |
 | At a milestone or a release | | docs/first-flash.md | `./jimos check --all` |
 
