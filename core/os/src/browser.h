@@ -28,10 +28,6 @@
 void jim_sounds_select(jim_unit channel, int n);
 /* The channel's sound in play, 0..7. */
 int jim_sounds_current(jim_unit channel);
-/* The guide's "saving a sound" (5.8, 6.7): the channel's sound in play saved as a new preset of its engine, named by
- * the date and time ("1220 1941": month, day, hours, minutes), or the engine's automatic name when the clock was never
- * set; a name taken gets " 02" on. Its name into `out`. 0, or -1 (nothing saved: a log line says why). Main loop. */
-int jim_sounds_save(jim_unit channel, char out[JIM_NAME_MAX + 1u]);
 /* The channel's eight sounds as bytes, for the setup kept across restarts (live.c): u8 the sound in play, then for each
  * of the eight u16 length and its sound file (0: never picked); the one in play captured now (its sample written to
  * the library if recorded since). The length, or -1 if it doesn't fit. */
@@ -49,6 +45,10 @@ uint32_t jim_sounds_generation(void);
  * or on its engine (in the engines column) when what it holds came from no preset. */
 void jim_browser_open(jim_unit channel);
 void jim_browser_close(void);
+/* A held number key's count run out (the guide v2.2, 5.8; the owner, 2026-12-20): the browser opened on the channel's
+ * engine straight at the name of a new preset (the sound in play), as "save new preset" asks it. Saved or cancelled,
+ * the browser shuts. 0, or -1 (nothing to save, or no free name: not opened). */
+int jim_browser_name_new(jim_unit channel);
 int jim_browser_is_open(void);
 /* A module replaced by another (module files, ADR 0018) or gone (`now` null): what the browser holds of it follows. */
 void jim_browser_module_replaced(const jim_module *old, const jim_module *now);

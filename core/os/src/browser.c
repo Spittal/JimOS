@@ -12,6 +12,7 @@
 #include "jim/hal.h"
 #include "jim/store.h"
 #include "jim/ui.h"
+#include "modules.h" /* jim_os_say */
 #include "sound.h"
 
 #define USERS_MAX 32 /* user presets listed for an engine */
@@ -52,6 +53,7 @@ static uint8_t current_slot[2];
 static uint32_t generation;
 static struct {
     uint8_t open, column, confirm, replaced, naming;
+    uint8_t held; /* the browser was opened by a held number key to name a preset (jim_browser_name_new): done, it shuts */
     jim_unit channel;
     unsigned engine; /* the highlighted engine: an index into the channel's instruments */
     unsigned row;    /* the highlighted preset row */
@@ -400,12 +402,12 @@ JIM_COLD static int write_opened(const jim_module *m, const char *dir)
     return 0;
 }
 
-/* Then the sound as it was when the browser opened, as a new preset of its engine, named `typed`. */
-JIM_COLD static void save(const char *typed)
+/* Then the sound as it was when the browser opened, as a new preset of its engine, named `typed`. 0, or -1. */
+JIM_COLD static int save(const char *typed)
 {
     const jim_module *m = b.opened_module;
     if (!m) {
-        return;
+        return -1;
     }
     if (!b.replaced) {
         jim_sound_capture(b.channel, &opened); /* nothing auditioned: its sample (if any) to the library now */
@@ -414,11 +416,13 @@ JIM_COLD static void save(const char *typed)
     dir_of(m, dir);
     if (typed_name(dir, typed, opened.name) != 0) {
         jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
-        return;
+        return -1;
     }
-    if (write_opened(m, dir) == 0) {
-        say("saved ", opened.name, 0);
+    if (write_opened(m, dir) != 0) {
+        return -1;
     }
+    say("saved ", opened.name, 0);
+    return 0;
 }
 
 /* Issue #85: a user's preset can be overwritten with the sound the browser opened with (only in that sound's engine's
@@ -735,67 +739,6 @@ JIM_COLD int jim_sounds_current(jim_unit channel)
     return channel == JIM_UNIT_DRUM || channel == JIM_UNIT_SYNTH ? current_slot[index_of(channel)] : 0;
 }
 
-/* "MMDD HHMM" from the clock, or "" when it was never set (the date then means nothing). */
-JIM_COLD static void dated_name(char *out)
-{
-    jim_hal_datetime now;
-    out[0] = 0;
-    if (jim_hal_clock(&now) != 0 || !now.set) {
-        return;
-    }
-    const uint8_t parts[4] = { now.month, now.day, now.hour, now.minute };
-    int n = 0;
-    for (int i = 0; i < 4; i++) {
-        if (i == 2) {
-            out[n++] = ' ';
-        }
-        out[n++] = (char)('0' + parts[i] / 10u % 10u);
-        out[n++] = (char)('0' + parts[i] % 10u);
-    }
-    out[n] = 0;
-}
-
-JIM_COLD int jim_sounds_save(jim_unit channel, char out[JIM_NAME_MAX + 1u])
-{
-    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || b.open) {
-        return -1; /* the browser's sound is the browser's to save */
-    }
-    ensure_ready(channel);
-    const jim_unit keep = b.channel;
-    b.channel = channel;
-    int r = -1;
-    const jim_module *m = jim_os_slot_module(channel, 0);
-    char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u], dated[JIM_NAME_MAX + 1u];
-    if (m && jim_sound_capture(channel, &loading) == 0) {
-        dir_of(m, dir);
-        dated_name(dated);
-        if ((dated[0] ? typed_name(dir, dated, loading.name) : free_name(m, dir, loading.name)) != 0) {
-            jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
-        } else {
-            for (char *p = loading.name; *p; p++) { /* in capitals, as a name typed is (E363) */
-                *p = *p >= 'a' && *p <= 'z' ? (char)(*p - 'a' + 'A') : *p;
-            }
-            const int32_t n = jim_sound_encode(&loading, file, sizeof file);
-            file_of(loading.name, f);
-            if (n < 0 || jim_store_write(dir, f, file, (uint32_t)n) != 0) {
-                jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be saved");
-            } else {
-                origin *o = &came_from[index_of(channel)];
-                o->module = m;
-                o->user = 1;
-                jim_str_copy(o->name, (int)sizeof o->name, loading.name);
-                jim_str_copy(out, (int)JIM_NAME_MAX + 1, loading.name);
-                b.users_of = 0; /* the browser reads its list anew */
-                generation++;
-                say("saved ", loading.name, 0);
-                r = 0;
-            }
-        }
-    }
-    b.channel = keep;
-    return r;
-}
-
 /* ---- the browser ---- */
 
 JIM_COLD void jim_browser_open(jim_unit channel)
@@ -811,6 +754,7 @@ JIM_COLD void jim_browser_open(jim_unit channel)
     b.column = 0;
     b.confirm = ASK_NONE;
     b.naming = NAME_NONE;
+    b.held = 0;
     b.replaced = 0;
     b.users_of = 0;
     const jim_module *source = jim_os_slot_module(channel, 0);
@@ -828,6 +772,21 @@ JIM_COLD void jim_browser_open(jim_unit channel)
         b.column = 1;
     }
     jim_hal_log(JIM_LOG_INFO, "sound", "browser");
+}
+
+JIM_COLD int jim_browser_name_new(jim_unit channel)
+{
+    jim_browser_open(channel);
+    if (!b.open) {
+        return -1;
+    }
+    ask_name();
+    if (b.naming != NAME_NEW) {
+        b.open = 0; /* nothing to save, or no free name (logged) */
+        return -1;
+    }
+    b.held = 1;
+    return 0;
 }
 
 JIM_COLD void jim_browser_close(void)
@@ -893,11 +852,15 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
             b.naming = NAME_NONE;
             if (what == NAME_RENAME) {
                 rename_preset(naming.text);
-            } else {
-                save(naming.text);
+            } else if (save(naming.text) == 0 && b.held) {
+                jim_os_say("saved ", opened.name);
             }
         } else if (r == JIM_UI_TEXT_CANCEL) {
             b.naming = NAME_NONE;
+        }
+        if (r == JIM_UI_TEXT_DONE || r == JIM_UI_TEXT_CANCEL) {
+            b.open = b.held ? 0 : b.open; /* named from a held key: back to the page played on */
+            b.held = 0;
         }
         return r != JIM_UI_TEXT_IGNORED;
     }

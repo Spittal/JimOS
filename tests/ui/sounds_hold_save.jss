@@ -1,12 +1,12 @@
 # Saving a preset by holding a sound's number key (the guide v2.2, 5.8 "saving a sound" and 6.7; the owner,
-# 2026-12-20: a preset, not an audio snapshot; the octave's pop-up saying "saving preset" and counting 3 2 1). Held half
-# a second, the pop-up shows 3, then 2 and 1 a second each; when the count runs out the sound in play is saved as a new
-# preset of its engine, named by the date and time (month, day, hours, minutes), or the engine's automatic name when
-# the clock was never set, and the bar says so. Let go before: nothing saved, the pop-up gone. Shift + a number key is
-# the browser: no count. Run: jimos test. Golden: golden/sounds-hold-save.png, looked at.
+# 2026-12-20: a preset, not an audio snapshot; the octave's pop-up saying "saving preset" and counting 3 2 1, then
+# straight to the naming). Held half a second, the pop-up shows 3, then 2 and 1 a second each; let go before the count
+# runs out and nothing happens. When it runs out the sound in play's name is asked, as "save new preset" asks it (E355:
+# the automatic name first); an orange click saves it and goes back to the page played on, the bar saying so; a blue
+# click saves nothing and goes back too. Shift + a number key is the browser: no count. Run: jimos test. Golden:
+# golden/sounds-hold-save.png, looked at.
 
 boot seed tests                             # the core's test modules (tests/modules): the synth tone
-clock 2026-12-20 19:41:00
 press synth
 turn enc1 10                                # level 70 -> 80
 
@@ -16,7 +16,7 @@ wait 300ms
 expect no ui popup.label
 up s1
 
-# Held: the pop-up counts down; let go at 2: nothing saved, the pop-up gone
+# Held: the pop-up counts down; let go at 2: the pop-up gone, nothing asked
 down s1
 wait 700ms
 expect ui popup.label == saving preset
@@ -27,10 +27,10 @@ expect ui saving == 2
 up s1
 expect no ui popup.label
 wait 3s
+expect no ui text
 expect no log sound: saved
-expect no store sounds/synth/test.tone/1220 1941.jsnd
 
-# Held through 3 2 1: saved, named by the date and time; the pop-up closes and the bar says so
+# Held through 3 2 1: the pop-up closes and the name is asked, the automatic one first
 down s1
 wait 700ms
 expect ui saving == 3
@@ -38,39 +38,69 @@ wait 1s
 expect ui saving == 2
 wait 1s
 expect ui saving == 1
-expect no log sound: saved
+expect no ui text
 wait 1s
-expect log saved 1220 1941
-expect store sounds/synth/test.tone/1220 1941.jsnd
 expect no ui popup.label
-expect ui bar.status == saved 1220 1941
-expect ui bar.crumbs == synth / tone: 1220 1941   # and the sound in play is from it
+expect ui text.title == name the new preset
+expect ui text == TONE 01
 up s1
-expect ui bar.status == saved 1220 1941     # the word stays a while after the key is let go
+expect ui text == TONE 01                   # letting go of the key changes nothing
 
-# Again in the same minute: " 02" on
-down s1
-wait 4s
-up s1
-expect log saved 1220 1941 02
-expect store sounds/synth/test.tone/1220 1941 02.jsnd
+# "BASS" typed; an orange click saves it, back on the page played on
+down shift
+press left
+press left
+press left
+press left
+press left
+press left
+press left
+up shift
+turn enc1 2
+press right
+turn enc1 1
+press right
+turn enc1 19
+press right
+turn enc1 19
+press enc4
+expect log saved BASS
+expect store sounds/synth/test.tone/bass.jsnd
+expect no ui text
+expect no ui columns.active                 # the browser shut: the page
+expect ui encoder.enc1 == 80                # the sound as it was
+expect ui bar.status == saved BASS
+expect ui bar.crumbs == synth / tone: BASS  # and the sound in play is from it
 
-# In the browser: the user's presets, the sound in play from the last one
+# In the browser: the user's preset, in play
 down shift
 press s1
 up shift
-expect ui right.current == 1220 1941 02
+expect ui right.current == BASS
 expect ui right.user == yes
 press enc1
 press enc1
 
-# Another sound's key: that sound is picked at once and saved when held (sound 2: tone's first built-in preset)
+# A blue click on the name: nothing saved, back on the page
+down s1
+wait 4s
+up s1
+expect ui text == TONE 01
+press enc1
+expect no ui text
+expect no ui columns.active
+expect no store sounds/synth/test.tone/tone 01.jsnd
+
+# Another sound's key: that sound is picked at once, and its name asked when held (sound 2: tone's first built-in)
 down s2
 wait 4s
 up s2
-expect log saved 1220 1941 03
+expect ui text == TONE 01
+press enc4
+expect log saved TONE 01
+expect store sounds/synth/test.tone/tone 01.jsnd
 
-# With shift: the browser, no count, nothing saved
+# With shift: the browser, no count, no name asked
 down shift
 down s1
 wait 1s
@@ -78,14 +108,5 @@ expect no ui popup.label
 wait 3s
 up s1
 up shift
-expect no log saved 1220 1941 04
-press enc1
-press enc1
-
-# The clock never set: the engine's automatic name
-clock none
-down s1
-wait 4s
-up s1
-expect log saved TONE 01
-expect store sounds/synth/test.tone/tone 01.jsnd
+expect no ui text
+expect ui columns.active == right

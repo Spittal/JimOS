@@ -3776,14 +3776,17 @@ void jim_os_tick(uint32_t now_ms)
     jim_os_pass_mark("live");
     if (os.sound_held && now_ms - os.sound_held_at >= SOUND_HOLD_MS) { /* a number key held: the countdown */
         const uint32_t counted = (now_ms - os.sound_held_at - SOUND_HOLD_MS) / SOUND_COUNT_MS;
-        if (counted >= SOUND_COUNT) { /* run out: its sound saved, once */
+        if (counted >= SOUND_COUNT) { /* run out: its name asked, then saved (the browser's naming) */
             os.sound_held = 0;
             os.sound_counting = 0;
             os.popup = 0;
             os.dirty = 1;
-            char name[JIM_NAME_MAX + 1u];
-            if (jim_sounds_save(os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, name) == 0) {
-                jim_os_say("saved ", name);
+            const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+            if (jim_browser_name_new(unit) == 0) { /* its name asked, as "save new preset" asks it */
+                os.mode = unit == JIM_UNIT_DRUM ? MODE_DRUM : MODE_SYNTH;
+                os.over = OVER_NONE;
+                os.view = VIEW_PAGE;
+                os.page[os.mode] = PAGE_SOURCE;
             }
         } else {
             const uint8_t n = (uint8_t)(SOUND_COUNT - counted);
