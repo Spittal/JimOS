@@ -151,6 +151,8 @@ safe area. In the simulator, `expect visible` fails a screen that puts a widget 
 - **Words are short.** A label is a word, a hint a word or two, a value its number and unit.
 - **Sizes have places**: labels and crumbs small (scale 1), values large (scale 2, or 1 when they don't fit), a
   pop-up's value or an empty state's title larger.
+- **One font.** Capitals, 7 pixels high, each glyph as wide as it needs (an I is 1, an M 5) with a pixel between.
+  Modules don't bring their own: the screens read as one. Measure text with `jim_text_width`.
 - **Words come from the kit.** Even a full-art screen writes its words and values with the kit's text, so the record
   (`jimos ui`) and help can read them.
 

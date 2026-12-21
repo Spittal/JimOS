@@ -951,31 +951,29 @@ static void record_hint(int index, const jim_ui_hint *h, int x0, int y, int w)
 #define HELP_LINE 13
 #define NOTE_GAP 6 /* E104: above a module's notes, after its controls */
 #define WRAP_ROW (JIM_GLYPH_H + 2) /* a wrapped line's further rows */
+#define WRAP_MAX 80 /* characters in one: narrow ones fit more than JIM_UI_VALUE_MAX across the screen */
 
 /* Text wrapped to `width` pixels at its spaces (a word longer than a row is cut), its rows WRAP_ROW apart from y (the
  * owner, 2026-12-04: help's text overflowed its column). With no canvas nothing is drawn. Its rows: 1 at least. */
 static int wrapped(const jim_canvas *c, int x, int y, int width, const char *text, jim_rgb565 colour)
 {
-    const int per_row = width / JIM_GLYPH_ADVANCE < 1 ? 1 : width / JIM_GLYPH_ADVANCE;
     int rows = 0;
     while (text && *text) {
-        int len = 0;
-        while (text[len]) {
-            len++;
-        }
-        int take = len;
-        if (len > per_row) {
-            take = per_row;
-            for (int k = per_row; k > 0; k--) {
-                if (text[k] == ' ') {
-                    take = k;
-                    break;
-                }
+        /* as much as fits by the glyphs' widths (issue #113), broken at the last space that does; at least a character */
+        int take = 0, used = 0, space = 0;
+        for (int k = 0; text[k]; k++) {
+            used += jim_glyph_width(text[k]) + (k ? 1 : 0);
+            if (used > width && k) {
+                take = text[k] == ' ' ? k : space ? space : k;
+                break;
             }
+            space = text[k] == ' ' ? k : space;
+            take = k + 1;
         }
+        take = take < WRAP_MAX ? take : WRAP_MAX; /* a row's characters, at most */
         if (c) {
-            char row[JIM_UI_VALUE_MAX];
-            const int n = take < JIM_UI_VALUE_MAX - 1 ? take : JIM_UI_VALUE_MAX - 1;
+            char row[WRAP_MAX + 1];
+            const int n = take;
             for (int k = 0; k < n; k++) {
                 row[k] = text[k];
             }
@@ -1390,7 +1388,8 @@ void jim_ui_text_draw(const jim_canvas *c, const jim_ui_text *t, const char *tit
         if (i < t->length) {
             const char ch = t->text[i];
             const char glyph[2] = { ch, 0 };
-            jim_text(c, x, top, scale, glyph, i == t->cursor && t->choosing >= 0 ? choosing : JIM_UI_TEXT);
+            const int gx = x + (JIM_GLYPH_W - jim_glyph_width(ch)) * scale / 2; /* proportional: centred in its cell */
+            jim_text(c, gx, top, scale, glyph, i == t->cursor && t->choosing >= 0 ? choosing : JIM_UI_TEXT);
         } else if (i < t->max) { /* room left: a dim mark */
             jim_fill(c, x, line, x + JIM_GLYPH_W * scale, line + 1, JIM_UI_LINE);
         }

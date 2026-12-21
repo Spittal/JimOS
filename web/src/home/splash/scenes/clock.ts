@@ -5,7 +5,7 @@ import type { Scene } from "@/home/splash/scene";
 import { BLACK, ENC, GREY, css, glass, mix, stage, text, textWidth } from "@/home/splash/page";
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-const DATE_SCALE = 3, TIME_SCALE = 4, ADVANCE = 6, GLYPH_H = 7;
+const DATE_SCALE = 3, TIME_SCALE = 4, GLYPH_H = 7;
 const CX = 160, TOP = 10;
 const DATE_Y = TOP + 14, TIME_Y = DATE_Y + GLYPH_H * DATE_SCALE + 14, LINE_Y = TIME_Y + GLYPH_H * TIME_SCALE + 16;
 const LINE = "turn to change the date and the time";
@@ -32,22 +32,22 @@ export const clock: Scene = {
         const weekday = DAYS[now.getDay()];
         let out = still + `<g transform="${s.flat(0)}">${text(CX - textWidth(1, weekday) / 2, TOP, 1, weekday, GREY)}</g>`;
         // The date: the year and month blue, the day green, the dashes dim.
-        let x = CX - (10 * ADVANCE * DATE_SCALE) / 2;
         const date: Array<[string, number]> = [[String(now.getFullYear()), blue], ["-", GREY], [two(now.getMonth() + 1), blue], ["-", GREY], [two(now.getDate()), green]];
+        let x = CX - textWidth(DATE_SCALE, date.map(([w]) => w).join("")) / 2;
         for (const [w, c] of date) {
           out += raised(x, DATE_Y, DATE_SCALE, w, c, c === GREY ? 1 : RAISE);
-          x += w.length * ADVANCE * DATE_SCALE;
+          x += textWidth(DATE_SCALE, w) + DATE_SCALE; // jim_text's x after it: its space too
         }
         // The time: the hour white, the minute orange, the seconds dim and lifting as they tick.
         const lift = Math.max(0, 1 - (now.getMilliseconds() / 1000) * 4);
-        x = CX - (8 * ADVANCE * TIME_SCALE) / 2;
         const time: Array<[string, number, number]> = [
           [two(now.getHours()), white, RAISE], [":", GREY, 1], [two(now.getMinutes()), orange, RAISE], [":", GREY, 1],
           [two(now.getSeconds()), GREY, 1 + lift * 3],
         ];
+        x = CX - textWidth(TIME_SCALE, time.map(([w]) => w).join("")) / 2;
         for (const [w, c, h] of time) {
           out += raised(x, TIME_Y, TIME_SCALE, w, c, h);
-          x += w.length * ADVANCE * TIME_SCALE;
+          x += textWidth(TIME_SCALE, w) + TIME_SCALE;
         }
         return out + "</g>";
       },

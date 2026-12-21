@@ -86,7 +86,7 @@ int jim_list_text(const jim_canvas *c, int x, int y, int scale, const char *s, j
     while (s[n]) {
         n++;
     }
-    const int end = x + (int)n * JIM_GLYPH_ADVANCE * scale;
+    const int end = n ? x + jim_text_width(scale, s) + scale : x;
     if (!n || outside || x >= c->x0 + c->width || end <= c->x0) {
         return end;
     }

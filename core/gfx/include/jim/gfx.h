@@ -114,16 +114,21 @@ int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_li
  * jim_list_play. */
 void jim_list_play_band(const jim_list *list, const jim_list_bands *bands, int band, const jim_canvas *c);
 
-#define JIM_GLYPH_W 5
+/* The font (issue #113): 7 pixels high, capitals, proportional. A glyph is 1 to 5 pixels wide (the digits all 4, so a
+ * value keeps its place as it changes), a column of space after each. Measure text with jim_text_width, never by its
+ * length. */
+#define JIM_GLYPH_W 5       /* the widest glyph */
 #define JIM_GLYPH_H 7
-#define JIM_GLYPH_ADVANCE 6 /* per character, at scale 1 */
+#define JIM_GLYPH_ADVANCE 6 /* the widest glyph and its space, at scale 1: room for any one character */
 
-/* The 5x7 glyph for `ch`: seven rows, bit 4 the leftmost column. Lower case draws as upper case (the font's look);
- * characters outside the font as a box. */
+/* The glyph for `ch`: seven rows, bit 4 the leftmost column, left-aligned (its width: jim_glyph_width). Lower case
+ * draws as upper case (the font's look); characters outside the font as a box. */
 const uint8_t *jim_glyph(char ch);
-/* Text at scale `scale` (each character JIM_GLYPH_ADVANCE * scale wide). Returns the x after the last character. */
+int jim_glyph_width(char ch);
+/* Text at scale `scale`, each character its glyph's width and a column, times the scale. Returns the x after the last
+ * character (its space included). */
 int jim_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rgb565 colour);
-/* The width jim_text would draw. */
+/* The width jim_text would draw (without the last character's space). */
 int jim_text_width(int scale, const char *s);
 
 /* Formatting into caller buffers, NUL-terminated. */

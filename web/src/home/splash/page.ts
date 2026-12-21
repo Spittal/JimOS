@@ -2,6 +2,8 @@
 // scenes that lay a flat page on the floor in the unit's isometric: the drum kit's, the tempo's, the inputs', the album's.
 import { at, f, poly } from "@/art/jim";
 import type { Note } from "@/home/splash/scene";
+import keyMarks from "@/generated/key-marks.json";
+const WIDTHS = keyMarks.widths as Record<string, number>;
 
 // ---- The unit's colours: RGB565, as the panel shows them. ----
 
@@ -26,10 +28,15 @@ export const ENC: C565[] = [rgb(40, 120, 255), rgb(40, 220, 90), rgb(230, 230, 2
 
 export const fill = (x0: number, y0: number, x1: number, y1: number, c: C565 | string) =>
   `<path d="M${x0} ${y0}H${x1}V${y1}H${x0}Z" fill="${typeof c === "string" ? c : css(c)}"/>`;
-/** jim_text: the 5x7 font at `scale`, its top-left at (x, y); the font has capitals only. Its em is 8 pixels (a glyph 7 high, its descent 1). */
+/** jim_text: the font at `scale`, its top-left at (x, y); capitals only, proportional (issue #113). Its em is 8 pixels (a glyph 7 high, its descent 1). */
 export const text = (x: number, y: number, scale: number, s: string, c: C565 | string, extra = "") =>
   `<text x="${f(x)}" y="${f(y + 7 * scale)}" font-family="JimOS 5x7" font-size="${8 * scale}" fill="${typeof c === "string" ? c : css(c)}"${extra}>${s.toUpperCase()}</text>`;
-export const textWidth = (scale: number, s: string) => (s.length ? (s.length * 6 - 1) * scale : 0);
+/** jim_text_width: each glyph's width and a column, less the last column; a character the font lacks is a box, 5 wide. */
+export const textWidth = (scale: number, s: string) => {
+  let w = 0;
+  for (const ch of s.toUpperCase()) w += (WIDTHS[ch] ?? 5) + 1;
+  return w ? (w - 1) * scale : 0;
+};
 
 /** The crop of the screen laid on the floor, scaled to fill the art: draw screen pixels in `flat(z)` at height z. */
 export function stage(x0: number, y0: number, x1: number, y1: number, rise = 0, margin = 2) {

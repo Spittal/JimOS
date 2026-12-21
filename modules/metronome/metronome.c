@@ -565,7 +565,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_fill(c, tx, ty - 4, tx + tw, ty - 2, JIM_UI_ACCENT);
         }
         const char n[2] = { (char)('1' + b), 0 };
-        jim_text(c, tx + (tw - JIM_GLYPH_W) / 2, ty + th / 2 - 3, 1, n, lit && fade < 160 ? JIM_BLACK : JIM_UI_DIM);
+        jim_text(c, tx + (tw - jim_text_width(1, n)) / 2, ty + th / 2 - 3, 1, n,
+                 lit && fade < 160 ? JIM_BLACK : JIM_UI_DIM);
     }
     const char playing[2] = { run ? (char)('1' + beat_now) : 0, 0 };
     jim_ui_note("metronome.beat", playing, px, ty, pw, th); /* the beat lit, "" stopped */

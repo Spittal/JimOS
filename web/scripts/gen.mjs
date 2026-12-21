@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The website's assets made from JimOS's own sources, so the site and the unit share them (ADR 0022):
-//   - the JimOS 5x7 font (core/gfx/src/gfx.c's glyph table) as an OpenType font, a pixel a square;
+//   - the JimOS font (core/gfx/src/gfx.c's glyph and width tables) as an OpenType font, a pixel a square, each glyph
+//     its own advance (proportional, issue #113), and the widths as JSON for the pages that lay text out;
 //   - the palette (core/gfx's JIM_* colours, core/ui's encoder and track colours) as CSS custom properties and JSON;
 //   - the logo and the face (tools/gen_logo.py --rows) as SVG;
 //   - the keys' marks (core/ui/src/ui.c) and the font's rows, as JSON, for the drawing of the unit (src/art/unit.ts);
@@ -36,8 +37,19 @@ export function readGlyphs(source) {
   return glyphs;
 }
 
+/** gfx.c's font_width: each character's width in pixels, ' ' to '_' (a box, 5, for one the font lacks). */
+export function readWidths(source) {
+  const m = source.match(/font_width\[64\]\s*=\s*\{([^}]*)\}/);
+  if (!m) throw new Error("gfx.c: no font_width table");
+  const values = m[1].split(",").map((v) => v.trim()).filter(Boolean).map(Number);
+  if (values.length !== 64 || values.some((v) => !Number.isInteger(v) || v < 1 || v > 5)) {
+    throw new Error("gfx.c: font_width isn't 64 widths of 1 to 5");
+  }
+  return new Map(values.map((w, i) => [String.fromCharCode(32 + i), w]));
+}
+
 const PX = 128; // font units a pixel: 8 pixels an em, so at a font-size of 8n px a pixel is n px
-const W = 5, H = 7, ADVANCE = 6;
+const W = 5, H = 7, BOX_ADVANCE = 6;
 
 function glyphPath(rows) {
   const lit = (x, y) => y >= 0 && y < H && x >= 0 && x < W && ((rows[y] >> (W - 1 - x)) & 1) === 1;
@@ -49,8 +61,8 @@ function glyphPath(rows) {
   return path;
 }
 
-function buildFont(glyphs) {
-  const list = [new opentype.Glyph({ name: ".notdef", advanceWidth: ADVANCE * PX, path: new opentype.Path() })];
+function buildFont(glyphs, widths) {
+  const list = [new opentype.Glyph({ name: ".notdef", advanceWidth: BOX_ADVANCE * PX, path: new opentype.Path() })];
   for (const [ch, rows] of [...glyphs].sort(([a], [b]) => a.charCodeAt(0) - b.charCodeAt(0))) {
     const code = ch.charCodeAt(0);
     const unicodes = [code];
@@ -59,12 +71,12 @@ function buildFont(glyphs) {
       name: ch === " " ? "space" : `uni${code.toString(16).toUpperCase().padStart(4, "0")}`,
       unicode: code,
       unicodes,
-      advanceWidth: ADVANCE * PX,
+      advanceWidth: (widths.get(ch) + 1) * PX, // its width and a column of space, as jim_text
       path: glyphPath(rows),
     }));
   }
   return new opentype.Font({
-    familyName: "JimOS 5x7",
+    familyName: "JimOS 5x7", // the name the pages know it by: 7 high, up to 5 wide
     styleName: "Regular",
     unitsPerEm: 8 * PX,
     ascender: 7 * PX,
@@ -174,16 +186,19 @@ export function readMarks(source) {
 
 /** The key marks and the font, for the drawing of the unit (src/art/unit.ts draws each key's legend with them). */
 export function writeKeyMarks() {
-  const glyphs = readGlyphs(readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8"));
+  const gfx = readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8");
+  const glyphs = readGlyphs(gfx), widths = readWidths(gfx);
   const marks = readMarks(readFileSync(join(ROOT, "core", "ui", "src", "ui.c"), "utf8"));
-  writeFileSync(join(OUT, "key-marks.json"), JSON.stringify({ marks, glyphs: Object.fromEntries(glyphs) }) + "\n");
+  writeFileSync(join(OUT, "key-marks.json"),
+    JSON.stringify({ marks, glyphs: Object.fromEntries(glyphs), widths: Object.fromEntries(widths) }) + "\n");
 }
 
 // ---- main --------------------------------------------------------------------------------------------------------
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const glyphs = readGlyphs(readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8"));
-  writeFileSync(join(OUT, "jimos-5x7.otf"), Buffer.from(buildFont(glyphs).toArrayBuffer()));
+  const gfx = readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8");
+  const glyphs = readGlyphs(gfx);
+  writeFileSync(join(OUT, "jimos-5x7.otf"), Buffer.from(buildFont(glyphs, readWidths(gfx)).toArrayBuffer()));
   const palette = readPalette(
     readFileSync(join(ROOT, "core", "gfx", "include", "jim", "gfx.h"), "utf8"),
     readFileSync(join(ROOT, "core", "ui", "src", "ui.c"), "utf8"),

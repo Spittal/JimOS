@@ -76,7 +76,7 @@
 | `core/dsp` | Fixed-point types and operations, oscillators, tables | itself |
 | `core/engine` | The engine ABI: descriptor, events, parameters | dsp |
 | `modules/<name>` | One instrument each; never another engine | dsp, engine |
-| `core/gfx` | Drawing: canvas, rectangles, the 5x7 font, formatting | itself |
+| `core/gfx` | Drawing: canvas, rectangles, the font (7 high, proportional), formatting | itself |
 | `core/hal` | The hardware layer's interface (`jim/hal.h`, implemented by each platform) and the control names (`jim/input.h`) | gfx |
 | `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([issue #30](https://github.com/Spittal/JimOS/issues/30)) | gfx, hal |
 | `core/os` | The JimOS core: platforms drive it through `jim/os.h` (ADR 0006) | dsp, engine, gfx, hal, ui |

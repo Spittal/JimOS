@@ -214,13 +214,6 @@ JIM_COLD static void draw_page(const void *state, const struct jim_canvas *canva
     jim_ui_note("clock.weekday", weekday, cx - jim_text_width(1, weekday) / 2, top, jim_text_width(1, weekday),
                 JIM_GLYPH_H);
 
-    const int date_w = 10 * JIM_GLYPH_ADVANCE * DATE_SCALE, date_y = top + 14;
-    int x = cx - date_w / 2;
-    x = part(c, x, date_y, DATE_SCALE, v.year, 4, blue, changed & (1u << PARTS));
-    x = jim_text(c, x, date_y, DATE_SCALE, "-", JIM_UI_DIM);
-    x = part(c, x, date_y, DATE_SCALE, v.month, 2, blue, changed & (1u << MONTH));
-    x = jim_text(c, x, date_y, DATE_SCALE, "-", JIM_UI_DIM);
-    (void)part(c, x, date_y, DATE_SCALE, v.day, 2, green, changed & (1u << DAY));
     text[0] = 0;
     two(text, sizeof text, v.year / 100u);
     two(text, sizeof text, v.year);
@@ -228,21 +221,28 @@ JIM_COLD static void draw_page(const void *state, const struct jim_canvas *canva
     two(text, sizeof text, v.month);
     jim_str_append(text, sizeof text, "-");
     two(text, sizeof text, v.day);
+    const int date_w = jim_text_width(DATE_SCALE, text), date_y = top + 14; /* the digits one width: it doesn't move */
+    int x = cx - date_w / 2;
+    x = part(c, x, date_y, DATE_SCALE, v.year, 4, blue, changed & (1u << PARTS));
+    x = jim_text(c, x, date_y, DATE_SCALE, "-", JIM_UI_DIM);
+    x = part(c, x, date_y, DATE_SCALE, v.month, 2, blue, changed & (1u << MONTH));
+    x = jim_text(c, x, date_y, DATE_SCALE, "-", JIM_UI_DIM);
+    (void)part(c, x, date_y, DATE_SCALE, v.day, 2, green, changed & (1u << DAY));
     jim_ui_note("clock.date", text, cx - date_w / 2, date_y, date_w, JIM_GLYPH_H * DATE_SCALE);
 
-    const int time_w = 8 * JIM_GLYPH_ADVANCE * TIME_SCALE, time_y = date_y + JIM_GLYPH_H * DATE_SCALE + 14;
-    x = cx - time_w / 2;
-    x = part(c, x, time_y, TIME_SCALE, v.hour, 2, white, changed & (1u << HOUR));
-    x = jim_text(c, x, time_y, TIME_SCALE, ":", JIM_UI_DIM);
-    x = part(c, x, time_y, TIME_SCALE, v.minute, 2, orange, changed & (1u << MINUTE));
-    x = jim_text(c, x, time_y, TIME_SCALE, ":", JIM_UI_DIM);
-    (void)part(c, x, time_y, TIME_SCALE, v.second % 60u, 2, JIM_UI_DIM, 0); /* nothing turns the seconds */
     text[0] = 0;
     two(text, sizeof text, v.hour);
     jim_str_append(text, sizeof text, ":");
     two(text, sizeof text, v.minute);
     jim_str_append(text, sizeof text, ":");
     two(text, sizeof text, v.second % 60u);
+    const int time_w = jim_text_width(TIME_SCALE, text), time_y = date_y + JIM_GLYPH_H * DATE_SCALE + 14;
+    x = cx - time_w / 2;
+    x = part(c, x, time_y, TIME_SCALE, v.hour, 2, white, changed & (1u << HOUR));
+    x = jim_text(c, x, time_y, TIME_SCALE, ":", JIM_UI_DIM);
+    x = part(c, x, time_y, TIME_SCALE, v.minute, 2, orange, changed & (1u << MINUTE));
+    x = jim_text(c, x, time_y, TIME_SCALE, ":", JIM_UI_DIM);
+    (void)part(c, x, time_y, TIME_SCALE, v.second % 60u, 2, JIM_UI_DIM, 0); /* nothing turns the seconds */
     jim_ui_note("clock.time", text, cx - time_w / 2, time_y, time_w, JIM_GLYPH_H * TIME_SCALE);
 
     /* the line below: what state the page is in, in words */

@@ -39,6 +39,7 @@ export interface Control { name: string; lit: Shape; inside: Shape[]; legend: Sh
 type Mark = { glyph?: string; rows?: number[]; width?: number; colour: number };
 const MARKS = keyMarks.marks as Record<string, Mark>;
 const GLYPHS = keyMarks.glyphs as Record<string, number[]>;
+const WIDTHS = keyMarks.widths as Record<string, number>; // proportional (issue #113)
 const RED = "#eb3c32"; // core/ui's mark colour 3 (jim_ui_key_icon)
 /** core/ui's mark colours, by jim_ui_key_icon's numbers: white, green, orange, red, blue. */
 const MARK_COLOURS = [LINE, palette.encoder[1], palette.encoder[3], RED, palette.encoder[0]];
@@ -69,7 +70,7 @@ function pixels(line: Line): { rows: boolean[][]; colour: string } {
     const text = line.text ?? MARKS[line.mark!].glyph!;
     const rows = Array.from({ length: 7 }, (_, r) => [...text].flatMap((ch, i) => {
       const bits = GLYPHS[ch]?.[r] ?? 0;
-      const cells = [16, 8, 4, 2, 1].map((b) => (bits & b) !== 0);
+      const cells = [16, 8, 4, 2, 1].slice(0, WIDTHS[ch] ?? 5).map((b) => (bits & b) !== 0);
       return i < text.length - 1 ? [...cells, false] : cells;
     }));
     return { rows, colour: line.colour ?? (line.mark ? MARK_COLOURS[MARKS[line.mark].colour] : LINE) };

@@ -15,8 +15,9 @@ for example, is built from what it declares.
 
 ![The font at scales 1, 2 and 3](../tests/ui/golden/gallery-text.png)
 
-`jim_text`, `jim_text_width` (module). The 5x7 font, in capitals only (E363), at scale 1 for labels and crumbs, 2 for
-values, 3 for a pop-up. Every character it has is on the first two lines.
+`jim_text`, `jim_text_width` (module). The font: capitals only (E363), 7 pixels high and proportional, 1 to 5 wide with
+a pixel between (E463), at scale 1 for labels and crumbs, 2 for values, 3 for a pop-up. Measure with
+`jim_text_width`, never by counting characters. Every character it has is on the first two lines.
 
 ## Blocks
 

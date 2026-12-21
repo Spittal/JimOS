@@ -22,14 +22,15 @@ static void test_fill_clips(void)
 static void test_text(void)
 {
     jim_fill(&canvas, 0, 0, 64, 32, JIM_BLACK);
-    CHECK_EQ_I(jim_text(&canvas, 1, 1, 1, "I", JIM_WHITE), 7);
-    /* 'I' row 0 is 0x0E: columns 1-3 lit. */
-    CHECK_EQ_I(pixels[1 * 64 + 1], JIM_BLACK);
-    CHECK_EQ_I(pixels[1 * 64 + 2], JIM_WHITE);
-    CHECK_EQ_I(pixels[1 * 64 + 4], JIM_WHITE);
-    CHECK_EQ_I(pixels[1 * 64 + 5], JIM_BLACK);
+    CHECK_EQ_I(jim_text(&canvas, 1, 1, 1, "IT", JIM_WHITE), 9); /* proportional: I 1 wide, T 5, a space after each */
+    /* 'I' is its one column; 'T' row 0 is 0x1F: columns 3-7 lit. */
+    CHECK_EQ_I(pixels[1 * 64 + 1], JIM_WHITE);
+    CHECK_EQ_I(pixels[1 * 64 + 2], JIM_BLACK);
+    CHECK_EQ_I(pixels[1 * 64 + 3], JIM_WHITE);
+    CHECK_EQ_I(pixels[1 * 64 + 7], JIM_WHITE);
+    CHECK_EQ_I(pixels[1 * 64 + 8], JIM_BLACK);
     CHECK(jim_glyph('a') == jim_glyph('A'));
-    CHECK_EQ_I(jim_text_width(2, "ab"), 22);
+    CHECK_EQ_I(jim_text_width(2, "ab"), 18); /* (4 + 1 + 4) x 2 */
     CHECK_EQ_I(jim_text_width(1, ""), 0);
 }
 

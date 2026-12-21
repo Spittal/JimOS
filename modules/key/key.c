@@ -273,7 +273,7 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
         moves[n] = to < note ? '<' : to > note ? '>' : '.';
         if (to != note) {
             const char mark[2] = { moves[n], 0 };
-            jim_text(c, cx - JIM_GLYPH_W / 2, marks, 1, mark, WHITE);
+            jim_text(c, cx - jim_text_width(1, mark) / 2, marks, 1, mark, WHITE);
         }
         if (to == note) {
             if (names[0]) {

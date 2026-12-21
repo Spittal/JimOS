@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { readGlyphs } from "./gen.mjs";
+import { readGlyphs, readWidths } from "./gen.mjs";
 import { pixelOutlines } from "./pixels.mjs";
 
 test("one pixel is one square", () => {
@@ -23,7 +23,20 @@ test("a ring has a hole wound the other way", () => {
 
 test("gfx.c's glyphs read as seven rows, boxes left out", () => {
   const glyphs = readGlyphs(readFileSync(new URL("../../core/gfx/src/gfx.c", import.meta.url), "utf8"));
-  assert.deepEqual(glyphs.get("0"), [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e]);
+  assert.deepEqual(glyphs.get("0"), [0x0c, 0x12, 0x16, 0x1a, 0x12, 0x12, 0x0c]);
   assert.ok(glyphs.has("'") && glyphs.has(" ") && glyphs.has("Z"));
   assert.ok(!glyphs.has("@"));
+});
+
+test("gfx.c's widths: proportional, each glyph's to its rightmost lit column (a space 3)", () => {
+  const source = readFileSync(new URL("../../core/gfx/src/gfx.c", import.meta.url), "utf8");
+  const glyphs = readGlyphs(source), widths = readWidths(source);
+  assert.equal(widths.get("I"), 1);
+  assert.equal(widths.get("M"), 5);
+  assert.equal(widths.get(" "), 3);
+  for (const [ch, rows] of glyphs) {
+    if (ch === " ") continue;
+    const bits = rows.reduce((a, r) => a | r, 0);
+    assert.equal(widths.get(ch), 5 - Math.log2(bits & -bits), `'${ch}'`);
+  }
 });
