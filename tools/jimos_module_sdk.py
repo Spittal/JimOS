@@ -63,6 +63,7 @@ The unit, over USB (needs libusb: on a Mac `brew install libusb`, on Linux the l
   jimos screenshot OUT.png --target device
   jimos watch [--no-screen]                   its screen in a window and its sound, live (macOS)
   jimos watch --record OUT.mp4 [--for SECONDS] [--do "CMDS"]   its screen and sound as a video (macOS)
+  jimos record OUT.jss [--for SECONDS]        what you play on it as a session: jimos sim --script OUT.jss
         One user of the unit at a time: a claim taken by each command, kept 15 minutes (~/.cache/jimos). These are
         the developer commands to a running JimOS (SAFETY.md S5): they reach nothing else on the unit.
 
@@ -1872,7 +1873,7 @@ NO_SCAFFOLD = {
 
 VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push_any, "install": cmd_install,
          "remove": cmd_remove, "info": cmd_info, "sessions": cmd_sessions,
-         **{verb: jimos(verb) for verb in ("ui", "screenshot", "sim", "watch", "log", "do")}}
+         **{verb: jimos(verb) for verb in ("ui", "screenshot", "sim", "watch", "log", "do", "record")}}
 
 
 def main(args: list[str]) -> int:

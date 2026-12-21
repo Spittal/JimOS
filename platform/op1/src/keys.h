@@ -37,5 +37,7 @@ int jim_keys_jacks(void);
 
 /* E190: a turn from elsewhere (os_main.c: one sent over USB, E61) in the log's turn lines, as the encoders' own. */
 void jim_keys_note_turn(unsigned encoder, int detents);
+/* The turns not yet in the log, logged now: before a key's line, so the log keeps their order (issue #106). */
+void jim_keys_log_turns(uint32_t now_ms);
 
 #endif

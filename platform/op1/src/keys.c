@@ -182,6 +182,7 @@ static void key_event(jim_key key, int down, uint32_t now_ms, jim_keys_sink sink
         return;
     }
     const jim_input event = { down ? JIM_INPUT_KEY_DOWN : JIM_INPUT_KEY_UP, (uint8_t)key, 0 };
+    jim_keys_log_turns(now_ms); /* the turns before it, logged before it (issue #106) */
     sink(&event, now_ms);
 }
 
@@ -304,15 +305,16 @@ void jim_keys_sample(void)
     encoders_start();
 }
 
-/* E190: the turns in the log, for `jimos record`'s drawing of the unit (as os.c logs keys), summed: a line an encoder at
- * most every TURN_LOG_MS, so turning fast doesn't fill the log. */
+/* E190: the turns in the log, for `jimos watch`'s drawing of the unit and `jimos record`'s sessions (as os.c logs
+ * keys), summed: a line an encoder at most every TURN_LOG_MS, so turning fast doesn't fill the log. A key's line waits
+ * for the turns before it (jim_keys_log_turns, issue #106): a turn made with shift held is logged before shift's up. */
 #define TURN_LOG_MS 100u
 static int16_t turn_logged[JIM_ENCODER_COUNT];
 static uint32_t turn_logged_at;
 
-static void log_turns(uint32_t now_ms)
+static void log_turns(uint32_t now_ms, int now)
 {
-    if (now_ms - turn_logged_at < TURN_LOG_MS) {
+    if (!now && now_ms - turn_logged_at < TURN_LOG_MS) {
         return;
     }
     for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
@@ -328,6 +330,11 @@ static void log_turns(uint32_t now_ms)
         turn_logged[e] = 0;
         turn_logged_at = now_ms;
     }
+}
+
+void jim_keys_log_turns(uint32_t now_ms)
+{
+    log_turns(now_ms, 1);
 }
 
 void jim_keys_note_turn(unsigned encoder, int detents)
@@ -358,7 +365,7 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             key_event((jim_key)(JIM_KEY_ENC1 + e), !bit(enc, p->press), now_ms, sink);
         }
     }
-    log_turns(now_ms);
+    log_turns(now_ms, 0);
     const uint32_t now = jim_op1_cycles();
     if (now - stats_at >= STATS_US * JIM_OP1_CYCLES_PER_US) {
         stats_at = now;

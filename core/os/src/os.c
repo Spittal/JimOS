@@ -3326,6 +3326,22 @@ void jim_os_set_scenes(const uint16_t in[JIM_OS_SCENES])
     }
 }
 
+/* Every key the OS takes, in the log ("c4 down"), before anything may use it up: the one that wakes the screen, closes
+ * the crash page or undoes counts too. `jimos watch` lights the keys from these lines and `jimos record` makes a
+ * session of them (issue #106), so a key missing here is missing from a replay. The encoders' turns are the
+ * platform's to log (summed: a turn a line). */
+static void log_key(const jim_input *event)
+{
+    const char *name = jim_key_name((jim_key)event->id);
+    if ((event->kind != JIM_INPUT_KEY_DOWN && event->kind != JIM_INPUT_KEY_UP) || !name[0]) {
+        return;
+    }
+    char line[JIM_UI_VALUE_MAX];
+    jim_str_copy(line, sizeof line, name);
+    jim_str_append(line, sizeof line, event->kind == JIM_INPUT_KEY_DOWN ? " down" : " up");
+    jim_hal_log(JIM_LOG_DEBUG, "input", line);
+}
+
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
     if (os.standby) {
@@ -3334,6 +3350,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (os.splash) {
         return; /* the start screen: nothing plays until the setup is back, so nothing changes under the player */
     }
+    log_key(event);
     os.last_input = now_ms;
     if ((event->kind == JIM_INPUT_KEY_DOWN || event->kind == JIM_INPUT_KEY_UP) && event->id >= JIM_KEY_ENC1 &&
         event->id < JIM_KEY_ENC1 + (int)JIM_ENCODERS) { /* held encoders turn finely (fine_turn) */
@@ -3436,15 +3453,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return;
     }
     const jim_key key = (jim_key)event->id;
-    const char *name = jim_key_name(key);
-    if (!name[0]) {
+    if (!jim_key_name(key)[0]) {
         return;
     }
     const int down = event->kind == JIM_INPUT_KEY_DOWN;
-    char line[JIM_UI_VALUE_MAX];
-    jim_str_copy(line, sizeof line, name);
-    jim_str_append(line, sizeof line, down ? " down" : " up");
-    jim_hal_log(JIM_LOG_DEBUG, "input", line);
     if (scene_key(key, down)) { /* E358: the mute scenes, shift + a held T key in mixer mode */
         os.dirty = 1;
         return;
@@ -3619,6 +3631,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_browser_close(); /* A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
         switch_mode(key - JIM_KEY_SYNTH);
+        char line[JIM_UI_VALUE_MAX];
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);

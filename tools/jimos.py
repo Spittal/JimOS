@@ -68,6 +68,16 @@ usage:
                                            S5's developer commands): down NAME, up NAME, tap NAME [MS],
                                            turn ENC N, wait MS (names as jim/input.h's: c4, f3#, synth, enc1)
 
+  jimos record OUT.jss [--for SECONDS] [--no-setup] [--target device]
+                                           a bug heard on the unit made a simulator session (issue #106): the keys
+                                           pressed and the encoders turned on it, read from its log at their times,
+                                           until Ctrl-C, --for passes or the unit restarts; the setup it last saved
+                                           (live/setup, read only) beside it as OUT.setup, put in the store first
+                                           (--no-setup: the defaults). `jimos sim --script OUT.jss` replays it; add
+                                           expect lines and it is a test. Start from a mode key (the mode on screen
+                                           is saved only with a change), and touch nothing for 5 s before (a change
+                                           is saved once it settles)
+
   jimos perf read LOG.txt | capture RUN.json [--for SECONDS] | sim | diff BEFORE.json AFTER.json
                                            the core's performance as numbers to compare (E373; tools/perf.py,
                                            `jimos perf --help`): the unit's 10 s report lines (read from its
@@ -796,6 +806,136 @@ def do(args: list[str]) -> int:
     return 0
 
 
+RECORD_USAGE = "record OUT.jss [--for SECONDS] [--no-setup] [--target device]"
+KEY_LINE = re.compile(r"^(\S+) (down|up)$")             # core/os/src/os.c's log_key
+TURN_LINE = re.compile(r"^(enc[1-4]) turned ([+-]\d+)$")  # platform/op1/src/keys.c's log_turns
+
+
+def input_event(line: str) -> tuple[int, str] | None:
+    """A log line of a key or a turn as (its time on the unit in ms, the simulator's command), or None."""
+    m = LINE.match(line.strip())
+    if not m or m[4] != "input":
+        return None
+    ms = int(m[1]) * 1000 + int(m[2])
+    key, turn = KEY_LINE.match(m[5]), TURN_LINE.match(m[5])
+    if key:
+        return ms, f"{key[2]} {key[1]}"
+    if turn:
+        return ms, f"turn {turn[1]} {int(turn[2])}"
+    return None
+
+
+def session_of(events: list[tuple[int, str]], setup: str | None, header: list[str]) -> str:
+    """A simulator session (tests/ui's .jss) of the unit's input: the setup put in the store first, then each event
+    at its time, the first at once."""
+    lines = [f"# {h}" for h in header]
+    if setup:
+        lines += [f"store put {setup} live/setup", "wait 1s                                     # the setup restored"]
+    last = events[0][0] if events else 0
+    for ms, command in events:
+        if ms > last:
+            lines.append(f"wait {ms - last}ms")
+        lines.append(command)
+        last = ms
+    lines += ["wait 1s", "# The bug: add what should hold here (expect ui, expect screen, expect log, expect audio)", ""]
+    return "\n".join(lines)
+
+
+def record(args: list[str]) -> int:
+    """jimos record: the keys pressed and the encoders turned on the unit, as the log has them, into a session the
+    simulator replays (issue #106); the setup the unit last saved beside it, put in the store first."""
+    seconds, rest = take_value(args, "--for")
+    no_setup, rest = take_flag(rest, "--no-setup")
+    target, rest = take_value(rest, "--target")
+    if len(rest) != 1 or not rest[0].endswith(".jss") or rest[0].startswith("-") or (target or "device") != "device":
+        usage(f"jimos: {RECORD_USAGE}")
+    try:
+        limit = float(seconds) if seconds else None
+    except ValueError:
+        usage(f"jimos: {RECORD_USAGE}")
+    out = Path(rest[0])
+    setup_file = out.with_suffix(".setup")
+    for path in (out, setup_file):
+        if path.exists():
+            sys.exit(f"jimos: record: {path} exists; choose a new name (a recording is never overwritten)")
+    store = Store("record", ["--target", "device"])
+    setup = None
+    if not no_setup:
+        try:
+            setup = store.pull("live/setup")
+        except OSError:
+            print("jimos: record: the unit has no saved setup: the replay starts from the defaults")
+    read = store.read
+    pos, partial, lost, restarted = 0, "", 0, False
+
+    def follow() -> list[str]:
+        """The log's whole lines since `pos`."""
+        nonlocal pos, partial, lost, restarted
+        lines = []
+        while True:
+            reply = read(LOG_REQUEST, pos)
+            if len(reply) < 4:
+                sys.exit(f"jimos: record: short log reply {reply.hex()} (is the image jimos-os?)")
+            start = int.from_bytes(reply[:4], "little")
+            if start < pos:  # a new log: the unit restarted (a crash?); what came before is kept
+                restarted = True
+                return lines
+            if start > pos and pos:
+                lost += start - pos
+            pos = start + len(reply) - 4
+            partial += reply[4:].decode("ascii", errors="replace")
+            *got, partial = partial.split("\n")
+            lines += got
+            if len(reply) <= 4:
+                return lines
+
+    events: list[tuple[int, str]] = []
+    try:
+        follow()  # the log up to now: only what comes next counts
+        partial = ""
+        print("jimos: recording the unit's keys and encoders; Ctrl-C" + (f" or {limit:g} s" if limit else "") +
+              " to stop", flush=True)
+        started = time.monotonic()
+        while not restarted and (limit is None or time.monotonic() - started < limit):
+            for line in follow():
+                event = input_event(line)
+                if event:
+                    events.append(event)
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        pass
+    except OSError as e:
+        sys.exit(f"jimos: record: {e}")
+    span = (events[-1][0] - events[0][0]) / 1000 if events else 0
+    header = [
+        f"Recorded on the unit by `jimos record` on {time.strftime('%Y-%m-%d %H:%M')}: {len(events)} key events "
+        f"and turns over {span:.1f} s (issue #106).",
+        f"Replay: jimos sim --script {out.name}; a failing test: add expect lines at the end and keep it with the "
+        "tests (tests/ui, or a module's tests), its .setup beside it.",
+        "It carries the keys and the encoders at their times on the unit (a turn summed over up to 100 ms), and the "
+        "setup as the unit last saved it (a change is saved about 4 s after it settles). Not: samples, tapes, presets,",
+        "MIDI, the volume knob, the jacks or the battery: put files in with `store put`, set the rest with the "
+        "simulator's commands (volume, jack, battery, midi).",
+    ]
+    if restarted:
+        header.append("The unit restarted at the end of this (`jimos crash --target device` says if it crashed).")
+    if lost:
+        header.append(f"WARNING: {lost} bytes of the unit's log were overwritten before they were read: "
+                      "events may be missing.")
+    out.write_text(session_of(events, setup_file.name if setup is not None else None, header))
+    if setup is not None:
+        setup_file.write_bytes(setup)
+    print(f"jimos: {out}: {len(events)} events over {span:.1f} s" +
+          (f", the setup in {setup_file}" if setup is not None else "") + f"; replay: jimos sim --script {out}")
+    if restarted:
+        print("jimos: record: the unit restarted, which ended the recording (`jimos crash` says if it crashed)")
+    if lost:
+        print(f"jimos: record: {lost} bytes of the log were lost before they were read: events may be missing",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 CLOCK_REQUEST, CLOCK_VALUE = 16, 0x7E57  # E278: platform/op1/src/os_main.c's comment
 CLOCK_FIRST, CLOCK_LAST = "2011-01-01 00:00:00", "2099-09-18 23:59:59"  # jim/date.h: what the clock's day count holds
 CLOCK_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -1053,7 +1193,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
+    image_verbs = {"log": log, "run": run, "do": do, "record": record, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm, "clock": clock}
     if verb == "check":
         return tool("check").main(args)

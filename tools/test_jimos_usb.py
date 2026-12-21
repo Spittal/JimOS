@@ -115,6 +115,7 @@ class FakeStore:
 
 
 store = FakeStore()
+log_ring = {"start": LOG_START, "text": LOG_TEXT}  # the unit's log: where it starts in the ring, and its text
 
 
 # The clock over USB (E278, os_main.c's request 16): a fake that answers as the image does. Its second changes at
@@ -165,9 +166,10 @@ def check(ok: bool, what: str) -> None:
 def image_in(request: int, value: int, index: int) -> bytes:
     """What a jimos-os image answers to a vendor request from device to host."""
     at = value | index << 16
-    if request == 3:                             # the log: its ring's position, then text
-        text = LOG_TEXT if at < LOG_START + len(LOG_TEXT) else b""
-        return (LOG_START if text else at).to_bytes(4, "little") + text
+    if request == 3:                             # the log: where the reply starts, then up to 60 bytes from there
+        start, text = log_ring["start"], log_ring["text"]
+        at = at if start <= at <= start + len(text) else start  # overwritten, or past a new log's end: its start
+        return at.to_bytes(4, "little") + text[at - start:at - start + 60]
     if request == 7:                             # the screen: its size, or pixels from an offset
         if at == 0xFFFFFFFF:
             return SCREEN[0].to_bytes(2, "little") + SCREEN[1].to_bytes(2, "little")
@@ -394,6 +396,64 @@ with tempfile.TemporaryDirectory() as d:
     Path(tar).write_bytes(b"not a tar")
     status, out, ev = call(["restore", tar])
     check("restore" in str(status) and not ev, f"restore, a damaged backup: refused before the unit: {status!r}")
+
+# record (issue #106): the setup pulled (requests 9-11), the log up to now skipped, then each key and turn line that
+# comes as a session; the turns' signs and the waits between them in the unit's milliseconds; never over a file.
+INPUT_LINES = [b"[   2.000] debug input: shift down\n", b"[   2.040] debug input: enc1 turned +3\n",
+               b"[   2.040] debug input: shift up\n[   2.100] debug input: tap fine\n",
+               b"[   2.100] info  os: something else\n[   2.350] debug input: enc4 turned -12\n[   2.5",
+               b"00] debug input: c4 down\n[   2.500] debug input: c4 up\n"]
+SESSION = ["store put bug.setup live/setup", "wait 1s                                     # the setup restored",
+           "down shift", "wait 40ms", "turn enc1 3", "up shift", "wait 310ms", "turn enc4 -12", "wait 150ms",
+           "down c4", "up c4", "wait 1s"]
+real_monotonic = jimos.time.monotonic
+
+
+def recording(lines: list[bytes], restart_at: int | None = None) -> None:
+    """The unit's log growing by a piece each time `jimos record` sleeps; a restart (a new, short log) at a piece."""
+    pieces, clock = list(lines), [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        if pieces and restart_at is not None and len(lines) - len(pieces) == restart_at:
+            log_ring.update(start=0, text=b"[   0.001] info  os: hello again\n")
+            pieces.clear()
+        elif pieces:
+            log_ring["text"] += pieces.pop(0)
+    jimos.time.sleep, jimos.time.monotonic = sleep, lambda: clock[0]
+
+
+store.files["live/setup"] = b"JLIV\x01setup"
+with tempfile.TemporaryDirectory() as d:
+    out = os.path.join(d, "bug.jss")
+    recording(INPUT_LINES)
+    status, said, ev = call(["record", out, "--for", "1"])
+    body = Path(out).read_text() if os.path.exists(out) else ""
+    commands = [line for line in body.splitlines() if line and not line.startswith("#")]
+    check(status == 0 and commands == SESSION, f"record: the session: {status!r} {commands}")
+    check(body.startswith("# Recorded on the unit") and "6 key events and turns over 0.5 s" in body,
+          f"record: its header: {body[:200]!r}")
+    check(Path(d, "bug.setup").read_bytes() == b"JLIV\x01setup", "record: the setup beside it")
+    check(ev[0] == ("usb.open", "jimos record") and not [e for e in ev if e[0] == "usb.out" and e[1] not in (10, 11)],
+          f"record sends nothing but the storage's read: {[e for e in ev if e[0] == 'usb.out']}")
+    status, said, ev = call(["record", out, "--for", "1"])
+    check("exists" in str(status) and not ev, f"record over a file: refused before the unit: {status!r}")
+    # The unit restarts: what came before is kept, and said. No setup: the defaults, nothing put in the store.
+    log_ring.update(start=LOG_START, text=LOG_TEXT)
+    del store.files["live/setup"]
+    out = os.path.join(d, "crash.jss")
+    recording(INPUT_LINES, restart_at=2)
+    status, said, ev = call(["record", out])
+    body = Path(out).read_text() if os.path.exists(out) else ""
+    commands = [line for line in body.splitlines() if line and not line.startswith("#")]
+    check(status == 0 and commands == ["down shift", "wait 40ms", "turn enc1 3", "wait 1s"] and
+          "The unit restarted" in body and not os.path.exists(os.path.join(d, "crash.setup")),
+          f"record, the unit restarting: {status!r} {commands}")
+    for argv in (["record"], ["record", "x.txt"], ["record", out, "--target", "sim"], ["record", out, "--for", "x"]):
+        status, said, ev = misused(argv)
+        check(status == 2 and said.startswith("jimos: record ") and not ev, f"{argv}: bad usage, 2: {status!r} {said!r}")
+jimos.time.sleep, jimos.time.monotonic = (lambda s: None), real_monotonic
+log_ring.update(start=LOG_START, text=LOG_TEXT)
 
 # clock (E278): request 16. Reading sends nothing to the unit; `set` sends one request, value 0x7E57, the seven bytes
 # of the time, and only when asked; then waits for it to land and reads it back.

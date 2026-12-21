@@ -161,6 +161,7 @@ jimos module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, siz
 jimos module push hum --target device       # into RAM, to try it: gone at power-off
 jimos log --for 10                          # "info  com.example.hum: hello from hum"
 jimos screenshot unit.png --target device   # what the unit shows
+jimos record bug.jss --for 30               # what you play on it as a session: jimos sim --script bug.jss
 jimos module install hum --target device    # into the storage's modules/ folder: now and at every start
 jimos module remove com.example.hum --target device
 ```
@@ -1559,6 +1560,7 @@ of where it is kept, and JimOS's own modules are held to nothing more.
 | `./jimos module bench DIR` ("What a module costs", below) | a setting that costs more than isolation's budget | before installing on a unit; after a change to `process()` |
 | A session (`.jss`): keys and encoders, then `expect ui` or `expect screen` against a golden | a page that changed, a key that stopped working | a module with a page worth keeping as it is |
 | `./jimos screenshot out.png --do "..."`, `./jimos sim --record out.mp4 --do "..."` | what a person sees and hears | while writing it: look, listen |
+| `jimos record bug.jss` while you play the unit: its keys and encoders, at their times, and the setup it saved, as a session | a bug heard on the unit, replayed in the simulator (`jimos sim --script bug.jss`); add `expect` lines and it is a failing test | when the unit misbehaves and you can play it again. Start from a mode key; it carries no samples or tapes (`store put` them) |
 | Isolation on the unit (ADR 0019) | a fault, an overrun: the module is stopped and named, the rest plays on | always: it is the safety net, and needs nothing from you |
 
 In a JimOS tree, `modules/<dir>/CMakeLists.txt` adds the tests with `jim_module_test`, labelled `module:<dir>`. They

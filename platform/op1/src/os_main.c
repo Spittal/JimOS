@@ -1619,6 +1619,8 @@ static void __attribute__((noinline, noreturn)) run(void)
             const jim_input *event = &injected[injected_tail & 31u];
             if (event->kind == JIM_INPUT_TURN) {
                 jim_keys_note_turn(event->id, event->delta); /* E190: logged as the encoders' own turns */
+            } else {
+                jim_keys_log_turns(now_ms); /* the turns before it, logged before it (issue #106) */
             }
             jim_os_input(event, now_ms);
             injected_tail = injected_tail + 1u;
