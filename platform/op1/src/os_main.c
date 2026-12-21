@@ -925,6 +925,38 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
 static jim_op1_panel_result panel;
 static int from_ram; /* started by a run from RAM (E45), not by TE-BOOT */
 
+/* Issue #73: MIDI from the computer, each message with the frame it was caught at (usb.c). The clocks' meter, for the
+ * 10 s line: the shortest and longest time between two clocks, in frames, as they were caught and as the main loop
+ * handed them over (what a message's time was before: the count at this call). A steady clock is steady in the
+ * first. */
+static struct {
+    uint32_t n, caught_at, handed_at, caught_min, caught_max, handed_min, handed_max;
+} clock_meter;
+static void midi_from_usb(uint8_t status, uint8_t data1, uint8_t data2, uint32_t at)
+{
+    if (status == 0xF8u) {
+        const uint32_t handed = jim_os_midi_now();
+        if (clock_meter.n++) {
+            const uint32_t caught_gap = at - clock_meter.caught_at, handed_gap = handed - clock_meter.handed_at;
+            if (clock_meter.n == 2u || caught_gap < clock_meter.caught_min) {
+                clock_meter.caught_min = caught_gap;
+            }
+            if (clock_meter.n == 2u || caught_gap > clock_meter.caught_max) {
+                clock_meter.caught_max = caught_gap;
+            }
+            if (clock_meter.n == 2u || handed_gap < clock_meter.handed_min) {
+                clock_meter.handed_min = handed_gap;
+            }
+            if (clock_meter.n == 2u || handed_gap > clock_meter.handed_max) {
+                clock_meter.handed_max = handed_gap;
+            }
+        }
+        clock_meter.caught_at = at;
+        clock_meter.handed_at = handed;
+    }
+    jim_os_midi_at(status, data1, data2, at);
+}
+
 /* E200: main is three parts so that only what is running holds the stack: the start-up's log buffers are gone before
  * the loop draws its first frame (tools/check_stack.py). */
 static int __attribute__((noinline)) start(void)
@@ -1154,7 +1186,7 @@ static int __attribute__((noinline)) start(void)
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
-    jim_op1_usb_midi(jim_os_midi); /* M7: USB MIDI, the host's notes to the OS */
+    jim_op1_usb_midi(midi_from_usb); /* M7: USB MIDI, the host's notes to the OS, each with the frame it came at */
     jim_op1_usb_high_speed(1); /* the USB plan's step 5 (E182, E185): high speed, full speed the fallback */
     jim_op1_usb_start();
     jim_op1_usb_interrupt_start(); /* the USB plan's step 1: start of frame and reset by interrupt (IVG10) */
@@ -1358,6 +1390,20 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
         jim_decimal(n, (int32_t)jim_op1_usb_midi_count(0));
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "usb", line);
+        if (clock_meter.n > 1u) { /* issue #73 */
+            const uint32_t v[5] = { clock_meter.n, clock_meter.caught_min, clock_meter.caught_max,
+                                    clock_meter.handed_min, clock_meter.handed_max };
+            static const char *const label[5] = { "MIDI clocks ", ", frames apart as caught ", " to ",
+                                                  ", as handed over ", " to " };
+            line[0] = 0;
+            for (unsigned i = 0; i < 5u; i++) {
+                jim_str_append(line, sizeof line, label[i]);
+                jim_decimal(n, (int32_t)v[i]);
+                jim_str_append(line, sizeof line, n);
+            }
+            jim_hal_log(JIM_LOG_INFO, "usb", line);
+        }
+        clock_meter.n = 0;
     }
 }
 

@@ -56,8 +56,10 @@ extern jim_album_status jim_service_album;
 extern jim_midi_status jim_service_midi;
 extern jim_midi_out jim_service_midi_out;
 /* A message from outside (the USB edge: jim/os.h's jim_os_midi), into the midi service's ring as jim/module.h's table
- * says, stamped with the frame count now. One the table doesn't carry is left out. Main loop. */
+ * says, stamped with the frame count now, or with `frame`, the count when it arrived (issue #73: a platform that
+ * caught it on the audio path; a clock's time is its data). One the table doesn't carry is left out. Main loop. */
 void jim_services_midi_in(uint8_t status, uint8_t data1, uint8_t data2);
+void jim_services_midi_in_at(uint8_t status, uint8_t data1, uint8_t data2, uint32_t frame);
 /* E360: whether the recorder asked to name the album since the last call (the album service's name()): the shell opens
  * the entry (albumname.h). Main loop. */
 int jim_services_album_name_asked(void);

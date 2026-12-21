@@ -436,7 +436,12 @@ static const jim_midi_service iso_midi_table = { &jim_service_midi, iso_midi_sen
 
 JIM_COLD void jim_services_midi_in(uint8_t status, uint8_t data1, uint8_t data2)
 {
-    jim_midi_message m = { .frame = jim_service_midi.now };
+    jim_services_midi_in_at(status, data1, data2, jim_service_midi.now);
+}
+
+JIM_COLD void jim_services_midi_in_at(uint8_t status, uint8_t data1, uint8_t data2, uint32_t frame)
+{
+    jim_midi_message m = { .frame = frame };
     if (status >= 0xF0u) {
         if (status == 0xF2u && data1 < 128u && data2 < 128u) {
             m.bend = (int16_t)(data1 | data2 << 7);

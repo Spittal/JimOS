@@ -131,6 +131,9 @@ static void render(uint32_t half)
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
     jim_os_audio_usb_taken(jim_op1_usb_audio_pairs()); /* issue #124: the pairs the computer takes now */
+    if (jim_op1_usb_midi_waiting()) { /* issue #73: MIDI from the computer, caught with this block's frame count */
+        jim_op1_usb_midi_catch(jim_os_midi_now());
+    }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */

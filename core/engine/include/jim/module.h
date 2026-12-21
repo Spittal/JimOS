@@ -1212,7 +1212,7 @@ enum {
 #define JIM_MIDI_OUT 64u         /* messages that may wait to go out */
 #define JIM_MIDI_SENDS_A_PASS 8u /* requests a main-loop pass, all modules together */
 typedef struct jim_midi_message {
-    uint32_t frame;  /* when the core took it: `state->now`'s count */
+    uint32_t frame;  /* when it came: `state->now`'s count then (the block it arrived in, where the platform can say) */
     uint8_t kind;    /* JIM_MIDI_* */
     uint8_t channel; /* 0-15 */
     uint8_t number;  /* the note, the controller or the program */

@@ -1498,31 +1498,71 @@ int jim_op1_usb_midi_send(const uint8_t message[3])
     return 0;
 }
 
-/* Endpoint 1: what the host sent (USB-MIDI event packets, 4 bytes each), and what waits for it. */
+/* Issue #73: what the host sent, caught on the audio path and waiting for the main loop: a message and the frame
+ * count it came at. The audio interrupt writes (midi_got_head), the main loop reads (midi_got_tail). A high-speed
+ * packet holds 128 events; the core's own ring holds 64 (JIM_MIDI_QUEUE), so more than that a pass is lost there
+ * anyway: one that finds no room here is counted (midi_lost). */
+#define MIDI_GOT 64u
+static struct {
+    uint32_t frame;
+    uint8_t status, data1, data2;
+} midi_got[MIDI_GOT];
+static volatile uint32_t midi_got_head, midi_got_tail, midi_lost;
+
+int jim_op1_usb_midi_waiting(void)
+{
+    return midi_configured && (USB_MIDI_RXCSR & RXCSR_RXPKTRDY);
+}
+
+/* The audio interrupt's (audio_op1.c), at the start of a block: the packet that waits (USB-MIDI event packets, 4
+ * bytes each), read once and whole. The FIFO is read with interrupts off, as every FIFO is (anomaly 05000483), and by
+ * nothing else; the endpoint's registers aren't indexed (USB_INDEX is the main loop's). */
+void jim_op1_usb_midi_catch(uint32_t frame)
+{
+    const unsigned count = USB_MIDI_RXCOUNT;
+    uint32_t head = midi_got_head;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    for (unsigned i = 0; i < count; i += 4u) {
+        const uint16_t first = USB_MIDI_FIFO;
+        const uint16_t second = i + 2u < count ? USB_MIDI_FIFO : 0u;
+        /* USB MIDI 1.0, table 4-1: the code index says how many of the three bytes are the message's. The
+         * channel messages (8 to E; a program change and a channel pressure have two bytes), the two- and
+         * three-byte system common ones (2, 3: song position) and the single bytes (0xF: the clock, start,
+         * continue, stop) go to the core (E313), the bytes a message doesn't have as 0; system exclusive (4 to
+         * 7; 5 is also a one-byte system common message, which the core doesn't carry) is left out. */
+        const unsigned cin = first & 0x0Fu, status = first >> 8;
+        const unsigned bytes = cin >= 0x8u && cin <= 0xEu ? (cin == 0xCu || cin == 0xDu ? 2u : 3u)
+                               : cin == 0x2u ? 2u : cin == 0x3u ? 3u : cin == 0xFu ? 1u : 0u;
+        if (i + 3u >= count || !bytes || status < 0x80u) {
+            continue;
+        }
+        if (head - midi_got_tail >= MIDI_GOT) {
+            midi_lost = midi_lost + 1u;
+            continue;
+        }
+        midi_got[head % MIDI_GOT].frame = frame;
+        midi_got[head % MIDI_GOT].status = (uint8_t)status;
+        midi_got[head % MIDI_GOT].data1 = bytes > 1u ? (uint8_t)second : 0u;
+        midi_got[head % MIDI_GOT].data2 = bytes > 2u ? (uint8_t)(second >> 8) : 0u;
+        head++;
+    }
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    USB_MIDI_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
+    midi_got_head = head; /* after the entries: the main loop reads only what is whole */
+}
+
+/* Endpoint 1: what the host sent, to the core with the frame each came at, and what waits for the host. */
 static void midi_poll(void)
 {
     if (!midi_configured) {
         return;
     }
-    if (USB_MIDI_RXCSR & RXCSR_RXPKTRDY) {
-        const uint16_t count = USB_MIDI_RXCOUNT;
-        uint8_t packet[512]; /* a high-speed packet */
-        fifo_read(&USB_MIDI_FIFO, packet, count, sizeof packet);
-        USB_MIDI_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
-        for (unsigned i = 0; i + 3u < count && i + 3u < sizeof packet; i += 4u) {
-            /* USB MIDI 1.0, table 4-1: the code index says how many of the three bytes are the message's. The
-             * channel messages (8 to E; a program change and a channel pressure have two bytes), the two- and
-             * three-byte system common ones (2, 3: song position) and the single bytes (0xF: the clock, start,
-             * continue, stop) go to the core (E313), the bytes a message doesn't have as 0; system exclusive (4 to
-             * 7; 5 is also a one-byte system common message, which the core doesn't carry) is left out. */
-            const unsigned cin = packet[i] & 0x0Fu;
-            const unsigned bytes = cin >= 0x8u && cin <= 0xEu ? (cin == 0xCu || cin == 0xDu ? 2u : 3u)
-                                   : cin == 0x2u ? 2u : cin == 0x3u ? 3u : cin == 0xFu ? 1u : 0u;
-            if (bytes && packet[i + 1] >= 0x80u) {
-                midi_in(packet[i + 1], bytes > 1u ? packet[i + 2] : 0u, bytes > 2u ? packet[i + 3] : 0u);
-                midi_received++;
-            }
-        }
+    while (midi_got_tail != midi_got_head) {
+        const uint32_t at = midi_got_tail % MIDI_GOT;
+        midi_in(midi_got[at].status, midi_got[at].data1, midi_got[at].data2, midi_got[at].frame);
+        midi_got_tail = midi_got_tail + 1u;
+        midi_received++;
     }
     const uint16_t tx = USB_MIDI_TXCSR;
     if (tx & TXCSR_UNDERRUN) {

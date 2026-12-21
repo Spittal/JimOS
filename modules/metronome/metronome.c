@@ -26,7 +26,7 @@
  *           them in its main loop, so each goes out up to a pass late.
  *   follow  start: the song's start, the transport running from the next clock (MIDI's rule: that clock is the first
  *           beat); continue: running from the next clock where it is; stop; song position: there. The tempo is the
- *           last four beats' clocks' average (a message's time is the block the core took it in), steered each beat
+ *           last four beats' clocks' average (a message's time is the block it arrived in), steered each beat
  *           by how far the transport's tick is from the clocks' count: half of the gap made up over the next beat,
  *           a gap of over half a beat jumped. Turning or tapping the tempo does nothing while clocks come ("ext" on the
  *           page); with none for 0.5 s the tempo stays where it was. Nothing is sent while following.

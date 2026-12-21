@@ -2818,12 +2818,23 @@ JIM_COLD static void midi_all_off(void)
     }
 }
 
+uint32_t jim_os_midi_now(void)
+{
+    return jim_service_midi.now;
+}
+
 void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
+{
+    jim_os_midi_at(status, data1, data2, jim_service_midi.now);
+}
+
+void jim_os_midi_at(uint8_t status, uint8_t data1, uint8_t data2, uint32_t frame)
 {
     if (os.standby || os.splash) {
         return; /* the start screen: as the keyboard, nothing plays yet */
     }
-    jim_services_midi_in(status, data1, data2); /* E313: every message, for the modules that read the midi service */
+    /* E313: every message, for the modules that read the midi service */
+    jim_services_midi_in_at(status, data1, data2, frame);
     if (!midi_in.ready) {
         jim_mpe_init(&midi_in.mpe);
         midi_in.count = 0;

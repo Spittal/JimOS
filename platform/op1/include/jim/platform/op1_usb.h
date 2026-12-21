@@ -127,9 +127,15 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
 /* M7: USB MIDI (USB Device Class Definition for MIDI Devices 1.0): a MIDI function beside the vendor interface,
  * interfaces 1 (audio control) and 2 (MIDI streaming), one jack each way on bulk endpoint 1 (64-byte packets). Call
  * before jim_op1_usb_start to have it; `in` gets each message from the host (status and two data bytes; note on/off,
- * control change, pitch bend: the 3-byte kinds), from jim_op1_usb_poll. */
-typedef void (*jim_op1_usb_midi_in)(uint8_t status, uint8_t data1, uint8_t data2);
+ * control change, pitch bend: the 3-byte kinds) and the `frame` it was caught with, from jim_op1_usb_poll. */
+typedef void (*jim_op1_usb_midi_in)(uint8_t status, uint8_t data1, uint8_t data2, uint32_t frame);
 void jim_op1_usb_midi(jim_op1_usb_midi_in in);
+/* Issue #73: the host's packet taken when it arrives, not when the main loop comes round (a pass is a frame drawn, 15
+ * to 20 ms or more; a clock at 125 BPM comes every 20). The audio interrupt asks at each block whether one waits and,
+ * if so, catches it with the core's frame count then: `in` gets that count from the next poll. Nothing else reads the
+ * endpoint, so with no audio interrupt running (disk mode) the host's messages wait. */
+int jim_op1_usb_midi_waiting(void);
+void jim_op1_usb_midi_catch(uint32_t frame);
 /* A 3-byte message for the host (cable 0): 0 queued, -1 not configured or the queue full (the host isn't reading). */
 int jim_op1_usb_midi_send(const uint8_t message[3]);
 /* 1 once the host has configured the MIDI function; messages sent to the host and received from it, so far. */

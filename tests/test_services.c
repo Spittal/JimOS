@@ -2616,6 +2616,29 @@ static void midi_in_loses_nothing(void)
     CHECK_EQ_I(jim_service_midi.received, before);
 }
 
+/* Issue #73: a message is stamped with the frame count at the call, or with the count the platform caught it at:
+ * a clock's time is when it came, not when the main loop came round to it. */
+static void midi_in_keeps_the_frame_it_came_at(void)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    jim_midi_reader in;
+    jim_midi_message m;
+    jim_midi_open(&in, c.midi);
+    jim_service_midi.now = 5000u;
+    jim_services_midi_in(0xF8, 0, 0);
+    CHECK(jim_midi_read(&in, &m) && m.kind == JIM_MIDI_CLOCK && m.frame == 5000u);
+    jim_services_midi_in_at(0xF8, 0, 0, 4872u); /* caught a block ago, handed over now */
+    CHECK(jim_midi_read(&in, &m) && m.kind == JIM_MIDI_CLOCK && m.frame == 4872u);
+    jim_services_midi_in_at(0x92, 60, 100, 4744u);
+    CHECK(jim_midi_read(&in, &m) && m.kind == JIM_MIDI_NOTE_ON && m.channel == 2 && m.frame == 4744u);
+    jim_services_midi_in_at(0xF0, 0, 0, 1u); /* what the table doesn't carry is still left out */
+    CHECK_EQ_I(jim_midi_read(&in, &m), 0);
+    jim_service_midi.now = 0;
+}
+
 /* A burst longer than the ring: a reader that kept up lost nothing; one that didn't has the newest
  * JIM_MIDI_QUEUE - 1, in order, and a count of what it missed. Each reader has its own place. */
 static void midi_overflow_is_counted(void)
@@ -2809,6 +2832,7 @@ int main(void)
     RUN(midi_every_kind_round_trips);
     RUN(midi_every_kind_round_trips_isolated);
     RUN(midi_in_loses_nothing);
+    RUN(midi_in_keeps_the_frame_it_came_at);
     RUN(midi_overflow_is_counted);
     RUN(midi_sends_checked_and_bounded);
     RUN(midi_forged_requests_are_refused);

@@ -180,6 +180,11 @@ int jim_os_put(jim_unit unit, unsigned place, const jim_module *module);
  * carries (the channel messages, the clock, start, continue, stop, song position) is also left in its ring for the
  * modules that read it; the rest is ignored. Main loop. */
 void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2);
+/* Issue #73: the same, for a platform that caught the message when it arrived: `frame` is jim_os_midi_now()'s count
+ * then, and what the midi service's readers see as the message's time (jim_os_midi stamps it with the count at the
+ * call: a main-loop pass late or more, which a clock can't be). jim_os_midi_now: any context. */
+void jim_os_midi_at(uint8_t status, uint8_t data1, uint8_t data2, uint32_t frame);
+uint32_t jim_os_midi_now(void);
 /* M7: MIDI for outside: the keyboard's notes as they're played (note on and off, channel 1), then what modules asked
  * to send (E313: the midi service; any channel message, the clock, start, continue, stop), oldest first, a message a
  * call: 1 and its three bytes (0 for those it doesn't have), or 0 when there's none. The platform sends them (USB
