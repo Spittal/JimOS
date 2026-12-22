@@ -300,6 +300,9 @@ typedef struct jim_motion {
  *   stereo  bit p set: tracks 2p and 2p + 1 are a stereo pair, 2p its left and 2p + 1 its right (a mixer pans
  *           them hard left and right); each is still a mono track. The multitrack's word: it asks for it with
  *           jim_tracks_link (below), and the core keeps it here for everyone; 0 when no multitrack is placed
+ *   silent  inside process() with `lent`: a word, bit t: track t is silent all this call. 0 as the multitrack's process()
+ *           begins; it may set a track's bit instead of writing track[t], which then reads as zeros. The mixer may pass
+ *           over such a track. Null: not in this call (write every track)
  * In the main loop (draw) read `count` and `stereo` only. Keep `config->tracks->state` in your state at init. */
 #define JIM_TRACKS_MAX 16u
 typedef struct jim_tracks_status {
@@ -308,6 +311,7 @@ typedef struct jim_tracks_status {
     volatile uint8_t stereo;
     uint8_t padding; /* 0 */
     q31 *track[JIM_TRACKS_MAX];
+    uint16_t *silent;
 } jim_tracks_status;
 /* The levels (capability "levels"; ADR 0020, E356): how loud the live sound and each of the tape's tracks were, read
  * only. The core's audio path measures them once a chunk (at most 64 frames), from the first module given the service

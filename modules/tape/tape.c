@@ -41,6 +41,7 @@
 #include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/tick.h"
 #include "jim/ui.h"
 
@@ -70,6 +71,7 @@
 #define DRAG_SHIFT 16
 #define FRICTION 3            /* Q16 a frame, a frame */
 #define WIND (8 * UNITY)      /* rewind and fast forward: eight times */
+#define SPAN 32u              /* the most frames read ahead at once */
 #define FILL_MAX 16           /* whole samples written per frame at most (a fast tape) */
 #define SLIDE_STEP (BAR / 64u) /* shift + blue: a take moves a 64th (of a 4/4 bar at JIM_TAPE_BPM) a detent */
 /* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): the speed falls by a constant
@@ -281,9 +283,8 @@ typedef struct tape_state {
     uint8_t stereo;
     /* `rec_wide`: the open recording is a pair's, interleaved; `held`: the track keys held (T1-T4), so a key pressed
      * while its neighbour is held links them; `slide_take2`: the pair's second track's take a slide moves; the pair a
-     * link changed and how long its pop-up shows; `any_wide`: a wide segment may be on the tape (set when one is
-     * placed, cleared when the tape is empty), else playback reads every track the plain way */
-    uint8_t rec_wide, held, link_pair, any_wide;
+     * link changed and how long its pop-up shows */
+    uint8_t rec_wide, held, link_pair, pad3;
     uint16_t slide_take2, pad4;
     uint32_t link_flash;
     uint32_t erase_left; /* frames "erase tape" stays asked or shown erased (ERASE_*: the settings page) */
@@ -307,6 +308,7 @@ typedef struct tape_state {
     uint8_t edit, edit_track, hist_fresh;
     int8_t hist_semis;
     uint8_t hist_freed; /* a step left the history: the storage told again which chunks are used, the pool reclaimed */
+    int32_t sum[2][SPAN]; /* the tracks heard, left and right, Q27: with no mixer, or for a bounce */
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
@@ -656,9 +658,6 @@ static void update_end(tape_state *s)
         }
     }
     s->end = end;
-    if (!end) {
-        s->any_wide = 0; /* an empty tape: no wide segment */
-    }
 }
 
 static void seg_insert(tape_state *s, unsigned t, unsigned at, const seg *g)
@@ -832,7 +831,6 @@ static int place(tape_state *s, unsigned t, seg g, int merge)
     if (carve(s, t, a, b)) {
         return -1;
     }
-    s->any_wide |= g.wide;
     if (!merge) {
         split_around(s, t, a, b);
     }
@@ -917,17 +915,6 @@ JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
     const int32_t d = (int32_t)(p << c->shift);
     const uint32_t at = (uint32_t)(c->rev ? c->base - d : c->base + d);
     return c->silent || at >= s->pool_len ? 0 : s->pool[at]; /* never outside the pool, whatever the table says */
-}
-
-/* The same where no segment is wide (`any_wide` clear): every cursor's shift is 0 (E353: the plain playback's). */
-JIM_INLINE int32_t sample_plain(tape_state *s, unsigned t, uint32_t p)
-{
-    const cursor *c = &s->cur[t];
-    if (p - c->lo >= c->hi - c->lo) {
-        seek(s, t, p);
-    }
-    const uint32_t at = (uint32_t)(c->rev ? c->base - (int32_t)p : c->base + (int32_t)p);
-    return c->silent || at >= s->pool_len ? 0 : s->pool[at];
 }
 
 /* ---- recording ---- */
@@ -1040,9 +1027,6 @@ static int rec_write(tape_state *s, uint32_t p, int32_t x, int32_t xr)
 /* `wide`: onto the selected track's linked pair, x its left and xr its right (E353). */
 static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t x, int32_t xr, unsigned wide)
 {
-    if (s->rec_open && (rev != s->rec_rev || wide != s->rec_wide)) {
-        rec_close(s, 0); /* the tape turned round: a new segment the other way, the input going on */
-    }
     if (!s->rec_open) {
         const unsigned t0 = wide ? s->track & ~1u : s->track;
         if (s->count[t0] + 2u > SEGS || (wide && s->count[t0 + 1u] + 2u > SEGS)) {
@@ -1356,12 +1340,10 @@ static __attribute__((noinline)) void window_changed(tape_state *s)
         s->clip_count = f->clip_count;
         s->clip_multi = f->clip_multi;
         s->clip_len = f->clip_len;
-        s->any_wide = 0;
         for (unsigned t = 0; t < TRACKS; t++) {
             s->count[t] = f->count[t];
             for (unsigned i = 0; i < SEGS; i++) {
                 s->segs[t][i] = f->segs[t][i];
-                s->any_wide |= i < f->count[t] ? f->segs[t][i].wide : 0u;
             }
         }
         for (unsigned i = 0; i < CLIP; i++) {
@@ -1500,12 +1482,10 @@ static void hist_apply(tape_state *s, uint16_t id, int back)
     }
     stop_recording(s);
     const tables *from = &r->was[back ? 0 : 1];
-    s->any_wide = 0;
     for (unsigned t = 0; t < TRACKS; t++) {
         s->count[t] = from->count[t] <= SEGS ? from->count[t] : SEGS;
         for (unsigned i = 0; i < s->count[t]; i++) {
             s->segs[t][i] = from->segs[t][i];
-            s->any_wide |= from->segs[t][i].wide;
         }
         invalidate(s, t);
     }
@@ -1940,23 +1920,6 @@ static void effective(const tape_state *s, int32_t *speed, q15 *rec, int *semis)
     }
 }
 
-/* Moves a head (pos, frac) by `velocity` (Q16). The new whole sample, clamped to the tape. */
-JIM_INLINE uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
-{
-    const int32_t acc = (int32_t)*frac + velocity;
-    int32_t to = (int32_t)*pos + (acc >> 16);
-    *frac = (uint32_t)acc & 0xFFFFu;
-    if (to < 0) {
-        to = 0;
-        *frac = 0;
-    } else if ((uint32_t)to >= TAPE_LEN - 1u) {
-        to = (int32_t)TAPE_LEN - 1;
-        *frac = 0;
-    }
-    *pos = (uint32_t)to;
-    return *pos;
-}
-
 /* The per-sample path: optimised for speed where the rest of the tape is compiled for size (the unit, CMakeLists). */
 #if defined(__GNUC__) && !defined(__clang__)
 #define HOT __attribute__((optimize("O2")))
@@ -1964,34 +1927,136 @@ JIM_INLINE uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
 #define HOT
 #endif
 
-/* The tape's per-sample work, for both ways process() runs: the tracks summed into the live sound, or each track on
- * its own for a mixer (the tracks service lends their buffers: m5-mix.md, E285). Inlined into both, so `tracks` is a
- * constant in each: the sum keeps its code and its bits. A track is written as its 16-bit sample times the tape's gain (Q12) shifted up by 4:
- * at the gain's top that is the sample << 16, and the sum of the tracks >> 16 is exactly what process() adds. */
-JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                         q31 *const *tracks, uint32_t count, uint32_t frames)
+/* Where a head is at each frame of a span: whole samples from where it began, and on to the next one. The last, where it
+ * is after them. */
+typedef struct heads {
+    uint32_t from;
+    int16_t at[SPAN + 1u];
+    uint16_t frac[SPAN + 1u];
+} heads;
+
+/* A head moving evenly, `velocity` (Q16) a frame, for `n` frames or until it leaves `lo` <= sample < `hi`. How many. */
+static HOT uint32_t walk(heads *h, uint32_t from, uint32_t frac, int32_t velocity, int32_t lo, int32_t hi, uint32_t n)
 {
-    if (!s->pool || s->pool_len < 2) {
-        for (uint32_t i = 0; i < frames; i++) { /* no memory: the live sound passes; a track is silent */
-            if (tracks) {
-                for (uint32_t t = 0; t < count; t++) {
-                    tracks[t][i] = 0;
-                }
-            } else {
-                out_left[i] = in_left ? in_left[i] : 0;
-                out_right[i] = in_right ? in_right[i] : 0;
+    int32_t at = 0, f = (int32_t)frac;
+    uint32_t i = 0;
+    lo -= (int32_t)from;
+    hi -= (int32_t)from;
+    h->from = from;
+    do {
+        h->at[i] = (int16_t)at;
+        h->frac[i] = (uint16_t)f;
+        f += velocity;
+        at += f >> 16;
+        f &= 0xFFFF;
+        i++;
+    } while (i < n && at >= lo && at < hi);
+    h->at[i] = (int16_t)at;
+    h->frac[i] = (uint16_t)f;
+    return i;
+}
+
+/* A head's velocity: none on past the tape's ends. */
+JIM_INLINE int32_t held(uint32_t pos, int32_t velocity)
+{
+    return (velocity < 0 ? pos == 0 : pos == TAPE_LEN - 1u) ? 0 : velocity;
+}
+
+/* The head put where a walk of n frames left it; it stops at the tape's ends. Where it is, before they stopped it. */
+static int32_t walked(const heads *h, uint32_t n, uint32_t *pos, uint32_t *frac)
+{
+    const int32_t to = (int32_t)h->from + h->at[n];
+    *pos = clamp_pos(to);
+    *frac = to == (int32_t)*pos ? h->frac[n] : 0u;
+    return to;
+}
+
+/* Track t as a head hears it: n frames, each between two samples, times the tape's gain (Q12), shifted up by 4: at the
+ * gain's top the 16-bit sample << 16. 0: there is nothing, and nothing is written. */
+static HOT int read_track(tape_state *s, unsigned t, const heads *h, int32_t gain, q31 *restrict out, uint32_t n)
+{
+    const cursor *c = &s->cur[t];
+    const uint32_t a = h->from, b = a + (uint32_t)(int32_t)h->at[n - 1u];
+    const uint32_t lo = a < b ? a : b, hi = (a < b ? b : a) + 1u;
+    if (a - c->lo >= c->hi - c->lo) {
+        seek(s, t, a);
+    }
+    if (lo >= c->lo && hi < c->hi) { /* one piece of tape under it all */
+        const int16_t step = (int16_t)(c->rev ? -(1 << c->shift) : 1 << c->shift);
+        const uint32_t first = (uint32_t)(c->base + (int32_t)a * step), last = (uint32_t)(c->base + (int32_t)b * step + step);
+        if (c->silent || first >= s->pool_len || last >= s->pool_len) { /* never outside the pool, whatever the table says */
+            return 0;
+        }
+        const int16_t *const x = s->pool + first;
+        for (uint32_t i = 0; i < n; i++) {
+            const int16_t *const p = x + h->at[i] * step;
+            const int32_t l = p[0], r = p[step], v = l + (((r - l) * (h->frac[i] >> 1)) >> 15);
+            out[i] = (q31)((uint32_t)(v * gain) << 4);
+        }
+        return 1;
+    }
+    for (uint32_t i = 0; i < n; i++) { /* a take's edge under it, or a chunk's */
+        const uint32_t p = a + (uint32_t)(int32_t)h->at[i];
+        const int32_t l = sample(s, t, p), r = sample(s, t, p + 1u), v = l + (((r - l) * (h->frac[i] >> 1)) >> 15);
+        out[i] = (q31)((uint32_t)(v * gain) << 4);
+    }
+    return 1;
+}
+
+/* What a call's tracks go to: a mixer's buffers for them (`tracks`, `count`; else null), and the state's `sum`, if it is
+ * wanted. */
+typedef struct mixdown {
+    q31 *const *tracks;
+    uint32_t count, at; /* `at`: the span's first frame in the buffers */
+    int summed;
+    uint32_t heard; /* the buffers written, a bit each: the others' tracks have been silent so far */
+} mixdown;
+
+/* The tracks of `which` (a bit each) read into it. */
+static HOT void hear(tape_state *s, mixdown *m, uint32_t which, const heads *h, int32_t gain, uint32_t n)
+{
+    for (unsigned t = 0; t < TRACKS || t < m->count; t++) {
+        q31 alone[SPAN], *const x = t < m->count ? m->tracks[t] + m->at : alone;
+        if (!(which >> t & 1u) || (x == alone && !m->summed)) {
+            continue;
+        }
+        const int sounds = gain && t < TRACKS && read_track(s, t, h, gain, x, n);
+        if (x != alone) { /* silence is written once there is sound to write it before or after */
+            const int first = sounds && !(m->heard >> t & 1u);
+            m->heard |= sounds ? 1u << t : 0u;
+            for (uint32_t i = 0; first && i < m->at; i++) {
+                m->tracks[t][i] = 0;
+            }
+            for (uint32_t i = 0; !sounds && (m->heard >> t & 1u) && i < n; i++) {
+                x[i] = 0;
             }
         }
-        return;
+        const int paired = t < TRACKS && s->stereo >> (t >> 1) & 1u;
+        for (unsigned side = 0; sounds && m->summed && side < 2u; side++) {
+            int32_t *const sum = s->sum[side];
+            for (uint32_t i = 0; i < n && !(paired && side != (t & 1u)); i++) {
+                sum[i] += x[i] >> 4;
+            }
+        }
     }
+}
+
+/* The tape's work, for both ways process() runs: the tracks summed into the live sound, or each on its own for a mixer
+ * (the tracks service lends their buffers: m5-mix.md, E285). A span at a time, a track at a time: a span ends where the
+ * loop goes round, so a head only ever moves evenly in one, and what is recorded is heard from the next. */
+static HOT void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                         q31 *const *tracks, uint16_t *silent, uint32_t count, uint32_t frames)
+{
+    static const q31 nothing[SPAN];
     int32_t speed;
     q15 rec_level;
     int semis;
     effective(s, &speed, &rec_level, &semis);
     (void)semis;
     const int rolling = s->transport == PLAYING || s->transport == RECORDING;
-    int32_t velocity = (rolling ? (s->reverse ? -speed : speed) : s->coast) + s->wind * WIND + s->push;
-    if (s->trick != TRICK_NONE) {
+    const int32_t velocity = (rolling ? (s->reverse ? -speed : speed) : s->coast) + s->wind * WIND + s->push;
+    const int voiced = s->trick != TRICK_NONE;
+    if (voiced) {
         if (s->vvel == 0x7FFFFFFF || s->trick != TRICK_BREAK) {
             s->vvel = s->trick == TRICK_REVERSE ? -velocity : velocity; /* break starts from the tape's speed */
         } else {
@@ -2002,170 +2067,91 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
         }
     }
     const int rec = recording(s);
-    const unsigned rt = s->track;
-    /* E353: the stereo pairs. Recording onto a linked pair: its left (r0) and right (r1; TRACKS: no second). Without
-     * a mixer the tape pans the pairs itself, as a mixer does (each pair's left only left, its right only right); with
-     * a bounce onto a pair each side hears its own. */
-    const unsigned wide = (s->stereo >> (rt >> 1)) & 1u;
-    const unsigned r0 = wide ? rt & ~1u : rt, r1 = wide ? r0 + 1u : TRACKS;
-    const unsigned pairs = s->stereo;
-    const int sides = pairs && (!tracks || s->bounce);
-    /* no pair, no wide take and no bounce: each track read and summed the plain way, as before pairs (E353) */
-    const int plain = !pairs && !s->any_wide && !s->bounce;
-    const uint32_t chop = s->trick == TRICK_CHOP ? step_len(s) : 1u; /* chop: a 16th of the tempo */
+    /* recording onto a linked pair: the input's left onto its left and right onto its right (E353). A bounce records what
+     * the other tracks play, too: `mine`, the recorded ones, are read after it */
+    const unsigned rt = s->track, wide = s->stereo >> (rt >> 1) & 1u;
+    const uint32_t mine = s->bounce ? 1u << rt | wide << (rt ^ 1u) : 0u;
+    if (s->rec_open && velocity != 0 && ((velocity < 0) != s->rec_rev || wide != s->rec_wide)) {
+        rec_close(s, 0); /* the tape turned round: a new segment the other way, the input going on */
+    }
+    const int32_t chop = s->trick == TRICK_CHOP ? (int32_t)step_len(s) : 0; /* chop: a 16th of the tempo */
     /* A tape head's signal follows the tape's speed: full from a quarter of normal speed, fading to nothing as the
      * tape stops (so a stopped tape is silent, not a held sample, and stopping doesn't click). Moved towards its
      * target by at most an eighth of full scale a call. */
     {
-        const int32_t v = s->trick != TRICK_NONE && s->vvel != 0x7FFFFFFF ? s->vvel : velocity;
-        const int32_t speed_abs = v < 0 ? -v : v;
-        const int32_t target = speed_abs >= UNITY / 4 ? Q15_MAX : speed_abs * 2;
-        const int32_t step = Q15_MAX / 8;
-        s->motion = target > s->motion + step ? s->motion + step : target < s->motion - step ? s->motion - step : target;
+        const int32_t v = voiced ? s->vvel : velocity, speed_abs = v < 0 ? -v : v;
+        s->motion = jim_ramp(s->motion, speed_abs >= UNITY / 4 ? Q15_MAX : speed_abs * 2, Q15_MAX / 8);
     }
-    const int32_t gain = (int32_t)(4096 * (s->motion + 1) >> 15); /* Q12: unity at full motion */
+    const int32_t gain = s->pool && s->pool_len >= 2 ? (int32_t)(4096 * (s->motion + 1) >> 15) : 0; /* Q12: unity at full motion */
     const int32_t level = ((int32_t)rec_level + 1) >> 1; /* Q14: what recording multiplies by */
     int32_t meter = s->meter - (int32_t)(((uint32_t)s->meter * frames) >> 12); /* falls about 10 times a second */
-    meter = meter < 0 ? 0 : meter;
-    /* E181: the tape still and its sound faded out (nothing moves it, gain 0): what the loop below would give, without
-     * reading eight tracks a frame to multiply them by nothing (stopped cost as much as playing, 11 % on the unit).
-     * The head doesn't move, so with a bounce the other tracks at it are one sum for the block. Bit for bit the same. */
-    const int still = !rolling && s->coast == 0 && s->wind == 0 && s->push == 0 && s->trick == TRICK_NONE && gain == 0;
-    if (still) {
-        int32_t others = 0;
-        if (s->bounce) {
-            for (unsigned t = 0; t < TRACKS; t++) {
-                const int32_t a = sample(s, t, s->pos), b = sample(s, t, s->pos + 1u);
-                others += t == r0 || t == r1 ? 0 : a + (((b - a) * (int32_t)(s->frac >> 1)) >> 15);
-            }
-        }
-        /* E305: nothing of the state is read inside the loop (the stores to the tracks could alias it, so the
-         * compiler would read it again every frame), and the lent tracks are cleared a track at a time */
-        const int shown = s->shown, bounce = s->bounce;
-        for (uint32_t t = 0; tracks && t < count; t++) {
-            q31 *const track = tracks[t];
-            for (uint32_t i = 0; i < frames; i++) {
-                track[i] = 0;
-            }
-        }
-        for (uint32_t i = 0; i < frames; i++) {
-            const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
-            if ((i & 3u) == 0) {
-                const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
-                const int32_t x = (int32_t)sat16(bounce ? mono + others : mono) * level >> 14, ax = x < 0 ? -x : x;
-                meter = ax > meter ? ax : meter;
-            }
-            const int32_t ll = shown ? (l >> 16) * level >> 14 : l >> 16;
-            const int32_t lr = shown ? (r >> 16) * level >> 14 : r >> 16;
-            if (tracks) {
-                if (out_left) {
-                    out_left[i] = shown ? (q31)sat16(ll) << 16 : l;
-                    out_right[i] = shown ? (q31)sat16(lr) << 16 : r;
-                }
-            } else {
-                out_left[i] = (q31)sat16(ll) << 16;
-                out_right[i] = (q31)sat16(lr) << 16;
-            }
-        }
-    }
-    for (uint32_t i = 0; !still && i < frames; i++) {
-        const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
-        /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
-        const int voiced = s->trick != TRICK_NONE;
-        const uint32_t hp = voiced ? s->vpos : s->pos, hf = voiced ? s->vfrac : s->frac;
-        int32_t sum = 0, own = 0, own2 = 0, only_l = 0, only_r = 0;
-        for (unsigned t = 0; plain && t < TRACKS; t++) { /* (own: only with a bounce) */
-            const int32_t a = sample_plain(s, t, hp), b = sample_plain(s, t, hp + 1u);
-            const int32_t v = a + (((b - a) * (int32_t)(hf >> 1)) >> 15);
-            sum += v;
-            if (tracks && t < count) {
-                tracks[t][i] = (q31)((uint32_t)(v * gain) << 4);
-            }
-        }
-        if (!plain) { /* each track kept, so the recorded ones and the pairs' sides are found after */
-            int32_t vals[TRACKS + 1u];
-            for (unsigned t = 0; t < TRACKS; t++) {
-                const int32_t a = sample(s, t, hp), b = sample(s, t, hp + 1u);
-                const int32_t v = a + (((b - a) * (int32_t)(hf >> 1)) >> 15);
-                sum += v;
-                vals[t] = v;
-                if (tracks && t < count) {
-                    tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
-                }
-            }
-            vals[TRACKS] = 0; /* r1 when no pair is recorded */
-            own = vals[r0];
-            own2 = vals[r1];
-            for (unsigned p = 0; sides && p < TRACKS / 2u; p++) {
-                if ((pairs >> p) & 1u) {
-                    only_l += vals[2u * p];
-                    only_r += vals[2u * p + 1u];
-                }
-            }
-        }
-        if ((i & 3u) == 0) { /* the meter, every 4th frame (as the mixer's): what would be recorded, the live sound and
-                              * with a bounce the other tracks (the owner, 2026-12-04) */
-            const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
-            const int32_t x = (int32_t)sat16(s->bounce ? mono + sum - own - own2 : mono) * level >> 14, ax = x < 0 ? -x : x;
-            meter = ax > meter ? ax : meter;
-        }
-        /* the live sound let through: on its page at the record level (the preview), else in full */
-        const int32_t ll = s->shown ? (l >> 16) * level >> 14 : l >> 16, lr = s->shown ? (r >> 16) * level >> 14 : r >> 16;
-        if (tracks) {
-            for (uint32_t t = TRACKS; t < count; t++) { /* tracks it hasn't got are silent */
-                tracks[t][i] = 0;
-            }
-            if (out_left) { /* a mixer adds the tracks to what this lets through */
-                out_left[i] = s->shown ? (q31)sat16(ll) << 16 : l;
-                out_right[i] = s->shown ? (q31)sat16(lr) << 16 : r;
-            }
-        } else {
-            const int32_t tape = ((sum - only_r) * gain) >> 12; /* x the motion; at its top, unity */
-            const int32_t tape_r = pairs ? ((sum - only_l) * gain) >> 12 : tape; /* E353: the pairs' rights, right */
-            out_left[i] = (q31)sat16(ll + tape) << 16;
-            out_right[i] = (q31)sat16(lr + tape_r) << 16;
-        }
-        /* the voice moves on */
+    mixdown m = { .tracks = tracks, .count = count, .summed = !tracks || s->bounce };
+    for (uint32_t n; m.at < frames; m.at += n) {
+        /* how far the heads go: the true one to the loop's end (backwards, to its start), or the tape's; the voice, round
+         * its 16th */
+        const int32_t pos = (int32_t)s->pos, loop_start = (int32_t)s->loop_start, loop_end = (int32_t)s->loop_end;
+        const int loops = s->loop_on && loop_end > loop_start && (velocity > 0 ? pos < loop_end : pos >= loop_start);
+        const int32_t lo = loops && velocity < 0 ? loop_start : 0;
+        const int32_t hi = loops && velocity > 0 && loop_end < (int32_t)TAPE_LEN ? loop_end : (int32_t)TAPE_LEN;
+        heads head, voice;
+        n = frames - m.at < SPAN ? frames - m.at : SPAN;
+        n = walk(&head, s->pos, s->frac, loops ? velocity : held(s->pos, velocity), lo, hi, n);
         if (voiced) {
-            advance(&s->vpos, &s->vfrac, s->vvel);
-            if (s->trick == TRICK_CHOP) { /* a 16th, over and over */
-                if (s->vpos >= s->chop_start + chop) {
-                    s->vpos -= chop;
-                } else if (s->vpos < s->chop_start) {
-                    s->vpos += chop;
-                }
+            n = walk(&voice, s->vpos, s->vfrac, held(s->vpos, s->vvel), chop ? (int32_t)s->chop_start : 0,
+                     chop ? (int32_t)s->chop_start + chop : (int32_t)TAPE_LEN, n);
+        }
+        const heads *const heard = voiced ? &voice : &head;
+        const q31 *const in[2] = { in_left ? in_left + m.at : nothing, in_right ? in_right + m.at : nothing };
+        for (uint32_t i = 0; m.summed && i < n; i++) {
+            s->sum[0][i] = s->sum[1][i] = 0;
+        }
+        hear(s, &m, ~mine, heard, gain, n);
+        int16_t take[2][SPAN]; /* what is recorded, a side each; and the meter, of every 4th frame when nothing is */
+        for (uint32_t i = 0; i < n; i += rec ? 1u : 4u) {
+            int32_t l = in[0][i] >> 16, r = in[1][i] >> 16;
+            if (mine) {
+                l += s->sum[0][i] >> 12;
+                r += s->sum[1][i] >> 12;
+            }
+            if (!wide) {
+                l = r = (l + r) >> 1;
+            }
+            l = (int32_t)sat16(l) * level >> 14; /* the level at its top is unity */
+            r = (int32_t)sat16(r) * level >> 14;
+            take[0][i] = (int16_t)l;
+            take[1][i] = (int16_t)r;
+            const int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+            meter = al > meter ? al : meter;
+            meter = ar > meter ? ar : meter;
+        }
+        if (mine) {
+            hear(s, &m, mine, heard, gain, n);
+        }
+        /* the live sound let through: on its page at the record level (the preview), else in full; a mixer adds the tracks
+         * to it */
+        for (unsigned side = 0; side < 2u && out_left; side++) {
+            const q31 *const x = in[side];
+            q31 *const out = (side ? out_right : out_left) + m.at;
+            const int32_t through = s->shown ? level : 1 << 14;
+            for (uint32_t i = 0; tracks && i < n; i++) {
+                out[i] = through == 1 << 14 ? x[i] : (q31)((uint32_t)((x[i] >> 16) * through >> 14) << 16);
+            }
+            for (uint32_t i = 0; !tracks && i < n; i++) {
+                out[i] = (q31)((uint32_t)sat16(((x[i] >> 16) * through >> 14) + (s->sum[side][i] >> 12)) << 16);
             }
         }
-        /* the true head moves */
-        const uint32_t from = s->pos;
-        const uint32_t to = advance(&s->pos, &s->frac, velocity);
-        /* the loop: back to its start from its end (and from its start to its end, backwards) */
-        int wrap = 0;
-        int32_t rec_to = (int32_t)to;
-        if (s->loop_on && s->loop_end > s->loop_start) {
-            if (velocity > 0 && from < s->loop_end && to >= s->loop_end) {
-                wrap = -(int)1;
-                rec_to = (int32_t)s->loop_end; /* recording fills the pass up to the loop's end, no further */
-            } else if (velocity < 0 && from >= s->loop_start && to < s->loop_start) {
-                wrap = 1;
-                rec_to = (int32_t)s->loop_start - 1;
-            }
+        if (voiced) {
+            const int32_t to = walked(&voice, n, &s->vpos, &s->vfrac), start = (int32_t)s->chop_start;
+            s->vpos += chop && to >= start + chop ? (uint32_t)-chop : chop && to < start ? (uint32_t)chop : 0u;
         }
-        if (rec && velocity != 0 && recording(s)) {
-            /* the input, plus with a bounce what the tape plays but this track, at every sample crossed; onto a linked
-             * pair (E353) the input's left into its left and right into its right, each with the bounce's own side */
-            int32_t x = wide ? l >> 16 : ((l >> 1) + (r >> 1)) >> 16, xr = 0;
-            if (s->bounce) {
-                x += wide ? sum - only_r - own : sum - own;
-            }
-            x = (int32_t)sat16(x) * level >> 14; /* the level at its top is unity */
-            if (wide) {
-                xr = (int32_t)sat16(s->bounce ? (r >> 16) + sum - only_l - own2 : r >> 16) * level >> 14;
-            }
-            rec_moved(s, (int32_t)from, rec_to, velocity < 0, x, xr, wide);
+        const int32_t to = walked(&head, n, &s->pos, &s->frac);
+        const int wrap = !loops || velocity == 0 ? 0 : velocity > 0 ? to >= loop_end : to < loop_start;
+        /* a pass is recorded up to the loop's end, no further */
+        const int32_t last = !wrap ? (int32_t)s->pos : velocity > 0 ? loop_end : loop_start - 1;
+        for (uint32_t i = 0; rec && velocity != 0 && i < n && recording(s); i++) { /* at every sample crossed */
+            rec_moved(s, pos + head.at[i], i + 1u < n ? pos + head.at[i + 1u] : last, velocity < 0, take[0][i], take[1][i], wide);
         }
         if (wrap) {
-            const uint32_t len = s->loop_end - s->loop_start;
             const int ends = !s->loop_dub && !s->punch && s->transport == RECORDING;
             rec_close(s, ends); /* each pass is a segment over the last: overdub; faded out only if the take ends */
             if (ends) {
@@ -2173,20 +2159,27 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
                  * click: overdub on every pass, the OP-1's way). Rec held (a punch) records on round it */
                 s->transport = PLAYING;
             }
-            s->pos = wrap < 0 ? to - len : to + len;
+            const uint32_t into = (uint32_t)(velocity > 0 ? to - loop_end : to - loop_start + loop_end - loop_start);
             if (s->next_set) { /* the loop moved while this pass played: on round the new one */
-                const uint32_t into = s->pos - s->loop_start;
                 s->loop_start = s->next_start;
                 s->loop_end = s->next_end;
-                s->pos = s->loop_start + into;
                 s->next_set = 0;
             }
+            s->pos = s->loop_start + into;
             s->cue_due = 1; /* round the loop: the clock back to its start */
         }
         if (s->pos >= TAPE_LEN - 1u && velocity > 0 && rolling) {
             stop_recording(s);
             s->transport = STOPPED; /* the tape's end */
         }
+    }
+    for (uint32_t t = 0; tracks && t < count; t++) { /* the tracks silent all the way: said to be, or cleared */
+        for (uint32_t i = 0; !silent && !(m.heard >> t & 1u) && i < frames; i++) {
+            tracks[t][i] = 0;
+        }
+    }
+    if (tracks && silent) {
+        *silent = (uint16_t)(~m.heard & ((1u << count) - 1u));
     }
     /* E307: below 128 (-48 dB, the meter's floor: jim_ui_meter_db draws nothing there) it is 0. Its fall (frames/4096
      * of it a block) stops short of 0 at small values, and a meter that isn't 0 keeps the page animating: a stopped
@@ -2357,7 +2350,7 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
         }
         const int counting = s->transport == COUNTING;
         run_tape(s, in_left ? in_left + done : 0, in_right ? in_right + done : 0, out_left ? out_left + done : 0,
-                 out_right ? out_right + done : 0, tracks ? part : 0, count, n);
+                 out_right ? out_right + done : 0, tracks ? part : 0, 0, count, n);
         if (counting) {
             s->count_q8 -= (int32_t)(n << 8);
         }
@@ -2377,7 +2370,7 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
 }
 
 JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    q31 *const *tracks, uint32_t count, uint32_t frames)
+                    q31 *const *tracks, uint16_t *silent, uint32_t count, uint32_t frames)
 {
     if (s->gen != s->win_gen) { /* E303: a load and a compare a block */
         window_changed(s);
@@ -2386,7 +2379,7 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
         follow(s);
     }
     if (s->transport != COUNTING && !s->click_left) {
-        run_tape(s, in_left, in_right, out_left, out_right, tracks, count, frames);
+        run_tape(s, in_left, in_right, out_left, out_right, tracks, silent, count, frames);
     } else {
         run_parts(s, in_left, in_right, out_left, out_right, tracks, count, frames);
     }
@@ -2416,15 +2409,16 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
 {
     const jim_tracks_status *lent = ((const tape_state *)state)->tracks;
     if (lent && lent->lent) {
-        run(state, in_left, in_right, out_left, out_right, lent->track, lent->lent, frames);
+        const jim_usb_out_status *usb = ((const tape_state *)state)->usb_out;
+        run(state, in_left, in_right, out_left, out_right, lent->track, usb && usb->lent ? 0 : lent->silent, lent->lent,
+            frames);
         /* issue #124: chosen for "usb out", each pair of tracks to a pair of the computer's channels, as they play
          * (before the mixer's faders); only with a mixer, which is when each track is its own */
-        const jim_usb_out_status *usb = ((const tape_state *)state)->usb_out;
         for (uint32_t p = 0; usb && usb->lent && p < usb->pairs && 2u * p + 1u < lent->lent; p++) {
             (void)jim_usb_out_add(usb, p, lent->track[2u * p], lent->track[2u * p + 1u], frames);
         }
     } else {
-        run(state, in_left, in_right, out_left, out_right, 0, 0, frames);
+        run(state, in_left, in_right, out_left, out_right, 0, 0, 0, frames);
     }
 }
 

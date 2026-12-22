@@ -644,6 +644,46 @@ static void test_sends_into_the_buses(void)
     }
 }
 
+/* The tracks service's `silent`: tracks that are all zeros, said to be so or not, mix alike, their gains and meters
+ * moving alike, over 400 blocks of turns. */
+static uint32_t silent_hash(int say)
+{
+    static uint16_t word;
+    uint32_t hash = 2166136261u;
+    start(8);
+    for (unsigned block = 0; block < 400u; block++) {
+        fill(8, BLOCK, block & 1u);
+        const uint32_t quiet = (uint32_t)rnd() >> 12 & 0xFFu;
+        for (uint32_t t = 0; t < 8u; t++) {
+            for (uint32_t i = 0; (quiet >> t & 1u) && i < BLOCK; i++) {
+                track_data[t][i] = 0;
+            }
+        }
+        if (block % 40u == 0) {
+            const jim_event choose = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)(JIM_MKEY_S1 + (block / 40u) % 8u), 0 };
+            jim_engine_mixer.handle_event(state, &choose);
+            turn(block % 80u ? PAN : LEVEL, -20);
+        }
+        word = (uint16_t)quiet;
+        lent.silent = say ? &word : 0;
+        mix(8, BLOCK);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            hash = (hash ^ (uint32_t)out_l[i]) * 16777619u;
+            hash = (hash ^ (uint32_t)out_r[i]) * 16777619u;
+        }
+    }
+    lent.silent = 0;
+    for (unsigned i = 0; i < jim_engine_mixer.state_size / 4u; i++) { /* the gains, the meters: the state whole */
+        hash = (hash ^ ((const uint32_t *)(const void *)state)[i]) * 16777619u;
+    }
+    return hash;
+}
+
+static void test_silent_tracks(void)
+{
+    CHECK_EQ_I(silent_hash(0), silent_hash(1));
+}
+
 int main(void)
 {
     test_print("test_mixer\n");
@@ -655,6 +695,7 @@ int main(void)
     RUN(test_ramp);
     RUN(test_choosing);
     RUN(test_in_place);
+    RUN(test_silent_tracks);
     RUN(test_save_and_load);
     RUN(test_sends_saved);
     RUN(test_stereo_pairs);

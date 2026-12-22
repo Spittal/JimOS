@@ -192,7 +192,7 @@ JIM_INLINE void add_unity(int32_t *restrict sum, const q31 *restrict x, uint32_t
 }
 
 static HOT void mix_chunk(mixer_state *s, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
-                          uint32_t count, uint32_t at, q31 *out_left, q31 *out_right, uint32_t n)
+                          uint32_t count, uint32_t silent, uint32_t at, q31 *out_left, q31 *out_right, uint32_t n)
 {
     int32_t *restrict al = s->acc[0], *restrict ar = s->acc[1];
     const uint32_t kept = count < TRACKS_MAX ? count : TRACKS_MAX;
@@ -204,6 +204,9 @@ static HOT void mix_chunk(mixer_state *s, const q31 *in_left, const q31 *in_righ
         const q31 *restrict x = tracks[t] + at;
         int32_t gl = t < kept ? s->gain[t][0] : UNITY, gr = t < kept ? s->gain[t][1] : UNITY;
         const int32_t tl = t < kept ? s->target[t][0] : UNITY, tr = t < kept ? s->target[t][1] : UNITY;
+        if ((silent >> t & 1u) && gl == tl && gr == tr) {
+            continue; /* nothing to add, no gain moving */
+        }
         if (gl == tl && gr == tr && gl == UNITY && gr == UNITY) { /* exact: the defaults are the tape's own sum */
             add_unity(al, x, n);
             if (!same) {
@@ -260,7 +263,8 @@ JIM_INLINE int32_t send_target(const mixer_state *s, unsigned k, unsigned t)
 
 /* E357: each track's sends into the buses that have an effect: post-fader and post-pan (its gains at the chunk's end),
  * one 16x16 multiply a side a frame, the send's own gain ramping a step a frame. */
-static HOT void send_chunk(mixer_state *s, q31 *const *tracks, uint32_t count, uint32_t at, uint32_t n)
+static HOT void send_chunk(mixer_state *s, q31 *const *tracks, uint32_t count, uint32_t silent, uint32_t at,
+                           uint32_t n)
 {
     for (unsigned k = 0; k < 2u; k++) {
         q31 *bl = s->sends->bus[k][0], *br = s->sends->bus[k][1];
@@ -272,7 +276,7 @@ static HOT void send_chunk(mixer_state *s, q31 *const *tracks, uint32_t count, u
         for (uint32_t t = 0; t < count; t++) {
             const int32_t target = send_target(s, k, t);
             int32_t g = s->send_gain[k][t];
-            if (!g && !target) {
+            if (g == target && (!g || (silent >> t & 1u))) {
                 continue;
             }
             const q31 *restrict x = tracks[t] + at;
@@ -312,17 +316,18 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
         }
     }
     q31 *const *tracks = s->tracks->track;
+    const uint32_t silent = s->tracks->silent ? *s->tracks->silent : 0u;
     for (uint32_t at = 0; at < frames; at += CHUNK) {
         const uint32_t n = frames - at < CHUNK ? frames - at : CHUNK;
-        mix_chunk(s, in_left, in_right, tracks, count, at, out_left, out_right, n);
+        mix_chunk(s, in_left, in_right, tracks, count, silent, at, out_left, out_right, n);
         if (s->sends && s->sends->lent) {
-            send_chunk(s, tracks, count < TRACKS_MAX ? count : TRACKS_MAX, at, n);
+            send_chunk(s, tracks, count < TRACKS_MAX ? count : TRACKS_MAX, silent, at, n);
         }
     }
     const uint32_t kept = count < TRACKS_MAX ? count : TRACKS_MAX;
     for (uint32_t t = 0; t < kept; t++) { /* the meters: a peak that falls by a 16th a block */
         q31 p = s->peak[t] - (s->peak[t] >> 4); /* half scale: full is 2^30 */
-        for (uint32_t i = 0; i < frames; i += PEAK_STRIDE) {
+        for (uint32_t i = 0; !(silent >> t & 1u) && i < frames; i += PEAK_STRIDE) {
             const q31 x = tracks[t][i] >> 1, a = x < 0 ? -x : x; /* halved: no -Q31_MIN */
             p = a > p ? a : p;
         }

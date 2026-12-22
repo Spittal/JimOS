@@ -888,7 +888,8 @@ for (uint32_t t = 0; s->tracks && t < s->tracks->lent; ++t) {   /* in process() 
 - `count` is how many mono tracks the multitrack has (0: none is placed); `lent` is how many of `track[]` are lent
   for this block: `count` while a mixer mixes them, else 0. At most `JIM_TRACKS_MAX` (16).
 - **A multitrack** (a tape) writes track t < `lent` into `track[t]` and the live sound it lets through into its
-  outputs; with `lent` 0 it sums its tracks into its outputs itself.
+  outputs; with `lent` 0 it sums its tracks into its outputs itself. A track with nothing in it all
+  this call: set its bit in `*silent` (when `silent` isn't null) instead of writing zeros, and nobody spends time on it.
 - **A mixer** reads them with its input (the live sound) and writes the mix; with `lent` 0 it passes its input.
 - **Stereo pairs** (E353): bit p of `stereo` says tracks 2p and 2p + 1 are linked, 2p the left and 2p + 1 the right.
   Each is still a mono track; a mixer pans the pair hard left and right. The multitrack says which with

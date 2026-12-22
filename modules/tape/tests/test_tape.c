@@ -1157,6 +1157,22 @@ static void test_cue(void)
     press(JIM_MKEY_STOP, 0);
 }
 
+/* Backwards round a loop that begins at the tape's start: on round from the loop's end (E477: it stopped at 0). */
+static void test_reversed_round_the_start(void)
+{
+    use_clock = &fast_clock;
+    start();
+    use_clock = 0;
+    record(22050);
+    to_start();
+    press(JIM_MKEY_S3, 0); /* loop on: the first bar, 0:00.0-0:00.5 */
+    press(JIM_MKEY_PLAY, 1); /* backwards */
+    run(11025, 0);
+    CHECK(run(BLOCK, 0) != 0);
+    CHECK(note_is("tape.time", "0:00.2"));
+    press(JIM_MKEY_STOP, 0);
+}
+
 /* Looping, lift takes the region between the loop points; drop puts it back at the head. */
 static void test_region_lift(void)
 {
@@ -1220,8 +1236,8 @@ static void test_stopped_is_silent(void)
     CHECK_EQ_I(run(BLOCK, 0), 0);
 }
 
-/* E181: at rest the tape skips its tracks (stopped cost what playing did); what it gives is the same: the live sound
- * through in full, the tracks silent, and with a bounce the meter shows the other tracks where the head rests. */
+/* At rest: the live sound through in full, the tracks silent, and with a bounce too the meter shows nothing (a bounce
+ * records what is heard: E477), so the page settles. */
 static void test_still(void)
 {
     start();
@@ -1238,12 +1254,9 @@ static void test_still(void)
     press(JIM_MKEY_T2, 0); /* track 2 */
     run(88200, 0); /* the meter falls from the playing */
     CHECK(note_is("tape.meter", "0"));
-    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce on: track 1 at the head is what would be recorded */
+    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce on: track 1 is under the head, and still */
     run(4000, 0);
-    CHECK(!jim_str_equal(note("tape.meter"), "0"));
     CHECK_EQ_I(run(BLOCK, 0), 0); /* and still silent */
-    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce off */
-    run(88200, 0);
     CHECK(note_is("tape.meter", "0"));
     CHECK(!jim_engine_tape.animating(state)); /* E307: and the page settles (its meter fell to 0, not short of it) */
 }
@@ -1509,9 +1522,20 @@ static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t co
                 into[done + i] = (int16_t)(out_l[i] >> 16);
             }
         } else {
+            uint16_t silent = 0; /* a track may be said to be silent instead of written */
+            for (uint32_t t = 0; t < count; t++) {
+                tracks[t][0] = tracks[t][n - 1u] = 0x5A5A5A5A;
+            }
+            lent.silent = done % 3u ? &silent : 0;
             lent.lent = (uint8_t)count;
             jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
             lent.lent = 0;
+            lent.silent = 0;
+            for (uint32_t t = 0; t < count; t++) {
+                for (uint32_t i = 0; (silent >> t & 1u) && i < n; i++) {
+                    tracks[t][i] = 0;
+                }
+            }
             for (uint32_t i = 0; i < n; i++) {
                 int32_t sum = 0;
                 for (uint32_t t = 0; t < count; t++) {
@@ -2684,6 +2708,7 @@ int main(void)
     RUN(test_tracks_and_zoom);
     RUN(test_bounce_meter);
     RUN(test_cue);
+    RUN(test_reversed_round_the_start);
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);

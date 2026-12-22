@@ -32,6 +32,7 @@ typedef struct {
         uint32_t level;
         char text[JIM_LOG_LINE_MAX + 1u];
     } line[LOG_LINES];
+    uint16_t silent; /* a multitrack's silent tracks (the tracks service), a bit each */
 } post_queue;
 
 /* E270: the asks a main-loop call may make (services.h's jim_ask: storage, the sample library): the core carries them
@@ -521,12 +522,17 @@ void jim_isolated_multitrack(const jim_module *m, void *state, q31 *l, q31 *r, u
             }
         }
         lent->count = lent->lent = (uint8_t)count;
+        x.queue->silent = 0;
+        lent->silent = n == frames ? &x.queue->silent : 0;
         const uintptr_t a[6] = { P(state), P(xl), P(xr), P(xl), P(xr), n };
         if (r_ && run(r_, FN(m->process), a, 6, 1, 0) == 0) {
             copy_words(l + done, xl, n);
             copy_words(r + done, xr, n);
+            const uint32_t silent = *jim_service_tracks.silent = x.queue->silent; /* the core clears those (audio.c) */
             for (uint32_t t = 0; t < count; t++) {
-                copy_words(tracks[t] + done, xr + (t + 1u) * n, n);
+                if (!(silent >> t & 1u)) {
+                    copy_words(tracks[t] + done, xr + (t + 1u) * n, n);
+                }
             }
             if (streams) {
 #pragma GCC unroll 1

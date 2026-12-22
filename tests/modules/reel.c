@@ -101,13 +101,16 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 {
     reel_state *s = state;
     const jim_tracks_status *tracks = s->tracks ? s->tracks->state : 0;
-    for (uint32_t t = 0; tracks && t < tracks->lent; t++) {
+    uint16_t unsaid, *const silent = tracks && tracks->silent ? tracks->silent : &unsaid;
+    *silent = tracks ? (uint16_t)((1u << tracks->lent) - 1u) : 0u;
+    for (uint32_t t = 0; tracks && !tracks->silent && t < tracks->lent; t++) {
         for (uint32_t n = 0; n < frames; n++) {
             tracks->track[t][n] = 0;
         }
     }
 #ifdef TEST_HUM
     if (tracks && tracks->lent && s->transport && s->transport->state->clock.running) {
+        *silent &= 0xFFFEu;
         for (uint32_t n = 0; n < frames; n++) {
             s->hum += 21426275u; /* 220 Hz at 44.1 kHz */
             tracks->track[0][n] = (s->hum >> 31) ? (q31)0x10000000 : -(q31)0x10000000;
@@ -119,6 +122,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 #ifdef TEST_NOISE
     const int rolling = s->transport && s->transport->state->clock.running;
     const uint32_t lent = tracks ? tracks->lent : 0u;
+    *silent &= rolling ? 0xFFF0u : 0xFFFFu;
     s->hum = rolling ? s->hum : 0u; /* at rest: the same noise from every start */
     for (uint32_t n = 0; n < frames; n++) {
         int32_t sum = 0;

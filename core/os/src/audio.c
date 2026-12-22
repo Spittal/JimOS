@@ -417,6 +417,10 @@ __attribute__((noinline)) static uint32_t peak_of(const q31 *x, uint32_t n)
     return (uint32_t)(hi > lo ? hi : lo) >> 16;
 }
 
+/* The tracks the multitrack said are silent this chunk (the tracks service's `silent`), and those whose buffers are zeros
+ * already. */
+static uint16_t tracks_silent L1_BANK_A, tracks_zero L1_BANK_A;
+
 /* E356: each track's peak, the multitrack's as it gave them for the mixer (the tracks service's `lent`), and the
  * chunk counted. What is no longer lent reads 0. */
 __attribute__((noinline)) static void levels_of_tracks(uint32_t n)
@@ -424,7 +428,7 @@ __attribute__((noinline)) static void levels_of_tracks(uint32_t n)
     const uint32_t lent = jim_service_tracks.lent, before = jim_service_levels.tracks;
 #pragma GCC unroll 1 /* a loop, not peeled sixteen times: L1 code is short */
     for (uint32_t t = 0; t < lent; t++) {
-        jim_service_levels.track[t] = (uint16_t)peak_of(tracks[t], n);
+        jim_service_levels.track[t] = tracks_silent >> t & 1 ? 0u : (uint16_t)peak_of(tracks[t], n);
     }
 #pragma GCC unroll 1
     for (uint32_t t = lent; t < before; t++) {
@@ -3036,7 +3040,15 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
         jim_service_tracks.lent = (uint8_t)count;
         uint32_t t0 = jim_hal_cycles();
         usb_lend_to(JIM_UNIT_TAPE << 5); /* the mixer's below sets it again, its end clears it */
+        tracks_silent = 0;
+        jim_service_tracks.silent = &tracks_silent;
         jim_module_call_multitrack(tape->module, tape->state, l, r, n, tracks, count); /* the live it lets through */
+        for (uint32_t t = 0; t < count; t++) { /* a silent track's buffer is cleared once, when it falls silent */
+            for (uint32_t i = 0; i < CHUNK && (tracks_silent & ~tracks_zero) >> t & 1; i++) {
+                tracks[t][i] = 0;
+            }
+        }
+        tracks_zero = tracks_silent;
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
         if (__builtin_expect(heard_tracks != 0xFFFFu || tracks_cut, 0)) {
