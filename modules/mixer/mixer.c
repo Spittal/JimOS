@@ -33,6 +33,7 @@
 #include "jim/engines/mixer.h"
 
 #include "gains.h"
+#include "jim/dsp/smooth.h"
 #include "jim/ui.h"
 
 #define TRACKS_MAX JIM_MIXER_TRACKS_MAX
@@ -167,11 +168,6 @@ static void handle_event(void *state, const jim_event *e)
     aim(s, t1);
 }
 
-JIM_INLINE int32_t toward(int32_t now, int32_t target)
-{
-    return target > now + RAMP ? now + RAMP : target < now - RAMP ? now - RAMP : target;
-}
-
 /* The mix of the tracks, 16-bit, saturated, placed in Q31; plus the live sound in full. */
 JIM_INLINE q31 out_of(q31 live, int32_t acc)
 {
@@ -229,8 +225,8 @@ static HOT void mix_chunk(mixer_state *s, const q31 *in_left, const q31 *in_righ
             }
         } else {
             for (uint32_t i = 0; i < n; i++) { /* moving: a step a frame */
-                gl = toward(gl, tl);
-                gr = toward(gr, tr);
+                gl = jim_ramp(gl, tl, RAMP);
+                gr = jim_ramp(gr, tr, RAMP);
                 const int32_t v = (int16_t)(x[i] >> 16);
                 al[i] = q31_add_sat(al[i], gl == UNITY ? x[i] >> 4 : (v * gl) >> 2);
                 ar[i] = q31_add_sat(ar[i], gr == UNITY ? x[i] >> 4 : (v * gr) >> 2);
@@ -282,7 +278,7 @@ static HOT void send_chunk(mixer_state *s, q31 *const *tracks, uint32_t count, u
             const q31 *restrict x = tracks[t] + at;
             const int32_t gl = s->gain[t][0], gr = s->gain[t][1];
             for (uint32_t i = 0; i < n; i++) {
-                g = toward(g, target);
+                g = jim_ramp(g, target, RAMP);
                 const int32_t v = (int16_t)(x[i] >> 16);
                 int32_t wl = v * ((gl * g) >> 15), wr = v * ((gr * g) >> 15); /* the sample at Q14: under 2^30 */
                 wl = wl > 0x1FFFFFFF ? 0x1FFFFFFF : wl < -0x20000000 ? -0x20000000 : wl;

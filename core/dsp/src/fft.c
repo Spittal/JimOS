@@ -1,6 +1,7 @@
 /* Fixed-point FFTs: see jim/dsp/fft.h. Radix-2, decimation in time, after a bit-reversal permutation. */
 #include "jim/dsp/fft.h"
 
+#include "jim/dsp/math.h"
 #include "tables.h"
 
 #define TURN_BITS 11u                  /* the twiddle table's circle: 2048 steps */
@@ -111,17 +112,6 @@ void jim_fft_hann(q31 *samples, unsigned bits)
     }
 }
 
-static unsigned leading_zeros(uint32_t v) /* v != 0 */
-{
-    unsigned n = 0;
-    if (v <= 0x0000FFFFu) { n += 16; v <<= 16; }
-    if (v <= 0x00FFFFFFu) { n += 8; v <<= 8; }
-    if (v <= 0x0FFFFFFFu) { n += 4; v <<= 4; }
-    if (v <= 0x3FFFFFFFu) { n += 2; v <<= 2; }
-    if (v <= 0x7FFFFFFFu) { n += 1; }
-    return n;
-}
-
 int32_t jim_fft_db(jim_complex bin)
 {
     uint32_t re = bin.re < 0 ? (uint32_t)0 - (uint32_t)bin.re : (uint32_t)bin.re; /* |Q31_MIN| fits unsigned */
@@ -131,7 +121,7 @@ int32_t jim_fft_db(jim_complex bin)
         return JIM_FFT_DB_FLOOR;
     }
     /* Normalise so the larger part is in [2^30, 2^31): squaring keeps its precision at any level. */
-    int shift = (int)leading_zeros(m) - 1;
+    int shift = 30 - (int)u32_top_bit(m);
     if (shift < 0) { /* a part of exactly 2^31 (Q31_MIN's magnitude) */
         re >>= 1;
         im >>= 1;
@@ -140,12 +130,7 @@ int32_t jim_fft_db(jim_complex bin)
     q31 r = (q31)(re << shift), i = (q31)(im << shift);
     uint32_t p = (uint32_t)(q31_mul_q31(r, r) >> 1) + (uint32_t)(q31_mul_q31(i, i) >> 1); /* in [2^28, 2^31) */
     /* log2(|X|^2) = log2(p / 2^31) + 1 - 2 shift (+ 2 if halved above), Q16. */
-    unsigned top = 31u - leading_zeros(p); /* 28..30 */
-    uint32_t mantissa = p << (31u - top);  /* 1.f in [2^31, 2^32) */
-    uint32_t index = (mantissa >> 26) & 31u, fraction = (mantissa >> 10) & 0xFFFFu;
-    int32_t frac_log = jim_log2_fraction[index] +
-                       (int32_t)(((uint32_t)(jim_log2_fraction[index + 1u] - jim_log2_fraction[index]) * fraction) >> 16);
-    int32_t log2_power = (((int32_t)top - 31 + 1 - 2 * shift + (m > 0x7FFFFFFFu ? 2 : 0)) * 65536) + frac_log;
+    int32_t log2_power = jim_log2(p) - (30 + 2 * shift - (m > 0x7FFFFFFFu ? 2 : 0)) * 65536;
     /* dB re 0.25 = 10 log10(2) (log2 + 2); 10 log10(2) = 12330 / 4096; Q16 -> 1/256 dB. */
     return (((log2_power + 2 * 65536) >> 6) * 12330) >> 14;
 }

@@ -6,6 +6,9 @@ set(JIM_TESTS
     test_audio_out:jim_dsp
     test_osc_sine:jim_dsp
     test_osc:jim_dsp
+    test_math:jim_dsp
+    test_noise:jim_dsp
+    test_smooth:jim_dsp
     test_svf:jim_dsp
     test_voice:jim_dsp
     test_curve:jim_dsp

@@ -38,6 +38,7 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
 #include "jim/dsp/tick.h"
@@ -2555,23 +2556,10 @@ static COLD int x_of(uint32_t p, uint32_t head, int mid, int32_t per_px)
     return mid + ((int32_t)p - (int32_t)head) / per_px;
 }
 
-/* log2(1 + i/16), Q12. */
-static const int16_t log2_16[17] = { 0, 358, 696, 1016, 1319, 1607, 1882, 2145, 2396, 2637, 2869, 3092, 3307, 3514,
-                                     3715, 3908, 4096 };
-
-/* A level (Q15, above 0) in whole dB below full scale, rounded: 20 log10(v / 2^15) = 6.0206 log2(v / 2^15), the
- * logarithm from its top bit and a table of the rest (within 0.01 dB). */
+/* A level (Q15, above 0) in whole dB below full scale, rounded. */
 static COLD int level_db(q15 v)
 {
-    int b = 14;
-    while (b > 0 && !(v >> b)) {
-        b--;
-    }
-    const int32_t m = ((int32_t)v << (15 - b)) - 32768; /* 0 .. 32767: the mantissa past its 1 */
-    const int i = m >> 11, r = m & 2047;
-    const int32_t l = log2_16[i] + (((log2_16[i + 1] - log2_16[i]) * r) >> 11);
-    const int32_t x = (b - 15) * 4096 + l; /* log2(v / 2^15), Q12: -61440 .. 0 */
-    return (int)((x * 24660 + (1 << 23)) >> 24); /* x 6.0206 (24660 / 4096), Q12 out, rounded */
+    return (jim_octaves_to_db(jim_log2((uint32_t)v) - (15 << 16)) + 32768) >> 16;
 }
 
 /* A take's waveform darker behind it: its colour at a third. */

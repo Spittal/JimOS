@@ -61,7 +61,10 @@
 #include <stddef.h>
 
 #include "jim/dsp/fft.h"
+#include "jim/dsp/math.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
+#include "jim/dsp/smooth.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -127,12 +130,6 @@ static const uint32_t cordic_angle[CORDIC_STEPS] = {
     536870912, 316933406, 167458907, 85004756, 42667331, 21354465, 10679838, 5340245, 2670163, 1335087, 667544, 333772,
 };
 
-/* 2^(-i / 16) in Q31, i = 0..16. */
-static const q31 exp2_down_table[17] = {
-    2147483647, 2056437387, 1969251188, 1885761398, 1805811301, 1729250827, 1655936265, 1585730000, 1518500250,
-    1454120821, 1392470869, 1333434672, 1276901417, 1222764986, 1170923762, 1121280436, 1073741824,
-};
-
 /* The picture's bands: band p is bins band_first[p] .. band_first[p + 1] - 1, log spaced above 16. */
 static const uint8_t band_first[POINTS + 1u] = { 1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
                                                  16, 17, 19, 23, 27, 32, 38, 45, 54, 64, 76, 91, 108, 128 };
@@ -173,21 +170,6 @@ typedef struct fwfft_state {
 
 /* ---- arithmetic ---- */
 
-/* 2^(-e / 65536) in Q31, e >= 0. */
-static q31 exp2_down(int32_t e)
-{
-    if (e <= 0) {
-        return Q31_MAX;
-    }
-    uint32_t whole = (uint32_t)e >> 16;
-    if (whole > 30u) {
-        return 0;
-    }
-    uint32_t f = (uint32_t)e & 0xFFFFu, i = f >> 12, r = f & 4095u;
-    q31 v = exp2_down_table[i] - (q31)((((uint32_t)(exp2_down_table[i] - exp2_down_table[i + 1u]) >> 4) * r) >> 8);
-    return v >> whole;
-}
-
 /* The bin's level (times the CORDIC's gain 1.647, halved) and angle, by 12 vectoring steps (the angle within
  * atan 2^-11, 0.03 degrees: -66 dB), each step's direction a mask, not a branch. |re|, |im| <= 1. */
 JIM_INLINE q31 polar(q31 re, q31 im, uint32_t *angle)
@@ -207,11 +189,6 @@ JIM_INLINE q31 polar(q31 re, q31 im, uint32_t *angle)
     }
     *angle = a;
     return x;
-}
-
-JIM_INLINE uint32_t next_random(uint32_t seed)
-{
-    return seed * 1664525u + 1013904223u;
 }
 
 /* ---- the controls ---- */
@@ -235,7 +212,7 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
     switch (index) {
     case JIM_FWFFT_PARAM_SMEAR:
         s->smear_v = v;
-        s->smear = v == 0 ? Q31_MAX : exp2_down((int32_t)v * 20); /* 2^(-10 v) */
+        s->smear = v == 0 ? Q31_MAX : jim_exp2_q31(-(int32_t)v * 20); /* 2^(-10 v) */
         break;
     case JIM_FWFFT_PARAM_SHIFT:
         s->shift_v = v;
@@ -244,7 +221,7 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
     case JIM_FWFFT_PARAM_GATE: {
         const int32_t g = sided(v);
         s->gate_v = v;
-        s->gate = g <= 0 ? 0 : q31_mul_q31(exp2_down((Q15_MAX - g) * 20), GATE_TOP);
+        s->gate = g <= 0 ? 0 : q31_mul_q31(jim_exp2_q31((g - Q15_MAX) * 20), GATE_TOP);
         s->bands = (uint16_t)(g >= 0 ? 0u : ((uint32_t)-g * (BAND_MOST >> 8)) >> 7); /* of 65536 */
         break;
     }
@@ -260,7 +237,7 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
         const int32_t g = sided(v);
         s->blur_crush_v = v;
         s->crush = (uint8_t)(1u + (g > 0 ? ((uint32_t)g * CRUSH_MOST) >> 15 : 0u));
-        s->blur = g >= 0 ? 0 : exp2_down(-g * 8); /* 2^(-4 u) */
+        s->blur = g >= 0 ? 0 : jim_exp2_q31(g * 8); /* 2^(-4 u) */
         break;
     }
     case JIM_FWFFT_PARAM_HOLD:
@@ -271,7 +248,7 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
             }
         }
         s->hold_v = v;
-        s->hold = (uint16_t)(v == 0 ? 0 : q31_mul_q31(exp2_down((Q15_MAX - v) * 13), (q31)HOLD_MOST)); /* 2^(6.5 v) */
+        s->hold = (uint16_t)(v == 0 ? 0 : q31_mul_q31(jim_exp2_q31((v - Q15_MAX) * 13), (q31)HOLD_MOST)); /* 2^(6.5 v) */
         s->hold = s->hold == 0u && v != 0 ? 1u : s->hold;
         break;
     default: break;
@@ -318,29 +295,13 @@ static void handle_event(void *state, const jim_event *event)
 
 /* ---- the picture's data (on the audio path, every 20 frames) ---- */
 
-static uint32_t leading_zeros(uint32_t v) /* v != 0 */
-{
-    uint32_t n = 0;
-    if (v <= 0x0000FFFFu) { n += 16u; v <<= 16; }
-    if (v <= 0x00FFFFFFu) { n += 8u; v <<= 8; }
-    if (v <= 0x0FFFFFFFu) { n += 4u; v <<= 4; }
-    if (v <= 0x3FFFFFFFu) { n += 2u; v <<= 2; }
-    if (v <= 0x7FFFFFFFu) { n += 1u; }
-    return n;
-}
-
-/* A band's loudest (|X| / 2) as a height 0..255: 51 dB up from -69 dB under a full-scale sine's. log2 by the top bit
- * and the bits under it read as a straight line (within 0.09 octave). */
+/* A band's loudest (|X| / 2) as a height 0..255: 51 dB up from -69 dB under a full-scale sine's. */
 static uint8_t height_of(q31 level)
 {
     if (level <= 0) {
         return 0;
     }
-    uint32_t z = leading_zeros((uint32_t)level); /* 1..31 */
-    uint32_t top = 31u - z;                      /* the top bit: log2 is top - 31 and a fraction */
-    uint32_t fraction = top >= 8u ? ((uint32_t)level >> (top - 8u)) & 255u : ((uint32_t)level << (8u - top)) & 255u;
-    int32_t log2_q8 = ((int32_t)top - 31) * 256 + (int32_t)fraction; /* log2(level / 2^31) in 1/256 octaves */
-    int32_t h = ((log2_q8 + 3482) * 120) >> 10;                       /* +13.6 octaves, over 8.5 of them */
+    const int32_t h = (((jim_log2((uint32_t)level) >> 8) - 31 * 256 + 3482) * 120) >> 10; /* +13.6 octaves, over 8.5 */
     return (uint8_t)(h < 0 ? 0 : h > 255 ? 255 : h);
 }
 
@@ -414,7 +375,7 @@ JIM_INLINE uint32_t bins_out(fwfft_state *s, const jim_complex *bin, uint32_t se
             uint32_t robot = k * HALF_TURN - 0x40000000u; /* every bin lined up on the frame's middle, odd about it */
             a += (uint32_t)q31_mul_q31((int32_t)(robot - a), towards);
             if (scatter != 0) {
-                seed = next_random(seed);
+                (void)jim_random(&seed);
                 a += (uint32_t)q31_mul_q31((int32_t)seed, scatter);
             }
         }
@@ -423,7 +384,7 @@ JIM_INLINE uint32_t bins_out(fwfft_state *s, const jim_complex *bin, uint32_t se
         q31 im = q31_mul_q31(half, jim_sine_at(a));
         if (fancy && extra != 0) {
             const q31 more = q31_mul_q31(extra, INV_CORDIC_GAIN);
-            seed = next_random(seed);
+            (void)jim_random(&seed);
             re = q31_add_sat(re, q31_mul_q31(more, jim_sine_at(seed + 0x40000000u)));
             im = q31_add_sat(im, q31_mul_q31(more, jim_sine_at(seed)));
             half = q31_add_sat(half, more);
@@ -497,7 +458,7 @@ static void analyse(fwfft_state *s)
             uint32_t left = hold_left[k];
             left = left >= 2u * hold ? 2u * hold - 1u : left; /* turned down: no hold longer than the longest now */
             if (left == 0u) { /* taken as it is now, and held from the next frame on */
-                seed = next_random(seed);
+                (void)jim_random(&seed);
                 left = ((seed >> 16) * (2u * hold)) >> 16; /* 0..2H-1 frames more */
                 hold_level[k] = bin[k].re;
                 hold_dev[k] = bin[k].im;
@@ -636,11 +597,6 @@ static void synthesise(fwfft_state *s)
 
 /* ---- the sound ---- */
 
-JIM_INLINE q31 glide(q31 value, q31 target)
-{
-    return value + ((target - value) >> SMOOTH_SHIFT);
-}
-
 /* n frames (at most SUB), not crossing a multiple of SUB in t. */
 static void run(fwfft_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r, uint32_t n)
 {
@@ -667,7 +623,7 @@ static void run(fwfft_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q3
     for (uint32_t i = 0; i < n; i++) {
         q31 xl = in_l[i], xr = in_r[i]; /* read before out[i] is written: in place is allowed (ADR 0007) */
         m[i] = (xl >> 1) + (xr >> 1);
-        mix = glide(mix, mix_target);
+        mix = jim_glide(mix, mix_target, SMOOTH_SHIFT);
         out_l[i] = q31_crossfade(a[i], w[i], mix);
         out_r[i] = q31_crossfade(b[i], w[i], mix);
         a[i] = xl;

@@ -1,6 +1,8 @@
 /* The sample reader (jim/dsp/sample.h): its semantics are written there. */
 #include "jim/dsp/sample.h"
 
+#include "jim/dsp/math.h"
+
 /* The loop, with the head in locals (through the pointer, every store to `mix` might change it). `forwards` is a
  * constant at each call, so each direction is its own loop with one comparison. */
 JIM_INLINE uint32_t run(jim_sample_head *head, const int16_t *data, int32_t limit, q31 *restrict mix, uint32_t frames,
@@ -33,14 +35,6 @@ uint32_t jim_sample_mix(jim_sample_head *head, const int16_t *data, int32_t limi
     return head->step_whole >= 0 ? run(head, data, limit, mix, frames, 1) : run(head, data, limit, mix, frames, 0);
 }
 
-/* 2^(k/32) x 2^30 for k = 0..32 (rounded; the ends exact). */
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
 void jim_sample_step(jim_sample_head *head, int32_t cents)
 {
     cents = cents < -4800 ? -4800 : cents > 4800 ? 4800 : cents;
@@ -56,8 +50,7 @@ void jim_sample_step(jim_sample_head *head, int32_t cents)
     }
     /* the fraction of an octave, Q16: cents x 65536 / 1200 as a multiply (x 54.6133), 0..65481; no division */
     const uint32_t f = ((uint32_t)cents * 3579139u) >> 16;
-    const uint32_t i = f >> 11, r = f & 2047u;
-    const uint32_t m = exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6); /* 2^f x 2^30 */
+    const uint32_t m = jim_exp2((int32_t)f + (30 << 16)); /* 2^f x 2^30 */
     /* the ratio is m x 2^(octaves - 30); as Q32 that is m shifted by octaves + 2, split into whole and fraction */
     const int32_t shift = octaves + 2; /* -2..6 */
     if (shift > 0) {

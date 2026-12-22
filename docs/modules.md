@@ -548,7 +548,11 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/dsp/sample.h` | sample playback and recording: heads, steps, gain, reversing |
 | `jim/dsp/fft.h` | the FFT: complex and real transforms, a Hann window, magnitudes in dB |
 | `jim/dsp/groove.h` | the song's groove as a sequencer reads it (the transport service's `state->groove`) |
-| `jim/dsp/ring.h` | a ring of words: a delay line in bulk memory, read and written in bursts (inline) |
+| `jim/dsp/ring.h` | a ring of words: a delay line in bulk memory, read and written in bursts, at a moving or fractional delay too (inline) |
+| `jim/dsp/noise.h` | random numbers: white, pink (3 dB down an octave), a hash, a smooth random curve (inline) |
+| `jim/dsp/smooth.h` | a control's glide, which lands exactly; a straight ramp; the one-pole low-pass; the DC blocker (inline) |
+| `jim/dsp/level.h` | how loud a buffer is: its mean level, a follower, octaves and dB for a picture (inline) |
+| `jim/dsp/math.h` | 2^x and log2 in fixed point, octaves to and from dB |
 | `jim/dsp/scope.h` | a scope's capture: min/max columns fed from `process()` (inline) |
 | `jim/dsp/tick.h` | the transport's clock inside a block: where the next tick starts (inline) |
 | `jim/gfx.h` | drawing on the lent canvas: rectangles, images, text, colours, small string helpers (`jim_decimal`, `jim_str_copy`) |

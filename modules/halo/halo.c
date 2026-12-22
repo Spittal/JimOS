@@ -42,8 +42,10 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/level.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/ring.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
@@ -141,40 +143,6 @@ typedef struct halo_state {
 
 /* ---- exp2: a 33-point table of 2^(i/32), interpolated ---- */
 
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-/* 2^(f / 65536) x 2^30, f in [0, 65536). */
-static uint32_t exp2_fraction(uint32_t f)
-{
-    uint32_t i = f >> 11, r = f & 2047u;
-    return exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-}
-
-/* 2^(x / 65536), x in [0, 31 << 16): an integer. */
-static uint32_t exp2_int(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t octave = (uint32_t)x >> 16, v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    return octave >= 30u ? v << (octave - 30u) : v >> (30u - octave);
-}
-
-/* 2^(-e / 65536) in Q31, e >= 0. */
-static q31 exp2_down(int32_t e)
-{
-    if (e <= 0) {
-        return Q31_MAX;
-    }
-    int32_t x = -e;
-    int32_t shift = -((x >> 16) + 1);
-    uint32_t v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    return shift >= 31 ? 0 : (q31)(v >> shift);
-}
-
 /* ---- the controls ---- */
 
 static q15 squared(q15 v)
@@ -188,11 +156,11 @@ static void shape(halo_state *s)
     for (unsigned k = 0; k < LINES; k++) {
         /* whole frames: still (motion 0), a line is read without interpolating, which would dull the tail a little
          * more on every pass (and a frozen one would fade) */
-        s->base_target[k] = (exp2_int(log2_line_q12[k] + s->size_log2) + (1u << (FRAC_BITS - 1))) & ~((1u << FRAC_BITS) - 1u);
+        s->base_target[k] = (jim_exp2(log2_line_q12[k] + s->size_log2) + (1u << (FRAC_BITS - 1))) & ~((1u << FRAC_BITS) - 1u);
         /* log2 of the octaves a pass loses: log2(L) + log2(3 log2(10) / fs) - log2(RT60); then 2^-(2^that) */
-        int32_t octaves = (int32_t)exp2_int(log2_line[k] + s->size_log2 + LOG2_OCTAVES_PER_FRAME - s->rt60_log2 +
+        int32_t octaves = (int32_t)jim_exp2(log2_line[k] + s->size_log2 + LOG2_OCTAVES_PER_FRAME - s->rt60_log2 +
                                             (16 << 16));
-        s->gain_set[k] = q31_mul_q31(exp2_down(octaves), SQRT_HALF);
+        s->gain_set[k] = q31_mul_q31(jim_exp2_q31(-octaves), SQRT_HALF);
         s->gain[k].target = s->frozen ? SQRT_HALF : s->gain_set[k];
     }
 }
@@ -230,7 +198,7 @@ static void set_param(halo_state *s, uint8_t index, q15 v)
     case JIM_HALO_PARAM_PREDELAY: s->pre_target = (PREDELAY_MIN << FRAC_BITS) + (uint32_t)v * PREDELAY_PER_STEP; break;
     case JIM_HALO_PARAM_LOW_CUT:
         s->low_cut_v = v;
-        s->low_cut.target = (q31)exp2_int(LOG2_LOW_CUT_MIN + ((v * (LOW_CUT_SPAN >> 4)) >> 11));
+        s->low_cut.target = (q31)jim_exp2(LOG2_LOW_CUT_MIN + ((v * (LOW_CUT_SPAN >> 4)) >> 11));
         break;
     case JIM_HALO_PARAM_MOTION: s->motion.target = (v * MOTION_MOST) >> 3; break; /* Q12 frames */
     case JIM_HALO_PARAM_WIDTH: s->width.target = q15_to_q31(v); break;
@@ -242,24 +210,7 @@ static void set_param(halo_state *s, uint8_t index, q15 v)
 
 JIM_INLINE void glide(glider *g)
 {
-    q31 step = (g->target - g->value) >> GLIDE_SHIFT;
-    g->value = (step == 0 || step == -1) ? g->target : g->value + step;
-}
-
-/* A length's glide a tick: 1/64 of the way, at most LENGTH_MOST, landing exactly. */
-JIM_INLINE uint32_t glide_length(uint32_t length, uint32_t target)
-{
-    int32_t diff = (int32_t)(target - length);
-    int32_t step = diff >> LENGTH_SHIFT;
-    step = step > LENGTH_MOST ? LENGTH_MOST : step < -LENGTH_MOST ? -LENGTH_MOST : step;
-    step = (step == 0 || step == -1) ? diff : step;
-    return length + (uint32_t)step;
-}
-
-/* y += (x - y) a: a one-pole lowpass. */
-JIM_INLINE q31 lowpass(q31 y, q31 x, q31 a)
-{
-    return q31_add_sat(y, q31_mul_q31(q31_sub_sat(x, y), a));
+    g->value = jim_glide(g->value, g->target, GLIDE_SHIFT);
 }
 
 /* x times 2^k, saturated. */
@@ -280,7 +231,7 @@ static void control(halo_state *s)
     glide(&s->motion);
     const q31 depth = s->motion.value; /* Q12 frames */
     for (unsigned k = 0; k < LINES; k++) {
-        s->base[k] = glide_length(s->base[k], s->base_target[k]);
+        s->base[k] = (uint32_t)jim_glide_within((int32_t)s->base[k], (int32_t)s->base_target[k], LENGTH_SHIFT, LENGTH_MOST);
         s->drift[k] += drift_rate[k];
         /* half the lines drift (the odd ones, 1657 to 4457 frames): enough to keep any mode from settling, and the
          * others are read whole, without interpolating, half the cost */
@@ -293,7 +244,7 @@ static void control(halo_state *s)
         }
         glide(&s->gain[k]);
     }
-    s->pre = glide_length(s->pre, s->pre_target);
+    s->pre = (uint32_t)jim_glide_within((int32_t)s->pre, (int32_t)s->pre_target, LENGTH_SHIFT, LENGTH_MOST);
     s->pre_step = (int32_t)(s->pre - s->pre_delay) >> 4;
     if (s->pre_step == 0 || s->pre_step == -1) {
         s->pre_delay = s->pre;
@@ -329,14 +280,11 @@ static void read_delay(jim_ring *ring, uint32_t d, int32_t step, uint32_t at, in
         return;
     }
     uint32_t last = first + (uint32_t)(step * (int32_t)(n - 1u));
-    uint32_t count = n + (first >> FRAC_BITS) - (last >> FRAC_BITS) + 1u;
-    jim_ring_get(ring, (first >> FRAC_BITS) + 1u, burst, count < SPAN ? count : SPAN);
+    jim_ring_span(ring, first >> FRAC_BITS, last >> FRAC_BITS, burst, n, SPAN);
     uint32_t now = first;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t j = (first >> FRAC_BITS) - (now >> FRAC_BITS) + i; /* the older word; j + 1 the newer */
-        q31 fraction = (q31)((now & ((1u << FRAC_BITS) - 1u)) << (31 - FRAC_BITS));
-        tap[i] = q31_crossfade(burst[j + 1u], burst[j], fraction);
+        tap[i] = jim_ring_at(burst, first >> FRAC_BITS, now, i);
         now += (uint32_t)step;
     }
 }
@@ -380,7 +328,7 @@ static void line_out(halo_state *s, unsigned k, q31 *buffer, uint32_t n)
     const q31 a = s->damping.value, g = s->gain[k].value;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        low = lowpass(low, buffer[i], a);
+        low = jim_lowpass(low, buffer[i], a);
         buffer[i] = q31_mul_q31(low, g) >> 1;
     }
     s->low[k] = low;
@@ -447,7 +395,7 @@ static void run(halo_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
         q31 m = (in_l[i] >> 1) + (in_r[i] >> 1);
-        cut = lowpass(cut, m, low_cut);
+        cut = jim_lowpass(cut, m, low_cut);
         feed[i] = q31_sub_sat(m, cut);
     }
     if (shimmer != 0) {
@@ -493,7 +441,7 @@ static void run(halo_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
         out_l[i] = q31_crossfade(x_l, shift_sat(mid + side, WET_SHIFT), mix);
         out_r[i] = q31_crossfade(x_r, shift_sat(mid - side, WET_SHIFT), mix);
         q31 heard = jim_svf_step_g(&alias, ALIAS_A1, ALIAS_A2, ALIAS_G_HALF, left[i]).low;
-        rumble = lowpass(rumble, heard, RUMBLE);
+        rumble = jim_lowpass(rumble, heard, RUMBLE);
         feed[i] = q31_sub_sat(heard, rumble);
         tail += (uint32_t)((mid < 0 ? -(mid >> 1) : mid >> 1) >> 11);
     }
@@ -503,19 +451,6 @@ static void run(halo_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
     jim_ring_put(&s->shimmer, feed, n);
 }
 
-/* log2(x) in Q8, x > 0: the octave, and the next 8 bits as a straight line between. */
-static int32_t log2_q8(uint32_t x)
-{
-    int32_t octave = 0; /* the top bit's place, by halves (no libgcc: a clz is a call on the Blackfin) */
-    for (int step = 16; step > 0; step >>= 1) {
-        if (x >> (octave + step)) {
-            octave += step;
-        }
-    }
-    uint32_t frac = octave >= 8 ? (x >> (octave - 8)) & 255u : (x << (8 - octave)) & 255u;
-    return octave * 256 + (int32_t)frac;
-}
-
 /*
  * The picture's glow, once a call: the tail's mean level this call, smoothed over about 0.2 s, in decibels from
  * -60 dB (dark) to -24 (full), and along that exponentially (2^(2x) - 1 over 3). The rings travel out at up to one a
@@ -523,17 +458,14 @@ static int32_t log2_q8(uint32_t x)
  */
 static void follow(halo_state *s, uint32_t frames)
 {
-    const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
-    int32_t mean = (int32_t)(s->tail_sum / frames);
+    jim_level_follow(&s->heard_x, (int32_t)(s->tail_sum / frames), frames);
     s->tail_sum = 0;
-    s->heard_x += ((((mean << 8) - s->heard_x) >> 4) * k) >> 12;
-    int32_t heard = s->heard_x >> 8, glow = 0;
-    if (heard > 0) {
+    int32_t glow = 0;
+    if (s->heard_x >= 256) {
         /* mean |mid| >> 12 in octaves: a sine at -24 dBFS has a mean of about 2^14.6 (3738 Q8 of log2); six octaves */
-        int32_t x = ((log2_q8((uint32_t)heard) - 3738 + 6 * 256) * 43) >> 8;
+        int32_t x = (((jim_log2((uint32_t)s->heard_x) >> 8) - 5786 + 6 * 256) * 43) >> 8;
         x = x < 0 ? 0 : x > 256 ? 256 : x;
-        glow = ((((256 + ((2 * x) & 255)) << ((2 * x) >> 8)) - 256) * 85) >> 8;
-        glow = glow > 256 ? 256 : glow;
+        glow = jim_level_swell(x, 2);
     }
     s->glow = glow;
     if (!s->frozen) {
@@ -739,7 +671,7 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
     char n[12];
     if (param == JIM_HALO_PARAM_SPACE) {
         /* the decay time in tenths of a second: 2^(rt60_log2) x 10 */
-        uint32_t tenths = (exp2_int(s->rt60_log2 + (4 << 16)) * 10u + 8u) >> 4;
+        uint32_t tenths = (jim_exp2(s->rt60_log2 + (4 << 16)) * 10u + 8u) >> 4;
         jim_decimal(text, (int32_t)(tenths / 10u));
         if (tenths < 100u) {
             jim_str_append(text, (int)max, ".");

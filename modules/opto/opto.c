@@ -36,7 +36,9 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
+#include "jim/dsp/smooth.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -47,8 +49,6 @@
 #define MIX_SHIFT 7            /* the mix's glide, per frame: 128 frames */
 #define DC_SHIFT 10            /* DC blocker: 6.9 Hz */
 #define TWO_THIRDS 1431655765  /* Q31 */
-#define DB_PER_LOG2_QUARTER 1616142483 /* 10 log10(2) / 4, Q31 */
-#define OCT_PER_DB 356689313   /* 1 / (20 log10(2)), Q31 */
 #define ATTACK 126007262       /* per step, Q31: 6 ms */
 #define ATTACK_MOST 644245094  /* 0.3: the fastest attack step */
 #define RELEASE 12946358       /* 60 ms */
@@ -69,7 +69,7 @@ typedef struct opto_state {
     q31 g, g_step;         /* the gain now and its step a frame, Q26 */
     q31 mix, mix_target;   /* Q31 */
     q31 tube, tube_target; /* Q31 */
-    q31 dc[2][2];          /* each side's DC blocker: its last input and output */
+    jim_dc dc[2];          /* each side's DC blocker */
     int32_t cell, memory;  /* reduction, dB Q16 (positive) */
     int32_t makeup, makeup_target; /* dB Q16 */
     int32_t threshold;     /* dB Q16 */
@@ -81,50 +81,11 @@ typedef struct opto_state {
     q15 values[JIM_PARAM_COUNT];
 } opto_state;
 
-/* log2(x) in Q16, x > 0: the exponent by normalising, the mantissa's log as f + 0.3466 f (1 - f) (within 0.005). */
-static int32_t log2_q16(uint32_t x)
+/* Decibels (Q16) as a gain, Q26. */
+static q31 gain_of(int32_t db)
 {
-    int32_t n = 31;
-    if (!(x & 0xFFFF0000u)) {
-        n -= 16, x <<= 16;
-    }
-    if (!(x & 0xFF000000u)) {
-        n -= 8, x <<= 8;
-    }
-    if (!(x & 0xF0000000u)) {
-        n -= 4, x <<= 4;
-    }
-    if (!(x & 0xC0000000u)) {
-        n -= 2, x <<= 2;
-    }
-    if (!(x & 0x80000000u)) {
-        n -= 1, x <<= 1;
-    }
-    const uint32_t f = (x << 1) >> 16; /* the mantissa's fraction, Q16 */
-    const uint32_t bend = (((f * (65536u - f)) >> 16) * 22715u) >> 16;
-    return (int32_t)((uint32_t)n << 16) + (int32_t)(f + bend);
-}
-
-/* 2^f for f in 0..1 (Q16), as 1 + f (0.6565 + 0.3435 f), Q30 (within 0.002). */
-static uint32_t exp2_frac_q30(uint32_t f)
-{
-    const uint32_t p = 43024u + ((22512u * f) >> 16);
-    return (65536u + ((f * p) >> 16)) << 14;
-}
-
-/* 2^(oct), oct in Q16, as Q(bits): 0 below the format, saturated above it. */
-static q31 exp2_q(int32_t oct, int bits)
-{
-    const int32_t n = oct >> 16; /* floor */
-    const uint32_t m = exp2_frac_q30((uint32_t)oct & 0xFFFFu);
-    const int32_t shift = 30 - bits - n;
-    if (shift >= 31) {
-        return 0;
-    }
-    if (shift < 0) {
-        return Q31_MAX; /* m is 2^30..2^31: any left shift overflows */
-    }
-    return (q31)(m >> shift);
+    const uint32_t g = jim_exp2(jim_db_to_octaves(db) + (26 << 16));
+    return g > (uint32_t)Q31_MAX ? Q31_MAX : (q31)g;
 }
 
 /* Power (Q31) in decibels, Q16. */
@@ -133,8 +94,7 @@ static int32_t power_db(q31 ms)
     if (ms <= 0) {
         return FLOOR_DB;
     }
-    const int32_t lg = log2_q16((uint32_t)ms) - (31 << 16); /* -31..0 octaves */
-    return q31_mul_q31(lg, DB_PER_LOG2_QUARTER) * 4;
+    return jim_octaves_to_db(jim_log2((uint32_t)ms) - (31 << 16)) / 2; /* a power's: 10 log10 */
 }
 
 /* The static curve: the reduction wanted for a level, dB Q16. */
@@ -176,7 +136,7 @@ static void control(opto_state *s)
 
     s->makeup += q31_mul_q31(s->makeup_target - s->makeup, GLIDE);
     s->tube += q31_mul_q31(s->tube_target - s->tube, GLIDE);
-    const q31 target = exp2_q(q31_mul_q31(s->makeup - cell, OCT_PER_DB), 26);
+    const q31 target = gain_of(s->makeup - cell);
     s->g_step = (target - s->g) >> STEP_SHIFT;
     s->shown += q31_mul_q31(cell - s->shown, VU);
     s->wet_only = s->mix_target == WET && s->mix >= WET - 256;
@@ -209,7 +169,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->mix = s->mix_target;
     s->tube = s->tube_target;
     s->makeup = s->makeup_target;
-    s->g = exp2_q(q31_mul_q31(s->makeup, OCT_PER_DB), 26);
+    s->g = gain_of(s->makeup);
     s->countdown = STEP;
     s->wet_only = s->mix_target == WET;
 }
@@ -233,14 +193,11 @@ JIM_INLINE q31 amplify(q31 x, q31 g)
 }
 
 /* The output stage of one side: the even colour, the DC blocker, the odd colour, the mix. */
-JIM_INLINE q31 stage(q31 x, q31 y, q15 even, q15 tube, q31 mix, int wet_only, q31 *dc_in, q31 *dc_out)
+JIM_INLINE q31 stage(q31 x, q31 y, q15 even, q15 tube, q31 mix, int wet_only, jim_dc *dc)
 {
     const q15 y15 = q31_to_q15(y); /* the colours in 16 bits: they are distortion, well below the signal */
     const q31 w = q31_add_sat(y, q15_mul_q31(q31_to_q15(q15_mul_q31(y15, y15)), even));
-    const q31 h = w >> 1;
-    const q31 d = q31_add_sat(h - *dc_in, *dc_out - (*dc_out >> DC_SHIFT));
-    *dc_in = h;
-    *dc_out = d;
+    const q31 d = jim_dc_step(dc, w >> 1, DC_SHIFT);
     const q31 v = q31_add_sat(d, d);
     const q31 clipped = q31_soft_clip(q31_mul_q31(v, TWO_THIRDS));
     const q31 wet = q31_add_sat(v, q15_mul_q31(q31_to_q15(q31_sub_sat(clipped, v)), tube));
@@ -254,18 +211,19 @@ typedef struct glides {
 
 /* One side through a run (inside one control step): each side replays the same glides from the same start (as the
  * drive's channels: half the values live at once). */
-JIM_INLINE glides side_run(const opto_state *s, q31 *dc, const q31 *in, q31 *out, uint32_t frames, int wet_only)
+JIM_INLINE glides side_run(const opto_state *s, jim_dc *dc, const q31 *in, q31 *out, uint32_t frames, int wet_only)
 {
     const q31 step = s->g_step, mix_target = s->mix_target;
     const q15 tube = q31_to_q15(s->tube), even = (q15)(tube / TUBE_EVEN);
-    q31 g = s->g, mix = s->mix, dc_in = dc[0], dc_out = dc[1];
+    q31 g = s->g, mix = s->mix;
+    jim_dc now = *dc;
     for (uint32_t n = 0; n < frames; n++) {
         const q31 x = in != NULL ? in[n] : 0; /* read before out[n] is written: in place is allowed */
         g += step;
         mix += wet_only ? 0 : (mix_target - mix) >> MIX_SHIFT;
-        out[n] = stage(x, amplify(x, g), even, tube, mix, wet_only, &dc_in, &dc_out);
+        out[n] = stage(x, amplify(x, g), even, tube, mix, wet_only, &now);
     }
-    dc[0] = dc_in, dc[1] = dc_out;
+    *dc = now;
     return (glides){ g, mix };
 }
 
@@ -285,11 +243,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         s->ms = ms;
         glides gl;
         if (s->wet_only) { /* the usual case on a bus: wholly wet, settled (decided a control step at a time) */
-            side_run(s, s->dc[0], il, out_left + done, run, 1);
-            gl = side_run(s, s->dc[1], ir, out_right + done, run, 1);
+            side_run(s, &s->dc[0], il, out_left + done, run, 1);
+            gl = side_run(s, &s->dc[1], ir, out_right + done, run, 1);
         } else {
-            side_run(s, s->dc[0], il, out_left + done, run, 0);
-            gl = side_run(s, s->dc[1], ir, out_right + done, run, 0);
+            side_run(s, &s->dc[0], il, out_left + done, run, 0);
+            gl = side_run(s, &s->dc[1], ir, out_right + done, run, 0);
         }
         s->g = gl.g, s->mix = gl.mix;
         done += run;
@@ -386,8 +344,8 @@ static JIM_COLD void knob(const jim_canvas *c, int cx, int cy, int r, q15 value,
  * position, no reduction, is 0 VU: 10^(-3/20) = 0.708. */
 static JIM_COLD int32_t vu_position_q16(int32_t reduction)
 {
-    const int32_t oct = -q31_mul_q31(reduction, OCT_PER_DB) - 32657; /* log2(10^(-3/20)) = -0.4983, Q16 */
-    return exp2_q(oct, 16);
+    const int32_t oct = -jim_db_to_octaves(reduction) - 32657; /* log2(10^(-3/20)) = -0.4983, Q16 */
+    return (int32_t)jim_exp2(oct + (16 << 16));
 }
 
 #define VU_HALF JIM_DEG(40) /* the scale's half sweep either side of straight up */

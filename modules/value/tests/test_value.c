@@ -346,7 +346,7 @@ static void test_golden(void)
         hash = (hash ^ (v & 0xFFu)) * 16777619u;
         hash = (hash ^ (v >> 8)) * 16777619u;
     }
-    CHECK_EQ_I(hash, 4291972133u);
+    CHECK_EQ_I(hash, 710612141u);
 }
 
 static void test_show(void)

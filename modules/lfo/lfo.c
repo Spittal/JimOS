@@ -26,6 +26,8 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
@@ -69,35 +71,10 @@ typedef struct lfo_saved {
     uint8_t synced, division;
 } lfo_saved;
 
-/* Random's value for a cycle: a hash of its number (lowbias32), the same in the picture as heard. */
+/* Random's value for a cycle, the same in the picture as heard. */
 static q15 random_of(uint32_t cycle)
 {
-    uint32_t x = cycle * 0x9E3779B9u + 22222u;
-    x ^= x >> 16;
-    x *= 0x7FEB352Du;
-    x ^= x >> 15;
-    x *= 0x846CA68Bu;
-    x ^= x >> 16;
-    return (q15)(x >> 16);
-}
-
-/* ---- exp2 (as the drumsynth's: a 33-point table, interpolated) ---- */
-
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-/* 2^(x / 65536) as an integer, x in [0, 31 << 16) (within 6e-5). */
-static uint32_t exp2_u32(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t f = (uint32_t)x & 0xFFFFu, i = f >> 11, r = f & 2047u;
-    uint32_t v = exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-    uint32_t octave = (uint32_t)x >> 16;
-    return octave >= 30u ? v << (octave - 30u) : v >> (30u - octave);
+    return (q15)(jim_hash(cycle + 1u) >> 16);
 }
 
 /* ---- the controls ---- */
@@ -111,7 +88,7 @@ static uint8_t choice(q15 v, uint32_t n)
 static void set_rate(lfo_state *s, int32_t v)
 {
     s->rate = (q15)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
-    s->increment = exp2_u32(LOG2_INC_MIN + ((s->rate * RATE_PER_STEP) >> 11));
+    s->increment = jim_exp2(LOG2_INC_MIN + ((s->rate * RATE_PER_STEP) >> 11));
 }
 
 static void set_param(lfo_state *s, uint8_t index, q15 v)

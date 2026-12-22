@@ -35,6 +35,7 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
@@ -77,43 +78,6 @@ typedef struct filter_state {
     q15 values[JIM_PARAM_COUNT];
 } filter_state;
 
-/* log2(x) in Q16, x > 0 (within 0.005). */
-static JIM_COLD int32_t log2_q16(uint32_t x)
-{
-    int32_t n = 31;
-    if (!(x & 0xFFFF0000u)) {
-        n -= 16, x <<= 16;
-    }
-    if (!(x & 0xFF000000u)) {
-        n -= 8, x <<= 8;
-    }
-    if (!(x & 0xF0000000u)) {
-        n -= 4, x <<= 4;
-    }
-    if (!(x & 0xC0000000u)) {
-        n -= 2, x <<= 2;
-    }
-    if (!(x & 0x80000000u)) {
-        n -= 1, x <<= 1;
-    }
-    const uint32_t f = (x << 1) >> 16;
-    const uint32_t bend = (((f * (65536u - f)) >> 16) * 22715u) >> 16;
-    return (int32_t)((uint32_t)n << 16) + (int32_t)(f + bend);
-}
-
-/* 2^(oct), oct in Q16, as Q(bits): 0 below the format, saturated above it. 2^f as 1 + f (0.6565 + 0.3435 f). */
-static q31 exp2_q(int32_t oct, int bits)
-{
-    const int32_t n = oct >> 16;
-    const uint32_t f = (uint32_t)oct & 0xFFFFu;
-    const uint32_t m = (65536u + ((f * (43024u + ((22512u * f) >> 16))) >> 16)) << 14; /* Q30, 1..2 */
-    const int32_t shift = 30 - bits - n;
-    if (shift >= 31) {
-        return 0;
-    }
-    return shift < 0 ? Q31_MAX : (q31)(m >> shift);
-}
-
 static void set_param(filter_state *s, uint8_t index, q15 value)
 {
     value = value < 0 ? 0 : value;
@@ -124,14 +88,14 @@ static void set_param(filter_state *s, uint8_t index, q15 value)
     case JIM_FILTER_PARAM_CUTOFF:
         s->pitch_target_q8 = (PITCH_LOW + (int32_t)((uint32_t)value * PITCH_SPAN >> 15)) << 8;
         break;
-    case JIM_FILTER_PARAM_RESONANCE: s->damping_target = exp2_q(65536 - (value * Q_OCTAVES >> 10), 28); break;
+    case JIM_FILTER_PARAM_RESONANCE: s->damping_target = (q31)jim_exp2((29 << 16) - (value * Q_OCTAVES >> 10)); break;
     case JIM_FILTER_PARAM_MODE: s->mode_target = q15_to_q31(value); break;
     case JIM_FILTER_PARAM_ENVELOPE: s->amount = q15_to_q31(value); break;
     case JIM_FILTER_PARAM_DRIVE: { /* 0..4 octaves of gain (24 dB), Q16 */
         s->clean = 0;
         const int32_t oct = value * 8;
-        s->pre_target = q31_mul_q31(exp2_q(oct, 27), ONE_THIRD);
-        s->comp_target = exp2_q(-oct / 2, 31);
+        s->pre_target = q31_mul_q31((q31)jim_exp2(oct + (27 << 16)), ONE_THIRD);
+        s->comp_target = jim_exp2_q31(-oct / 2);
         break;
     }
     case JIM_FILTER_PARAM_MIX: s->mix_target = q15_to_q31(value), s->wet_only = 0; break;
@@ -294,7 +258,6 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 #define VIEW_HIGH 34580 /* 20 kHz */
 #define DB_TOP 24
 #define DB_BOTTOM (-36)
-#define DB_PER_LOG2_QUARTER 1616142483 /* 10 log10(2) / 4, Q31 */
 
 /* The cutoff in hertz, from a pitch. */
 static JIM_COLD uint32_t hertz(int32_t pitch)
@@ -351,7 +314,7 @@ static JIM_COLD uint32_t mul28(uint32_t a, uint32_t b)
 static JIM_COLD int32_t response_db(int32_t r, q31 k, q15 mode)
 {
     const uint32_t one = 1u << 28;
-    const uint32_t v = (uint32_t)exp2_q(r < 0 ? r : -r, 28);
+    const uint32_t v = jim_exp2((r < 0 ? r : -r) + (28 << 16));
     const uint32_t u = mul28(v, v);
     const uint32_t c = one + ((uint32_t)k >> 1);                /* 1 + k/2 */
     const uint32_t gap = one - u;                               /* 1 - u, >= 0 */
@@ -368,7 +331,7 @@ static JIM_COLD int32_t response_db(int32_t r, q31 k, q15 mode)
     if (num == 0u || den == 0u) {
         return num == 0u ? (DB_BOTTOM - 10) * 65536 : DB_TOP * 65536;
     }
-    return q31_mul_q31(log2_q16(num) - log2_q16(den), DB_PER_LOG2_QUARTER) * 4;
+    return jim_octaves_to_db(jim_log2(num) - jim_log2(den)) / 2;
 }
 
 /* A level in dB (Q16) as a height, JIM_SUB units: DB_TOP at y0, DB_BOTTOM at y1. */
@@ -439,7 +402,7 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
         curve(canvas, s, base, x0, y0, x1, y1, BLUE_FADED, 18);
     }
     /* the level thickens the line a little: 1.4 px at -48 dB and below, 2 px at full scale */
-    int32_t db = s->level > 0 ? (log2_q16((uint32_t)s->level) - (31 << 16)) * 6 : -48 * 65536; /* about 6 dB an octave */
+    int32_t db = s->level > 0 ? jim_octaves_to_db(jim_log2((uint32_t)s->level) - (31 << 16)) : -48 * 65536;
     db = db < -48 * 65536 ? -48 * 65536 : db;
     const int width = 22 + (int)((db + 48 * 65536) / 65536) * 10 / 48;
     curve(canvas, s, now, x0, y0, x1, y1, BLUE, width);

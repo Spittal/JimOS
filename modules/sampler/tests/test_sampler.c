@@ -17,7 +17,7 @@
 #include "support/module_checks.h"
 #include "support/test.h"
 
-#define GOLDEN 0x8cc3b93du
+#define GOLDEN 0x52202545u
 
 static uint64_t state[256];
 #define BUDGET 1792u /* the synth source's fast share (docs/memory.md; E326) */

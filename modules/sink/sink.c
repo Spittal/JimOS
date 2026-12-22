@@ -26,8 +26,10 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
+#include "jim/dsp/level.h"
 #include "jim/dsp/osc.h"
 #include "jim/dsp/pitch.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
@@ -74,7 +76,7 @@ typedef struct sink_state {
     int32_t bright;         /* the low-pass's pitch, 1/256 semitone */
     q31 damping;
     jim_adsr_shape sweep_shape;
-    q31 dc_x[2], dc_y[2];   /* the offset taken out of the output: each side's last input and output */
+    jim_dc dc[2]; /* the offset taken out of the output: each side's last input and output */
     /* The screen's (screen.h). */
     q15 param[JIM_PARAM_COUNT]; /* as set, for the picture */
     sink_view *view;        /* in big memory: the state stays in the synth's fast share; null: none */
@@ -291,37 +293,11 @@ static void render_voice(const sink_state *s, voice *v, q31 *restrict centre, q3
     }
 }
 
-/* log2 of x in Q8 (Gears' E178). */
-static uint32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (e << 8) + frac;
-}
-
-/* How loud, 0..256: -54 dB to -24 dB of the smoothed level (as Gears'). */
-static int32_t loudness(int32_t heard_x)
-{
-    const int32_t loud = (((int32_t)log2_q8((uint32_t)(heard_x >> 8)) - 1541) * 51) >> 8;
-    return loud < 0 ? 0 : loud > 256 ? 256 : loud;
-}
-
 /* What is heard, for the screen (docs/drawing.md, style 8): the level smoothed over about 0.2 s, the loudest voice's
  * slave pitch over the master and its sweep, faster (about 50 ms: the sweep is quick). */
 static void follow_sound(sink_state *s, const q31 *left, const q31 *right, uint32_t frames)
 {
     sink_view *view = s->view;
-    uint32_t sum = 0;
-    for (uint32_t n = 0; n < frames; n++) {
-        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-    }
     int32_t offset = s->sync;
     q31 loudest = 0;
     for (size_t i = 0; i < VOICES; i++) {
@@ -330,9 +306,8 @@ static void follow_sound(sink_state *s, const q31 *left, const q31 *right, uint3
             offset = s->voices[i].offset;
         }
     }
-    const int32_t level = (int32_t)(sum / frames), k = (int32_t)frames * 7;
-    view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
-    view->offset_x += ((((offset << 8) - view->offset_x) >> 4) * (k << 2)) >> 12;
+    jim_level_follow(&view->heard_x, jim_level_mean(left, right, frames), frames);
+    jim_level_follow(&view->offset_x, offset, frames * 4u);
     view->clock += frames;
 }
 
@@ -377,18 +352,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     /* A synced wave cut off part way through its cycle isn't centred: the output's offset is taken out by a one-pole
      * high-pass, y = x - x1 + y1 - y1 / 2^9, its corner about 14 Hz. */
-    for (int side = 0; side < 2; side++) {
-        q31 *out = side ? right : left;
-        q31 x1 = s->dc_x[side], y1 = s->dc_y[side];
-        for (uint32_t n = 0; n < frames; n++) {
-            const q31 x = out[n];
-            y1 = q31_add_sat(q31_sub_sat(x, x1), y1 - (y1 >> 9));
-            x1 = x;
-            out[n] = y1;
-        }
-        s->dc_x[side] = x1;
-        s->dc_y[side] = y1;
-    }
+    jim_dc_block(&s->dc[0], left, frames, 9);
+    jim_dc_block(&s->dc[1], right, frames, 9);
     if (s->view && frames) {
         follow_sound(s, left, right, frames);
     }
@@ -400,7 +365,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const sink_state *s = state;
     const sink_view *view = s->view;
-    const int32_t loud = view ? loudness(view->heard_x) : 0;
+    const int32_t loud = view ? jim_level_loudness(view->heard_x) : 0;
     const sink_picture p = {
         .offset = view && loud > 0 ? view->offset_x >> 8 : s->sync, /* silent: the knob's */
         .shape = s->param[PARAM_SHAPE],
@@ -443,7 +408,7 @@ static JIM_COLD void idle(void *state)
     uint32_t dt = view->clock - view->seen;
     view->seen = view->clock;
     dt = dt > 4410u ? 4410u : dt;
-    const int32_t loud = loudness(view->heard_x);
+    const int32_t loud = jim_level_loudness(view->heard_x);
     if (!loud) {
         return;
     }

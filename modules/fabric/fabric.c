@@ -19,7 +19,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "jim/dsp/level.h"
 #include "jim/dsp/osc_sine.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -66,7 +68,7 @@ typedef struct fabric_state {
      * last rows was woven from (screen.h). */
     uint32_t woven;
     uint8_t row_loud[FABRIC_ROWS], row_pattern[FABRIC_ROWS];
-    q31 dc_x[2], dc_y[2]; /* the output's DC blocker: the bend and the fold shift a wave's mean */
+    jim_dc dc[2]; /* the output's DC blocker: the bend and the fold shift a wave's mean */
     jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } fabric_state;
 
@@ -339,29 +341,10 @@ static void render_voice(const fabric_state *s, voice *v, q31 *restrict left, q3
     v->level = level;
 }
 
-/* log2 of x in Q8, x >= 1; 2^(x / 256) in Q8 for x 0..768 (Gears' two, E178). */
-static uint32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (e << 8) + frac;
-}
-
 /* What is heard, for the screen (docs/drawing.md, style 8): the output's level and the voices' pitch weighted by
  * their levels, smoothed over about 0.2 s. */
 static void follow_sound(fabric_state *s, const q31 *left, const q31 *right, uint32_t frames)
 {
-    uint32_t sum = 0;
-    for (uint32_t n = 0; n < frames; n++) {
-        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-    }
     uint32_t weight = 0, weighted = 0;
     for (size_t i = 0; i < VOICES; i++) {
         if (s->voices[i].active) {
@@ -371,10 +354,8 @@ static void follow_sound(fabric_state *s, const q31 *left, const q31 *right, uin
             weighted += w * (hz > 20000u ? 20000u : hz);
         }
     }
-    const int32_t level = (int32_t)(sum / frames), pitch = weight ? (int32_t)(weighted / weight) : s->pitch_x >> 8;
-    const int32_t k = (int32_t)frames * 7;
-    s->heard_x += ((((level << 8) - s->heard_x) >> 4) * k) >> 12;
-    s->pitch_x += ((((pitch << 8) - s->pitch_x) >> 4) * k) >> 12;
+    jim_level_follow(&s->heard_x, jim_level_mean(left, right, frames), frames);
+    jim_level_follow(&s->pitch_x, weight ? (int32_t)(weighted / weight) : s->pitch_x >> 8, frames);
     s->clock += frames;
     /* The loom weaves while it is heard, faster as it is louder (2.7 to 12 pixels a second); each new row keeps how
      * loud it was and its pattern: the table, moved along by the position and the pitch. */
@@ -424,18 +405,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         }
     }
     /* A high-pass at about 27 Hz (Gears' DC blocker, E154): y = x - x1 + y1 - y1 / 256. */
-    for (int ch = 0; ch < 2; ch++) {
-        q31 *out = ch ? right : left;
-        q31 x1 = s->dc_x[ch], y1 = s->dc_y[ch];
-        for (uint32_t n = 0; n < frames; n++) {
-            const q31 x = out[n];
-            y1 = q31_add_sat(q31_sub_sat(x, x1), y1 - (y1 >> 8));
-            x1 = x;
-            out[n] = y1;
-        }
-        s->dc_x[ch] = x1;
-        s->dc_y[ch] = y1;
-    }
+    jim_dc_block(&s->dc[0], left, frames, 8);
+    jim_dc_block(&s->dc[1], right, frames, 8);
     if (frames) {
         follow_sound(s, left, right, frames);
     }
@@ -446,8 +417,6 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const fabric_state *s = state;
-    int32_t heard = (int32_t)log2_q8((uint32_t)(s->heard_x >> 8));
-    heard = ((heard - 1541) * 51) >> 8; /* -54 dB .. -24 dB: 0 .. 256 */
     const fabric_picture p = {
         .table = s->table,
         .frame_q16 = s->frame_q16,
@@ -456,7 +425,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         .warp = s->warp,
         .fold = s->fold,
         .width = s->width,
-        .loud = heard < 0 ? 0 : heard > 256 ? 256 : heard,
+        .loud = jim_level_loudness(s->heard_x),
         .pitch = s->pitch_x >> 8,
         .clock = s->clock,
         .woven = s->woven,

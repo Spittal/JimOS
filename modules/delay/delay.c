@@ -31,8 +31,10 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/ring.h"
+#include "jim/dsp/smooth.h"
 
 #define SUB 16u            /* frames a burst */
 #define SPAN_MAX 32u       /* words a sub-block reads: at most 16 + 16 x 0.51 + 2 = 26 (time falling fastest) */
@@ -76,26 +78,6 @@ typedef struct delay_state {
     uint8_t holding;
 } delay_state;
 
-/* ---- exp2 (as the drumsynth's: a 33-point table, interpolated) ---- */
-
-/* 2^(k/32) x 2^30 for k = 0..32. */
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-/* 2^(x / 65536) as an integer, x in [0, 31 << 16) (within 6e-5). */
-static uint32_t exp2_u32(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t f = (uint32_t)x & 0xFFFFu, i = f >> 11, r = f & 2047u;
-    uint32_t v = exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-    uint32_t octave = (uint32_t)x >> 16;
-    return octave >= 30u ? v << (octave - 30u) : v >> (30u - octave);
-}
-
 /* ---- the controls ---- */
 
 /* A choice's index from its value: the host sends i * Q15_MAX / (n - 1) for the i-th of n (jim/module.h). */
@@ -136,7 +118,7 @@ static void set_param(delay_state *s, uint8_t index, q15 v)
     v = v < 0 ? 0 : v;
     switch (index) {
     case JIM_DELAY_PARAM_TIME:
-        s->time_free = exp2_u32(LOG2_TIME_MIN_Q12 + ((v * TIME_PER_STEP) >> 11));
+        s->time_free = jim_exp2(LOG2_TIME_MIN_Q12 + ((v * TIME_PER_STEP) >> 11));
         aim(s);
         break;
     case JIM_DELAY_PARAM_FEEDBACK: /* 0..0.98, times the clip's 2/3 */
@@ -200,21 +182,6 @@ static void handle_event(void *state, const jim_event *event)
 
 /* ---- the sound ---- */
 
-JIM_INLINE q31 glide(q31 value, q31 target)
-{
-    return value + ((target - value) >> SMOOTH_SHIFT);
-}
-
-/* The time's glide: an exponential approach, at most GLIDE_MOST a frame, landing exactly. */
-JIM_INLINE uint32_t glide_time(uint32_t time, uint32_t target)
-{
-    int32_t diff = (int32_t)(target - time);
-    int32_t step = diff >> GLIDE_SHIFT;
-    step = step > GLIDE_MOST ? GLIDE_MOST : step < -GLIDE_MOST ? -GLIDE_MOST : step;
-    step = (step == 0 || step == -1) ? diff : step; /* within half a frame: there */
-    return time + (uint32_t)step;
-}
-
 JIM_INLINE q31 left_of(int32_t word)
 {
     return (q31)((uint32_t)word & 0xFFFF0000u);
@@ -228,12 +195,6 @@ JIM_INLINE q31 right_of(int32_t word)
 JIM_INLINE int32_t pack(q31 l, q31 r)
 {
     return (int32_t)(((uint32_t)(uint16_t)q31_to_q15(l) << 16) | (uint16_t)q31_to_q15(r));
-}
-
-/* y += (x - y) a: the tone's one-pole lowpass. */
-JIM_INLINE q31 lowpass(q31 y, q31 x, q31 a)
-{
-    return q31_add_sat(y, q31_mul_q31(q31_sub_sat(x, y), a));
 }
 
 /* How far a side moves towards the other: amount (b - a), at half scale and doubled as q31_crossfade does. */
@@ -263,8 +224,8 @@ static void run_general(delay_state *s, const q31 *in_l, const q31 *in_r, q31 *o
     q31 wow = s->wow.value;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        time = glide_time(time, s->time_target);
-        wow = glide(wow, s->wow.target);
+        time = (uint32_t)jim_glide_within((int32_t)time, (int32_t)s->time_target, GLIDE_SHIFT, GLIDE_MOST);
+        wow = jim_glide(wow, s->wow.target, SMOOTH_SHIFT);
         q31 wobble = q31_mul_q31(jim_sine_at(phase), wow) >> (31 - 7 - FRAC_BITS); /* +-WOW_FRAMES, Q12 */
         position[i] = time + (uint32_t)wobble;
         phase += WOW_INCREMENT;
@@ -275,9 +236,7 @@ static void run_general(delay_state *s, const q31 *in_l, const q31 *in_r, q31 *o
 
     /* One burst: frame i reads the words (i - D_i - 1, i - D_i) relative to the head, a run that only moves forward. */
     uint32_t first = position[0] >> FRAC_BITS, last = position[n - 1u] >> FRAC_BITS;
-    uint32_t span = n + first - last + 1u;
-    span = span < SPAN_MAX ? span : SPAN_MAX; /* never: the glide is at most half a frame a frame */
-    jim_ring_get(&s->ring, first + 1u, read, span);
+    jim_ring_span(&s->ring, first, last, read, n, SPAN_MAX); /* never more: the glide is at most half a frame a frame */
 
     q31 feedback = s->feedback.value, tone = s->tone.value, mix = s->mix.value;
     q31 pingpong = s->pingpong.value, hold = s->hold.value;
@@ -285,11 +244,11 @@ static void run_general(delay_state *s, const q31 *in_l, const q31 *in_r, q31 *o
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
         q31 x_l = in_l[i], x_r = in_r[i]; /* read before out[i] is written: in place is allowed (ADR 0007) */
-        feedback = glide(feedback, s->feedback.target);
-        tone = glide(tone, s->tone.target);
-        mix = glide(mix, s->mix.target);
-        pingpong = glide(pingpong, s->pingpong.target);
-        hold = glide(hold, s->hold.target);
+        feedback = jim_glide(feedback, s->feedback.target, SMOOTH_SHIFT);
+        tone = jim_glide(tone, s->tone.target, SMOOTH_SHIFT);
+        mix = jim_glide(mix, s->mix.target, SMOOTH_SHIFT);
+        pingpong = jim_glide(pingpong, s->pingpong.target, SMOOTH_SHIFT);
+        hold = jim_glide(hold, s->hold.target, SMOOTH_SHIFT);
 
         uint32_t at = first - (position[i] >> FRAC_BITS) + i; /* the older word of the two */
         q31 fraction = (q31)((position[i] & ((1u << FRAC_BITS) - 1u)) << (31 - FRAC_BITS));
@@ -297,8 +256,8 @@ static void run_general(delay_state *s, const q31 *in_l, const q31 *in_r, q31 *o
         q31 w_l = q31_crossfade(left_of(newer), left_of(older), fraction);
         q31 w_r = q31_crossfade(right_of(newer), right_of(older), fraction);
 
-        low_l = lowpass(low_l, w_l, tone);
-        low_r = lowpass(low_r, w_r, tone);
+        low_l = jim_lowpass(low_l, w_l, tone);
+        low_r = jim_lowpass(low_r, w_r, tone);
 
         /* Ping-pong: each side's source moves towards the other's by the same amount, one multiply for both. */
         q31 cross = swing(low_l, low_r, pingpong);
@@ -336,7 +295,7 @@ static q31 run_side(const int32_t *read, int left, const q31 *in, q31 *out, int3
     for (uint32_t i = 0; i < n; i++) {
         q31 x = in[i];
         q31 w = left ? left_of(read[i + 1u]) : right_of(read[i + 1u]);
-        low = lowpass(low, w, tone);
+        low = jim_lowpass(low, w, tone);
         uint32_t half = (uint16_t)q31_to_q15(q31_add_sat(x, repeat(low, feedback)));
         write[i] = left ? (int32_t)(half << 16) : (int32_t)((uint32_t)write[i] | half);
         out[i] = q31_crossfade(x, low, mix);
@@ -346,7 +305,7 @@ static q31 run_side(const int32_t *read, int left, const q31 *in, q31 *out, int3
 
 JIM_INLINE int settled(const glider *g)
 {
-    return ((g->target - g->value) >> SMOOTH_SHIFT) == 0; /* a glide step changes nothing */
+    return g->value == g->target;
 }
 
 /* A sub-block of n <= SUB frames. */

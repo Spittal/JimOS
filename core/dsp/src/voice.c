@@ -1,5 +1,6 @@
 #include "jim/dsp/voice.h"
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/pitch.h"
 #include "tables.h"
 
@@ -111,7 +112,7 @@ JIM_INLINE void update_increment(const jim_voices *vs, jim_voice *v)
 }
 
 /* Velocity and key tracking, for a note whose settings aren't the defaults (vs->shaped): the voice's level factor
- * and its curve's speed. Octaves in Q16 throughout; 2^x by jim_curve_exp2_q16. */
+ * and its curve's speed. Octaves in Q16 throughout; 2^x by jim_exp2. */
 static VOICE_COLD __attribute__((noinline)) int32_t shaped_level(const jim_voices *vs, int32_t note, int32_t struck)
 {
     const int32_t amount = JIM_VOICE_SET(vs, JIM_VOICE_VELOCITY);
@@ -121,7 +122,7 @@ static VOICE_COLD __attribute__((noinline)) int32_t shaped_level(const jim_voice
     if (key) {
         int32_t e = key * 4 * (note - 60) / 12; /* 6 dB an octave at the ends of the setting */
         e = e < -(8 << 16) ? -(8 << 16) : e > (4 << 16) ? (4 << 16) : e;
-        const uint32_t gain = jim_curve_exp2_q16((uint32_t)(e + (8 << 16))) >> 12; /* 2^e, 4096 for 1 */
+        const uint32_t gain = jim_exp2(e + (12 << 16)); /* 2^e, 4096 for 1 */
         const uint32_t scaled = ((uint32_t)level * gain) >> 12;
         level = scaled > (uint32_t)FULL ? FULL : (int32_t)scaled;
     }

@@ -20,6 +20,7 @@
  */
 #include "screen.h"
 
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/iso.h"
@@ -199,15 +200,6 @@ static void stream_edge(stream_pen *s, uint32_t ratio, int shape, int32_t scroll
     }
 }
 
-static uint32_t hash(uint32_t x)
-{
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
-}
-
 static jim_iso iso = { .words = words, .max = (int)(sizeof words / sizeof words[0]), .ox = P(OX), .oy = P(OY) };
 
 /* The counter, a block, and the basin in it: its wall, then the water, whose near part the counter's edge hides. */
@@ -329,7 +321,7 @@ static void splash(const jim_canvas *c, const sink_picture *p)
     }
     begin();
     for (int k = 0; k < drops; k++) {
-        const uint32_t r = hash(0x51ABu + (uint32_t)k * 7919u);
+        const uint32_t r = jim_hash(0x51ABu + (uint32_t)k * 7919u);
         const uint32_t period = 9000u + (r & 8191u); /* frames a flight: about 0.2 to 0.4 s */
         const uint32_t t = (p->clock + (r >> 13)) % period;
         const int f = (int)((t << 12) / period); /* 0..4096 through the flight */

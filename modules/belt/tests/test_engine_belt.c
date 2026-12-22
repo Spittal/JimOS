@@ -7,7 +7,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN 0xd96b541du
+#define GOLDEN 0xec408d25u
 
 #define RATE 44100u
 #define SAMPLE_FRAMES RATE /* a second */

@@ -36,6 +36,7 @@
 
 #include "coefs.h"
 #include "jim/dsp/fft.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -164,20 +165,13 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* One tick's glide step, landing exactly on the target once within a step of it. */
-static int32_t glide(int32_t value, int32_t target)
-{
-    int32_t step = (target - value) >> GLIDE_SHIFT;
-    return step == 0 ? target : value + step;
-}
-
 /* On the tick grid: glide, redesign the bands that moved, clear the filters of bands that are flat. */
 static void tick(eq_state *s)
 {
     s->active = 0;
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         band_state *band = &s->bands[b];
-        int32_t position = glide(band->position, band->target);
+        int32_t position = jim_glide(band->position, band->target, GLIDE_SHIFT);
         if (position != band->position) {
             band->position = position;
             band->c = design(b, position);
@@ -187,7 +181,7 @@ static void tick(eq_state *s)
         }
         s->active += position != POSITION_FLAT;
     }
-    s->mix = glide(s->mix, s->mix_target);
+    s->mix = jim_glide(s->mix, s->mix_target, GLIDE_SHIFT);
 }
 
 /* The correction terms a band computes (gen_coefs.py's TERMS: the others are zero in its table). */

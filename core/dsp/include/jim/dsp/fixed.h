@@ -264,6 +264,23 @@ static inline q31 q15_to_q31(q15 a)
     return (q31)a * 65536;
 }
 
+/* The highest set bit's place, 0..31, for x > 0. */
+static inline uint32_t u32_top_bit(uint32_t x)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    return x >> 31 ? 31u : 30u - (uint32_t)__builtin_bfin_norm_fr1x32((q31)x);
+#else
+    uint32_t b = 0;
+    for (uint32_t half = 16; half; half >>= 1) {
+        if (x >> half) {
+            x >>= half;
+            b += half;
+        }
+    }
+    return b;
+#endif
+}
+
 /*
  * n / d for 0 < d < 2^15 and n < 2^20 d: a quotient of up to 20 bits, for a 1 / x at control rate. On Blackfin two runs
  * of the divide primitive (PRM rev 2.2 p15-19; as udiv16 in core/gfx/src/path.c), the second on the first's remainder:

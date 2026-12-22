@@ -18,6 +18,7 @@
  */
 #include "screen.h"
 
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
@@ -82,15 +83,6 @@ static int sin_of(uint32_t turn)
 static int cos_of(uint32_t turn)
 {
     return sin_of(turn + 0x40000000u);
-}
-
-static uint32_t hash(uint32_t x)
-{
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
 }
 
 static void begin(void)
@@ -174,9 +166,9 @@ static void ellipse(int cx, int cy, int rx, int ry, int n)
  * the light on the water. Not where `skip` says (the cat is there). */
 static void dashes(int y, int x0, int x1, int scale, uint32_t seed, int skip)
 {
-    int x = x0 + (int)(hash(seed) % 10u);
+    int x = x0 + (int)(jim_hash(seed) % 10u);
     for (int k = 0; x < x1; k++) {
-        const uint32_t r = hash(seed + (uint32_t)k * 977u + 1u);
+        const uint32_t r = jim_hash(seed + (uint32_t)k * 977u + 1u);
         int run = ((8 + (int)(r % 20u)) * scale) >> 8;
         run = x + run > x1 ? x1 - x : run;
         const int middle = x + run / 2;
@@ -287,7 +279,7 @@ static void steam(const hottub_picture *p, const pt *at, int n, int alpha)
     for (int part = 0; part < 2 && many; part++) {
         begin();
         for (int w = 0; w < many; w++) {
-            const uint32_t r = hash(0x57EAu + (uint32_t)at[w].x * 131u);
+            const uint32_t r = jim_hash(0x57EAu + (uint32_t)at[w].x * 131u);
             const int base = at[w].y;
             const int tall = P(12) + (((P(74) * loud) >> 8) * (190 + (int)((r >> 4) & 63u))) / 256;
             const int from = part ? (tall * 11) / 20 : 0, to = part ? tall : (tall * 11) / 20 + P(1);

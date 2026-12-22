@@ -23,6 +23,8 @@
  */
 #include "jim/engines/recorder.h"
 
+#include "jim/dsp/noise.h"
+#include "jim/dsp/smooth.h"
 #include "jim/ui.h"
 
 #define RATE JIM_SAMPLE_RATE
@@ -134,11 +136,6 @@ static void handle_event(void *state, const jim_event *e)
     }
 }
 
-JIM_INLINE int32_t toward(int32_t now, int32_t target)
-{
-    return target > now + GAIN_STEP ? now + GAIN_STEP : target < now - GAIN_STEP ? now - GAIN_STEP : target;
-}
-
 /* Q31 to 16 bits, rounded to nearest, saturated. */
 JIM_INLINE int16_t to16(q31 x)
 {
@@ -153,8 +150,7 @@ JIM_INLINE int16_t to16(q31 x)
  * recording, so a recording is the same for the same sound. */
 JIM_INLINE uint32_t dither_next(uint32_t *seed)
 {
-    *seed = *seed * 1664525u + 1013904223u;
-    return *seed >> 16;
+    return jim_random(seed) >> 16;
 }
 JIM_INLINE int16_t to16_dithered(q31 x, uint32_t *seed)
 {
@@ -212,7 +208,7 @@ static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31
         uint32_t left = s->column_left;
         for (uint32_t k = 0; k < n; k++, i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
-            trim = toward(trim, s->trim);
+            trim = jim_ramp(trim, s->trim, GAIN_STEP);
             const int16_t a = to16_dithered(trim == Q15_MAX ? l : q31_mul_q15(l, (q15)trim), &seed);
             const int16_t b = to16_dithered(trim == Q15_MAX ? r : q31_mul_q15(r, (q15)trim), &seed);
             w[2u * k] = a;
@@ -273,7 +269,7 @@ static HOT uint32_t play_from(recorder_state *s, const q31 *in_left, const q31 *
         int32_t level = s->level_now;
         for (uint32_t k = 0; k < n; k++, i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
-            level = toward(level, s->level);
+            level = jim_ramp(level, s->level, GAIN_STEP);
             q31 pl = (q31)rd[2u * k] << 16, pr = (q31)rd[2u * k + 1u] << 16;
             if (level != Q15_MAX) {
                 pl = q31_mul_q15(pl, (q15)level);

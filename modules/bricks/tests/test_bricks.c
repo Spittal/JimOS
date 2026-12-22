@@ -6,9 +6,9 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x212a9955u
-#define GOLDEN_BUILD 0x6e71db25u
-#define GOLDEN_UNISON 0x4d8d80fau
+#define GOLDEN_CHORDS 0xa25a508du
+#define GOLDEN_BUILD 0x06ccd925u
+#define GOLDEN_UNISON 0x543cb76au
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];

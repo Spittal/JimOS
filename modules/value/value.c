@@ -33,6 +33,7 @@
 #include "jim/engines/value.h"
 
 #include "jim/dsp/curve.h"
+#include "jim/dsp/math.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -93,13 +94,6 @@ typedef struct value_saved {
 
 /* ---- the curves (the follower's) ---- */
 
-/* 2^(x / 65536) as an integer, x below 32 << 16 (jim_curve_exp2_q16's fraction, shifted by the whole octaves). */
-static uint32_t exp2_int(uint32_t x)
-{
-    const uint32_t e = jim_curve_exp2_q16(x & 0xFFFFu), octaves = x >> 16; /* 65536..131071 */
-    return octaves >= 16u ? e << (octaves - 16u) : e >> (16u - octaves);
-}
-
 /* A knob's place along an exponential range, log2 Q16: base + range x v / Q15_MAX. */
 static uint32_t along(uint32_t base, uint32_t range, q15 v)
 {
@@ -110,21 +104,7 @@ static uint32_t along(uint32_t base, uint32_t range, q15 v)
 /* A time (log2 of its frames, Q16) as a rate: log2(e) / frames, octaves a frame, Q28. */
 static uint32_t rate_of(uint32_t log2_frames)
 {
-    return exp2_int((28u << 16) + LOG2_LOG2_E - log2_frames);
-}
-
-/* 2^(-x), x octaves in Q16, as Q31: 1 at 0, nothing past 31 octaves. */
-static q31 fall(uint32_t x)
-{
-    if (x == 0u) {
-        return Q31_MAX;
-    }
-    const uint32_t whole = (x + 0xFFFFu) >> 16; /* at least 1 */
-    if (whole > 31u) {
-        return 0;
-    }
-    const uint32_t e = jim_curve_exp2_q16((whole << 16) - x); /* 2^(whole - x) x 65536, 65536..131071 */
-    return (q31)((e << 15) >> whole);
+    return jim_exp2((int32_t)((28u << 16) + LOG2_LOG2_E - log2_frames));
 }
 
 /* ---- the controls ---- */
@@ -138,7 +118,7 @@ static void set_knob(value_state *s, uint32_t k, int32_t v)
     s->attack_rate = rate_of(along(ATTACK_LOG2_BASE, ATTACK_LOG2_RANGE, s->knob[K_ATTACK]));
     s->release_rate = rate_of(along(RELEASE_LOG2_BASE, RELEASE_LOG2_RANGE, s->knob[K_RELEASE]));
     s->decay_rate = rate_of(along(RELEASE_LOG2_BASE, RELEASE_LOG2_RANGE, s->knob[K_DECAY]));
-    s->gain_q12 = exp2_int(along(12u << 16, GAIN_OCTAVES, s->knob[K_GAIN]));
+    s->gain_q12 = jim_exp2((int32_t)along(12u << 16, GAIN_OCTAVES, s->knob[K_GAIN]));
 }
 
 /* The knob a shift control turns for the source chosen (K_NONE: none). */
@@ -320,7 +300,7 @@ static int32_t source_now(const value_state *s)
 /* One step of a one-pole toward `target`, `n` frames at `rate`. */
 static q31 toward(q31 from, q31 target, uint32_t n, uint32_t rate)
 {
-    return target + q31_mul_q31(from - target, fall((n * rate) >> 12));
+    return target + q31_mul_q31(from - target, jim_exp2_q31(-(int32_t)((n * rate) >> 12)));
 }
 
 /* What it follows, -Q15_MAX..Q15_MAX. */
@@ -414,24 +394,11 @@ static JIM_COLD int scale_of(uint32_t source)
                ? SCALE_BIPOLAR : SCALE_UNIPOLAR;
 }
 
-/* log2 of a level (1..32767), Q8; 0 for silence. */
-static JIM_COLD int32_t log2_q8(uint32_t x)
-{
-    if (!x) {
-        return 0;
-    }
-    int32_t b = 0;
-    while (x >> (b + 1)) {
-        b++;
-    }
-    return b * 256 + (int32_t)(((x << (31 - b)) >> 23) & 0xFFu);
-}
-
 /* A value's height above the picture's base line (JIM_SUB units, negative below it), in a picture `h` tall. */
 static JIM_COLD int32_t height_of(int scale, int32_t v, int32_t h)
 {
     if (scale == SCALE_LEVEL) {
-        const int32_t above = log2_q8(v < 0 ? 0u : (uint32_t)v) - (15 - DECIBELS_OCTAVES) * 256;
+        const int32_t above = (jim_log2(v < 0 ? 0u : (uint32_t)v) >> 8) - (15 - DECIBELS_OCTAVES) * 256;
         return above <= 0 ? 0 : above * h / (DECIBELS_OCTAVES * 256);
     }
     if (scale == SCALE_UNIPOLAR) {
@@ -467,8 +434,8 @@ static JIM_COLD void time_text(char *text, uint32_t max, uint32_t us)
 static JIM_COLD uint32_t knob_us(uint32_t base_us, uint32_t range, q15 v)
 {
     const uint32_t x = along(0u, range, v);
-    const uint32_t us = base_us * jim_curve_exp2_q16(x & 0xFFFFu); /* 10 ms x 2^17 at most: within 32 bits */
-    return us >> (16u - (x >> 16));                                  /* at most 9 octaves */
+    const uint32_t us = base_us * jim_exp2((int32_t)(x & 0xFFFFu) + (16 << 16)); /* 10 ms x 2^17 at most: 32 bits */
+    return us >> (16u - (x >> 16));                                               /* at most 9 octaves */
 }
 
 static JIM_COLD void percent_text(char *text, uint32_t max, int32_t pc, int sign)

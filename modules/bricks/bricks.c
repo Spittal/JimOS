@@ -34,6 +34,8 @@
 
 #include "jim/dsp/env.h"
 #include "jim/dsp/fm.h"
+#include "jim/dsp/level.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -107,7 +109,7 @@ typedef struct bricks_state {
     jim_voices shared;
     jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos;
-    q31 dc_x[2], dc_y[2];      /* the output's high-pass: its last input and output, left and right */
+    jim_dc dc[2];              /* the output's high-pass, left and right */
     bool spread;               /* a voice off the middle sounded this block (unison): the sides differ */
     int32_t *scratch;          /* the host's audio scratch (outside the state: it may move), or null: the stack */
     jim_adsr_shape menv_shape;
@@ -137,19 +139,11 @@ static uint32_t choice_of(q15 value, uint32_t n)
     return i < n ? i : n - 1u;
 }
 
-/* 2^(x / 256) in Q8 for x 0..2047 (within 0.3 %: a quadratic for the fraction; as Gears'). */
-static int32_t exp2_q8(int32_t x)
-{
-    const int32_t e = x >> 8, f = x & 255;
-    const int32_t frac = 256 + ((f * (168 + ((f * 88) >> 8))) >> 8);
-    return frac << e;
-}
-
 /* The mod decay's time constant in ticks: 20 ms * 200^v (27.6 ticks .. 5512, 20 ms .. 4 s). */
 static int32_t decay_ticks(q15 v)
 {
     const int32_t x = ((int32_t)v * 1956) >> 15; /* log2(200) = 7.64, Q8 */
-    return (7056 * exp2_q8(x)) >> 16;            /* 27.56 ticks, Q8, times 2^x (Q8) */
+    return (7056 * (int32_t)jim_exp2((x + (8 << 8)) << 8)) >> 16;            /* 27.56 ticks, Q8, times 2^x (Q8) */
 }
 
 static void set_ratios(bricks_state *s)
@@ -458,11 +452,6 @@ static __attribute__((noinline)) void render_voice(const bricks_state *s, voice 
  * level and its modulators' envelope, each smoothed over about 0.2 s. */
 static void follow_sound(bricks_state *s, const q31 *left, const q31 *right, uint32_t frames)
 {
-    uint32_t sum = 0;
-    for (uint32_t n = 0; n < frames; n++) {
-        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-    }
     q31 amp = 0, bright = 0;
     for (unsigned i = 0; i < VOICES; i++) {
         const voice *v = &s->voices[i];
@@ -471,10 +460,9 @@ static void follow_sound(bricks_state *s, const q31 *left, const q31 *right, uin
             bright = v->menv.level;
         }
     }
-    const int32_t level = (int32_t)(sum / frames), k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
-    s->heard_x += ((((level << 8) - s->heard_x) >> 4) * k) >> 12;
-    s->amp_x += (((((amp >> 16) << 8) - s->amp_x) >> 4) * k) >> 12;
-    s->bright_x += (((((bright >> 16) << 8) - s->bright_x) >> 4) * k) >> 12;
+    jim_level_follow(&s->heard_x, jim_level_mean(left, right, frames), frames);
+    jim_level_follow(&s->amp_x, amp >> 16, frames);
+    jim_level_follow(&s->bright_x, bright >> 16, frames);
 }
 
 /* The block, the operators' buffers in `work` (WORK_WORDS). */
@@ -505,36 +493,23 @@ static void render(bricks_state *s, q31 *left, q31 *right, uint32_t frames, int3
     }
     /* The gain (twice OUT_GAIN, saturating), then the high-pass, each side; one side for both while the two are the
      * same: no voice off the middle (but unison, always), and the high-passes in the same state. */
-    q31 lx = s->dc_x[0], ly = s->dc_y[0], rx = s->dc_x[1], ry = s->dc_y[1];
-    if (!s->spread && lx == rx && ly == ry) {
+    jim_dc dl = s->dc[0], dr = s->dc[1];
+    if (!s->spread && dl.in == dr.in && dl.out == dr.out) {
         for (uint32_t n = 0; n < frames; n++) {
-            q31 l = q31_mul_q15(mid[n], OUT_GAIN);
-            l = q31_add_sat(l, l);
-            ly = q31_add_sat(q31_sub_sat(l, lx), ly - (ly >> DC_SHIFT));
-            lx = l;
-            left[n] = ly;
-            right[n] = ly;
+            const q31 l = q31_mul_q15(mid[n], OUT_GAIN);
+            left[n] = right[n] = jim_dc_step(&dl, q31_add_sat(l, l), DC_SHIFT);
         }
-        rx = lx;
-        ry = ly;
+        dr = dl;
     } else { /* (once they have differed, the high-passes may never meet again: then always here) */
         for (uint32_t n = 0; n < frames; n++) {
             const q31 m = mid[n];
-            q31 l = q31_mul_q15(m, OUT_GAIN), r = q31_mul_q15(m + side[n], OUT_GAIN);
-            l = q31_add_sat(l, l);
-            r = q31_add_sat(r, r);
-            ly = q31_add_sat(q31_sub_sat(l, lx), ly - (ly >> DC_SHIFT));
-            ry = q31_add_sat(q31_sub_sat(r, rx), ry - (ry >> DC_SHIFT));
-            lx = l;
-            rx = r;
-            left[n] = ly;
-            right[n] = ry;
+            const q31 l = q31_mul_q15(m, OUT_GAIN), r = q31_mul_q15(m + side[n], OUT_GAIN);
+            left[n] = jim_dc_step(&dl, q31_add_sat(l, l), DC_SHIFT);
+            right[n] = jim_dc_step(&dr, q31_add_sat(r, r), DC_SHIFT);
         }
     }
-    s->dc_x[0] = lx;
-    s->dc_y[0] = ly;
-    s->dc_x[1] = rx;
-    s->dc_y[1] = ry;
+    s->dc[0] = dl;
+    s->dc[1] = dr;
     if (frames) {
         follow_sound(s, left, right, frames);
     }
@@ -571,20 +546,6 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 }
 
 /* ---- The screen (screen.c draws it). ---- */
-
-/* log2 of x in Q8 (the fraction linear between powers of two); 0 for x < 2 (as Gears'). */
-static JIM_COLD int32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (int32_t)((e << 8) + frac);
-}
 
 /* The words for a value the picture doesn't show (the modulators' envelope), while it is turned. */
 static JIM_COLD const char *words_of(const bricks_state *s, uint8_t *part)
@@ -626,8 +587,7 @@ static JIM_COLD const char *words_of(const bricks_state *s, uint8_t *part)
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const bricks_state *s = state;
-    int32_t loud = ((log2_q8((uint32_t)(s->heard_x >> 8)) - 1541) * 51) >> 8; /* -54 dB .. -24 dB: 0..256 */
-    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
+    const int32_t loud = jim_level_loudness(s->heard_x);
     bricks_picture p = {
         .algorithm = s->algorithm,
         .carriers = algorithms[s->algorithm].carriers,

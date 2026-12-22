@@ -35,9 +35,12 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
+#include "jim/dsp/level.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/pitch.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -104,7 +107,7 @@ typedef struct hottub_state {
     uint32_t keep;                  /* the bits kept: a mask */
     q31 round_half;
     q31 held_l, held_r;
-    q31 dc_x[2], dc_y[2];   /* the offset taken out of the output: each side's last input and output */
+    jim_dc dc[2]; /* the offset taken out of the output: each side's last input and output */
     /* The screen's. */
     q15 param[JIM_PARAM_COUNT];
     hottub_view *view;      /* in big memory: the state stays in the synth's fast share; null: none */
@@ -181,15 +184,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
-static uint32_t hash(uint32_t x)
-{
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
-}
-
 /* The ladder's coefficient for a cutoff pitch: w = 2 pi f / fs from the pitch's phase increment (f / fs is it over
  * 2^32), then w / (1 + w), Q31. */
 static q31 ladder_g(int32_t pitch)
@@ -229,7 +223,7 @@ static inline __attribute__((always_inline)) void voice_control_as(hottub_state 
     const q31 fenv = jim_adsr_tick(&v->fenv, &s->fshape);
     /* the drift: towards a new random place every half second or so, each voice in its own time */
     const uint32_t epoch = (s->ticks + slot * 263u) / DRIFT_EPOCH;
-    const int32_t target = (int32_t)(hash(epoch * 8u + slot + 1u) >> 16) - 32768;
+    const int32_t target = (int32_t)(jim_hash(epoch * 8u + slot + 1u) >> 16) - 32768;
     v->drift += (target - v->drift) >> 9;
     tune(s, v, shared, wobble_of(s, v));
     int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15) + ((int32_t)shared->note - 60) * 128;
@@ -313,7 +307,7 @@ static void start(hottub_state *s, unsigned slot)
     }
     v->y1 = v->y2 = v->y3 = v->y4 = 0;
     v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
-    v->drift = (int32_t)(hash(s->ticks / DRIFT_EPOCH * 8u + slot + 1u) >> 16) - 32768; /* already somewhere */
+    v->drift = (int32_t)(jim_hash(s->ticks / DRIFT_EPOCH * 8u + slot + 1u) >> 16) - 32768; /* already somewhere */
     v->level = 0;
     v->active = true;
 }
@@ -459,26 +453,6 @@ static void crush(hottub_state *s, q31 *left, q31 *right, uint32_t frames)
     s->held_r = hr;
 }
 
-/* log2 of x in Q8 (Gears' E178). */
-static uint32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (e << 8) + frac;
-}
-
-static int32_t loudness(int32_t heard_x)
-{
-    const int32_t loud = (((int32_t)log2_q8((uint32_t)(heard_x >> 8)) - 1541) * 51) >> 8;
-    return loud < 0 ? 0 : loud > 256 ? 256 : loud;
-}
-
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     (void)in_left; /* a synth: no input (ADR 0007) */
@@ -523,28 +497,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     /* Any offset (the crush rounds, the clip and the sub needn't sum to nothing over a short while) taken out by a
      * one-pole high-pass, y = x - x1 + y1 - y1 / 2^9, its corner about 14 Hz. */
-    for (int side = 0; side < 2; side++) {
-        q31 *out = side ? right : left;
-        q31 x1 = s->dc_x[side], y1 = s->dc_y[side];
-        for (uint32_t n = 0; n < frames; n++) {
-            const q31 x = out[n];
-            y1 = q31_add_sat(q31_sub_sat(x, x1), y1 - (y1 >> 9));
-            x1 = x;
-            out[n] = y1;
-        }
-        s->dc_x[side] = x1;
-        s->dc_y[side] = y1;
-    }
+    jim_dc_block(&s->dc[0], left, frames, 9);
+    jim_dc_block(&s->dc[1], right, frames, 9);
     /* What is heard, for the screen (docs/drawing.md, style 8): the level smoothed over about 0.2 s. */
     hottub_view *view = s->view;
     if (view && frames) {
-        uint32_t sum = 0;
-        for (uint32_t n = 0; n < frames; n++) {
-            const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-            sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-        }
-        const int32_t level = (int32_t)(sum / frames), k = (int32_t)frames * 7;
-        view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
+        jim_level_follow(&view->heard_x, jim_level_mean(left, right, frames), frames);
         view->clock += frames;
     }
 }
@@ -563,7 +521,7 @@ static JIM_COLD void idle(void *state)
     uint32_t dt = view->clock - view->seen;
     view->seen = view->clock;
     dt = dt > 4410u ? 4410u : dt;
-    const uint32_t loud = (uint32_t)loudness(view->heard_x);
+    const uint32_t loud = (uint32_t)jim_level_loudness(view->heard_x);
     if (!loud) {
         return;
     }
@@ -584,7 +542,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const hottub_state *s = state;
     const hottub_view *view = s->view;
-    const int32_t loud = view ? loudness(view->heard_x) : 0;
+    const int32_t loud = view ? jim_level_loudness(view->heard_x) : 0;
     const hottub_picture p = {
         .cutoff = s->param[PARAM_CUTOFF],
         .resonance = s->param[PARAM_RESONANCE],

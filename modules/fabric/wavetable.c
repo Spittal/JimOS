@@ -11,18 +11,10 @@
  */
 #include "wavetable.h"
 
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 
 const uint8_t fabric_level_top[FABRIC_LEVELS] = { 127, 64, 32, 16, 8, 4, 2 };
-
-static uint32_t hash(uint32_t x)
-{
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
-}
 
 int32_t fabric_harmonic(int t, int f, int h)
 {
@@ -49,7 +41,7 @@ int32_t fabric_harmonic(int t, int f, int h)
         return (bars[0][h] * (32767 - x) + bars[1][h] * x) >> 3; /* each bar an eighth */
     }
     default: {
-        const int32_t a = (int32_t)(hash((uint32_t)h * 131u) & 0x7FFF), b = (int32_t)(hash((uint32_t)h * 977u + 7u) & 0x7FFF);
+        const int32_t a = (int32_t)(jim_hash((uint32_t)h * 131u) & 0x7FFF), b = (int32_t)(jim_hash((uint32_t)h * 977u + 7u) & 0x7FFF);
         return ((a + (((b - a) * x) >> 15)) * 3) / (3 + h);
     }
     }

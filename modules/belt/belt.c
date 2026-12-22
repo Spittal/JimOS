@@ -28,6 +28,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "jim/dsp/level.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
@@ -110,19 +112,9 @@ static uint32_t mul_q16(uint32_t a, uint32_t b) /* a x b, Q16, b < 2^17: 32-bit 
     return (a >> 16) * b + (((a & 0xFFFFu) * (b >> 1)) >> 15);
 }
 
-static uint32_t random_next(uint32_t *x) /* xorshift32 */
+static q15 random_signed(uint32_t *x) /* Q15_MIN..Q15_MAX */
 {
-    uint32_t v = *x;
-    v ^= v << 13;
-    v ^= v >> 17;
-    v ^= v << 5;
-    *x = v;
-    return v;
-}
-
-static q15 random_signed(uint32_t *x) /* -Q15_MAX..Q15_MAX */
-{
-    return (q15)((int32_t)(random_next(x) >> 16) - 32768 + (random_next(x) >> 31));
+    return (q15)((q31)jim_random(x) >> 16);
 }
 
 static void set_param(belt_state *s, uint8_t index, q15 value)
@@ -239,7 +231,7 @@ static void spawn(belt_state *s, voice *v, uint32_t rate_q16)
         start += (scatter * SPREAD_FRAMES) >> 15;
         length += (((random_signed(&v->rng) * var) >> 15) * (length >> 1)) >> 15;
         rate_q16 = mul_q16(rate_q16, (uint32_t)(65536 + ((((random_signed(&v->rng) * var) >> 15) * 3932) >> 15)));
-        gain = (q15)((gain * (32767 - (((int32_t)(random_next(&v->rng) >> 17) * var) >> 15))) >> 15);
+        gain = (q15)((gain * (32767 - (((int32_t)(jim_random(&v->rng) >> 17) * var) >> 15))) >> 15);
     }
     const int32_t len = (int32_t)s->length;
     start %= len;
@@ -426,41 +418,15 @@ static void render_voice(belt_state *s, voice *v, q31 *restrict left, q31 *restr
     v->level = level;
 }
 
-/* log2 of x in Q8 (x >= 1); 2^(x / 256) in Q8 for x 0..768 (Gears' two, E178). */
-static uint32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (e << 8) + frac;
-}
-
-static int32_t exp2_q8(int32_t x)
-{
-    const int32_t e = x >> 8, f = x & 255;
-    return (256 + ((f * (168 + ((f * 88) >> 8))) >> 8)) << e;
-}
-
 #define BELT_TOP (180 * 256) /* the belt's fastest, 1/256 px a second: its treads (10 px apart) 18 a second, under
                              * the 21 that strobe at 42 frames a second (docs/drawing.md, speed 9) */
-#define LOUD_FLOOR 1541      /* log2 Q8 of 65 (Q15): -54 dB; five octaves on, -24 dB */
-#define PITCH_FLOOR 1480     /* log2 Q8 of 55 Hz; five octaves on, 1760 Hz */
+#define PITCH_FLOOR 3528     /* log2 Q8 of 55 Hz, Q8; five octaves on, 1760 Hz */
 
 /* The belt moves with what is heard (docs/drawing.md, style 8; Gears' E178): the output's level and the sounding
  * pitch (the voices' notes with the transpose, weighted by their levels), smoothed over about 0.2 s, its speed
  * growing exponentially along decibels and octaves. The view's clock counts the frames. */
 static void follow_sound(const belt_state *s, belt_view *view, const q31 *left, const q31 *right, uint32_t frames)
 {
-    uint32_t sum = 0;
-    for (uint32_t n = 0; n < frames; n++) {
-        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-    }
     uint32_t weight = 0, weighted = 0;
     for (size_t i = 0; i < VOICES; i++) {
         if (s->voices[i].active) {
@@ -471,17 +437,11 @@ static void follow_sound(const belt_state *s, belt_view *view, const q31 *left, 
             weighted += w * hz;
         }
     }
-    const int32_t level = (int32_t)(sum / frames);
     const int32_t pitch = weight ? (int32_t)(weighted / weight) : view->pitch_x >> 8;
-    const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
-    view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
-    view->pitch_x += ((((pitch << 8) - view->pitch_x) >> 4) * k) >> 12;
-    int32_t loud = (((int32_t)log2_q8((uint32_t)(view->heard_x >> 8)) - LOUD_FLOOR) * 51) >> 8;
-    int32_t high = (((int32_t)log2_q8((uint32_t)(view->pitch_x >> 8)) - PITCH_FLOOR) * 51) >> 8;
-    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
-    high = high < 0 ? 0 : high > 256 ? 256 : high;
-    const int32_t up_loud = ((exp2_q8(3 * loud) - 256) * 37) >> 8; /* (2^(3x) - 1) / 7, 0..256 */
-    const int32_t up_high = ((exp2_q8(2 * high) - 256) * 85) >> 8; /* (2^(2x) - 1) / 3, 0..256 */
+    jim_level_follow(&view->heard_x, jim_level_mean(left, right, frames), frames);
+    jim_level_follow(&view->pitch_x, pitch, frames);
+    const int32_t up_loud = jim_level_swell(jim_level_loudness(view->heard_x), 3);
+    const int32_t up_high = jim_level_swell(jim_level_octaves(view->pitch_x, PITCH_FLOOR), 2);
     const int32_t speed = (((BELT_TOP >> 8) * up_loud * (90 + ((up_high * 166) >> 8))) >> 8); /* 1/256 px a s */
     view->travel += (int32_t)(((uint32_t)speed * frames) / JIM_SAMPLE_RATE);
     view->clock += frames;

@@ -41,7 +41,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "jim/dsp/level.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
@@ -263,8 +266,7 @@ static inline __attribute__((always_inline)) void voice_control_as(gears_state *
     if (s->grind) { /* the grind opens the filter as loud as the note is, and past half shakes it */
         pitch += (s->grind_open * (v->level >> 16)) >> 15; /* at most 9216 x 32767: 32 bits */
         if (s->grind_shake) {
-            s->noise = s->noise * 1664525u + 1013904223u;
-            pitch += (s->grind_shake * ((int32_t)(s->noise >> 16) - 32768)) >> 15; /* 3584 x 32768 at most */
+            pitch += (s->grind_shake * ((int32_t)(jim_random(&s->noise) >> 16) - 32768)) >> 15; /* 3584 x 32768 at most */
         }
     }
     if (timbre) { /* E326: a note's timbre (MPE's controller 74) opens its */
@@ -320,20 +322,13 @@ static inline __attribute__((always_inline)) void control_voices(gears_state *s,
 
 static void follow(gears_state *s, uint32_t mask);
 
-/* A tick's glide toward a value an encoder set: an eighth of the way (about 6 ms to settle), the last steps whole. */
-static int32_t toward(int32_t at, int32_t to)
-{
-    const int32_t d = to - at;
-    return d / 8 ? at + d / 8 : to;
-}
-
 static void control_tick(gears_state *s)
 {
-    s->cutoff = toward(s->cutoff, s->cutoff_to);
-    s->osc2_level = (q15)toward(s->osc2_level, s->osc2_to);
-    s->sub_level = (q15)toward(s->sub_level, s->sub_to);
+    s->cutoff = jim_glide(s->cutoff, s->cutoff_to, 3);
+    s->osc2_level = (q15)jim_glide(s->osc2_level, s->osc2_to, 3);
+    s->sub_level = (q15)jim_glide(s->sub_level, s->sub_to, 3);
     if (s->grind_v != s->grind_to || s->grind != (s->grind_to > 0)) {
-        set_grind(s, toward(s->grind_v, s->grind_to));
+        set_grind(s, jim_glide(s->grind_v, s->grind_to, 3));
     }
     const uint32_t started = jim_voices_tick(&s->shared);
     if (__builtin_expect(started != 0u, 0)) {
@@ -584,32 +579,8 @@ static __attribute__((noinline)) uint32_t finish(const q31 *restrict left, q31 *
     return sum;
 }
 
-/* log2 of x in Q8 (the fraction linear between powers of two, within 0.09); 0 for x < 2. A loop, not a library
- * call: once a block. */
-static uint32_t log2_q8(uint32_t x)
-{
-    if (x < 2u) {
-        return 0;
-    }
-    uint32_t e = 0;
-    while (x >> (e + 1u)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
-    return (e << 8) + frac;
-}
-
-/* 2^(x / 256) in Q8 for x 0..768 (within 0.3 %: a quadratic for the fraction). */
-static int32_t exp2_q8(int32_t x)
-{
-    const int32_t e = x >> 8, f = x & 255;
-    const int32_t frac = 256 + ((f * (168 + ((f * 88) >> 8))) >> 8); /* 1 + f (0.656 + 0.344 f) */
-    return frac << e;
-}
-
 #define SPIN_TOP 2280    /* 1.5 turns a second: spin a sample = rate / 1024 */
-#define LOUD_FLOOR 1541  /* log2 Q8 of 65 (Q15): -54 dB; five octaves on, -24 dB (loud playing) */
-#define PITCH_FLOOR 1480 /* log2 Q8 of 55 Hz; five octaves on, 1760 Hz */
+#define PITCH_FLOOR 3528 /* log2 Q8 of 55 Hz, Q8; five octaves on, 1760 Hz */
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
                     uint32_t frames)
@@ -673,20 +644,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
                 weighted += w * (hz > 20000u ? 20000u : hz);
             }
         }
-        const int32_t level = (int32_t)(sum / frames), pitch = weight ? (int32_t)(weighted / weight) : s->pitch;
-        const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
-        s->heard_x += ((((level << 8) - s->heard_x) >> 4) * k) >> 12; /* Q8 more, so small steps aren't lost */
-        s->pitch_x += ((((pitch << 8) - s->pitch_x) >> 4) * k) >> 12;
+        jim_level_follow(&s->heard_x, (int32_t)u32_div_u15(sum, frames), frames);
+        jim_level_follow(&s->pitch_x, weight ? (int32_t)(weighted / weight) : s->pitch, frames);
         s->heard = (q15)(s->heard_x >> 8);
         s->pitch = s->pitch_x >> 8;
-        /* signed: below the floor is below zero (unsigned, it wrapped to a huge value and quiet, low sound turned the
-         * gears at full speed) */
-        int32_t loud = (((int32_t)log2_q8((uint32_t)s->heard) - LOUD_FLOOR) * 51) >> 8; /* 0..256, five octaves */
-        int32_t high = (((int32_t)log2_q8((uint32_t)s->pitch) - PITCH_FLOOR) * 51) >> 8;
-        loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
-        high = high < 0 ? 0 : high > 256 ? 256 : high;
-        const int32_t up_loud = ((exp2_q8(3 * loud) - 256) * 37) >> 8;  /* (2^(3x) - 1) / 7, 0..256 */
-        const int32_t up_high = ((exp2_q8(2 * high) - 256) * 85) >> 8;  /* (2^(2x) - 1) / 3, 0..256 */
+        const int32_t up_loud = jim_level_swell(jim_level_loudness(s->heard_x), 3);
+        const int32_t up_high = jim_level_swell(jim_level_octaves(s->pitch_x, PITCH_FLOOR), 2);
         const int32_t rate = (SPIN_TOP * up_loud * (90 + ((up_high * 166) >> 8))) >> 16; /* 0.35 + 0.65 x it */
         s->spin += (rate * (int32_t)frames) >> 10;
         while (s->spin >= GEARS_SPIN_PERIOD) {

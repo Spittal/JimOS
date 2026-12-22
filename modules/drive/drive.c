@@ -26,6 +26,7 @@
  * cube. The clipper is q31_soft_clip and the mix q31_crossfade. No 64-bit arithmetic, no floating point.
  */
 #include "jim/engines/drive.h"
+#include "jim/dsp/smooth.h"
 
 #include <stddef.h>
 
@@ -56,7 +57,8 @@ typedef struct drive_state {
     smoothed mix;   /* 0..Q15_MAX */
     smoothed level; /* 0..Q15_MAX */
     struct filters {
-        q31 dc_in, dc_out, lowpass; /* the DC blocker's last input and output, the tone's lowpass: half scale */
+        jim_dc dc;
+        q31 lowpass; /* the tone's: both at half scale */
     } filters[2];                   /* left, right */
 } drive_state;
 
@@ -110,13 +112,6 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* One step of a glide. Both values are 0..2^31 - 1, so their difference fits. Arithmetic shift: it settles within
- * 128 LSB below the target (a rising glide) or on it (a falling one). */
-JIM_INLINE q31 glide(q31 value, q31 target)
-{
-    return value + ((target - value) >> SMOOTH_SHIFT);
-}
-
 /* Gain, then the soft clipper. */
 JIM_INLINE q31 shape(q31 x, q31 gain)
 {
@@ -134,11 +129,7 @@ JIM_INLINE q31 shape(q31 x, q31 gain)
  */
 JIM_INLINE q31 filter(filters *f, q31 s, q31 tone)
 {
-    q31 x = s >> 1;
-    q31 y = q31_add_sat(x - f->dc_in, f->dc_out - (f->dc_out >> DC_SHIFT));
-    f->dc_in = x;
-    f->dc_out = y;
-    f->lowpass = q31_add_sat(f->lowpass, q31_mul_q31(q31_sub_sat(y, f->lowpass), tone));
+    f->lowpass = jim_lowpass(f->lowpass, jim_dc_step(&f->dc, s >> 1, DC_SHIFT), tone);
     return q31_add_sat(f->lowpass, f->lowpass);
 }
 
@@ -155,8 +146,8 @@ typedef struct settings {
 
 JIM_INLINE settings glide_all(settings now, const drive_state *s)
 {
-    return (settings){ glide(now.gain, s->gain.target), glide(now.tone, s->tone.target),
-                       glide(now.mix, s->mix.target), glide(now.level, s->level.target) };
+    return (settings){ jim_glide(now.gain, s->gain.target, SMOOTH_SHIFT), jim_glide(now.tone, s->tone.target, SMOOTH_SHIFT),
+                       jim_glide(now.mix, s->mix.target, SMOOTH_SHIFT), jim_glide(now.level, s->level.target, SMOOTH_SHIFT) };
 }
 
 /*

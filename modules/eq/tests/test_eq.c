@@ -12,7 +12,7 @@
 #include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_SIGNAL 0x33a13ebbu
+#define GOLDEN_SIGNAL 0x8dcef0c0u
 
 #define MAX_BLOCK 64u
 #define BOOST Q15_MAX /* +12 dB (11.999) */

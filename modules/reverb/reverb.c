@@ -32,7 +32,9 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/ring.h"
+#include "jim/dsp/smooth.h"
 
 #define SUB 16u
 #define GLIDING 5u        /* the pre-delay and the four lines */
@@ -88,40 +90,6 @@ typedef struct reverb_state {
 
 /* ---- exp2 (as the drumsynth's: a 33-point table, interpolated) ---- */
 
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-/* 2^(f / 65536) x 2^30 for f in [0, 65536), within 6e-5. */
-static uint32_t exp2_fraction(uint32_t f)
-{
-    uint32_t i = f >> 11, r = f & 2047u;
-    return exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-}
-
-/* 2^(x / 65536) as an integer, x in [0, 31 << 16). */
-static uint32_t exp2_u32(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t octave = (uint32_t)x >> 16, v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    return octave >= 30u ? v << (octave - 30u) : v >> (30u - octave);
-}
-
-/* 2^(-e / 65536) in Q31, e >= 0. */
-static q31 exp2_q31_down(int32_t e)
-{
-    if (e <= 0) {
-        return Q31_MAX;
-    }
-    int32_t x = -e;
-    int32_t shift = -((x >> 16) + 1);
-    uint32_t v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    return shift >= 31 ? 0 : (q31)(v >> shift);
-}
-
 /* ---- the controls ---- */
 
 static q15 squared(q15 v)
@@ -141,11 +109,11 @@ static void shape(reverb_state *s)
 {
 #pragma GCC unroll 1
     for (unsigned k = 0; k < 4u; k++) {
-        s->length_target[k + 1u] = whole(exp2_u32(log2_line_q12[k] + s->size_log2));
+        s->length_target[k + 1u] = whole(jim_exp2(log2_line_q12[k] + s->size_log2));
         /* log2 of the octaves a pass loses: log2(L) + log2(3 log2(10) / fs) - log2(RT60), then 2^-(2^that) */
-        int32_t octaves = (int32_t)exp2_u32(log2_line[k] + s->size_log2 + LOG2_OCTAVES_PER_FRAME - s->rt60_log2 +
+        int32_t octaves = (int32_t)jim_exp2(log2_line[k] + s->size_log2 + LOG2_OCTAVES_PER_FRAME - s->rt60_log2 +
                                             (16 << 16));
-        s->gain_set[k] = exp2_q31_down(octaves);
+        s->gain_set[k] = jim_exp2_q31(-octaves);
         s->gain[k].target = s->frozen ? Q31_MAX : s->gain_set[k];
     }
 }
@@ -182,7 +150,7 @@ static void set_param(reverb_state *s, uint8_t index, q15 v)
         break;
     case JIM_REVERB_PARAM_WIDTH: s->width.target = q15_to_q31(v); break;
     case JIM_REVERB_PARAM_LOW_CUT:
-        s->low_cut.target = (q31)exp2_u32(LOG2_LOW_CUT_MIN + ((v * LOW_CUT_PER_STEP) >> 11));
+        s->low_cut.target = (q31)jim_exp2(LOG2_LOW_CUT_MIN + ((v * LOW_CUT_PER_STEP) >> 11));
         break;
     default: break;
     }
@@ -241,29 +209,6 @@ static void handle_event(void *state, const jim_event *event)
 
 /* ---- the sound ---- */
 
-/* A glide: 1/128 of the way a frame, landing exactly on the target (so "settled" is "equal"). */
-JIM_INLINE q31 glide(q31 value, q31 target)
-{
-    q31 step = (target - value) >> SMOOTH_SHIFT;
-    return (step == 0 || step == -1) ? target : value + step;
-}
-
-/* A length's glide: an exponential approach, at most LENGTH_MOST a frame, landing exactly. */
-JIM_INLINE uint32_t glide_length(uint32_t length, uint32_t target)
-{
-    int32_t diff = (int32_t)(target - length);
-    int32_t step = diff >> LENGTH_SHIFT;
-    step = step > LENGTH_MOST ? LENGTH_MOST : step < -LENGTH_MOST ? -LENGTH_MOST : step;
-    step = (step == 0 || step == -1) ? diff : step; /* within 1/4 frame: there */
-    return length + (uint32_t)step;
-}
-
-/* y += (x - y) a: a one-pole lowpass. */
-JIM_INLINE q31 lowpass(q31 y, q31 x, q31 a)
-{
-    return q31_add_sat(y, q31_mul_q31(q31_sub_sat(x, y), a));
-}
-
 /* A diffuser's gain, as shifts: 0.75 for the first two, 0.625 for the others. */
 JIM_INLINE q31 diffuser_scale(q31 x, unsigned k)
 {
@@ -282,19 +227,16 @@ static void read_line(reverb_state *s, unsigned j, int32_t *buffer, q31 *tap, ui
         jim_ring_get(&s->gliding[j], (length >> FRAC_BITS), tap, n);
         return;
     }
-    uint32_t first = glide_length(length, target), last = first;
+    uint32_t first = jim_glide_within(length, target, LENGTH_SHIFT, LENGTH_MOST), last = first;
 #pragma GCC unroll 1
     for (uint32_t i = 1; i < n; i++) {
-        last = glide_length(last, target);
+        last = jim_glide_within(last, target, LENGTH_SHIFT, LENGTH_MOST);
     }
-    uint32_t span = n + (first >> FRAC_BITS) - (last >> FRAC_BITS) + 1u;
-    jim_ring_get(&s->gliding[j], (first >> FRAC_BITS) + 1u, buffer, span < SPAN ? span : SPAN);
+    jim_ring_span(&s->gliding[j], first >> FRAC_BITS, last >> FRAC_BITS, buffer, n, SPAN);
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        length = glide_length(length, target);
-        uint32_t at = (first >> FRAC_BITS) - (length >> FRAC_BITS) + i;
-        q31 fraction = (q31)((length & ((1u << FRAC_BITS) - 1u)) << (31 - FRAC_BITS));
-        tap[i] = q31_crossfade(buffer[at + 1u], buffer[at], fraction);
+        length = jim_glide_within(length, target, LENGTH_SHIFT, LENGTH_MOST);
+        tap[i] = jim_ring_at(buffer, first >> FRAC_BITS, length, i);
     }
     s->length[j] = length;
 }
@@ -320,20 +262,20 @@ JIM_INLINE void network(network_state *t, const reverb_state *s, const q31 *p, i
     for (uint32_t i = 0; i < n; i++) {
         q31 x_l = in_l[i], x_r = in_r[i]; /* read before out[i] is written: in place is allowed (ADR 0007) */
         if (gliding) {
-            g0 = glide(g0, s->gain[0].target);
-            g1 = glide(g1, s->gain[1].target);
-            g2 = glide(g2, s->gain[2].target);
-            g3 = glide(g3, s->gain[3].target);
-            damping = glide(damping, s->damping.target);
-            open = glide(open, s->input.target);
-            width = glide(width, s->width.target);
-            mix = glide(mix, s->mix.target);
+            g0 = jim_glide(g0, s->gain[0].target, SMOOTH_SHIFT);
+            g1 = jim_glide(g1, s->gain[1].target, SMOOTH_SHIFT);
+            g2 = jim_glide(g2, s->gain[2].target, SMOOTH_SHIFT);
+            g3 = jim_glide(g3, s->gain[3].target, SMOOTH_SHIFT);
+            damping = jim_glide(damping, s->damping.target, SMOOTH_SHIFT);
+            open = jim_glide(open, s->input.target, SMOOTH_SHIFT);
+            width = jim_glide(width, s->width.target, SMOOTH_SHIFT);
+            mix = jim_glide(mix, s->mix.target, SMOOTH_SHIFT);
         }
         q31 in = (open == Q31_MAX ? p[i] : q31_mul_q31(p[i], open)) >> 1;
-        low0 = lowpass(low0, line0[i], damping);
-        low1 = lowpass(low1, line1[i], damping);
-        low2 = lowpass(low2, line2[i], damping);
-        low3 = lowpass(low3, line3[i], damping);
+        low0 = jim_lowpass(low0, line0[i], damping);
+        low1 = jim_lowpass(low1, line1[i], damping);
+        low2 = jim_lowpass(low2, line2[i], damping);
+        low3 = jim_lowpass(low3, line3[i], damping);
         q31 y0 = q31_mul_q31(low0, g0) >> 1, y1 = q31_mul_q31(low1, g1) >> 1;
         q31 y2 = q31_mul_q31(low2, g2) >> 1, y3 = q31_mul_q31(low3, g3) >> 1;
         q31 sum01 = y0 + y1, diff01 = y0 - y1, sum23 = y2 + y3, diff23 = y2 - y3;
@@ -375,8 +317,8 @@ static void run(reverb_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
         q31 m = (in_l[i] >> 1) + (in_r[i] >> 1);
-        low_cut = glide(low_cut, low_cut_target);
-        cut = lowpass(cut, m, low_cut);
+        low_cut = jim_glide(low_cut, low_cut_target, SMOOTH_SHIFT);
+        cut = jim_lowpass(cut, m, low_cut);
         write[i] = q31_sub_sat(m, cut);
     }
     s->cut = cut;

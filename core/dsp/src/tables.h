@@ -15,8 +15,8 @@ extern const q31 jim_svf_g_table[JIM_SVF_G_POINTS];
 #define JIM_FFT_COS_POINTS 513 /* a quarter turn of 2048, and the end point */
 extern const q31 jim_fft_cos_table[JIM_FFT_COS_POINTS];
 
-#define JIM_LOG2_POINTS 33
-extern const int32_t jim_log2_fraction[JIM_LOG2_POINTS];
+extern const q31 jim_exp2_table[32];
+extern const int32_t jim_log2_table[33];
 
 /* The shared voice (voice_tables.c); jim_pitch_coarse and jim_pitch_fine are declared in jim/dsp/pitch.h. */
 #include "jim/dsp/pitch.h"

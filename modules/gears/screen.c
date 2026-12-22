@@ -21,6 +21,7 @@
  */
 #include "screen.h"
 
+#include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/iso.h"
@@ -413,15 +414,6 @@ static int place(const gears_picture *p, gear *train)
     return count + 1;
 }
 
-static uint32_t hash(uint32_t x)
-{
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    x ^= x >> 13;
-    return x;
-}
-
 gears_camera gears_picture_aim(const gears_picture *p)
 {
     static gear train[TRAIN]; /* not on the stack (E170): main loop only */
@@ -504,7 +496,7 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
                 continue;
             }
             for (int s = 0; s < sparks; s++) {
-                const uint32_t r = hash(p->frame * 977u + (uint32_t)k * 131u + (uint32_t)s * 7919u);
+                const uint32_t r = jim_hash(p->frame * 977u + (uint32_t)k * 131u + (uint32_t)s * 7919u);
                 const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 45000u; /* up, +-0.34 turn */
                 const int length = (reach * (int)(8192 + ((r >> 17) & 0x5FFF))) >> 15; /* a quarter to all of it */
                 const int dx = cos_of(direction), dy = sin_of(direction);

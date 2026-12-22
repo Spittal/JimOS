@@ -1,5 +1,6 @@
 #include "jim/dsp/curve.h"
 
+#include "jim/dsp/math.h"
 #include "tables.h"
 
 /* All of this but jim_curve_tick_paced runs when a curve is made or changed, never a tick: cold (SDRAM on the unit). */
@@ -119,21 +120,11 @@ CURVE_COLD q31 jim_curve_fall_factor_knob(q15 knob)
     return jim_curve_knob_interp(jim_curve_fall_table, knob);
 }
 
-CURVE_COLD uint32_t jim_curve_exp2_q16(uint32_t x)
-{
-    const uint32_t f = x & 0xFFFFu;
-    uint32_t p = 5157u;
-    p = 14820u + (p * f >> 16);
-    p = 45559u + (p * f >> 16);
-    p = 65536u + (p * f >> 16);
-    return p << (x >> 16);
-}
-
 CURVE_COLD uint32_t jim_curve_knob_us(uint32_t base_us, uint32_t log2_ratio_q16, q15 knob)
 {
     const uint32_t v = knob < 0 ? 0u : (uint32_t)knob;
     const uint32_t x = (v * (log2_ratio_q16 >> 8) / Q15_MAX) << 8;
-    const uint32_t e = jim_curve_exp2_q16(x & 0xFFFFu);
+    const uint32_t e = jim_exp2((int32_t)(x & 0xFFFFu) + (16 << 16));
     return (base_us * (e >> 4) >> 12) << (x >> 16);
 }
 

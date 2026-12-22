@@ -14,6 +14,7 @@
  */
 #include "screen.h"
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
@@ -83,17 +84,6 @@ static int sin_of(uint32_t turn)
 static int cos_of(uint32_t turn)
 {
     return sin_of(turn + 0x40000000u);
-}
-
-/* log2 of x in Q8, x >= 1. */
-static int log2_q8(uint32_t x)
-{
-    int e = 0;
-    while (x >> (e + 1)) {
-        e++;
-    }
-    const uint32_t frac = e >= 8 ? (x >> (e - 8)) & 255u : (x << (8 - e)) & 255u;
-    return (e << 8) + (int)frac;
 }
 
 /* The chute, far left: two walls curving to its mouth, a faded green (where the packages come from). */
@@ -248,7 +238,7 @@ static void draw_packages(const jim_canvas *c, const belt_picture *p)
         const belt_drop *d = &v->drops[i % BELT_DROPS];
         const uint32_t age = v->clock - d->born;
         /* its size from the grain's length: 5 ms to 1 s, on a log scale */
-        int t = ((log2_q8(d->frames < 220u ? 220u : d->frames) - 1992) * 256) / 1958; /* 0..256 */
+        int t = (((jim_log2(d->frames < 220u ? 220u : d->frames) >> 8) - 1992) * 256) / 1958; /* 0..256 */
         t = t < 0 ? 0 : t > 256 ? 256 : t;
         const int w = 5 + ((9 * t) >> 8), h = 4 + ((6 * t) >> 8);
         const int apart = (d->travel - prev_travel) >> 8; /* px the belt moved between it and the last */

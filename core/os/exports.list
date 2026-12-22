@@ -19,6 +19,16 @@ memset
 
 [jim/dsp/fixed.h] Q31 and Q15 fixed point: multiplies, saturation, the soft clipper, crossfades (inline)
 
+[jim/dsp/math.h] powers and logarithms of two, decibels (the rest inline)
+jim_exp2
+jim_log2
+
+[jim/dsp/noise.h] random numbers, white and pink noise, held and smooth random (inline)
+
+[jim/dsp/smooth.h] glides, the one-pole low-pass, the DC blocker (inline)
+
+[jim/dsp/level.h] how loud a sound is, for a picture (inline)
+
 [jim/dsp/osc_sine.h] the sine oscillator: a phase accumulator and a table, a note's phase increment
 jim_note_to_increment
 jim_sine_table
@@ -48,7 +58,6 @@ jim_drum_env_start
 
 [jim/dsp/curve.h] the envelope's curve: an expression module makes one, an instrument's voices play it
 jim_curve_classic
-jim_curve_exp2_q16
 jim_curve_fall_factor
 jim_curve_fall_knob_us
 jim_curve_hold_ticks

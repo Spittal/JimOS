@@ -7,7 +7,7 @@
  *   out    l g_l, r g_r                         the gain, the balance and the polarity in one signed factor each
  *
  * The gain runs from -inf (0 on the page's grid) through -60 dB (1) to 0 dB (76: 0.8 dB a step) and +12 dB (100:
- * 0.5 dB a step), turned into a factor with jim_curve_exp2_q16 (within 0.02 %) when it changes, never per sample.
+ * 0.5 dB a step), turned into a factor with jim_exp2 when it changes, never per sample.
  * The balance is linear: right of centre the left falls to nothing, and left of it the right; at the centre both are
  * as they came. Polarity (shift + orange) flips a channel's factor, or both.
  *
@@ -25,6 +25,7 @@
 
 #include "jim/dsp/curve.h"
 #include "jim/dsp/fixed.h"
+#include "jim/dsp/math.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -69,15 +70,14 @@ static int gain_hundredths(int32_t g, int32_t *hundredths)
 }
 
 /* A quarter of 10^(dB / 20) in Q31: 2^(dB / 6.0206), with log2 in Q16 as hundredths x 108.84 (6966 / 64; within
- * 0.01 %), offset by 2^10 so jim_curve_exp2_q16 sees 2^(x / 65536) x 65536 = gain x 2^26 for x < 2^20. */
+ * 0.01 %). */
 static q31 quarter_gain(int32_t hundredths)
 {
     if (hundredths == 0) {
         return UNITY; /* exactly: the sound passes as it came */
     }
-    const uint32_t x = (uint32_t)(((hundredths * 6966) >> 6) + (10 << 16));
-    const uint32_t g = jim_curve_exp2_q16(x); /* gain x 2^26: under 2^28 to +12.04 dB */
-    return g >= (1u << 28) ? Q31_MAX : (q31)(g << 3);
+    const uint32_t g = jim_exp2(((hundredths * 6966) >> 6) + (29 << 16));
+    return g > (uint32_t)Q31_MAX ? Q31_MAX : (q31)g; /* past +12.04 dB */
 }
 
 /* The factors the glides head for, from the parameters. */
@@ -227,20 +227,13 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 /* ---- The page: the kit's blocks, a picture above them (docs/drawing.md). ---- */
 
-/* An amplitude (Q31, above 0) in tenths of a dB of full scale: 6.02 dB an octave, linear within it (a picture's
- * accuracy, within 0.5 dB). */
+/* An amplitude (Q31, above 0) in tenths of a dB of full scale. */
 static JIM_COLD int32_t tenths_of_db(q31 a)
 {
     if (a <= 0) {
         return -1000;
     }
-    int e = 30;
-    while (e > 0 && (a >> e) == 0) {
-        e--;
-    }
-    const int32_t fraction = e >= 8 ? (a >> (e - 8)) & 255 : (a << (8 - e)) & 255;
-    const int32_t log2_q8 = (e - 31) * 256 + fraction;
-    return log2_q8 * 6021 / 25600; /* 60.21 tenths an octave */
+    return jim_octaves_to_db(jim_log2((uint32_t)a) - (31 << 16)) * 10 / 65536;
 }
 
 /* Tenths of a dB as the blocks write them: "+12db", "-2.4db", "0db". */

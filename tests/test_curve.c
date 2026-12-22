@@ -608,8 +608,6 @@ static void test_rates(void)
     CHECK(jim_curve_line_knob_us(0) == 1000u);
     CHECK(jim_curve_line_knob_us(Q15_MAX) > 9900000u && jim_curve_line_knob_us(Q15_MAX) < 10100000u);
     CHECK(jim_curve_fall_knob_us(0) == 5000u);
-    CHECK_EQ_I(jim_curve_exp2_q16(0), 65536);
-    CHECK_EQ_I(jim_curve_exp2_q16(3u << 16), 8 * 65536);
 }
 
 #ifdef JIM_TEST_HOST
@@ -626,10 +624,6 @@ static void test_fall_factor_reference(void)
         worst = off > worst ? off : worst;
     }
     CHECK(worst < 0.005);
-    for (uint32_t x = 0; x < (4u << 16); x += 997u) {
-        const double want = pow(2.0, x / 65536.0) * 65536.0;
-        CHECK(fabs(jim_curve_exp2_q16(x) - want) / want < 0.0003);
-    }
 }
 #endif
 

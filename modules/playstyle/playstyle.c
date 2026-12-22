@@ -32,6 +32,7 @@
  */
 #include "jim/engines/playstyle.h"
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -193,8 +194,8 @@ static JIM_COLD q15 turned(unsigned setting, q15 now, int delta)
 /* The reference as A's frequency, tenths of a hertz: 4400 x 2^(reference / 12000). */
 static JIM_COLD int32_t a_of(int32_t reference)
 {
-    const uint32_t octaves = (uint32_t)((reference * 65536) / 12000 + (8 << 16)); /* Q16, 8 added to stay positive */
-    return (int32_t)((4400u * (jim_curve_exp2_q16(octaves) >> 8) + 32768u) >> 16);
+    const int32_t octaves = (reference * 65536) / 12000 + (16 << 16); /* in Q16, the answer in Q16 */
+    return (int32_t)((4400u * jim_exp2(octaves) + 32768u) >> 16);
 }
 
 /* The first reference whose A is `tenths_hz` or more (a_of rises with it: halved until found). */

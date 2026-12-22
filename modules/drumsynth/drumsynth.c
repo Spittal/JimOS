@@ -31,6 +31,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/drum_env.h"
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
@@ -114,44 +115,6 @@ static const int16_t default_kit[JIM_DRUMSYNTH_KEYS][CONTROLS] = {
     { 5139, 15368, 12288, 6553, 19316, 0, 0, 26214 },          /* 23 thump: 70 Hz, 120 ms, drive 0.8 */
 };
 
-/* ---- exp2 ---- */
-
-/* 2^(k/32) x 2^30 for k = 0..32. */
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-/* 2^(f / 65536) x 2^30 for f in [0, 65536), interpolated between the table's points (within 6e-5). */
-static uint32_t exp2_fraction(uint32_t f)
-{
-    uint32_t i = f >> 11, r = f & 2047u;
-    return exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-}
-
-/* 2^(x / 65536) as an integer, x in [0, 31 << 16): a phase increment from its log2. */
-static uint32_t exp2_u32(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t i = (uint32_t)x >> 16, v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    return i >= 30u ? v << (i - 30u) : v >> (30u - i);
-}
-
-/* 2^(-e / 65536) in Q31, e >= 0: a decay factor. */
-static q31 exp2_q31_down(int32_t e)
-{
-    if (e <= 0) {
-        return Q31_MAX;
-    }
-    int32_t x = -e;
-    int32_t i = x >> 16; /* floor: -1 or below */
-    uint32_t v = exp2_fraction((uint32_t)x & 0xFFFFu);
-    int32_t shift = -(i + 1);
-    return shift >= 31 ? 0 : (q31)(v >> shift);
-}
-
 /* ---- the sound ---- */
 
 /* x times gain (1..8), saturated, then 1.5g - 0.5g^3 (q31_soft_clip, as the drive's: E94). */
@@ -168,8 +131,8 @@ static q31 decay_factor(int16_t v, int faster)
 {
     int32_t log2_t60 = LOG2_T60_MIN + ((v * T60_PER_STEP) >> 11) - faster * 65536;
     /* octaves lost per tick = 2^(LOG2_60DB_TICK - log2_t60); the factor 2^-that */
-    int32_t octaves_q16 = (int32_t)(exp2_q31_down(log2_t60 - LOG2_60DB_TICK) >> 15);
-    return exp2_q31_down(octaves_q16);
+    int32_t octaves_q16 = jim_exp2_q31(LOG2_60DB_TICK - log2_t60) >> 15;
+    return jim_exp2_q31(-octaves_q16);
 }
 
 static void hit(drum_state *s, unsigned key, uint8_t velocity)
@@ -219,7 +182,7 @@ static void hit(drum_state *s, unsigned key, uint8_t velocity)
     n->level = (q31)((uint32_t)velocity << 24); /* 127: almost full scale */
     n->env_factor = decay_factor(k[JIM_DRUMSYNTH_DECAY], 0);
     /* T2 over the decay time: T60 = 10 ms x 200^v in samples, 2^log2_t60 */
-    jim_drum_env_start(&n->shape_env, exp2_u32(LOG2_T60_MIN + ((k[JIM_DRUMSYNTH_DECAY] * T60_PER_STEP) >> 11)), TICK);
+    jim_drum_env_start(&n->shape_env, jim_exp2(LOG2_T60_MIN + ((k[JIM_DRUMSYNTH_DECAY] * T60_PER_STEP) >> 11)), TICK);
     n->noise_mix = q15_to_q31(k[JIM_DRUMSYNTH_NOISE]);
     n->has_noise = k[JIM_DRUMSYNTH_NOISE] > 0;
     n->shape_gain = ONE_Q28 + k[JIM_DRUMSYNTH_SHAPE] * 57344; /* 1 + 7 v */
@@ -240,7 +203,7 @@ static int voice_tick(voice *v, const jim_drum_env_shape *shape)
         v->level = q31_mul_q31(v->level, v->choked ? CHOKE_FACTOR : v->env_factor);
     }
     int32_t log2_inc = v->pitch + v->sweep;
-    v->increment = exp2_u32(log2_inc > LOG2_INC_MAX ? LOG2_INC_MAX : log2_inc);
+    v->increment = jim_exp2(log2_inc > LOG2_INC_MAX ? LOG2_INC_MAX : log2_inc);
     if (v->level < END_LEVEL && v->env < END_LEVEL) {
         v->active = 0;
         return 0;
@@ -578,7 +541,7 @@ static JIM_COLD void control_text(char *out, int max, unsigned control, int32_t 
         /* Hz from the note: 440 x 2^((note - 69) / 12), through exp2 of the increment's log2 */
         int32_t note_q16 = control == JIM_DRUMSYNTH_PITCH ? (24 << 16) + v * 168 : (36 << 16) + v * 184;
         /* Hz x 16: log2(440 x 16) = 12.7814, Q16 837639 */
-        uint32_t hz16 = exp2_u32(837639 + (note_q16 - (69 << 16)) / 12);
+        uint32_t hz16 = jim_exp2(837639 + (note_q16 - (69 << 16)) / 12);
         int32_t hz = (int32_t)((hz16 + 8u) >> 4);
         if (hz < 1000) {
             jim_decimal(n, hz);
@@ -596,7 +559,7 @@ static JIM_COLD void control_text(char *out, int max, unsigned control, int32_t 
         break;
     }
     case JIM_DRUMSYNTH_DECAY: { /* 10 ms x 200^v; ms x 16: log2(160) = 7.3219, Q16 479850 */
-        uint32_t ms16 = exp2_u32(479850 + ((v * T60_PER_STEP) >> 11));
+        uint32_t ms16 = jim_exp2(479850 + ((v * T60_PER_STEP) >> 11));
         jim_decimal(n, (int32_t)((ms16 + 8u) >> 4));
         jim_str_copy(out, max, n);
         jim_str_append(out, max, " ms");

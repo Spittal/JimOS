@@ -39,8 +39,10 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/math.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/ring.h"
+#include "jim/dsp/smooth.h"
 #include "jim/gfx.h"
 #include "jim/iso.h"
 #include "jim/path.h"
@@ -121,24 +123,6 @@ typedef struct moon_state {
     uint32_t pace[HEADS];   /* how far a frame, running flat out */
 } moon_state;
 
-/* ---- exp2 (as the delay's) ---- */
-
-static const uint32_t exp2_table[33] = {
-    1073741824, 1097253708, 1121280436, 1145833280, 1170923762, 1196563654, 1222764986, 1249540052, 1276901417,
-    1304861917, 1333434672, 1362633090, 1392470869, 1422962010, 1454120821, 1485961921, 1518500250, 1551751076,
-    1585730000, 1620452965, 1655936265, 1692196547, 1729250827, 1767116489, 1805811301, 1845353420, 1885761398,
-    1927054196, 1969251188, 2012372174, 2056437387, 2101467502, 2147483648u,
-};
-
-static uint32_t exp2_u32(int32_t x)
-{
-    x = x < 0 ? 0 : x > (31 << 16) - 1 ? (31 << 16) - 1 : x;
-    uint32_t f = (uint32_t)x & 0xFFFFu, i = f >> 11, r = f & 2047u;
-    uint32_t v = exp2_table[i] + ((((exp2_table[i + 1u] - exp2_table[i]) >> 5) * r) >> 6);
-    uint32_t octave = (uint32_t)x >> 16;
-    return octave >= 30u ? v << (octave - 30u) : v >> (30u - octave);
-}
-
 /* ---- the controls ---- */
 
 static uint32_t choice(q15 v, uint32_t n)
@@ -176,7 +160,7 @@ static void set_param(moon_state *s, uint8_t index, q15 v)
     v = v < 0 ? 0 : v;
     switch (index) {
     case JIM_MOON_PARAM_TIME: {
-        uint32_t t = exp2_u32(LOG2_TIME_MIN_Q12 + ((v * TIME_PER_STEP) >> 11));
+        uint32_t t = jim_exp2(LOG2_TIME_MIN_Q12 + ((v * TIME_PER_STEP) >> 11));
         t = t < (TIME_MIN_FRAMES << FRAC_BITS) ? TIME_MIN_FRAMES << FRAC_BITS : t;
         t = t < s->time_longest ? t : s->time_longest;
         s->time_target = (t + (1u << (FRAC_BITS - 1))) & ~((1u << FRAC_BITS) - 1u);
@@ -253,33 +237,10 @@ static void handle_event(void *state, const jim_event *event)
 
 /* ---- the sound ---- */
 
-JIM_INLINE uint32_t glide_time(uint32_t time, uint32_t target)
-{
-    int32_t diff = (int32_t)(target - time);
-    int32_t step = diff >> GLIDE_SHIFT;
-    step = step > GLIDE_MOST ? GLIDE_MOST : step < -GLIDE_MOST ? -GLIDE_MOST : step;
-    step = (step == 0 || step == -1) ? diff : step;
-    return time + (uint32_t)step;
-}
-
-/* y += (x - y) a */
-JIM_INLINE q31 lowpass(q31 y, q31 x, q31 a)
-{
-    return q31_add_sat(y, q31_mul_q31(q31_sub_sat(x, y), a));
-}
-
 /* Head k's place at frame i: k T / 3 and the flutter, frames Q12. */
 JIM_INLINE uint32_t place(const int32_t *time, const int32_t *flutter, uint32_t k, uint32_t i)
 {
     return (uint32_t)(q31_mul_q31(time[i], head_ratio[k]) + flutter[i]);
-}
-
-/* A head's sample at frame i of the sub-block, from its burst (read from `first` frames back). */
-JIM_INLINE q31 head_at(const int32_t *read, uint32_t first, uint32_t at, uint32_t i)
-{
-    uint32_t older = first - (at >> FRAC_BITS) + i;
-    q31 fraction = (q31)((at & ((1u << FRAC_BITS) - 1u)) << (31 - FRAC_BITS));
-    return q31_crossfade(read[older + 1u], read[older], fraction);
 }
 
 JIM_INLINE q31 magnitude(q31 x)
@@ -361,7 +322,7 @@ static void run(moon_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
     const uint32_t target = s->time_target;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        t = glide_time(t, target);
+        t = (uint32_t)jim_glide_within((int32_t)t, (int32_t)target, GLIDE_SHIFT, GLIDE_MOST);
         time[i] = (int32_t)t + q31_mul_q31((q31)t, wobble);
         flutter[i] = fl;
         wobble += wobble_step;
@@ -385,10 +346,8 @@ static void run(moon_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
         }
         const uint32_t first = place(time, flutter, k, 0) >> FRAC_BITS;
         const uint32_t last = place(time, flutter, k, n - 1u) >> FRAC_BITS;
-        uint32_t span = n + first - last + 1u;
-        span = span < SPAN_MAX ? span : SPAN_MAX; /* never: the tape moves at most 0.56 of a frame a frame */
         int32_t *from = read + k * SPAN_MAX;
-        jim_ring_get(&s->tape, first + 1u, from, span);
+        jim_ring_span(&s->tape, first, last, from, n, SPAN_MAX); /* never more: the tape moves 0.56 of a frame a frame */
         q31 *alone = k == 0u ? head0 : k == 1u ? head1 : NULL;
         q31 g = r->value, peak = 0;
         const q31 step = r->step, ratio = head_ratio[k];
@@ -396,7 +355,7 @@ static void run(moon_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t at = (uint32_t)(q31_mul_q31(time[i], ratio) + flutter[i]);
             g += step;
-            const q31 h = q31_mul_q31(head_at(from, first, at, i), g);
+            const q31 h = q31_mul_q31(jim_ring_at(from, first, at, i), g);
             const q31 m = magnitude(h);
             peak = m > peak ? m : peak;
             sum[i] = q31_add_sat(sum[i], h);
@@ -419,7 +378,7 @@ static void run(moon_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
         rest += q31_sub_sat(e, rest) >> HIGHPASS_SHIFT; /* the lows, taken out of the loop */
         q31 fb = q31_mul_q31(q31_sub_sat(e, rest), feedback);
         fb = q31_add_sat(fb, fb); /* the feedback is stored halved */
-        low = lowpass(low, q31_add_sat((x_l >> 1) + (x_r >> 1), fb), tone);
+        low = jim_lowpass(low, q31_add_sat((x_l >> 1) + (x_r >> 1), fb), tone);
         q31 g = q31_mul_q31(low, drive);
         g = q31_add_sat(g, g);
         g = q31_add_sat(g, g);

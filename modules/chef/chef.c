@@ -42,6 +42,8 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/level.h"
+#include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
@@ -94,7 +96,8 @@ typedef struct glider {
 
 typedef struct channel_state {
     jim_svf split[3];
-    q31 dc_in, dc_out, tone, fizz; /* the DC blocker's last input and output, the tone's lowpass, the high band's */
+    jim_dc dc;
+    q31 tone, fizz; /* the tone's lowpass, the high band's */
 } channel_state;
 
 typedef struct chef_state {
@@ -151,8 +154,7 @@ static void set_param(chef_state *s, uint8_t index, q15 v)
 /* A glide step: 1/8 of the way, landing exactly on the target. */
 JIM_INLINE void glide(glider *g)
 {
-    q31 step = (g->target - g->value) >> GLIDE_SHIFT;
-    g->value = (step == 0 || step == -1) ? g->target : g->value + step;
+    g->value = jim_glide(g->value, g->target, GLIDE_SHIFT);
 }
 
 /* x times 2^k, saturated. */
@@ -292,27 +294,24 @@ static uint32_t cook_high(const q31 *band, q31 *wet, uint32_t n, q31 gain, q31 b
  * tone open, all wet, the level at unity, so the three are left out (each would change nothing but its last bits). */
 JIM_INLINE void finish_loop(chef_state *s, channel_state *ch, const q31 *in, q31 *out, uint32_t n, int plain)
 {
-    q31 dc_in = ch->dc_in, dc_out = ch->dc_out, lp = ch->tone;
+    jim_dc dc = ch->dc;
+    q31 lp = ch->tone;
     const q31 tone = s->tone.value, mix = s->mix.value, level = s->level.value;
     const q31 *wet = s->wet;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
         q31 x = in != NULL ? in[i] : 0; /* read before out[i] is written: in place is allowed (ADR 0007) */
-        q31 w = wet[i];
-        q31 y = q31_add_sat(q31_sub_sat(w, dc_in), dc_out - (dc_out >> DC_SHIFT));
-        dc_in = w;
-        dc_out = y;
+        q31 y = jim_dc_step(&dc, wet[i], DC_SHIFT);
         if (plain) {
             out[i] = q31_add_sat(y, y);
         } else {
-            lp = q31_add_sat(lp, q31_mul_q31(q31_sub_sat(y, lp), tone));
+            lp = jim_lowpass(lp, y, tone);
             q31 m = q31_crossfade(x, q31_add_sat(lp, lp), mix);
             out[i] = shift_sat(q31_mul_q31(m, level), 1);
         }
     }
-    ch->dc_in = dc_in;
-    ch->dc_out = dc_out;
-    ch->tone = plain ? dc_out : lp; /* plain, the open tone follows exactly */
+    ch->dc = dc;
+    ch->tone = plain ? dc.out : lp; /* plain, the open tone follows exactly */
 }
 
 static void finish(chef_state *s, channel_state *ch, const q31 *in, q31 *out, uint32_t n)
@@ -354,25 +353,6 @@ static void channel(chef_state *s, channel_state *ch, const q31 *in, q31 *out, u
     finish(s, ch, in, out, n);
 }
 
-/* log2(x) in Q8, x > 0: the octave, and the next 8 bits as a straight line between (within 0.09 octave). */
-static int32_t log2_q8(uint32_t x)
-{
-    int32_t octave = 0; /* the top bit's place, by halves (no libgcc: a clz is a call on the Blackfin) */
-    for (int step = 16; step > 0; step >>= 1) {
-        if (x >> (octave + step)) {
-            octave += step;
-        }
-    }
-    uint32_t frac = octave >= 8 ? (x >> (octave - 8)) & 255u : (x << (8 - octave)) & 255u;
-    return octave * 256 + (int32_t)frac;
-}
-
-/* 2^(x / 256) x 256 for x in 0..768, by octaves and a straight line between. */
-static int32_t exp2_q8(int32_t x)
-{
-    return (256 + (x & 255)) << (x >> 8);
-}
-
 /*
  * The picture's heat, once a call. Each band's mean |level| this call, smoothed over about 0.2 s (as gears'), times its
  * gain is what goes into its clipper: in octaves (6 dB) from 5 below where it clips (0) to half past it (256), and
@@ -381,21 +361,17 @@ static int32_t exp2_q8(int32_t x)
  */
 static void follow(chef_state *s, uint32_t frames)
 {
-    const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
     for (unsigned b = 0; b < JIM_CHEF_BANDS; b++) {
-        int32_t mean = (int32_t)(s->level_sum[b] / (2u * frames));
+        jim_level_follow(&s->heard_x[b], (int32_t)(s->level_sum[b] / (2u * frames)), frames);
         s->level_sum[b] = 0;
-        s->heard_x[b] += ((((mean << 8) - s->heard_x[b]) >> 4) * k) >> 12;
-        int32_t heard = s->heard_x[b] >> 8;
         int32_t heat = 0;
-        if (heard > 0 && s->drive[b] > 0) {
+        if (s->heard_x[b] >= 256 && s->drive[b] > 0) {
             /* the clipper's input in octaves against the knee: log2(level) + log2(gain) - log2(196608), Q8; the gain's
              * log2 is (-12 + 42 v) / 6.02 */
-            int32_t octaves = log2_q8((uint32_t)heard) + (-510 + ((s->drive[b] * 1786) >> 15)) - 4502;
+            int32_t octaves = (jim_log2((uint32_t)s->heard_x[b]) >> 8) + (-510 + ((s->drive[b] * 1786) >> 15)) - 6550;
             int32_t x = ((octaves + 5 * 256) * 47) >> 8; /* 0..256 over five and a half octaves */
             x = x < 0 ? 0 : x > 256 ? 256 : x;
-            heat = ((exp2_q8(2 * x) - 256) * 85) >> 8;
-            heat = heat > 256 ? 256 : heat;
+            heat = jim_level_swell(x, 2);
         }
         s->heat[b] = heat;
         s->sizzle[b] += ((uint32_t)heat * frames * 951u) >> 16; /* 2.5 cycles a second at 256 */
@@ -693,8 +669,7 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
         if (v < 33) { /* under -60 dB */
             jim_str_copy(text, (int)max, "-inf");
         } else {
-            /* log2(2 v / 32768) in Q8 is log2_q8(v) - 14 x 256; times 6.02 dB */
-            decibels(text, max, ((log2_q8((uint32_t)v) - 14 * 256) * 1541 + 32768) >> 16);
+            decibels(text, max, (jim_octaves_to_db(jim_log2((uint32_t)v) - (14 << 16)) + 32768) >> 16);
         }
         return v * 1000 / Q15_MAX;
     }

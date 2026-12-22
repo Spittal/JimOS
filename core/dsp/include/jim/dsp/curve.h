@@ -111,8 +111,6 @@ uint32_t jim_curve_line_knob_us(q15 knob);
 uint32_t jim_curve_fall_knob_us(q15 knob);
 /* base_us * 2^(log2_ratio_q16 / 65536 * knob / Q15_MAX): a knob that is exponential in time, shown (within 0.02 %). */
 uint32_t jim_curve_knob_us(uint32_t base_us, uint32_t log2_ratio_q16, q15 knob);
-/* 2^(x / 65536) * 65536 for x < 2^20: a cubic for the fraction, within 0.02 %, the same on every target. */
-uint32_t jim_curve_exp2_q16(uint32_t x);
 /* The knob value v (0..Q15_MAX; below 0 counts as 0) on a 129-point table whose neighbours differ by less than 2^31:
  * t[i] + floor((t[i + 1] - t[i]) * f / 256) at v = i * 256 + f, exact, 32-bit. */
 int32_t jim_curve_knob_interp(const int32_t *table, q15 v);

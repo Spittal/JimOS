@@ -23,6 +23,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/groove.h"
+#include "jim/dsp/noise.h"
 #include "jim/dsp/tick.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -406,8 +407,7 @@ static uint8_t next_index(endless_state *s, int back)
     }
     const uint8_t i = s->pos < s->count ? s->pos : 0u;
     if (s->direction == RANDOM) {
-        s->rng = s->rng * 1664525u + 1013904223u;
-        s->pos = (uint8_t)(((s->rng >> 16) * s->count) >> 16);
+        s->pos = (uint8_t)(((jim_random(&s->rng) >> 16) * s->count) >> 16);
     } else if (s->direction == REVERSE) {
         s->pos = i ? (uint8_t)(i - 1u) : (uint8_t)(s->count - 1u);
     } else {

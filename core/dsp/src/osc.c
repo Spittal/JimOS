@@ -10,15 +10,9 @@ void jim_osc_tune(jim_osc *o, uint32_t increment)
         return;
     }
     o->increment = increment;
-    uint32_t v = increment < 1u << 14 ? 1u << 14 : increment, b = 0; /* b: its highest set bit, by halving */
-    const uint32_t clamped = v;
-    if (v >= 1u << 16) { v >>= 16; b += 16; }
-    if (v >= 1u << 8) { v >>= 8; b += 8; }
-    if (v >= 1u << 4) { v >>= 4; b += 4; }
-    if (v >= 1u << 2) { v >>= 2; b += 2; }
-    if (v >= 1u << 1) { b += 1; }
-    o->shift = b - 14;
-    o->recip = (int32_t)u32_div_u15(1u << 30, clamped >> o->shift);
+    increment = increment < 1u << 14 ? 1u << 14 : increment;
+    o->shift = u32_top_bit(increment) - 14;
+    o->recip = (int32_t)u32_div_u15(1u << 30, increment >> o->shift);
 }
 
 /* How long ago, Q15 of a sample, for a phase (or a distance) under one increment. */

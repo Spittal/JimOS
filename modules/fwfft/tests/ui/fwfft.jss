@@ -57,7 +57,7 @@ expect ui block.shift.enc3 == 8 bins
 expect ui block.shift.enc4.label == hold
 expect ui block.shift.enc4 == off
 turn enc4 30
-expect ui block.shift.enc4 == 89ms           # on average
+expect ui block.shift.enc4 == 87ms           # on average
 wait 500ms
 expect ui block.shift.enc1 == robot           # still the shift layer
 turn enc1 -50
