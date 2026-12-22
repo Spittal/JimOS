@@ -84,15 +84,14 @@ SECTIONS
         *libjim_os.a:store.c.obj(.text .text.*)
         *libjim_os.a:modules.c.obj(.text .text.*) /* ADR 0018: module files (checked, linked, loaded), main loop only */
         *libjim_os.a:modfile.c.obj(.text .text.*)
-        *libjim_os.a:isolate.c.obj(.text .text.*) /* ADR 0019: an isolated module's calls, through the cache as its code */
         *libjim_os.a:log.c.obj(.text .text.*) /* ADR 0020: the log service; from process() rarely, only queued there */
         *libjim_os.a:services.c.obj(.text .text.*) /* ADR 0020: the other services' requests: rare, only queued */
         *libjim_os.a:song.c.obj(.text .text.*) /* E302: the song on the storage: the main loop's */
         *libjim_os.a:privilege.c.obj(.text .text.*)
-        *libjim_op1_isolate_ops.a:*(.text .text.*)
         *libjim_ui.a:*(.text .text.*)
-        *libjim_gfx.a:gfx.c.obj(.text .text.*) /* E170: not path.c and list.c: drawing's hot code runs from L1, the
-                                                 * screen being the priority after audio (the owner); 1.2 ms of Gears' 27 */
+        *libjim_gfx.a:gfx.c.obj(.text .text.*)
+        *libjim_gfx.a:path.c.obj(.text .text.*) /* in L1 (E170) it saved 0.4 ms of a frame; its room there is better
+                                                 * spent on isolate.c's calls, made by every module every chunk */
         *libjim_hal.a:*(.text .text.*)
         *libjim_dsp.a:fft.c.obj(.text .text.*)
         /* E109: optional modules' code, the audio path included, runs from here through the instruction cache at no
