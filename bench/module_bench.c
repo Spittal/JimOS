@@ -11,9 +11,9 @@
  * values (E399: on whole shown steps, as a fresh module gets them), its notes (MIDI, velocity 100: the keyboard's
  * path) and its audio, 128-frame blocks as the unit renders them, with the main loop's ticks between.
  *
- * The cases: its initial values; each parameter at each end (a choice: each of its values) with the rest initial;
- * every parameter at 0, every one at the top; an instrument's chord two octaves down and up; the tape rolling and
- * recording. A line a case:
+ * The cases: its initial values; each parameter at six even steps (a choice: each of its values) with the rest initial;
+ * every parameter at 0, every one at the top, every one where it alone was dearest (E478); an instrument's chord two
+ * octaves down and up; the tape rolling and recording. A line a case:
  *   module bench | CASE | chunk mean M | chunk worst W | cpu/1000 C | budget/1000 B [| meter/1000 U]
  * chunk: its process (notes, modulate) for one 64-frame chunk, from the isolation's own timing. budget/1000: its worst
  * call from the audio path (an event's too) against JIM_ISOLATE_BUDGET_AUDIO, as the unit holds each call to it
@@ -388,7 +388,7 @@ static void say(const char *what, int value)
     }
 }
 
-static uint32_t worst_cpu;
+static uint32_t worst_cpu, last_cpu;
 static const char *worst_what;
 static int worst_value;
 
@@ -420,6 +420,7 @@ static void measure(const char *what, int value, int meter)
         jim_sim_put_u32(jim_os_cpu(at.unit, at.place));
     }
     jim_sim_puts("\n");
+    last_cpu = cpu;
     if (cpu >= worst_cpu) {
         worst_cpu = cpu;
         worst_what = what;
@@ -433,6 +434,7 @@ static void one(const char *what, int value, const int16_t *values, int shift)
     if (place(values) != 0) {
         say(what, value);
         jim_sim_puts(" | refused (the core's log says why)\n");
+        last_cpu = 0;
         return;
     }
     if (at.plays) {
@@ -456,19 +458,22 @@ static unsigned choices(unsigned p)
 
 static void cases(void)
 {
-    int16_t values[JIM_PARAM_COUNT];
+    int16_t values[JIM_PARAM_COUNT], dearest[JIM_PARAM_COUNT];
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-        values[p] = JIM_OS_NO_VALUE;
+        values[p] = dearest[p] = JIM_OS_NO_VALUE;
     }
     one("initial", -1, 0, 0);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         if (!module->params[p].name || (module->endless & (1u << p))) {
             continue;
         }
-        const unsigned n = choices(p) >= 2u ? choices(p) : 2u;
+        const unsigned n = choices(p) >= 2u ? choices(p) : 6u;
+        uint32_t most = 0;
         for (unsigned c = 0; c < n; c++) {
             values[p] = (int16_t)(c * (unsigned)Q15_MAX / (n - 1u));
             one(module->params[p].name, values[p], values, 0);
+            dearest[p] = last_cpu > most ? values[p] : dearest[p];
+            most = last_cpu > most ? last_cpu : most;
         }
         values[p] = JIM_OS_NO_VALUE;
     }
@@ -480,6 +485,7 @@ static void cases(void)
         values[p] = Q15_MAX;
     }
     one("every setting", Q15_MAX, values, 0);
+    one("every setting at its dearest", -1, dearest, 0);
     if (module->kind == JIM_MODULE_SYNTH || module->kind == JIM_MODULE_NOTE) {
         one("two octaves down", -1, 0, -24);
         one("two octaves up", -1, 0, 24);

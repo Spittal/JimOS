@@ -1869,8 +1869,8 @@ privileged, and put where its kind goes: a channel's source, an effect after a s
 to the saw, the master's place, the tape (also recording and rolling), the mixer beside a tape lending eight tracks,
 the clock, the recorder. A utility has no place in the audio path. The core sends the values (on whole shown steps, as
 a fresh module gets them: E399), the notes (a chord of eight, velocity 100) and the audio, in the unit's 128-frame
-blocks. The cases: the initial values, each setting at each end (a choice: each value), every setting at 0, every one
-at the top, and an instrument's chord two octaves down and up. A line a case:
+blocks. The cases: the initial values, each setting at six even steps (a choice: each value), every setting at 0, every
+one at the top, every one where it alone was dearest, and an instrument's chord two octaves down and up. A line a case:
 
 ```
 module bench | grind 32767 | chunk mean 118773 | chunk worst 119136 | cpu/1000 204 | budget/1000 297
