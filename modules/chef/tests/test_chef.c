@@ -12,11 +12,11 @@
 #include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_SIGNAL 0x918aa1f6u
+#define GOLDEN_SIGNAL 0xf9b168c8u
 
 #define MAX_BLOCK 64u
 
-static uint64_t chef_memory[128];
+static uint64_t chef_memory[256];
 
 /* Its own timeline over the signal: each control moved at least once, at frames no block size aligns to. */
 static const jim_event chef_events[] = {
@@ -173,15 +173,21 @@ static void test_no_input_is_silence(void)
     }
 }
 
-/* Every band off: the bands sum back to the input exactly, and only the DC blocker remains (at 440 Hz it shifts the
- * phase by atan(6.9 / 440) = 0.9 degrees: a difference of 1.6% of the peak; within 2.5%). */
+/* The input as late as chef is, 1.794 samples at a low pitch (jim/dsp/twice.h). */
+static q31 late(uint32_t n)
+{
+    return q31_crossfade(in_l[n - 1u], in_l[n - 2u], 1705950000);
+}
+
+/* Every band off: the bands sum back to the input, and only the DC blocker remains (at 440 Hz it shifts the phase by
+ * atan(6.9 / 440) = 0.9 degrees: a difference of 1.6% of the peak; within 2.5%). */
 static void test_clean_when_off(void)
 {
     sine(in_l, in_r, LONG, 69, 20000);
     run_chef(0, 0, 0, 0, Q15_MAX, Q15_MAX);
     int32_t worst = 0;
     for (uint32_t n = SETTLED; n < LONG; n++) {
-        int32_t error = absolute(out_l[n] - in_l[n]);
+        int32_t error = absolute(out_l[n] - late(n));
         worst = error > worst ? error : worst;
     }
     CHECK(worst < q15_to_q31(20000) / 40);
@@ -243,13 +249,13 @@ static void test_no_dc(void)
     CHECK(mean < 66 && mean > -66); /* under 0.2% of full scale */
 }
 
-/* Mix at 0 is the dry signal, whatever the drives (at the level's unity: x 1, within rounding). */
+/* Mix at 0 is the dry signal, whatever the drives (at the level's unity: x 1). */
 static void test_mix_dry(void)
 {
     sine(in_l, in_r, LONG, 57, 20000);
     run_chef(Q15_MAX, Q15_MAX, Q15_MAX, Q15_MAX, Q15_MAX, 0);
     for (uint32_t n = SETTLED; n < LONG; n++) {
-        CHECK(absolute(out_l[n] - in_l[n]) < (1 << 17));
+        CHECK(absolute(out_l[n] - late(n)) < (1 << 18)); /* within 2^-13: the straight line in late() */
     }
 }
 

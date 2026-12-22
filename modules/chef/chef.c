@@ -6,8 +6,7 @@
  *
  *   split   three complementary lowpass splits, Simper's trapezoidal SVF (jim/dsp/svf.h) at Q 0.707:
  *           low = LP200(h), r1 = h - low; mid = LP1k(r1), r2 = r1 - mid; hi-mid = LP4k(r2), high = r2 - hi-mid.
- *           The four bands sum back to h exactly (each split subtracts what it takes), so with every band clean the
- *           wet is the dry, bit for bit but for the DC blocker below: no phase smear, no crossover dip
+ *           The four bands sum back to h exactly (each split subtracts what it takes): no crossover dip
  *   cook    each band b:  c = band x G_b                         G: -12 dB (0) to +30 dB (max), x 2/3 for the knee
  *                         y = clip(c + bias_b) - clip(bias_b)    clip: the cubic soft clip, 1.5 g - 0.5 g^3
  *                         out = y x comp_b
@@ -25,14 +24,15 @@
  *   sum     the four, a DC blocker (6.9 Hz; the lopsided clippers make DC), the tone (a one-pole lowpass), back to full
  *           scale, then x + mix (wet - x), times the level
  *
- * Not oversampled: driven hard, the top bands alias a little, as the drive does.
+ * The two high bands are cooked at twice the rate (jim/dsp/twice.h), where what the clipper makes above 22 kHz can be
+ * taken off; the two low ones, whose harmonics have run out by there, before it. The dry is as late as the wet.
  *
  * Controls glide at a control rate: every 16 frames, counted from the start (so a block boundary changes nothing:
  * the output is the same for any block size), each setting moves 1/8 of the way to its target (a time constant of
  * 128 frames, about 3 ms, as the drive's per-sample glides).
  *
  * The work goes in passes over each 16-frame tick, a channel at a time, each a short loop whose values stay in
- * registers (the reverb's way): the three splits, the four cooks into the wet sum, then the output.
+ * registers (the reverb's way): the three splits, the four cooks into the wet sums, then the output.
  *
  * The picture (docs/drawing.md): each band's level, smoothed over about 0.2 s, times its drive is the heat into its
  * clipper; along decibels it sets how much its pan sizzles (bubbles, steam, sparks on the griddle) and how fast.
@@ -45,6 +45,7 @@
 #include "jim/dsp/level.h"
 #include "jim/dsp/smooth.h"
 #include "jim/dsp/svf.h"
+#include "jim/dsp/twice.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -55,7 +56,8 @@
 #define GAIN_SHIFT 7     /* G is a Q31 factor times 2^7 */
 #define COMP_SHIFT 3     /* comp is a Q31 factor times 2^2, on y at half scale: times 2^3 */
 #define TONE_DARK 8132   /* the tone's coefficient at 0, Q15: a = 0.248, a corner near 2 kHz */
-#define FIZZ_CLOSE 6900  /* the high band's lowpass closes by this much at full drive (Q15 of a = 0.79): to about 11 kHz */
+#define TWICE_SHIFT 2    /* the signal is a quarter of full scale at twice the rate */
+#define FIZZ_CLOSE 15000 /* the high band's lowpass closes by this much at full drive (Q15 of a = 0.54): to about 11 kHz */
 #define STEPS 64u        /* the drive table's steps */
 #define UNITY (1 << 30)  /* the level's unity (it runs to x2) */
 
@@ -98,6 +100,7 @@ typedef struct channel_state {
     jim_svf split[3];
     jim_dc dc;
     q31 tone, fizz; /* the tone's lowpass, the high band's */
+    jim_twice low, high[2], dry; /* the low bands' sum (and all four on the way back), the high ones, the input */
 } channel_state;
 
 typedef struct chef_state {
@@ -110,7 +113,8 @@ typedef struct chef_state {
     q15 drive[JIM_CHEF_BANDS];     /* as set */
     uint32_t tick_pos;             /* frames into the tick */
     channel_state channel[2];
-    q31 rest[TICK], band[TICK], wet[TICK]; /* a tick's passes */
+    q31 rest[TICK], band[TICK], wet[TICK], dry[TICK]; /* a tick's passes */
+    q31 two[2u * TICK], hot[2u * TICK];               /* at twice the rate: the wet sum, a band */
     /* the picture's (main loop reads; process writes) */
     uint32_t level_sum[JIM_CHEF_BANDS]; /* |band| >> 12, this call */
     int32_t heard_x[JIM_CHEF_BANDS];    /* the mean, smoothed over about 0.2 s, 8 bits more */
@@ -228,121 +232,99 @@ static void split(jim_svf *filter, unsigned k, q31 *rest, q31 *band, uint32_t n)
     *filter = f;
 }
 
-/* |x| >> 12, for the picture's level. */
-JIM_INLINE uint32_t level_of(q31 x)
-{
-    return (uint32_t)((x < 0 ? -(x >> 1) : x >> 1) >> 11);
-}
-
-/* One band into the wet sum (first: the sum starts here), clean. */
-static uint32_t clean(const q31 *band, q31 *wet, uint32_t n, int first)
+/* The sum of |x| >> 12, for the picture's level: every 4th frame's, four times. */
+static uint32_t level_of(const q31 *x, uint32_t n)
 {
     uint32_t sum = 0;
-#pragma GCC unroll 1
-    for (uint32_t i = 0; i < n; i++) {
-        sum += level_of(band[i]);
-        wet[i] = first ? band[i] : q31_add_sat(wet[i], band[i]);
+    for (uint32_t i = 0; i < n; i += 4u) {
+        sum += (uint32_t)((x[i] < 0 ? -(x[i] >> 1) : x[i] >> 1) >> 11);
     }
-    return sum;
+    return sum * 4u;
 }
 
-/* One band cooked into the wet sum: gain, the lopsided clip, the level match. */
-JIM_INLINE uint32_t cook(const q31 *band, q31 *wet, uint32_t n, q31 gain, q31 bias, q31 clip_bias, q31 comp, int first)
+/* Band b into a wet sum, both `down` bits under half scale (a constant at each call): clean, or cooked, by the gain, the
+ * lopsided clip and the level match; then its lowpass, if it has one. */
+JIM_INLINE void cook(const chef_state *s, unsigned b, const q31 *band, q31 *wet, uint32_t n, int down, q31 *lowpass)
 {
-    uint32_t sum = 0;
+    const q31 gain = s->gain[b], bias = s->bias[b].value, rest = s->clip_bias[b] >> 1, comp = s->comp[b], fizz = s->fizz;
+    if (s->heat_set[b].value == 0) { /* off and settled */
 #pragma GCC unroll 1
-    for (uint32_t i = 0; i < n; i++) {
-        q31 x = band[i];
-        sum += level_of(x);
-        q31 c = q31_shl_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
-        q31 y = (q31_soft_clip(q31_add_sat(c, bias)) >> 1) - (clip_bias >> 1);
-        q31 out = q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT);
-        wet[i] = first ? out : q31_add_sat(wet[i], out);
+        for (uint32_t i = 0; i < n; i++) {
+            wet[i] = q31_add_sat(wet[i], band[i]);
+        }
+        return;
     }
-    return sum;
-}
-
-/* The high band cooked, then its lowpass. */
-static uint32_t cook_high(const q31 *band, q31 *wet, uint32_t n, q31 gain, q31 bias, q31 clip_bias, q31 comp,
-                          q31 fizz, q31 *lowpass)
-{
-    uint32_t sum = 0;
-    q31 lp = *lowpass;
+    q31 lp = lowpass ? *lowpass : 0;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        q31 x = band[i];
-        sum += level_of(x);
-        q31 c = q31_shl_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
-        q31 y = (q31_soft_clip(q31_add_sat(c, bias)) >> 1) - (clip_bias >> 1);
-        q31 out = q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT);
-        lp = q31_add_sat(lp, q31_mul_q31(q31_sub_sat(out, lp), fizz));
+        const q31 c = q31_shl_sat(q31_mul_q31(band[i], gain), GAIN_SHIFT + down);
+        const q31 y = (q31_soft_clip(q31_add_sat(c, bias)) >> 1) - rest;
+        lp = lowpass ? jim_lowpass(lp, q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT - down), fizz)
+                     : q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT - down);
         wet[i] = q31_add_sat(wet[i], lp);
     }
-    *lowpass = lp;
-    return sum;
+    if (lowpass) {
+        *lowpass = lp;
+    }
 }
 
-/* The wet sum out: the DC blocker, the tone, full scale, the mix and the level. `plain` (a constant at each call): the
- * tone open, all wet, the level at unity, so the three are left out (each would change nothing but its last bits). */
-JIM_INLINE void finish_loop(chef_state *s, channel_state *ch, const q31 *in, q31 *out, uint32_t n, int plain)
+/* The wet sum out, from a quarter of full scale: the DC blocker, the tone, the mix with the dry (at half) and the level.
+ * `plain` (a constant at each call): the tone open, all wet, the level at unity, so the three are left out (each would
+ * change nothing but its last bits). */
+JIM_INLINE void finish_loop(chef_state *s, channel_state *ch, q31 *out, uint32_t n, int plain)
 {
     jim_dc dc = ch->dc;
     q31 lp = ch->tone;
     const q31 tone = s->tone.value, mix = s->mix.value, level = s->level.value;
-    const q31 *wet = s->wet;
+    const q31 *wet = s->wet, *dry = s->dry;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
-        q31 x = in != NULL ? in[i] : 0; /* read before out[i] is written: in place is allowed (ADR 0007) */
-        q31 y = jim_dc_step(&dc, wet[i], DC_SHIFT);
+        const q31 y = jim_dc_step(&dc, wet[i], DC_SHIFT);
         if (plain) {
-            out[i] = q31_add_sat(y, y);
+            out[i] = q31_shl_sat(y, 2);
         } else {
             lp = jim_lowpass(lp, y, tone);
-            q31 m = q31_crossfade(x, q31_add_sat(lp, lp), mix);
-            out[i] = q31_shl_sat(q31_mul_q31(m, level), 1);
+            out[i] = q31_shl_sat(q31_mul_q31(q31_crossfade(dry[i], q31_add_sat(lp, lp), mix), level), 2);
         }
     }
     ch->dc = dc;
     ch->tone = plain ? dc.out : lp; /* plain, the open tone follows exactly */
 }
 
-static void finish(chef_state *s, channel_state *ch, const q31 *in, q31 *out, uint32_t n)
-{
-    if (s->tone.value == Q31_MAX && s->mix.value == Q31_MAX && s->level.value == UNITY) {
-        finish_loop(s, ch, in, out, n, 1);
-    } else {
-        finish_loop(s, ch, in, out, n, 0);
-    }
-}
-
 /* One channel through n frames of the tick. */
 static void channel(chef_state *s, channel_state *ch, const q31 *in, q31 *out, uint32_t n)
 {
-    q31 *rest = s->rest, *band = s->band, *wet = s->wet;
+    q31 *rest = s->rest, *band = s->band, *wet = s->wet, *two = s->two, *hot = s->hot;
+    const int plain = s->tone.value == Q31_MAX && s->mix.value == Q31_MAX && s->level.value == UNITY;
 #pragma GCC unroll 1
     for (uint32_t i = 0; i < n; i++) {
         rest[i] = in != NULL ? in[i] >> 1 : 0;
+        wet[i] = 0;
+        s->dry[i] = 2 * rest[i];
     }
-    for (unsigned b = 0; b < JIM_CHEF_BANDS; b++) {
-        if (b < 3u) {
-            split(&ch->split[b], b, rest, band, n);
-        }
-        const q31 *from = b < 3u ? band : rest; /* the high band is what the splits leave */
-        const int bypass = s->heat_set[b].value == 0; /* off and settled */
-        uint32_t sum;
-        if (bypass) {
-            sum = clean(from, wet, n, b == 0u);
-        } else if (b == 0u) {
-            sum = cook(from, wet, n, s->gain[b], s->bias[b].value, s->clip_bias[b], s->comp[b], 1);
-        } else if (b < 3u) {
-            sum = cook(from, wet, n, s->gain[b], s->bias[b].value, s->clip_bias[b], s->comp[b], 0);
-        } else {
-            sum = cook_high(from, wet, n, s->gain[b], s->bias[b].value, s->clip_bias[b], s->comp[b],
-                            s->fizz, &ch->fizz);
-        }
-        s->level_sum[b] += sum;
+    if (!plain) {
+        jim_twice_up(&ch->dry, s->dry, hot, n);
+        jim_twice_dry(&ch->dry, hot, s->dry, n);
     }
-    finish(s, ch, in, out, n);
+    for (unsigned b = 0; b < 2u; b++) {
+        split(&ch->split[b], b, rest, band, n);
+        s->level_sum[b] += level_of(band, n);
+        cook(s, b, band, wet, n, 0, 0);
+    }
+    jim_twice_up(&ch->low, wet, two, n);
+    split(&ch->split[2], 2, rest, band, n);
+    s->level_sum[2] += level_of(band, n);
+    jim_twice_up(&ch->high[0], band, hot, n);
+    cook(s, 2, hot, two, 2u * n, TWICE_SHIFT, 0);
+    s->level_sum[3] += level_of(rest, n); /* the high band is what the splits leave */
+    jim_twice_up(&ch->high[1], rest, hot, n);
+    cook(s, 3, hot, two, 2u * n, TWICE_SHIFT, &ch->fizz);
+    jim_twice_down(&ch->low, two, wet, n);
+    if (plain) {
+        finish_loop(s, ch, out, n, 1);
+    } else {
+        finish_loop(s, ch, out, n, 0);
+    }
 }
 
 /*
