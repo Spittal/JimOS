@@ -1,32 +1,27 @@
 /*
- * Drive: the first effect module (M4.3).
+ * Drive: a soft clipper with a tone, a mix and a level. It is the example a new developer copies for an effect. Per
+ * channel:
  *
- * Simple on purpose: it is the example a new developer copies for an effect, and it proves one ABI serves a synth's
- * effect slot and the master rack. Per channel, per sample:
- *
- *   x      the input (silence if the slot has none)
- *   g      x * gain * 2/3, saturated to [-1, 1)
+ *   two    the input at twice the rate                   jim/dsp/twice.h: what the clipper makes above 22 kHz doesn't
+ *                                                        come back down as wrong notes
+ *   g      two * gain * 2/3, saturated to [-1, 1)
  *   s      soft clip: g + (g - g^3) / 2                  1.5g - 0.5g^3: slope 1.5 at 0, flat at +-1, odd
  *          so a quiet signal is gained by exactly `gain` (1x..64x), and the output reaches full scale (and stays
- *          there) once x * gain reaches 1.5
+ *          there) once two * gain reaches 1.5; then back to the plain rate
  *   d      DC blocker: a one-pole highpass at 6.9 Hz     odd as the clipper is, a lopsided wave (a pulse, a saw
  *                                                        mid-filter) clips more on one side: DC up to -29 dB
  *   w      tone: a one-pole lowpass on d                 about 1 kHz (tone 0) to no filtering (tone max)
- *   out    (x * (1 - mix) + w * mix) * level
- *
- * The clipper runs at the base rate, not oversampled: at high drive it aliases. That is the price of "simple"
- * (227 cycles a stereo frame, 2.5% of the audio budget: the effect benchmark then, a simulator estimate; now `jimos module bench drive`); an oversampled
- * shaper is a later module, not this one.
+ *   out    (x * (1 - mix) + w * mix) * level             x as late as w is (jim_twice_dry), so a half mix is clean too
  *
  * Every parameter glides to its new value with a one-pole smoother per sample (time constant 128 samples, about
  * 3 ms), so turning an encoder doesn't click or zipper, and the output is the same whatever the host's block size.
  *
- * Fixed point (jim/dsp/fixed.h): signal and the smoothed parameters in Q31, every product q31_mul_q31 (three 16x16
- * multiplies on the Blackfin; q31_mul_q15 has no fast path and costs two 32-bit multiplies), but for the clipper's
- * cube. The clipper is q31_soft_clip and the mix q31_crossfade. No 64-bit arithmetic, no floating point.
+ * Fixed point (jim/dsp/fixed.h): signal and the smoothed parameters in Q31, every product q31_mul_q31 but for the
+ * clipper's cube. The clipper is q31_soft_clip and the mix q31_crossfade.
  */
 #include "jim/engines/drive.h"
 #include "jim/dsp/smooth.h"
+#include "jim/dsp/twice.h"
 
 #include <stddef.h>
 
@@ -35,13 +30,15 @@
 #define GAIN_SHIFT 6
 #define GAIN_UNITY 341 /* 2^15 / 2^6 * 2/3, rounded: 0.999x */
 #define GAIN_TOP 21845 /* 64x that: 63.99x, +36 dB */
-#define GAIN_HIGH (Q31_MAX >> GAIN_SHIFT) /* largest value whose shift fits */
-#define GAIN_LOW (-GAIN_HIGH - 1)         /* shifts to exactly Q31_MIN */
+#define TWICE_SHIFT 2 /* the signal is a quarter of full scale at twice the rate */
+#define GAIN_HIGH (Q31_MAX >> (GAIN_SHIFT + TWICE_SHIFT)) /* largest value whose shift fits */
+#define GAIN_LOW (-GAIN_HIGH - 1)                         /* shifts to exactly Q31_MIN */
 
 /* Tone: the lowpass coefficient, from TONE_DARK (a = 0.13, a cutoff near 1 kHz at 44.1 kHz) to Q15_MAX (open). */
 #define TONE_DARK 4260
 
 #define SMOOTH_SHIFT 7 /* parameter glide: 1/128 of the way each sample */
+#define SUB 32u        /* frames a pass */
 #define DC_SHIFT 10    /* DC blocker pole 1 - 2^-10: a corner at 44100 / (2 pi 1024) = 6.9 Hz */
 
 typedef struct smoothed {
@@ -57,9 +54,10 @@ typedef struct drive_state {
     smoothed mix;   /* 0..Q15_MAX */
     smoothed level; /* 0..Q15_MAX */
     struct filters {
+        jim_twice twice;
         jim_dc dc;
         q31 lowpass; /* the tone's: both at half scale */
-    } filters[2];                   /* left, right */
+    } filters[2];    /* left, right */
 } drive_state;
 
 /* A parameter's 0..1 value squared (or cubed): a gentle start, most of the range near the top. */
@@ -112,31 +110,13 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* Gain, then the soft clipper. */
+/* Gain, then the soft clipper: a quarter of full scale in and out. */
 JIM_INLINE q31 shape(q31 x, q31 gain)
 {
     q31 g = q31_mul_q31(x, gain);
     g = g > GAIN_HIGH ? GAIN_HIGH : g;
     g = g < GAIN_LOW ? GAIN_LOW : g;
-    g = (q31)((uint32_t)g << GAIN_SHIFT);
-    return q31_soft_clip(g); /* fixed.h: the cube in Q15, one multiply instruction each on the Blackfin */
-}
-
-/*
- * The DC blocker, y = x - x' + y' (1 - 2^-10), on s/2; y can briefly pass 0.5 (a full-scale step), and saturates at
- * 1 only for steps the clipper can't make. Then the tone: the lowpass moves a fraction `tone` of the way to y, and
- * stays between its old value and y. Returns full scale, saturated.
- */
-JIM_INLINE q31 filter(filters *f, q31 s, q31 tone)
-{
-    f->lowpass = jim_lowpass(f->lowpass, jim_dc_step(&f->dc, s >> 1, DC_SHIFT), tone);
-    return q31_add_sat(f->lowpass, f->lowpass);
-}
-
-/* dry + mix (wet - dry), then the level. */
-JIM_INLINE q31 mix_level(q31 dry, q31 wet, q31 mix, q31 level)
-{
-    return q31_mul_q31(q31_crossfade(dry, wet, mix), level);
+    return q31_soft_clip((q31)((uint32_t)g << (GAIN_SHIFT + TWICE_SHIFT))) >> TWICE_SHIFT;
 }
 
 /* The four settings, gliding. */
@@ -144,40 +124,50 @@ typedef struct settings {
     q31 gain, tone, mix, level;
 } settings;
 
-JIM_INLINE settings glide_all(settings now, const drive_state *s)
-{
-    return (settings){ jim_glide(now.gain, s->gain.target, SMOOTH_SHIFT), jim_glide(now.tone, s->tone.target, SMOOTH_SHIFT),
-                       jim_glide(now.mix, s->mix.target, SMOOTH_SHIFT), jim_glide(now.level, s->level.target, SMOOTH_SHIFT) };
-}
-
 /*
- * One channel through the block. Each channel replays the same glides from the same start, so both see identical
- * settings with half the values live at once (one pass for both channels spilled the Blackfin's eight data
- * registers on most lines). Returns where the glides ended.
+ * n <= SUB frames of one channel, `now` the settings before them; returns them after. Each channel replays the same
+ * glides from the same start, so both see identical settings. in and out may be the same (ADR 0007).
  */
-static settings channel(const drive_state *s, filters *state, const q31 *in, q31 *out, uint32_t frames)
+static settings channel(const drive_state *s, filters *f, settings now, const q31 *in, q31 *out, uint32_t n)
 {
-    settings now = { s->gain.value, s->tone.value, s->mix.value, s->level.value };
-    filters f = *state;
-    for (uint32_t n = 0; n < frames; n++) {
-        q31 x = in != NULL ? in[n] : 0; /* read before out[n] is written: in place is allowed (ADR 0007) */
-        now = glide_all(now, s);
-        out[n] = mix_level(x, filter(&f, shape(x, now.gain), now.tone), now.mix, now.level);
+    q31 two[2 * SUB], dry[SUB], wet[SUB];
+    jim_twice_up(&f->twice, in, two, n);
+    jim_twice_dry(&f->twice, two, dry, n);
+    for (uint32_t i = 0; i < n; i++) {
+        now.gain = jim_glide(now.gain, s->gain.target, SMOOTH_SHIFT);
+        two[2 * i] = shape(two[2 * i], now.gain);
+        two[2 * i + 1] = shape(two[2 * i + 1], now.gain);
     }
-    *state = f;
+    jim_twice_down(&f->twice, two, wet, n);
+    jim_dc_block(&f->dc, wet, n, DC_SHIFT);
+    q31 lowpass = f->lowpass;
+    for (uint32_t i = 0; i < n; i++) { /* at half scale until the level: a clipped wave overshoots its clip */
+        now.tone = jim_glide(now.tone, s->tone.target, SMOOTH_SHIFT);
+        now.mix = jim_glide(now.mix, s->mix.target, SMOOTH_SHIFT);
+        now.level = jim_glide(now.level, s->level.target, SMOOTH_SHIFT);
+        lowpass = jim_lowpass(lowpass, wet[i], now.tone);
+        const q31 half = q31_mul_q31(q31_crossfade(dry[i], lowpass, now.mix), now.level);
+        out[i] = q31_add_sat(half, half);
+    }
+    f->lowpass = lowpass;
     return now;
 }
 
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                     uint32_t frames)
 {
+    static const q31 silence[SUB]; /* the slot has no input */
     drive_state *s = state;
-    channel(s, &s->filters[0], in_left, out_left, frames);
-    settings end = channel(s, &s->filters[1], in_right, out_right, frames);
-    s->gain.value = end.gain;
-    s->tone.value = end.tone;
-    s->mix.value = end.mix;
-    s->level.value = end.level;
+    for (uint32_t at = 0; at < frames; at += SUB) {
+        const uint32_t n = frames - at < SUB ? frames - at : SUB;
+        const settings now = { s->gain.value, s->tone.value, s->mix.value, s->level.value };
+        channel(s, &s->filters[0], now, in_left ? in_left + at : silence, out_left + at, n);
+        const settings end = channel(s, &s->filters[1], now, in_right ? in_right + at : silence, out_right + at, n);
+        s->gain.value = end.gain;
+        s->tone.value = end.tone;
+        s->mix.value = end.mix;
+        s->level.value = end.level;
+    }
 }
 
 const jim_module jim_engine_drive = {

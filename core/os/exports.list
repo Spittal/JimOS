@@ -29,6 +29,11 @@ jim_log2
 
 [jim/dsp/level.h] how loud a sound is, for a picture (inline)
 
+[jim/dsp/twice.h] distortion at twice the sample rate, so what it makes doesn't alias
+jim_twice_down
+jim_twice_dry
+jim_twice_up
+
 [jim/dsp/osc_sine.h] the sine oscillator: a phase accumulator and a table, a note's phase increment
 jim_note_to_increment
 jim_sine_table

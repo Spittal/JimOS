@@ -200,6 +200,7 @@ jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 
 
 # FM against the ideal spectrum, in doubles
 jim_make_test(test_fm test_fm.c jim_dsp 1 "" HOST_ONLY)
+jim_make_test(test_twice test_twice.c jim_dsp 1 "" HOST_ONLY)
 
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
 if(JIM_TARGET STREQUAL "host")

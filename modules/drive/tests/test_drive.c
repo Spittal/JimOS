@@ -12,7 +12,7 @@
 #include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_SIGNAL 0x4cdbfb3au
+#define GOLDEN_SIGNAL 0x55a4f13cu
 
 #define MAX_BLOCK 64u
 
@@ -214,7 +214,8 @@ static void test_in_place(void)
     }
 }
 
-/* Never louder than the level, however hard it is driven: a full-scale input at 64x. */
+/* However hard it is driven, as loud as the level: a full-scale input at 64x. A band-limited square overshoots its
+ * flats by 9% of the jump, 18% of the level, and the half-band's phase adds some: 24% measured. */
 static void test_bounded_by_level(void)
 {
     sine(in_l, in_r, LONG, 45, Q15_MAX);
@@ -225,7 +226,7 @@ static void test_bounded_by_level(void)
         int32_t a = absolute(out_l[n]);
         peak = a > peak ? a : peak;
     }
-    CHECK(peak <= q15_to_q31(level) + 2);
+    CHECK(peak < q15_to_q31(level) + q15_to_q31(level) / 4);
     CHECK(peak > q15_to_q31(level) - q15_to_q31(level) / 50); /* and it does reach it (within 2%) */
 }
 
@@ -244,6 +245,12 @@ static void test_drive_adds_gain(void)
     CHECK(full < clean * 48); /* the clipper flattens the top */
 }
 
+/* The input as late as the drive is, 1.794 samples at a low pitch (jim/dsp/twice.h). */
+static q31 late(uint32_t n)
+{
+    return q31_crossfade(in_l[n - 1u], in_l[n - 2u], 1705950000);
+}
+
 /* At drive 0, a quiet input passes nearly unchanged: the clipper is linear near zero. The DC blocker shifts 220 Hz
  * by atan(6.9 / 220) = 1.8 degrees, a difference of 3.1% of the peak: within 4%, once settled. */
 static void test_clean_at_zero_drive(void)
@@ -252,7 +259,7 @@ static void test_clean_at_zero_drive(void)
     run_drive(0, Q15_MAX, Q15_MAX, Q15_MAX);
     int32_t worst = 0;
     for (uint32_t n = SETTLED; n < LONG; n++) {
-        int32_t error = absolute(out_l[n] - in_l[n]);
+        int32_t error = absolute(out_l[n] - late(n));
         worst = error > worst ? error : worst;
     }
     CHECK(worst < q15_to_q31(1000) / 25);
@@ -264,7 +271,7 @@ static void test_mix_dry(void)
     sine(in_l, in_r, LONG, 57, 20000);
     run_drive(Q15_MAX, 0, 0, Q15_MAX);
     for (uint32_t n = SETTLED; n < LONG; n++) {
-        CHECK(absolute(out_l[n] - in_l[n]) < (1 << 17)); /* within 2^-14: the glide's last few LSBs and rounding */
+        CHECK(absolute(out_l[n] - late(n)) < (1 << 18)); /* within 2^-13: the straight line in late() */
     }
 }
 
