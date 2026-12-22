@@ -8,7 +8,7 @@ usage:
 
 Each routine declares itself in a comment the checker reads:
 
-  @jim-asm symbol=jim_fft_stage_half_bfin stack=28 reference=jim_fft_stage_half_portable test=tests/test_fft.c
+  @jim-asm symbol=jim_name_bfin stack=28 reference=jim_name_portable test=tests/test_name.c
 
 and keeps these rules (the checker names each by its number):
 

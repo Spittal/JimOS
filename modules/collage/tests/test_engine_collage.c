@@ -8,8 +8,8 @@
 /* E399: changed on purpose: an oscillator's sample is 16 bits and its pans 16 x 16 products (0xf375f2a2 and
  * 0xcced6a5e before). Rendered both ways and subtracted, seven settings: the difference is 1 to 2 steps of a 16-bit
  * file, 94 to 98 dB under full scale; levels, peaks and brightness the same (tools/audio_stats.py). */
-#define GOLDEN_CHORDS 0xa44727eau
-#define GOLDEN_TALK 0x598ae5ddu
+#define GOLDEN_CHORDS 0x2fa09438u
+#define GOLDEN_TALK 0xc071d124u
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];

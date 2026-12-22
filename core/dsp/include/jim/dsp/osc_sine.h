@@ -27,6 +27,18 @@ extern const q15 jim_sine_table[JIM_SINE_TABLE_SIZE];
 #define JIM_SINE_INDEX_SHIFT (32 - JIM_SINE_TABLE_BITS)
 #define JIM_SINE_FRACTION_SHIFT (JIM_SINE_INDEX_SHIFT - JIM_SINE_FRACTION_BITS)
 
+/* slope * fraction, 16 bits signed by 16 unsigned: one instruction on Blackfin (a 32-bit multiply takes three). */
+static inline int32_t jim_sine_between(int32_t slope, int32_t fraction)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    int32_t product;
+    __asm__("%0 = %1.L * %2.L (M, IS);" : "=W"(product) : "d"(slope), "d"(fraction));
+    return product;
+#else
+    return slope * fraction;
+#endif
+}
+
 /* sin(2*pi*phase/2^32) in Q31. */
 static inline q31 jim_sine_at(jim_phase phase)
 {
@@ -35,7 +47,7 @@ static inline q31 jim_sine_at(jim_phase phase)
     int32_t a = jim_sine_table[index];
     int32_t b = jim_sine_table[index + 1];
     /* |b - a| <= 403 for this table, so the product fits 32 bits. */
-    return (q31)(a * 65536 + (b - a) * fraction);
+    return (q31)(a * 65536 + jim_sine_between(b - a, fraction));
 }
 
 /*
@@ -52,7 +64,7 @@ static inline q15 jim_sine_q15_at(jim_phase phase)
     int32_t fraction = (int32_t)((phase >> JIM_SINE_FRACTION_SHIFT) & 0xFFFFu);
     int32_t a = jim_sine_table[index];
     int32_t b = jim_sine_table[index + 1];
-    return (q15)(a + (((b - a) * fraction + 0x8000) >> 16));
+    return (q15)(a + ((jim_sine_between(b - a, fraction) + 0x8000) >> 16));
 }
 
 /* Phase increment per sample for a MIDI note at 44.1 kHz (A4 = 440 Hz). */

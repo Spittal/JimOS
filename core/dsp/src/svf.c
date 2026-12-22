@@ -22,9 +22,9 @@ jim_svf_coefs jim_svf_design(int32_t pitch, q31 damping)
 
     /* 1 + g (g + k): Q28 x Q28 through q31_mul_q31 is Q25. */
     q31 denominator = (1 << 25) + q31_mul_q31(g, g + damping);
-    int32_t denominator_q12 = denominator >> 13; /* >= 4096 */
+    int32_t denominator_q12 = denominator >> 13; /* 4096 to about 24000 */
     jim_svf_coefs c;
-    c.a1 = (q31)((uint32_t)(0x7FFFFFFF / denominator_q12) << 12);
+    c.a1 = (q31)(u32_div_u15(0x7FFFFFFFu, (uint32_t)denominator_q12) << 12);
     c.a2 = (q31)((uint32_t)q31_mul_q31(g, c.a1) << 3);  /* Q28 -> Q31 */
     c.a3 = (q31)((uint32_t)q31_mul_q31(g, c.a2) << 3);
     return c;

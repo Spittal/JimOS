@@ -4,7 +4,7 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN 0x0574475au
+#define GOLDEN 0xea35bd8cu
 #define MAX_BLOCK 64u
 
 static uint64_t state[2048];

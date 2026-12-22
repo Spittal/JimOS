@@ -8,8 +8,8 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x622e66d1u
-#define GOLDEN_LOFI 0x3679128du
+#define GOLDEN_CHORDS 0x1d862e59u
+#define GOLDEN_LOFI 0xf8317b15u
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];

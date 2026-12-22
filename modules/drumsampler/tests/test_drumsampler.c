@@ -15,7 +15,7 @@
 #include "support/module_checks.h"
 #include "support/test.h"
 
-#define GOLDEN 0x682d0fa9u
+#define GOLDEN 0x4b59fd0du
 #define NOTE(k) ((uint8_t)(JIM_DRUMSAMPLER_NOTE_BASE + (k)))
 
 static uint64_t state[256];

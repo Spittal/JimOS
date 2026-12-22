@@ -143,8 +143,8 @@ Measured on an OP-1 (E11, M1.6), same instructions, data in L1, warm cache:
 Practical consequence: simulator figures are trustworthy for compiled code
 kept in L1. Every hand-written assembly kernel needs a device measurement,
 because stalls are invisible here: run it on the unit in a real workload and read the unit's own report with
-`jimos perf capture` (E373). Today's one kernel is the FFT's stages
-(`core/dsp/src/bfin/fft_pass.S`).
+`jimos perf capture` (E373). The core's DSP has none today: C on `jim/dsp/fixed.h`'s operations, whose inline
+instructions the compiler schedules, came out as fast as the FFT's hand-written stages (E468).
 
 Hand-written assembly also keeps rules that a script checks (`tools/check_asm.py`, in `jimos check` and
 `jimos module build`; issue #118). Each routine declares itself in a comment

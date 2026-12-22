@@ -240,6 +240,20 @@ static void test_q31_to_q15(void)
     CHECK_EQ_I(q31_to_q15(q15_to_q31(-1234)), -1234);
 }
 
+/* Every divisor's quotients at the ends of its range and about a step; the library's division is the reference. */
+static void test_div(void)
+{
+    uint32_t seed = 5;
+    for (uint32_t d = 1; d < 32768u; d += d < 4096u ? 13u : 1u) {
+        const uint32_t top = d >= 4096u ? 0xFFFFFFFFu : (d << 20) - 1u, any = lcg(&seed) % top;
+        const uint32_t n[] = { 0, d - 1u, d, top, any, any - any % d, 0x7FFFFFFFu < top ? 0x7FFFFFFFu : top,
+                               0x40000000u < top ? 0x40000000u : top };
+        for (unsigned i = 0; i < sizeof n / sizeof n[0]; i++) {
+            SWEEP_CHECK(u32_div_u15(n[i], d) == n[i] / d, 1);
+        }
+    }
+}
+
 int main(void)
 {
     test_print("test_fixed\n");
@@ -252,5 +266,6 @@ int main(void)
     RUN(test_fast_paths_match);
     RUN(test_soft_clip);
     RUN(test_crossfade);
+    RUN(test_div);
     return test_summary();
 }

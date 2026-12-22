@@ -129,9 +129,8 @@ static inline q31 q31_sub_sat_portable(q31 a, q31 b)
  * a * b in Q31, from three 16x16 partial products. Not the exact product:
  * with a = ah*2^16 + al and b = bh*2^16 + bl (ah, bh signed; al, bl
  * unsigned), it is defined as
- *     2*(ah*bh) + ((ah*bl) >> 15) + ((al*bh) >> 15)        (mod 2^32)
- * which drops al*bl (worth less than 2 LSB) and floors the two cross terms
- * separately (less than 1 LSB each), so it is 0 to 3 LSB below
+ *     2*(ah*bh) + ((ah*bl + al*bh) >> 15)        (saturated)
+ * which drops al*bl (worth less than 2 LSB), so it is 0 to 2 LSB below
  * floor(a*b / 2^31); tests/test_fixed.c checks the bound against a 64-bit
  * product. Saturated: only Q31_MIN * Q31_MIN overflows, and that is
  * the only input whose sum wraps to Q31_MIN, so the comparison fixes it.
@@ -141,8 +140,9 @@ static inline q31 q31_mul_q31_portable(q31 a, q31 b)
 {
     int32_t ah = a >> 16, bh = b >> 16;
     int32_t al = (int32_t)((uint32_t)a & 0xFFFFu), bl = (int32_t)((uint32_t)b & 0xFFFFu);
-    uint32_t sum = (uint32_t)(ah * bh) * 2u + (uint32_t)((ah * bl) >> 15) + (uint32_t)((al * bh) >> 15);
-    return (q31)(sum - (uint32_t)(sum == 0x80000000u));
+    const int32_t x = ah * bl, y = al * bh;
+    const int32_t cross = (x >> 15) + (y >> 15) + (((x & 0x7FFF) + (y & 0x7FFF)) >> 15); /* floor((x + y) / 2^15) */
+    return q31_add_sat_portable(ah * bh, ah * bh + cross);
 }
 
 /*
@@ -191,6 +191,11 @@ static inline q31 q31_crossfade_portable(q31 a, q31 b, q31 mix)
 
 /* ---- What DSP code calls. ---- */
 
+#if JIM_DSP_BFIN_FAST_PATHS
+/* The two results of a dual multiply: an even data register and the odd one after it. */
+#define JIM_PAIR(even, odd) "=&q0,&q2,&q4,&q6"(even), "=&q1,&q3,&q5,&q7"(odd)
+#endif
+
 static inline q31 q31_add_sat(q31 a, q31 b)
 {
 #if JIM_DSP_BFIN_FAST_PATHS
@@ -212,28 +217,10 @@ static inline q31 q31_sub_sat(q31 a, q31 b)
 static inline q31 q31_mul_q31(q31 a, q31 b)
 {
 #if JIM_DSP_BFIN_FAST_PATHS
-    /*
-     * The three partial products as 16x16 multiplies: ah*bh signed (IS), and
-     * the cross terms in mixed mode (M, IS: first operand signed, second
-     * unsigned), which only MAC1 does, so their destinations are odd
-     * registers (constraint W). The sum is the portable definition's.
-     */
-    int32_t hh, hl, lh;
-    __asm__("%0 = %3.H * %4.H (IS);\n\t"
-            "%1 = %3.H * %4.L (M, IS);\n\t"
-            "%2 = %4.H * %3.L (M, IS);"
-            : "=&d"(hh), "=&W"(hl), "=&W"(lh)
-            : "d"(a), "d"(b));
-    /*
-     * hh + (hh + t) with saturating adds equals the portable sum: hh + t
-     * cannot overflow (|hh| <= 2^30, |t| < 2^17); the outer add saturates
-     * only for Q31_MIN * Q31_MIN (hh = 2^30, t = 0), the portable overflow
-     * case; with hh = 2^30 and t < 0 it lands on Q31_MAX or below unsaturated;
-     * and no input's true result is -2^31. No 0x80000000 constant, compare
-     * or doubling: 8 instructions.
-     */
-    int32_t t = (hl >> 15) + (lh >> 15);
-    return __builtin_bfin_add_fr1x32(hh, __builtin_bfin_add_fr1x32(hh, t));
+    q31 product;
+    __asm__("A1 = %1.H * %2.L (M), A0 = %1.H * %2.H;\n\tA1 += %2.H * %1.L (M);\n\tA1 = A1 >>> 15;\n\t%0 = (A0 += A1);"
+            : "=d"(product) : "d"(a), "d"(b) : "A0", "A1");
+    return product;
 #else
     return q31_mul_q31_portable(a, b);
 #endif
@@ -250,7 +237,21 @@ static inline q31 q15_mul_q31(q15 a, q15 b)
 
 static inline q31 q31_mul_q15(q31 a, q15 b)
 {
-    return q31_mul_q15_portable(a, b); /* no single-instruction equivalent */
+#if JIM_DSP_BFIN_FAST_PATHS
+    int32_t hh, t;
+    /* t = b*lo rounded: (((b*lo >> 14) + 1) >> 1); then hi*b + (hi*b + t), saturating as q31_mul_q31 does. */
+    __asm__("%1 = %3.L * %2.L (M, IS), %0 = %3.L * %2.H (IS);\n\t"
+            "%1 >>>= 14;\n\t"
+            "%1 += 1;\n\t"
+            "%1 >>>= 1;\n\t"
+            "%1 = %0 + %1;\n\t"
+            "%0 = %0 + %1 (S);"
+            : JIM_PAIR(hh, t)
+            : "d,d,d,d"(a), "d,d,d,d"(b));
+    return hh;
+#else
+    return q31_mul_q15_portable(a, b);
+#endif
 }
 
 static inline q15 q31_to_q15(q31 a)
@@ -261,6 +262,63 @@ static inline q15 q31_to_q15(q31 a)
 static inline q31 q15_to_q31(q15 a)
 {
     return (q31)a * 65536;
+}
+
+/*
+ * n / d for 0 < d < 2^15 and n < 2^20 d: a quotient of up to 20 bits, for a 1 / x at control rate. On Blackfin two runs
+ * of the divide primitive (PRM rev 2.2 p15-19; as udiv16 in core/gfx/src/path.c), the second on the first's remainder:
+ * about 45 cycles, against the library division's 186 (the unit).
+ */
+static inline uint32_t u32_div_u15(uint32_t n, uint32_t d)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+#define JIM_DIVQ4 "DIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\t"
+#define JIM_DIV16(r, d) \
+    __asm__("DIVS (%0, %1);\n\t" JIM_DIVQ4 JIM_DIVQ4 JIM_DIVQ4 JIM_DIVQ4 "%0 = %0.L (Z);" : "+d"(r) : "d"(d))
+    uint32_t high = n >> 4, low;
+    JIM_DIV16(high, d);
+    low = n - ((high * d) << 4); /* the remainder: under 16 d */
+    JIM_DIV16(low, d);
+    return (high << 4) + low;
+#undef JIM_DIV16
+#undef JIM_DIVQ4
+#else
+    return n / d;
+#endif
+}
+
+/*
+ * a b + c d in Q31: the high products summed, the four cross products summed and floored once, the total saturated:
+ *     2 (ah bh + ch dh) + floor((ah bl + bh al + ch dl + dh cl) / 2^15)
+ * (the low products, under 2 LSB each, dropped). Six instructions on
+ * Blackfin's two multiply-accumulators, where two q31_mul_q31 and an addition are fifteen.
+ */
+static inline q31 q31_mul2(q31 a, q31 b, q31 c, q31 d)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    q31 sum;
+    __asm__("A1 = %1.H * %2.L (M), A0 = %1.H * %2.H;\n\tA1 += %2.H * %1.L (M);\n\t"
+            "A1 += %3.H * %4.L (M), A0 += %3.H * %4.H;\n\tA1 += %4.H * %3.L (M);\n\t"
+            "A1 = A1 >>> 15;\n\t%0 = (A0 += A1);"
+            : "=d"(sum) : "d"(a), "d"(b), "d"(c), "d"(d) : "A0", "A1");
+    return sum;
+#else
+    const int64_t cross = (int64_t)(a >> 16) * (b & 0xFFFF) + (int64_t)(b >> 16) * (a & 0xFFFF)
+                          + (int64_t)(c >> 16) * (d & 0xFFFF) + (int64_t)(d >> 16) * (c & 0xFFFF);
+    const int64_t sum = ((int64_t)(a >> 16) * (b >> 16) + (int64_t)(c >> 16) * (d >> 16)) * 2 + (cross >> 15);
+    return sum > Q31_MAX ? Q31_MAX : sum < Q31_MIN ? Q31_MIN : (q31)sum;
+#endif
+}
+
+/* |a|, saturated: |Q31_MIN| is Q31_MAX. */
+static inline q31 q31_abs_sat(q31 a)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    return __builtin_bfin_abs_fr1x32(a); /* R = ABS R */
+#else
+    const q31 sign = a >> 31, magnitude = (q31)(((uint32_t)a ^ (uint32_t)sign) - (uint32_t)sign);
+    return magnitude == Q31_MIN ? Q31_MAX : magnitude;
+#endif
 }
 
 /* The same sequences on the fast operations: bit-identical, as each step is. */

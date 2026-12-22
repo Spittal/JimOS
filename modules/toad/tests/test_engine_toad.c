@@ -5,8 +5,8 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x7a1b599du
-#define GOLDEN_TALK 0xc69203adu
+#define GOLDEN_CHORDS 0x6e4290d5u
+#define GOLDEN_TALK 0xb47f2d85u
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];

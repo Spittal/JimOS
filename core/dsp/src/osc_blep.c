@@ -14,6 +14,6 @@ jim_blep_norm jim_blep_norm_for(uint32_t increment)
     if (v >= 1u << 2) { v >>= 2; b += 2; }
     if (v >= 1u << 1) { b += 1; }
     jim_blep_norm n = { b > 14 ? b - 14 : 0, 0 };
-    n.recip = (int32_t)((1u << 30) / (increment >> n.shift));
+    n.recip = (int32_t)u32_div_u15(1u << 30, increment >> n.shift);
     return n;
 }

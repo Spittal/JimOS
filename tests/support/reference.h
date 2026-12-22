@@ -44,15 +44,19 @@ static inline q31 reference_sub_sat(q31 a, q31 b)
     return diff > Q31_MAX ? Q31_MAX : diff < Q31_MIN ? Q31_MIN : (q31)diff;
 }
 
-/* The definition of q31_mul_q31, written with 64-bit arithmetic. */
+/* The definition of q31_mul2, written with 64-bit arithmetic; q31_mul_q31 is its first half. */
+static inline q31 reference_mul2(q31 a, q31 b, q31 c, q31 d)
+{
+    const int64_t ah = a >> 16, bh = b >> 16, ch = c >> 16, dh = d >> 16;
+    const int64_t al = a & 0xFFFF, bl = b & 0xFFFF, cl = c & 0xFFFF, dl = d & 0xFFFF;
+    const int64_t high = 2 * (ah * bh + ch * dh);
+    const int64_t sum = high + ((ah * bl + bh * al + ch * dl + dh * cl) >> 15);
+    return sum > Q31_MAX ? Q31_MAX : sum < Q31_MIN ? Q31_MIN : (q31)sum;
+}
+
 static inline q31 reference_mul_q31(q31 a, q31 b)
 {
-    if (a == Q31_MIN && b == Q31_MIN) {
-        return Q31_MAX;
-    }
-    int64_t ah = a >> 16, bh = b >> 16, al = a & 0xFFFF, bl = b & 0xFFFF;
-    int64_t sum = 2 * ah * bh + ((ah * bl) >> 15) + ((al * bh) >> 15);
-    return (q31)sum;
+    return reference_mul2(a, b, 0, 0);
 }
 
 /* floor(a * b / 2^31), saturated: what q31_mul_q31 approximates. */

@@ -38,74 +38,42 @@ static void bit_reverse(jim_complex *x, unsigned bits)
     }
 }
 
-/* w b / 2: each product halved before the sum, so it can't overflow while |w| <= 1 and |b| <= sqrt 2. */
-static inline jim_complex mul_half(jim_complex w, jim_complex b)
-{
-    return (jim_complex){ (q31_mul_q31(b.re, w.re) >> 1) - (q31_mul_q31(b.im, w.im) >> 1),
-                          (q31_mul_q31(b.re, w.im) >> 1) + (q31_mul_q31(b.im, w.re) >> 1) };
-}
-
 /* w b, saturated. */
-static inline jim_complex mul_full(jim_complex w, jim_complex b)
+JIM_INLINE jim_complex mul(jim_complex w, jim_complex b)
 {
-    return (jim_complex){ q31_sub_sat(q31_mul_q31(b.re, w.re), q31_mul_q31(b.im, w.im)),
-                          q31_add_sat(q31_mul_q31(b.re, w.im), q31_mul_q31(b.im, w.re)) };
+    return (jim_complex){ q31_mul2(b.re, w.re, b.im, -w.im), q31_mul2(b.re, w.im, b.im, w.re) };
 }
 
-/* One stage of the forward transform (E202): for each twiddle w = jim_fft_twiddle(j, stage), j < half, and each
- * group's pair a = x[i], b = x[i + half] (i = j, j + len, ...): a, b = (a +- w b) / 2, every product halved before
- * the sum, the sums saturated. Every stage halves, so the whole transform is scaled by 1/N. The definition of
- * src/bfin/fft_pass.S's jim_fft_stage_half_bfin, which tests/test_fft.c compares with it bit for bit. */
-void jim_fft_stage_half_portable(jim_complex *x, uint32_t n, uint32_t stage)
+/*
+ * The stages of a transform, after the bit reversal: for each twiddle w and each group's pair a, b: a, b = a +- w b,
+ * saturated. The forward halves a and w first (`halve` 1), so nothing overflows and the whole is scaled by 1/N; the
+ * inverse takes the conjugate of w (`sign` -1), unscaled. Both constants, a copy each.
+ */
+JIM_INLINE void stages(jim_complex *x, unsigned bits, int halve, int sign)
 {
-    const uint32_t len = 1u << stage, half = len >> 1;
-    for (uint32_t j = 0; j < half; j++) {
-        const jim_complex w = jim_fft_twiddle(j, stage);
-        for (uint32_t i = j; i < n; i += len) {
-            const jim_complex a = x[i], t = mul_half(w, x[i + half]);
-            x[i] = (jim_complex){ q31_add_sat(a.re >> 1, t.re), q31_add_sat(a.im >> 1, t.im) };
-            x[i + half] = (jim_complex){ q31_sub_sat(a.re >> 1, t.re), q31_sub_sat(a.im >> 1, t.im) };
+    const uint32_t n = 1u << bits;
+    bit_reverse(x, bits);
+    for (unsigned stage = 1; stage <= bits; stage++) {
+        const uint32_t len = 1u << stage, half = len >> 1;
+        for (uint32_t j = 0; j < half; j++) {
+            const jim_complex fw = jim_fft_twiddle(j, stage), w = { fw.re >> halve, (sign * fw.im) >> halve };
+            for (uint32_t i = j; i < n; i += len) {
+                const jim_complex t = mul(w, x[i + half]), a = { x[i].re >> halve, x[i].im >> halve };
+                x[i] = (jim_complex){ q31_add_sat(a.re, t.re), q31_add_sat(a.im, t.im) };
+                x[i + half] = (jim_complex){ q31_sub_sat(a.re, t.re), q31_sub_sat(a.im, t.im) };
+            }
         }
     }
 }
-
-/* One stage of the inverse: w the twiddle's conjugate (e^(+2 pi i j / len)), a, b = a +- w b, unscaled, saturated. */
-void jim_fft_stage_full_portable(jim_complex *x, uint32_t n, uint32_t stage)
-{
-    const uint32_t len = 1u << stage, half = len >> 1;
-    for (uint32_t j = 0; j < half; j++) {
-        const jim_complex fw = jim_fft_twiddle(j, stage);
-        const jim_complex w = { fw.re, -fw.im };
-        for (uint32_t i = j; i < n; i += len) {
-            const jim_complex a = x[i], t = mul_full(w, x[i + half]);
-            x[i] = (jim_complex){ q31_add_sat(a.re, t.re), q31_add_sat(a.im, t.im) };
-            x[i + half] = (jim_complex){ q31_sub_sat(a.re, t.re), q31_sub_sat(a.im, t.im) };
-        }
-    }
-}
-
-#if JIM_DSP_BFIN_FAST_PATHS
-#define STAGE_HALF jim_fft_stage_half_bfin
-#define STAGE_FULL jim_fft_stage_full_bfin
-#else
-#define STAGE_HALF jim_fft_stage_half_portable
-#define STAGE_FULL jim_fft_stage_full_portable
-#endif
 
 void jim_fft(jim_complex *x, unsigned bits)
 {
-    bit_reverse(x, bits);
-    for (unsigned stage = 1; stage <= bits; stage++) {
-        STAGE_HALF(x, 1u << bits, stage);
-    }
+    stages(x, bits, 1, 1);
 }
 
 void jim_ifft(jim_complex *x, unsigned bits)
 {
-    bit_reverse(x, bits);
-    for (unsigned stage = 1; stage <= bits; stage++) {
-        STAGE_FULL(x, 1u << bits, stage);
-    }
+    stages(x, bits, 0, -1);
 }
 
 /*
@@ -125,7 +93,7 @@ void jim_fft_real(jim_complex *x, unsigned bits)
         const jim_complex e = { (p.re >> 1) + (q.re >> 1), (p.im >> 1) - (q.im >> 1) };
         const jim_complex d = { (p.re >> 1) - (q.re >> 1), (p.im >> 1) + (q.im >> 1) }; /* (p - conj q) / 2 */
         const jim_complex o = { d.im, q31_sub_sat(0, d.re) };                           /* -i d */
-        const jim_complex g = mul_full(jim_fft_twiddle(k, bits), o);
+        const jim_complex g = mul(jim_fft_twiddle(k, bits), o);
         x[k] = (jim_complex){ (e.re >> 1) + (g.re >> 1), (e.im >> 1) + (g.im >> 1) };
         if (k != m - k) {
             x[m - k] = (jim_complex){ (e.re >> 1) - (g.re >> 1), (g.im >> 1) - (e.im >> 1) };

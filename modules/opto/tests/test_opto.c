@@ -12,7 +12,7 @@
 #include "support/signal.h"
 #include "support/test.h"
 
-#define GOLDEN_SIGNAL 0x456ebf07u
+#define GOLDEN_SIGNAL 0x94c88546u
 
 #define MAX_BLOCK 64u
 

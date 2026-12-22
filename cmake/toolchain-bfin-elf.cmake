@@ -12,7 +12,9 @@ set(CMAKE_CROSSCOMPILING_EMULATOR "${JIM_BFIN_ROOT}/bin/bfin-elf-run")
 
 # -falign-functions=8: every function starts on a 64-bit fetch boundary, so its loops sit
 # at the same alignment in every image (simulator, Opus plugin, device), whatever the link order.
-set(CMAKE_C_FLAGS_INIT "-mcpu=bf524-any -ffreestanding -fno-tree-loop-distribute-patterns -falign-functions=8")
+# -fno-split-paths: -O3's path splitting duplicates a loop's exit test, and the hardware-loop pass then gives the loop up
+# (gears: 10 of 18 loops back to a counter and a taken branch).
+set(CMAKE_C_FLAGS_INIT "-mcpu=bf524-any -ffreestanding -fno-tree-loop-distribute-patterns -falign-functions=8 -fno-split-paths")
 set(CMAKE_ASM_FLAGS_INIT "-mcpu=bf524-any")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-nostdlib")
 

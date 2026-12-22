@@ -75,8 +75,8 @@ typedef struct jim_svf_out {
 JIM_INLINE jim_svf_out jim_svf_step(jim_svf *f, const jim_svf_coefs *c, q31 in)
 {
     q31 v3 = q31_sub_sat(in, f->ic2);
-    q31 v1 = q31_add_sat(q31_mul_q31(c->a1, f->ic1), q31_mul_q31(c->a2, v3));
-    q31 v2 = q31_add_sat(f->ic2, q31_add_sat(q31_mul_q31(c->a2, f->ic1), q31_mul_q31(c->a3, v3)));
+    q31 v1 = q31_mul2(c->a1, f->ic1, c->a2, v3);
+    q31 v2 = q31_add_sat(f->ic2, q31_mul2(c->a2, f->ic1, c->a3, v3));
     f->ic1 = q31_sub_sat(q31_add_sat(v1, v1), f->ic1);
     f->ic2 = q31_sub_sat(q31_add_sat(v2, v2), f->ic2);
     return (jim_svf_out){ v1, v2 };
@@ -103,7 +103,7 @@ static inline q31 jim_svf_lowpass(jim_svf *f, const jim_svf_coefs *c, q31 in)
 JIM_INLINE jim_svf_out jim_svf_step_g(jim_svf *f, q31 a1, q31 a2, q31 g_half, q31 in)
 {
     q31 v3 = q31_sub_sat(in, f->ic2);
-    q31 v1 = q31_add_sat(q31_mul_q31(a1, f->ic1), q31_mul_q31(a2, v3));
+    q31 v1 = q31_mul2(a1, f->ic1, a2, v3);
     q31 gv = q31_mul_q31(v1, g_half);
     q31 v2 = q31_add_sat(f->ic2, q31_add_sat(gv, gv));
     f->ic1 = q31_sub_sat(q31_add_sat(v1, v1), f->ic1);

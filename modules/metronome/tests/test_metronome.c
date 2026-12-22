@@ -13,7 +13,7 @@
 #include "support/module_host.h"
 #include "support/test.h"
 
-#define GOLDEN_CLICK 0x9e33bed5u
+#define GOLDEN_CLICK 0x20d1369du
 
 #define F(n) ((n) * 448u)
 #define TURN(f, p, v) { .frame = (f), .type = JIM_EVENT_TURN, .param = (p), .value = (v) }

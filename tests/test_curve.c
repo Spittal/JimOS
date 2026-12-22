@@ -335,7 +335,7 @@ static jim_curve general(void)
     return c;
 }
 
-#define GENERAL_HASH 0x9b6de9b1u /* FNV-1a of the general curve's levels: the same on the host and the Blackfin */
+#define GENERAL_HASH 0x4a59e28du /* FNV-1a of the general curve's levels: the same on the host and the Blackfin */
 
 /* The general curve played through, released from every stage in turn: the level never jumps by more than the
  * steepest segment allows in a tick (no click), it ends at exactly 0, and the whole hashes the same everywhere. */

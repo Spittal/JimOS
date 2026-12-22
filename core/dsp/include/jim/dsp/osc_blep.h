@@ -71,9 +71,8 @@ static inline q31 jim_blep_saw(jim_phase phase, uint32_t increment, jim_blep_nor
  */
 static inline q31 jim_blamp_corner(int32_t d, uint32_t increment, jim_blep_norm norm)
 {
-    const int32_t sign = d >> 31;
-    const uint32_t distance = ((uint32_t)d ^ (uint32_t)sign) - (uint32_t)sign;
-    if (distance >= increment) {
+    const uint32_t distance = (uint32_t)q31_abs_sat(d);
+    if (__builtin_expect(distance >= increment, 1)) {
         return 0;
     }
     int32_t y = (int32_t)((((increment - distance) >> norm.shift) * (uint32_t)norm.recip) >> 15); /* 1 - |x|, Q15 */
@@ -86,10 +85,7 @@ static inline q31 jim_blamp_corner(int32_t d, uint32_t increment, jim_blep_norm 
 static inline q31 jim_blamp_tri(jim_phase phase, uint32_t increment, jim_blep_norm norm)
 {
     const int32_t d = (int32_t)(phase - 0x40000000u); /* from the peak */
-    const int32_t sign = d >> 31;
-    uint32_t distance = ((uint32_t)d ^ (uint32_t)sign) - (uint32_t)sign;
-    distance = distance > 0x7FFFFFFFu ? 0x7FFFFFFFu : distance;
-    q31 tri = (q31)(0x7FFFFFFFu - 2u * distance);
+    q31 tri = (q31)(0x7FFFFFFFu - 2u * (uint32_t)q31_abs_sat(d));
     tri -= jim_blamp_corner(d, increment, norm);                                 /* the peak rounded down */
     tri += jim_blamp_corner((int32_t)(phase - 0xC0000000u), increment, norm);    /* the trough rounded up */
     return tri;

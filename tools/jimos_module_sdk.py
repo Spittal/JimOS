@@ -90,8 +90,8 @@ from pathlib import Path
 
 SDK = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((SDK / "sdk.json").read_text()) if (SDK / "sdk.json").exists() else {}
-BFIN_FLAGS = ["-mcpu=bf524-any", "-ffreestanding", "-fno-tree-loop-distribute-patterns", "-falign-functions=8", "-O3",
-              "-DNDEBUG", "-std=c17", "-fcallgraph-info=su"]
+BFIN_FLAGS = ["-mcpu=bf524-any", "-ffreestanding", "-fno-tree-loop-distribute-patterns", "-falign-functions=8", "-fno-split-paths",
+              "-O3", "-DNDEBUG", "-std=c17", "-fcallgraph-info=su"]
 WARNINGS = ["-Wall", "-Wextra", "-Wshadow", "-Wstrict-prototypes", "-Wmissing-prototypes"]
 
 

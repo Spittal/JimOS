@@ -105,9 +105,9 @@ static void test_coefficients_in_range(void)
 static jim_svf_out reference_step(jim_svf *f, const jim_svf_coefs *c, q31 in)
 {
     q31 v3 = reference_sub_sat(in, f->ic2);
-    q31 v1 = reference_add_sat(reference_mul_q31(c->a1, f->ic1), reference_mul_q31(c->a2, v3));
+    q31 v1 = reference_mul2(c->a1, f->ic1, c->a2, v3);
     q31 v2 = reference_add_sat(f->ic2,
-                               reference_add_sat(reference_mul_q31(c->a2, f->ic1), reference_mul_q31(c->a3, v3)));
+                               reference_mul2(c->a2, f->ic1, c->a3, v3));
     f->ic1 = reference_sub_sat(reference_add_sat(v1, v1), f->ic1);
     f->ic2 = reference_sub_sat(reference_add_sat(v2, v2), f->ic2);
     return (jim_svf_out){ v1, v2 };
@@ -116,7 +116,7 @@ static jim_svf_out reference_step(jim_svf *f, const jim_svf_coefs *c, q31 in)
 static jim_svf_out reference_step_g(jim_svf *f, q31 a1, q31 a2, q31 g_half, q31 in)
 {
     q31 v3 = reference_sub_sat(in, f->ic2);
-    q31 v1 = reference_add_sat(reference_mul_q31(a1, f->ic1), reference_mul_q31(a2, v3));
+    q31 v1 = reference_mul2(a1, f->ic1, a2, v3);
     q31 gv = reference_mul_q31(v1, g_half);
     q31 v2 = reference_add_sat(f->ic2, reference_add_sat(gv, gv));
     f->ic1 = reference_sub_sat(reference_add_sat(v1, v1), f->ic1);

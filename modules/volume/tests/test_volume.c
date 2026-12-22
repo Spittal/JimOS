@@ -10,7 +10,7 @@
 #include "jim/dsp/osc_sine.h"
 #include "support/test.h"
 
-#define GOLDEN_MOVES 0xcf8c2d92u
+#define GOLDEN_MOVES 0xad1cf613u
 
 static uint64_t memory[32];
 

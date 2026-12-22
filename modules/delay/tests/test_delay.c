@@ -13,7 +13,7 @@
 #include "support/test.h"
 #include "support/transport_quiet.h"
 
-#define GOLDEN_SIGNAL 0x43ae0b3du
+#define GOLDEN_SIGNAL 0x0e5c8450u
 
 #define MAX_BLOCK 512u
 #define RATE 44100u
