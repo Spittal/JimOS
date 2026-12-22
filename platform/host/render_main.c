@@ -12,9 +12,7 @@
 #include <string.h>
 
 #include "jim/engines/gears.h"
-#include "jim/engines/toad.h"
 #include "jim/engines/bricks.h"
-#include "jim/engines/collage.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/hottub.h"
 #include "jim/runtime/runner.h"
@@ -36,8 +34,7 @@ int main(int argc, char **argv)
     }
 
     static const struct { const char *name; const jim_module *engine; } engines[] = {
-        { "gears", &jim_engine_gears }, { "toad", &jim_engine_toad }, { "collage", &jim_engine_collage },
-        { "sink", &jim_engine_sink }, { "hottub", &jim_engine_hottub },
+        { "gears", &jim_engine_gears }, { "sink", &jim_engine_sink }, { "hottub", &jim_engine_hottub },
         { "bricks", &jim_engine_bricks },
     };
     const jim_module *engine = NULL;
@@ -47,7 +44,7 @@ int main(int argc, char **argv)
         }
     }
     if (!engine) {
-        fprintf(stderr, "unknown engine '%s' (try: gears, toad, collage, sink, hottub, bricks)\n", engine_name);
+        fprintf(stderr, "unknown engine '%s' (try: gears, sink, hottub, bricks)\n", engine_name);
         return 2;
     }
     void *state = aligned_alloc(engine->state_align < sizeof(void *) ? sizeof(void *) : engine->state_align,

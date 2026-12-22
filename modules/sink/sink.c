@@ -380,7 +380,7 @@ static uint32_t log2_q8(uint32_t x)
     return (e << 8) + frac;
 }
 
-/* How loud, 0..256: -54 dB to -24 dB of the smoothed level (Gears', Toad's). */
+/* How loud, 0..256: -54 dB to -24 dB of the smoothed level (as Gears'). */
 static int32_t loudness(int32_t heard_x)
 {
     const int32_t loud = (((int32_t)log2_q8((uint32_t)(heard_x >> 8)) - 1541) * 51) >> 8;

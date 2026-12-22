@@ -39,8 +39,6 @@ add_subdirectory(tests/support/runner) # test support: one engine through an eve
 include(cmake/jim_module.cmake)
 add_subdirectory(modules/gears)   # the subtractive synth with backlash (E154)
 add_subdirectory(modules/belt)    # the granular synth (prototype)
-add_subdirectory(modules/toad)    # the formant synth (prototype)
-add_subdirectory(modules/collage) # the oscillator cluster (prototype)
 add_subdirectory(modules/fabric)  # the wavetable synth (prototype)
 add_subdirectory(modules/sink)    # the hard-sync synth
 add_subdirectory(modules/hottub)  # the analogue-model synth with lo-fi
@@ -88,7 +86,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 # every list of modules is by the name it shows, and a fixed place the saved setup names nothing for takes its
 # list's first (ADR 0018; core/os/src/audio.c's `listed`). No module is linked into an image.
 set(JIM_BUNDLED_MODULES
-    gears bricks sampler belt toad collage fabric sink hottub drumsynth drumsampler playstyle drumstyle
+    gears bricks sampler belt fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
     input_mic input_line input_usb input_master input_radio library lfo value tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text

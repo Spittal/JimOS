@@ -42,8 +42,8 @@ words and values on it come from the kit.
 ## Isometric: the look of Bricks and the stack
 
 The owner (2026-12-11): "I really like that look", for the synths' own screens; "fun and stylized". Gears, Fabric, Moon
-and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, until the owner chose a portrait for each
-(E367, E368: "A portrait", below). `jim/iso.h` holds what they share:
+and Sink follow Bricks and the stack page (E366); Hot Tub did too, until the owner chose a portrait for it
+(E367: "A portrait", below). `jim/iso.h` holds what they share:
 
 - **One projection:** x down to the right, y down to the left, z up; screen x = x - y, screen y = (x + y) / 2 - z. A
   square on the floor is a diamond twice as wide as high, a circle of radius r an ellipse 1.41 r by 0.71 r. Something
@@ -57,7 +57,7 @@ and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, unti
   picture has about 60 rows: a block 80 px wide (Moon).
 - **Drawn back to front:** what is further from the eye (smaller x + y, then lower) first; nothing is sorted at run
   time that the scene's layout already orders.
-- **Isometric is the point of view and the light, not blocks** (the owner, on a toad built of boxes: "I don't mean
+- **Isometric is the point of view and the light, not blocks** (the owner, on a creature built of boxes: "I don't mean
   voxel art"; "it looks like it's on a platform in space"). A made thing may be boxes (a tap, a loom); a living thing
   stays round and looks like itself (tones of its own colour, the light on top, shade down its right). A place
   fills the picture; only a thing stands alone on black.
@@ -69,10 +69,6 @@ and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, unti
   Its shapes are smooth curves through a few points (a table of points and `jim/spline.h`). Here
   the controls are the character itself, each still in its encoder's colour where it has one to show: the green in
   its eyes, blue whiskers, white ripples (the lo-fi shuts its eyes and has no colour to show). Work the look out as an SVG first and show it; port it when it is right.
-  A portrait may have a painter's manner (Toad's frog, E368, after late Picasso; the owner: "weird porportions", "the
-  parameters can change the proportions"): the creature bigger than the screen and off its edges, colour in loose
-  patches that do not keep to the lines, one black brush line over it, thick and thin (pieces of a curve gathered by
-  width, a path a width: toad/screen.c). There the controls bend the face itself, and the sound opens the mouth.
 
 ## Speed: what the measurements showed
 
@@ -97,7 +93,7 @@ and Sink follow Bricks and the stack page (E366); Hot Tub and Toad did too, unti
    gear tops, about 4 of its 26 ms before the simplification). Where a stroke covers the fill's edge (a top under its
    rim), fill it with `jim_fill_path_solid`: opaque, the pixels whose centres are inside, no edge shading, and about a
    third of the cost (E180). Wider strokes go through the filler too. A wide line of many pieces is far cheaper as two or
-   three strokes of 2.5 px side by side (Toad's brush: 12.9 million simulator cycles to 3.5, E370); a wide path over
+   three strokes of 2.5 px side by side (12.9 million simulator cycles to 3.5, E370); a wide path over
    the whole screen is walked again in every strip (its parts beyond a strip passed over, E385: half the cost, not all). Plain rectangles (`jim_fill`) are cheap:
    backgrounds, bars, blocks; one rectangle for many equal columns beats a column each (Gears' walls, E180).
 6. **Don't draw what doesn't show:** a part hidden behind another, off the screen, or below an opacity of a few

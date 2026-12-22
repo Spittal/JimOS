@@ -28,7 +28,7 @@ module memory, given to the core by the platform:
 | Share | Bytes | For |
 |---|---|---|
 | multitrack | 5568 | no region fits it now: the tape's state is in cached SDRAM (it costs what it did in L1, E156) |
-| synth's source | 1792 | toad (1776), belt (1764), Gears (1760), the sampler (1592, E161): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292), and 112 more for the notes' own expression (E326) |
+| synth's source | 1792 | belt (1764), Gears (1760), the sampler (1592, E161): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292), and 112 more for the notes' own expression (E326) |
 | drum's source | 1216 | drumsynth (1184: each voice's dynamic envelope, E163), drumsampler (under it: its drawing data in bulk, E162) |
 | mixer | 768 | mixer (748) |
 | shared | about 3.5 KB | the tape's tracks for the mixer, effects, sequencers, modulators, the clock, the recorder |
@@ -45,7 +45,7 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | `.slow` | 16.4 MB | in this order (op1.ld sorts it, E286): the storage's index and write queue (ADR 0011, 4.5 MB); shared (5.44 MB in one piece): samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157); the album's share, its last 6 MB (0x03600000-0x03C00000), so the 4 MB page at 0x03800000 is whole inside it: an isolated recorder's ring |
 | the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (253 pages of 4 KB for states, small bulks and static data, two guards; two 1 MB pages), the main loop's context (1 MB: its 256 KB user stack, its exchange and the draw window, E234, E331) and the audio path's context page (its 1248-byte user stack and its exchange). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
-| module code | 3.5 MB | from the image's code's end (0x7F120) to 4 MB: every module file's code and constants (ADR 0018); the bundled set's 43 take 483 KB, which leaves 3 MB for anyone else's (E414; 528 KB to 1 MB before) |
+| module code | 3.5 MB | from the image's code's end (0x7F120) to 4 MB: every module file's code and constants (ADR 0018); the bundled set's 41 take under 483 KB, which leaves 3 MB for anyone else's (E414; 528 KB to 1 MB before) |
 | `.persist` | 4 MB page | 0x02400000, **uncached** (cache.c): what outlives a RAM run (the hand-off record, both frames, the video's descriptor, the log, the crash record), then USB audio's ring (E442: the render writes it, a USB DMA reads it). The core's page below it (0x02000000: `.data` past L1, `.sdram`, `.sdram_bss`, `.sdram_rodata`) is **write-back** (E171), which allocates a line on a write too (PRM rev 2.2 p6-35); every other SDRAM page is write-through |
 | `.sdram_rodata.seed` | 421 KB | the bundled set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
 

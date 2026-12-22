@@ -1,6 +1,6 @@
 /*
  * A smooth curve through points: a Catmull-Rom spline, added to a path as cubic Beziers. For a picture kept as
- * tables of a few points a shape (Hot Tub's cat, E367; Toad, E368; docs/drawing.md, "A portrait"). Header only
+ * tables of a few points a shape (Hot Tub's cat, E367; docs/drawing.md, "A portrait"). Header only
  * (static inline, no export: the module ABI is untouched), integer, in the path's own units (JIM_SUB to a pixel).
  */
 #ifndef JIM_SPLINE_H
@@ -39,7 +39,7 @@ static inline void jim_spline(jim_path *path, const jim_pt16 *p, int n, int loop
 /* The same stretches as straight pieces, two a stretch: through each point and each stretch's middle (the Bezier's
  * own: (p1 + p2) / 2 + ((p2 - p0) - (p3 - p1)) / 16). Where the points are a few pixels to some tens apart this is
  * as round to the eye, and a path's cost goes with its pieces (docs/drawing.md, speed 3): a curve is cut into several
- * more (E370: Hot Tub's and Toad's frames). */
+ * more (E370: Hot Tub's frame). */
 static inline void jim_spline_lines(jim_path *path, const jim_pt16 *p, int n, int loop, int from, int count, int move)
 {
     for (int k = 0; k < count; k++) {
