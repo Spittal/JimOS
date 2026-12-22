@@ -191,9 +191,38 @@ static void test_sync_pure(void)
 }
 #endif
 
+/* The reciprocal: every 15-bit mantissa, then every octave of increments at its edges and between, and below the clamp. */
+static void check_tune(uint32_t increment)
+{
+    jim_osc o = { 0 };
+    jim_osc_tune(&o, increment);
+    increment = increment < 1u << 14 ? 1u << 14 : increment;
+    CHECK((increment >> o.shift) >= 1u << 14 && (increment >> o.shift) < 1u << 15);
+    CHECK_EQ_I(o.recip, (1u << 30) / (increment >> o.shift));
+}
+
+static void test_tune(void)
+{
+    for (uint32_t x = 1u << 14; x < 1u << 15; x++) {
+        check_tune(x);
+    }
+    uint32_t seed = 7;
+    for (uint32_t low = 1u << 14; low; low <<= 1) {
+        check_tune(low);
+        check_tune(low + (low - 1u));
+        for (int i = 0; i < 500; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            check_tune(low | (seed & (low - 1u)));
+        }
+    }
+    check_tune(1);
+    check_tune((1u << 14) - 1u);
+}
+
 int main(void)
 {
     test_print("test_osc\n");
+    RUN(test_tune);
     RUN(test_same_bits);
 #ifdef JIM_TEST_HOST
     RUN(test_pure);

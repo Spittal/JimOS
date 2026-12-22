@@ -498,12 +498,7 @@ static void add_shape(const gears_state *s, const jim_osc *o, q15 level, q31 *re
 
 static void render_oscillators(const gears_state *s, voice *v, q31 *restrict out, uint32_t frames)
 {
-    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
-        out[i] = v->tail[i];
-    }
-    for (uint32_t i = 0; i < frames; i++) {
-        out[JIM_OSC_TAIL + i] = 0;
-    }
+    jim_osc_begin(out, v->tail, frames);
     add_shape(s, &v->osc1, Q15_MAX, out, frames);
     add_shape(s, &v->osc2, s->osc2_level, out, frames);
     jim_saw_add(out, &v->sub, 0, s->sub_level, frames);
@@ -511,9 +506,7 @@ static void render_oscillators(const gears_state *s, voice *v, q31 *restrict out
     jim_osc_advance(&v->osc1, frames);
     jim_osc_advance(&v->osc2, frames); /* silent, still in step: no jump when it fades in */
     jim_osc_advance(&v->sub, frames);
-    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
-        v->tail[i] = out[frames + i];
-    }
+    jim_osc_end(v->tail, out, frames);
 }
 
 /* Pass 2, when it is on: the voice's level (ramped), then grind. */

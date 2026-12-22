@@ -23,10 +23,8 @@ memset
 jim_note_to_increment
 jim_sine_table
 
-[jim/dsp/osc_blep.h] the band-limited sawtooth (polyBLEP; the rest inline)
-jim_blep_norm_for
-
 [jim/dsp/osc.h] the oscillators, pure to 80 dB: saw, triangle, sine, square and pulse as two saws; hard sync (rest inline)
+jim_osc_tune
 jim_saw_add
 jim_saw_sync_add
 jim_sine_add

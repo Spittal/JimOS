@@ -35,7 +35,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
-#include "jim/dsp/osc_blep.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/voice.h"
@@ -47,7 +47,6 @@
 #define TICK JIM_VOICE_TICK
 #define TICK_SHIFT 5
 #define VOICE_GAIN ((q15)18000) /* 0.55 a voice: the ladder passes about a third of the oscillators */
-#define HALF_CYCLE 0x80000000u
 #define DETUNE_PER_STEP 573     /* 30 cents at Q15_MAX: 2^(30/1200) - 1 in Q15 */
 #define DETUNE_RAMP 8           /* the second and third saws at full by an eighth of the detune */
 #define DRIFT_CENTS_Q15 767     /* 40 cents: 2^(40/1200) - 1 in Q15 */
@@ -70,10 +69,8 @@ static const int32_t release_table[9] = { 2139706441, 2141780216, 2143301564, 21
 
 typedef struct voice {
     /* Audio rate. */
-    jim_phase p1, p2, p3, psub;
-    uint32_t inc1, inc2, inc3;
-    jim_blep_norm norm;     /* the first saw's (the detuned ones within 2 % of it: close enough) */
-    uint32_t normed;
+    jim_osc saw[3], sub;    /* the first saw, the two detuned from it, the square an octave below */
+    q31 tail[JIM_OSC_TAIL]; /* the oscillators' last samples, unfinished: the next pass's first */
     q31 y1, y2, y3, y4;     /* the ladder's stages */
     q31 g, k;               /* its coefficient and feedback (an eighth of it, Q31) */
     q31 level, level_step, level_target; /* the amp envelope times the velocity times the drive (a quarter), ramped */
@@ -208,14 +205,10 @@ static void tune(hottub_state *s, voice *v, jim_voice *shared, int32_t wobble)
 {
     const uint32_t base = shared->increment;
     const uint32_t inc = base + (uint32_t)((int32_t)(base >> 15) * wobble);
-    v->inc1 = inc;
-    v->inc2 = inc + (inc >> 15) * (uint32_t)s->detune;
-    v->inc3 = inc - (inc >> 15) * (uint32_t)s->detune;
-    const uint32_t moved = inc > v->normed ? inc - v->normed : v->normed - inc;
-    if (moved > v->normed >> 6) {
-        v->norm = jim_blep_norm_for(inc);
-        v->normed = inc;
-    }
+    jim_osc_tune(&v->saw[0], inc);
+    jim_osc_tune(&v->saw[1], inc + (inc >> 15) * (uint32_t)s->detune);
+    jim_osc_tune(&v->saw[2], inc - (inc >> 15) * (uint32_t)s->detune);
+    jim_osc_tune(&v->sub, inc >> 1);
     shared->moved = 0;
 }
 
@@ -311,11 +304,13 @@ static void control_tick(hottub_state *s)
 static void start(hottub_state *s, unsigned slot)
 {
     voice *v = &s->voices[slot];
-    v->normed = 0;
-    v->p1 = 0;
-    v->p2 = slot << 28;
-    v->p3 = (slot << 28) + 0x55555555u;
-    v->psub = 0;
+    v->saw[0].phase = 0;
+    v->saw[1].phase = slot << 28;
+    v->saw[2].phase = (slot << 28) + 0x55555555u;
+    v->sub.phase = 0;
+    for (unsigned n = 0; n < JIM_OSC_TAIL; n++) {
+        v->tail[n] = 0;
+    }
     v->y1 = v->y2 = v->y3 = v->y4 = 0;
     v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->drift = (int32_t)(hash(s->ticks / DRIFT_EPOCH * 8u + slot + 1u) >> 16) - 32768; /* already somewhere */
@@ -383,42 +378,24 @@ static void handle_event(void *state, const jim_event *event)
 static void render_voice(const hottub_state *s, voice *v, q31 *restrict centre, q31 *restrict left, q31 *restrict right,
                          uint32_t frames)
 {
-    q31 buffer[TICK];
-    /* Pass 1: the saws, each a quarter of full scale; the detuned pair when they sound; the sub when it does. */
-    {
-        jim_phase p1 = v->p1, p2 = v->p2, p3 = v->p3;
-        const uint32_t i1 = v->inc1, i2 = v->inc2, i3 = v->inc3;
-        const jim_blep_norm n = v->norm;
-        const q15 level23 = s->level23;
-        if (level23 > 0) {
-            for (uint32_t i = 0; i < frames; i++, p1 += i1, p2 += i2, p3 += i3) {
-                const q31 pair = (jim_blep_saw(p2, i2, n) >> 2) + (jim_blep_saw(p3, i3, n) >> 2);
-                buffer[i] = (jim_blep_saw(p1, i1, n) >> 2) + q31_mul_q15(pair, level23);
-            }
-        } else {
-            for (uint32_t i = 0; i < frames; i++, p1 += i1) {
-                buffer[i] = jim_blep_saw(p1, i1, n) >> 2;
-            }
-            p2 += i2 * frames; /* silent, but in step: no jump when they fade in */
-            p3 += i3 * frames;
-        }
-        v->p1 = p1;
-        v->p2 = p2;
-        v->p3 = p3;
-        jim_phase ps = v->psub;
-        const uint32_t is = i1 >> 1;
-        if (s->sub > 0 && n.shift > 0) {
-            const jim_blep_norm ns = { n.shift - 1u, n.recip }; /* half the increment: the same reciprocal */
-            const q15 sub = s->sub;
-            for (uint32_t i = 0; i < frames; i++, ps += is) {
-                const q31 square = (jim_blep_saw(ps, is, ns) >> 3) - (jim_blep_saw(ps + HALF_CYCLE, is, ns) >> 3);
-                buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(square, sub));
-            }
-        } else {
-            ps += is * frames;
-        }
-        v->psub = ps;
+    q31 buffer[TICK + JIM_OSC_TAIL];
+    /* Pass 1: the saws, each a quarter of full scale; the detuned pair when they sound; the sub when it does. The silent
+     * ones keep in step: no jump when they fade in. */
+    jim_osc_begin(buffer, v->tail, frames);
+    jim_saw_add(buffer, &v->saw[0], 0, Q15_MAX, frames);
+    if (s->level23 > 0) {
+        jim_saw_add(buffer, &v->saw[1], 0, s->level23, frames);
+        jim_saw_add(buffer, &v->saw[2], 0, s->level23, frames);
     }
+    if (s->sub > 0) {
+        jim_saw_add(buffer, &v->sub, 0, (q15)(s->sub >> 1), frames);
+        jim_saw_add(buffer, &v->sub, 0x80000000u, (q15)-(s->sub >> 1), frames);
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        jim_osc_advance(&v->saw[i], frames);
+    }
+    jim_osc_advance(&v->sub, frames);
+    jim_osc_end(v->tail, buffer, frames);
     /* Pass 2: the level (ramped, the drive in it) and the ladder, in place. Its own loop: with the panning in it there
      * are more live values than the Blackfin has registers (E8). */
     {

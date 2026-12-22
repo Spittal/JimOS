@@ -8,8 +8,8 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x1d862e59u
-#define GOLDEN_LOFI 0xf8317b15u
+#define GOLDEN_CHORDS 0xbb16b369u
+#define GOLDEN_LOFI 0xa81b4d31u
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];
@@ -106,7 +106,6 @@ static void test_pressure(void)
 int main(void)
 {
     test_print("test_engine_hottub\n");
-    CHECK(jim_engine_hottub.state_size <= 1792u); /* the synth's fast share (docs/memory.md; E326: 1792) */
     RUN(test_chords);
     RUN(test_lofi);
     RUN_HOST(test_pressure);

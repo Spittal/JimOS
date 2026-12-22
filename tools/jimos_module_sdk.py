@@ -564,7 +564,7 @@ jim_module_test(test_{name} tests/test_{name}.c LIBS jim_engine_{name} jim_ui ji
 SYNTH = r'''/*
  * NAME: a JimOS synth, from `jimos module new` (docs/modules.md, "Your first module"). Yours to change.
  *
- * One voice, the last note held: a band-limited saw (jim/dsp/osc_blep.h) through a lowpass filter (jim/dsp/svf.h),
+ * One voice, the last note held: a band-limited saw (jim/dsp/osc.h) through a lowpass filter (jim/dsp/svf.h),
  * shaped by an envelope (jim/dsp/env.h) ticked every TICK frames. Fixed point throughout (jim/dsp/fixed.h): no
  * floating point, no heap. Its page is the UI kit's blocks with a picture (visual) and the cutoff in words (show); it
  * says hello in JimOS's log (config->log, the capability "log" in module.json).
@@ -584,7 +584,7 @@ SYNTH = r'''/*
 #include "jim/engines/NAME.h"
 
 #include "jim/dsp/env.h"
-#include "jim/dsp/osc_blep.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
@@ -597,9 +597,8 @@ SYNTH = r'''/*
 
 typedef struct NAME_state {
     const jim_log_service *log; /* the core's table (not into this state): kept from init */
-    jim_phase phase;
-    uint32_t increment;
-    jim_blep_norm norm;
+    jim_osc osc;
+    q31 tail[JIM_OSC_TAIL]; /* its last samples, unfinished: the next pass's first (osc.h) */
     jim_svf filter;
     jim_svf_coefs coefs;
     jim_adsr env;
@@ -641,8 +640,7 @@ static void handle_event(void *state, const jim_event *event)
     switch (event->type) {
     case JIM_EVENT_NOTE_ON:
         s->note = event->note;
-        s->increment = jim_pitch_increment(event->note * JIM_PITCH_SEMITONE);
-        s->norm = jim_blep_norm_for(s->increment);
+        jim_osc_tune(&s->osc, jim_pitch_increment(event->note * JIM_PITCH_SEMITONE));
         jim_adsr_gate_on(&s->env);
         break;
     case JIM_EVENT_NOTE_OFF:
@@ -674,20 +672,25 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     jim_svf filter = s->filter; /* in locals around the loop (svf.h) */
     const jim_svf_coefs coefs = s->coefs;
     const q15 gain = s->values[NAME_UPPER_PARAM_LEVEL];
-    for (uint32_t n = 0; n < frames; n++) {
+    for (uint32_t done = 0, span; done < frames; done += span) { /* up to the envelope's next step at a time */
         if (s->tick_left == 0) {
             s->level = jim_adsr_tick(&s->env, &s->shape);
             s->tick_left = TICK;
         }
-        s->tick_left--;
-        q31 out = 0;
+        span = frames - done < s->tick_left ? frames - done : s->tick_left;
+        s->tick_left -= span;
+        q31 saw[TICK + JIM_OSC_TAIL];
+        jim_osc_begin(saw, s->tail, span);
         if (s->env.stage != JIM_ADSR_IDLE) {
-            const q31 saw = jim_blep_saw(s->phase, s->increment, s->norm);
-            s->phase += s->increment;
-            out = q31_mul_q15(q31_mul_q31(jim_svf_lowpass(&filter, &coefs, saw >> 1), s->level), gain);
+            jim_saw_add(saw, &s->osc, 0, Q15_MAX, span);
+            jim_osc_advance(&s->osc, span);
         }
-        out_left[n] = out;
-        out_right[n] = out;
+        jim_osc_end(s->tail, saw, span);
+        for (uint32_t n = 0; n < span; n++) {
+            const q31 out = q31_mul_q15(q31_mul_q31(jim_svf_lowpass(&filter, &coefs, saw[n]), s->level), gain);
+            out_left[done + n] = out;
+            out_right[done + n] = out;
+        }
     }
     s->filter = filter;
 }

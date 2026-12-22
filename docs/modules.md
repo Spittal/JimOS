@@ -538,9 +538,8 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/module.h` | the contract: the descriptor, events, actions, the config, the services' tables, `JIM_COLD` |
 | `jim/dsp/fixed.h` | `q31`/`q15`, saturating add and multiply, `q31_soft_clip`, `q31_crossfade`, `JIM_INLINE` (inline) |
 | `jim/dsp/osc_sine.h` | the sine oscillator: a phase accumulator, a table, a note's phase increment |
-| `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down; hard sync, 70 dB. Use these |
+| `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down; hard sync, 70 dB |
 | `jim/dsp/fm.h` | FM: a sine operator modulated by a buffer, added to one or fed back into itself (inline) |
-| `jim/dsp/osc_blep.h` | a sawtooth a sample at a time (polyBLEP): simpler to call, duller at the top (-4 dB at 16 kHz), aliasing about 38 dB down |
 | `jim/dsp/svf.h` | the zero-delay-feedback state-variable filter: design from a pitch and a damping, `jim_svf_step`, `jim_svf_lowpass` |
 | `jim/dsp/env.h` | the ADSR envelope at control rate (gate on and off, one tick at a time; inline) |
 | `jim/dsp/drum_env.h` | the drum channel's dynamic envelope, for a drum source |
@@ -561,32 +560,38 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 calls one fails to build with the name.
 
 An oscillator, a filter and an envelope: the heart of the scaffolded synth. `init` designs the filter and the envelope,
-a note sets `increment` and opens the gate, and `process` runs:
+a note tunes the oscillator and opens the gate, and `process` runs:
 
 ```c
 #include "jim/dsp/env.h"
-#include "jim/dsp/osc_blep.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
 
 /* on a note: */
-s->increment = jim_pitch_increment(note * JIM_PITCH_SEMITONE);
-s->norm = jim_blep_norm_for(s->increment);
+jim_osc_tune(&s->osc, jim_pitch_increment(note * JIM_PITCH_SEMITONE));
 jim_adsr_gate_on(&s->env);
 /* the filter, when a control moves (main loop or event, not per sample): */
 s->coefs = jim_svf_design(cutoff_pitch, jim_svf_damping(resonance));
 
 /* process(): */
 jim_svf filter = s->filter;                  /* in a local around the loop */
-for (uint32_t n = 0; n < frames; n++) {
-    if (s->tick_left-- == 0) {               /* the envelope at control rate, every 32 frames */
+for (uint32_t done = 0, span; done < frames; done += span) {
+    if (s->tick_left == 0) {                 /* the envelope at control rate, every TICK (32) frames */
         s->level = jim_adsr_tick(&s->env, &s->shape);
-        s->tick_left = 31;
+        s->tick_left = TICK;
     }
-    const q31 saw = jim_blep_saw(s->phase, s->increment, s->norm);
-    s->phase += s->increment;
-    const q31 out = q31_mul_q31(jim_svf_lowpass(&filter, &s->coefs, saw >> 1), s->level);
-    out_left[n] = out_right[n] = out;
+    span = frames - done < s->tick_left ? frames - done : s->tick_left;
+    s->tick_left -= span;
+    q31 saw[TICK + JIM_OSC_TAIL];
+    jim_osc_begin(saw, s->tail, span);       /* the last pass's unfinished samples (osc.h says why) */
+    jim_saw_add(saw, &s->osc, 0, Q15_MAX, span);
+    jim_osc_advance(&s->osc, span);
+    jim_osc_end(s->tail, saw, span);
+    for (uint32_t n = 0; n < span; n++) {
+        const q31 out = q31_mul_q31(jim_svf_lowpass(&filter, &s->coefs, saw[n]), s->level);
+        out_left[done + n] = out_right[done + n] = out;
+    }
 }
 s->filter = filter;
 ```

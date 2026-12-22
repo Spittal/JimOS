@@ -3,7 +3,7 @@
  * instruction-level estimate (docs/architecture.md, "What simulator cycle counts mean"); an instrument's own figures
  * are `jimos module bench`'s (E404).
  */
-#include "jim/dsp/osc_blep.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/voice.h"
 #include "jim/platform/sim.h"
@@ -67,14 +67,15 @@ int main(void)
     report("jim_pitch_increment", jim_cycles() - start, CALLS);
 
     static uint32_t increments[CALLS];
+    static jim_osc osc;
     for (uint32_t i = 0; i < CALLS; i++) {
         increments[i] = jim_pitch_increment((int32_t)(i * 97u));
     }
     start = jim_cycles();
     for (uint32_t i = 0; i < CALLS; i++) {
-        sink += (uint32_t)jim_blep_norm_for(increments[i]).recip;
+        jim_osc_tune(&osc, increments[i]);
     }
-    report("jim_blep_norm_for", jim_cycles() - start, CALLS);
+    report("jim_osc_tune", jim_cycles() - start, CALLS);
 
     start = jim_cycles();
     for (uint32_t i = 0; i < CALLS; i++) {

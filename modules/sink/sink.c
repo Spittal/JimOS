@@ -250,12 +250,7 @@ static void render_voice(const sink_state *s, voice *v, q31 *restrict centre, q3
     q31 buffer[TICK + JIM_OSC_TAIL];
     /* Pass 1: the oscillators. The slave from saw to triangle (starting at its peak), a line between: piecewise
      * straight, so the screen draws it exactly. */
-    for (uint32_t n = 0; n < JIM_OSC_TAIL; n++) {
-        buffer[n] = v->tail[n];
-    }
-    for (uint32_t n = 0; n < frames; n++) {
-        buffer[JIM_OSC_TAIL + n] = 0;
-    }
+    jim_osc_begin(buffer, v->tail, frames);
     jim_phase after = 0; /* the slave's, the same from each */
     if (s->shape) {
         after = jim_triangle_sync_add(buffer, &v->slave, &v->master, 0x40000000u, s->shape, frames);
@@ -266,9 +261,7 @@ static void render_voice(const sink_state *s, voice *v, q31 *restrict centre, q3
     v->slave.phase = after;
     jim_saw_add(buffer, &v->master, 0, s->master_level, frames);
     jim_osc_advance(&v->master, frames);
-    for (uint32_t n = 0; n < JIM_OSC_TAIL; n++) {
-        v->tail[n] = buffer[frames + n];
-    }
+    jim_osc_end(v->tail, buffer, frames);
     /* Pass 2: the level (ramped) and the low-pass, in place. */
     {
         jim_svf filter = v->filter;

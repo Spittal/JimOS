@@ -10,13 +10,13 @@
  * The correction starts 16 samples before its step, so everything is written 16 samples late (0.36 ms), and a buffer
  * has JIM_OSC_TAIL samples past its end, which the next one starts with:
  *
- *     q31 buffer[FRAMES + JIM_OSC_TAIL];               the first JIM_OSC_TAIL from the last block (0 at a note's start),
- *                                                      the rest 0
+ *     q31 buffer[FRAMES + JIM_OSC_TAIL];
+ *     jim_osc_begin(buffer, tail, frames);             the last block's unfinished samples (0 at a note's start), then 0
  *     jim_saw_add(buffer, &osc, 0, level, frames);     a saw
  *     jim_saw_add(buffer, &osc, 0, level, frames);     a pulse: the saw, and
  *     jim_saw_add(buffer, &osc, width, -level, frames);   a second, `width` of a cycle on, taken away
  *     jim_osc_advance(&osc, frames);
- *     ... buffer[0] to buffer[frames - 1] are finished; keep the JIM_OSC_TAIL after them ...
+ *     jim_osc_end(tail, buffer, frames);               buffer[0] to buffer[frames - 1] are finished; the rest kept
  *
  * `level` is -Q15_MAX to Q15_MAX, a quarter of full scale at the top, so oscillators can be summed. The output doesn't depend
  * on how the frames are split into calls.
@@ -24,25 +24,41 @@
 #ifndef JIM_DSP_OSC_H
 #define JIM_DSP_OSC_H
 
-#include "jim/dsp/osc_blep.h" /* jim_blep_norm */
+#include "jim/dsp/fixed.h"
+#include "jim/dsp/osc_sine.h" /* jim_phase */
 
 #define JIM_OSC_TAIL 32
 
 typedef struct jim_osc {
     jim_phase phase;
     uint32_t increment; /* 2^14 (0.17 Hz) to below 2^31 (half the sample rate) */
-    jim_blep_norm norm; /* 1 / increment */
+    uint32_t shift;     /* increment >> shift lies in [2^14, 2^15) */
+    int32_t recip;      /* 2^30 / (increment >> shift), at most 2^16 */
 } jim_osc;
 
-static inline void jim_osc_tune(jim_osc *o, uint32_t increment)
-{
-    o->increment = increment;
-    o->norm = jim_blep_norm_for(increment);
-}
+/* Costs nothing when the increment hasn't changed. */
+void jim_osc_tune(jim_osc *o, uint32_t increment);
 
 static inline void jim_osc_advance(jim_osc *o, uint32_t frames)
 {
     o->phase += o->increment * frames;
+}
+
+static inline void jim_osc_begin(q31 *restrict buffer, const q31 *restrict tail, uint32_t frames)
+{
+    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
+        buffer[i] = tail[i];
+    }
+    for (uint32_t i = 0; i < frames; i++) {
+        buffer[JIM_OSC_TAIL + i] = 0;
+    }
+}
+
+static inline void jim_osc_end(q31 *restrict tail, const q31 *restrict buffer, uint32_t frames)
+{
+    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
+        tail[i] = buffer[frames + i];
+    }
 }
 
 /* `offset`: how far on in its cycle than the phase. The saw: -1 at 0 rising to +1. */

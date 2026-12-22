@@ -5,7 +5,6 @@ set(JIM_TESTS
     test_mem:jim_dsp
     test_audio_out:jim_dsp
     test_osc_sine:jim_dsp
-    test_osc_blep:jim_dsp
     test_osc:jim_dsp
     test_svf:jim_dsp
     test_voice:jim_dsp
