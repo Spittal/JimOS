@@ -538,7 +538,8 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/module.h` | the contract: the descriptor, events, actions, the config, the services' tables, `JIM_COLD` |
 | `jim/dsp/fixed.h` | `q31`/`q15`, saturating add and multiply, `q31_soft_clip`, `q31_crossfade`, `JIM_INLINE` (inline) |
 | `jim/dsp/osc_sine.h` | the sine oscillator: a phase accumulator, a table, a note's phase increment |
-| `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down. Use these |
+| `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down; hard sync, 70 dB. Use these |
+| `jim/dsp/fm.h` | FM: a sine operator modulated by a buffer, added to one or fed back into itself (inline) |
 | `jim/dsp/osc_blep.h` | a sawtooth a sample at a time (polyBLEP): simpler to call, duller at the top (-4 dB at 16 kHz), aliasing about 38 dB down |
 | `jim/dsp/svf.h` | the zero-delay-feedback state-variable filter: design from a pitch and a damping, `jim_svf_step`, `jim_svf_lowpass` |
 | `jim/dsp/env.h` | the ADSR envelope at control rate (gate on and off, one tick at a time; inline) |

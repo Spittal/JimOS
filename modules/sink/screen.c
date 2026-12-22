@@ -110,7 +110,7 @@ uint32_t sink_ratio_q16(int32_t offset)
 }
 
 /* The wave at phase u (Q16 of a cycle, 0..65536), -4096..4096: saw rising, triangle falling then rising, a line
- * between (sink.c's wave()). */
+ * between, as jim/dsp/osc.h makes it. */
 static int wave_at(int32_t u, int shape)
 {
     const int saw = -4096 + (int)((u * 8192) >> 16);

@@ -17,14 +17,6 @@
  * Eight voices; the shared voice (jim/dsp/voice.h; the expression service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2).
  *
- * Band-limiting: the slave's own wrap and the restart are both steps in the wave, at a point between two samples. Each
- * is smoothed with the two-sample polyBLEP (jim/dsp/osc_blep.h): with d the time since the step in samples (0..1) and
- * H its height, the sample after the step gets -H/2 (1 - d)^2 and the one before it +H/2 d^2. The sample before has
- * already been computed when the step is found, so the slave runs one sample late: each sample's value waits a sample
- * for its correction. The step at a restart is the wave at 0 less the wave where the slave was; the restart's time
- * comes from the master's phase past its wrap, the slave's from its own, each divided by the increment with the
- * polyBLEP's reciprocal (jim_blep_norm). A slave that wraps and is restarted in the same sample gets both steps.
- *
  * Control rate as Gears: every TICK frames on an absolute grid the envelopes, pitches and filter are updated and each
  * gain ramps linearly to the next tick's, so the output doesn't depend on how the host splits blocks.
  */
@@ -34,8 +26,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
-#include "jim/dsp/osc_blep.h"
-#include "jim/dsp/osc_sine.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
@@ -59,11 +50,8 @@ static const int32_t decay_table[9] = { 2070966862, 2104113744, 2122986119, 2133
 
 typedef struct voice {
     /* Audio rate. */
-    jim_phase master, slave;
-    uint32_t master_inc, slave_inc;
-    jim_blep_norm master_norm, slave_norm;
-    uint32_t master_normed, slave_normed;
-    q31 held;               /* the slave's last sample, waiting for its correction (one sample late) */
+    jim_osc master, slave;
+    q31 tail[JIM_OSC_TAIL]; /* the oscillators' last samples, unfinished: the next pass's first */
     jim_svf filter;
     jim_svf_coefs coefs;
     q31 level, level_step, level_target;
@@ -137,29 +125,17 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
-/* A norm kept within 1/64 of its increment (as Gears: remade only when the increment has moved more than that). */
-static void renorm(uint32_t increment, uint32_t *normed, jim_blep_norm *norm)
-{
-    const uint32_t moved = increment > *normed ? increment - *normed : *normed - increment;
-    if (moved > *normed >> 6) {
-        *norm = jim_blep_norm_for(increment);
-        *normed = increment;
-    }
-}
-
 /* The two oscillators' increments: the master the shared voice's (glide, bend and unison in it), the slave the sync
  * and the sweep above it. */
 static void tune(sink_state *s, voice *v, jim_voice *shared, q31 sweep)
 {
-    v->master_inc = shared->increment;
+    jim_osc_tune(&v->master, shared->increment);
     int32_t offset = s->sync + (((sweep >> 16) * s->sweep_amount) >> 15);
     offset = offset > SYNC_TOP ? SYNC_TOP : offset;
     v->offset = offset;
-    uint32_t slave = jim_pitch_increment(shared->at + offset);
-    slave = slave < v->master_inc ? v->master_inc : slave; /* at the pitch table's top: never below the master */
-    v->slave_inc = slave;
-    renorm(v->master_inc, &v->master_normed, &v->master_norm);
-    renorm(v->slave_inc, &v->slave_normed, &v->slave_norm);
+    const uint32_t slave = jim_pitch_increment(shared->at + offset);
+    /* at the pitch table's top: never below the master */
+    jim_osc_tune(&v->slave, slave < shared->increment ? shared->increment : slave);
     shared->moved = 0;
 }
 
@@ -204,10 +180,10 @@ static void control_tick(sink_state *s)
 static void start(sink_state *s, unsigned slot)
 {
     voice *v = &s->voices[slot];
-    v->master_normed = v->slave_normed = 0;
-    v->master = 0;
-    v->slave = 0;
-    v->held = 0;
+    v->master.phase = v->slave.phase = 0;
+    for (unsigned n = 0; n < JIM_OSC_TAIL; n++) {
+        v->tail[n] = 0;
+    }
     v->filter = (jim_svf){ 0, 0 };
     v->sweep = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->level = 0;
@@ -268,74 +244,30 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* The slave's wave at `phase`, +-0.25: saw (rising from -0.25) to triangle (falling from +0.25 to -0.25 at half a
- * cycle and back), a line between them. Piecewise linear, so the screen can draw it exactly. */
-JIM_INLINE q31 wave(jim_phase phase, q15 shape)
-{
-    const int32_t saw = (int32_t)(phase ^ 0x80000000u);      /* -1 .. 1 */
-    const int32_t mag = saw ^ (saw >> 31);                   /* |saw|, 0 .. 1 */
-    const int32_t saw_q = saw >> 2, tri_q = (mag >> 1) - (1 << 29);
-    return saw_q + q31_mul_q15(tri_q - saw_q, shape);
-}
-
-/* Q15 of x / increment, for x below the increment (the polyBLEP's reciprocal). */
-JIM_INLINE int32_t fraction(uint32_t x, jim_blep_norm norm)
-{
-    const int32_t f = (int32_t)(((x >> norm.shift) * (uint32_t)norm.recip) >> 15);
-    return f > Q15_MAX ? Q15_MAX : f;
-}
-
-/* A step of height 2h (h is half the step), d Q15 samples ago: its corrections to this sample and the one before. */
-JIM_INLINE void step_at(q31 h, int32_t d, q31 *now, q31 *before)
-{
-    const q15 after = (q15)(Q15_MAX - d);
-    *now -= q31_mul_q31(h, q15_mul_q31(after, after));
-    *before += q31_mul_q31(h, q15_mul_q31((q15)d, (q15)d));
-}
-
 static void render_voice(const sink_state *s, voice *v, q31 *restrict centre, q31 *restrict left, q31 *restrict right,
                          uint32_t frames)
 {
-    q31 buffer[TICK];
-    /* Pass 1: the oscillators, one sample late. */
-    {
-        jim_phase pm = v->master, ps = v->slave;
-        const uint32_t im = v->master_inc, is = v->slave_inc;
-        const jim_blep_norm nm = v->master_norm, ns = v->slave_norm;
-        const q15 shape = s->shape, master_level = s->master_level;
-        /* the slave's own wrap: the saw's part drops by 0.5 (half: 0.25) */
-        const q31 wrap_half = -q31_mul_q15(1 << 29, (q15)(Q15_MAX - shape));
-        const q31 at_zero = wave(0, shape);
-        q31 held = v->held;
-        for (uint32_t n = 0; n < frames; n++) {
-            q31 now_fix = 0, before_fix = 0;
-            const jim_phase ps_old = ps;
-            pm += im;
-            if (__builtin_expect(pm < im, 0)) { /* the master wrapped: restart the slave */
-                const int32_t dm = fraction(pm, nm);
-                const jim_phase pre = ps_old + (is - (is >> 15) * (uint32_t)dm); /* where the slave got to */
-                if (pre < ps_old) { /* it wrapped on its own first */
-                    const int32_t dn = dm + fraction(pre, ns);
-                    step_at(wrap_half, dn > Q15_MAX ? Q15_MAX : dn, &now_fix, &before_fix);
-                }
-                step_at((at_zero >> 1) - (wave(pre, shape) >> 1), dm, &now_fix, &before_fix);
-                ps = (is >> 15) * (uint32_t)dm;
-            } else {
-                ps = ps_old + is;
-                if (__builtin_expect(ps < ps_old, 0)) {
-                    step_at(wrap_half, fraction(ps, ns), &now_fix, &before_fix);
-                }
-            }
-            q31 now = wave(ps, shape) + now_fix;
-            if (master_level) {
-                now += q31_mul_q15(jim_blep_saw(pm, im, nm) >> 2, master_level);
-            }
-            buffer[n] = held + before_fix;
-            held = now;
-        }
-        v->master = pm;
-        v->slave = ps;
-        v->held = held;
+    q31 buffer[TICK + JIM_OSC_TAIL];
+    /* Pass 1: the oscillators. The slave from saw to triangle (starting at its peak), a line between: piecewise
+     * straight, so the screen draws it exactly. */
+    for (uint32_t n = 0; n < JIM_OSC_TAIL; n++) {
+        buffer[n] = v->tail[n];
+    }
+    for (uint32_t n = 0; n < frames; n++) {
+        buffer[JIM_OSC_TAIL + n] = 0;
+    }
+    jim_phase after = 0; /* the slave's, the same from each */
+    if (s->shape) {
+        after = jim_triangle_sync_add(buffer, &v->slave, &v->master, 0x40000000u, s->shape, frames);
+    }
+    if (s->shape < Q15_MAX) {
+        after = jim_saw_sync_add(buffer, &v->slave, &v->master, 0, (q15)(Q15_MAX - s->shape), frames);
+    }
+    v->slave.phase = after;
+    jim_saw_add(buffer, &v->master, 0, s->master_level, frames);
+    jim_osc_advance(&v->master, frames);
+    for (uint32_t n = 0; n < JIM_OSC_TAIL; n++) {
+        v->tail[n] = buffer[frames + n];
     }
     /* Pass 2: the level (ramped) and the low-pass, in place. */
     {

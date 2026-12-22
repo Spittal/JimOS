@@ -45,11 +45,25 @@ static inline void jim_osc_advance(jim_osc *o, uint32_t frames)
     o->phase += o->increment * frames;
 }
 
-/* -1 at phase 0 rising to +1; `offset`: how far on in its cycle. */
+/* `offset`: how far on in its cycle than the phase. The saw: -1 at 0 rising to +1. */
 void jim_saw_add(q31 *restrict out, const jim_osc *o, uint32_t offset, q15 level, uint32_t frames);
 
-/* In phase with each other: 0 at phase 0, +1 at a quarter, -1 at three quarters. */
-void jim_triangle_add(q31 *restrict out, const jim_osc *o, q15 level, uint32_t frames);
+/* In phase with each other: 0 at 0, +1 at a quarter, -1 at three quarters. */
+void jim_triangle_add(q31 *restrict out, const jim_osc *o, uint32_t offset, q15 level, uint32_t frames);
 void jim_sine_add(q31 *restrict out, const jim_osc *o, q15 level, uint32_t frames);
+
+/*
+ * Hard sync: the same waves, started again from phase 0 each time `master` starts a cycle, wherever they were. Each
+ * restart is one more step (and, for the triangle, one more corner), as pure as the others. They return the phase after
+ * the frames, the same from each, so that waves can be summed before it is kept:
+ *
+ *     jim_saw_sync_add(buffer, &slave, &master, 0, level, frames);
+ *     slave.phase = jim_saw_sync_add(buffer, &slave, &master, width, -level, frames);   a synced pulse
+ *     jim_osc_advance(&master, frames);
+ */
+jim_phase jim_saw_sync_add(q31 *restrict out, const jim_osc *o, const jim_osc *master, uint32_t offset, q15 level,
+                           uint32_t frames);
+jim_phase jim_triangle_sync_add(q31 *restrict out, const jim_osc *o, const jim_osc *master, uint32_t offset, q15 level,
+                                uint32_t frames);
 
 #endif

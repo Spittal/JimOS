@@ -196,6 +196,9 @@ jim_make_test(test_song test_song.c "jim_os;jim_gfx" 1 "" HOST_ONLY INCLUDES ${P
 jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/src
               SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/disk.c ${PROJECT_SOURCE_DIR}/platform/op1/src/disk_scsi.c ${jim_yaffs})
 
+# FM against the ideal spectrum, in doubles
+jim_make_test(test_fm test_fm.c jim_dsp 1 "" HOST_ONLY)
+
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
 if(JIM_TARGET STREQUAL "host")
     file(GLOB JIM_UI_SESSIONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ui/*.jss)

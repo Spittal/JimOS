@@ -479,10 +479,10 @@ static void add_shape(const gears_state *s, const jim_osc *o, q15 level, q31 *re
     switch (s->span) {
     case SPAN_SINE_TRI:
         jim_sine_add(out, o, from, frames);
-        jim_triangle_add(out, o, to, frames);
+        jim_triangle_add(out, o, 0, to, frames);
         break;
     case SPAN_TRI_SAW:
-        jim_triangle_add(out, o, from, frames);
+        jim_triangle_add(out, o, 0, from, frames);
         jim_saw_add(out, o, 0, to, frames);
         break;
     case SPAN_SAW_SQUARE:

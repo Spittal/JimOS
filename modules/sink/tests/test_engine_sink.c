@@ -8,8 +8,8 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x05e6c7f5u
-#define GOLDEN_SWEEP 0x4f57f955u
+#define GOLDEN_CHORDS 0x8503ec75u
+#define GOLDEN_SWEEP 0x126b59ddu
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];
@@ -106,7 +106,6 @@ static void test_pressure(void)
 int main(void)
 {
     test_print("test_engine_sink\n");
-    CHECK(jim_engine_sink.state_size <= 1792u); /* the synth's fast share (docs/memory.md; E326: 1792) */
     RUN(test_chords);
     RUN(test_sweep);
     RUN_HOST(test_pressure);

@@ -33,7 +33,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
-#include "jim/dsp/osc_sine.h"
+#include "jim/dsp/fm.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -53,9 +53,6 @@
 /* A carrier modulated at a ratio of 1 (or any whole ratio's difference tone at 0 Hz) has a DC offset: a one-pole
  * high-pass on the output takes it out, y = x - x1 + y1 - y1 / 2^9, its corner at about 14 Hz. */
 #define DC_SHIFT 9
-/* An operator's output is its sine (Q15) times its level (Q15): Q30. Shifted 3 more, a modulator's full level moves
- * the phase 2^33 units: two cycles. */
-#define MOD_SHIFT 3
 #define FEEDBACK_TOP 26214 /* 0.8: the mean of the last two outputs times this, half a cycle a unit: 0.4 cycle */
 #define DETUNE_TOP 573     /* 30 cents: 2^(30/1200) - 1 in Q15 */
 #define NOT_TURNED 0xFFu
@@ -95,11 +92,8 @@ static const algorithm algorithms[BRICKS_ALGORITHMS] = {
 
 typedef struct voice {
     /* Audio rate. */
-    jim_phase phase[OPS];
-    uint32_t increment[OPS];
-    q31 level[OPS], step[OPS]; /* Q31, ramped per sample */
-    q31 target[OPS];
-    int32_t y1, y2;            /* operator 4's last two outputs (Q15): its feedback */
+    jim_op op[OPS];
+    q31 target[OPS];           /* their levels at the next tick */
     q15 gain_l, gain_r;        /* unison's place in the stereo field, each side's gain over the middle's, halved */
     bool panned;               /* off the middle (unison) */
     /* Control rate. */
@@ -242,7 +236,7 @@ static void tune(const bricks_state *s, voice *v, uint32_t base)
         uint32_t inc = (base >> 8) * s->op_ratio[op];
         const int32_t d = (s->detune_k * spread[op]) >> 1;
         inc += (uint32_t)((int32_t)(inc >> 15) * d);
-        v->increment[op] = inc;
+        v->op[op].increment = inc;
     }
 }
 
@@ -259,8 +253,8 @@ static void voice_control(bricks_state *s, unsigned i, uint32_t frames)
     const q31 mod = q31_mul_q15(q31_mul_q15(menv, s->index), v->scale);
     for (unsigned op = 0; op < OPS; op++) {
         v->target[op] = ((a->carriers >> op) & 1u) ? carrier : q31_mul_q15(mod, a->weight[op]);
-        v->step[op] = frames == TICK ? (v->target[op] - v->level[op]) >> TICK_SHIFT
-                                     : (v->target[op] - v->level[op]) / (int32_t)frames;
+        const q31 way = v->target[op] - v->op[op].level;
+        v->op[op].step = frames == TICK ? way >> TICK_SHIFT : way / (int32_t)frames;
     }
     v->panned = shared->pan != 0;
     if (v->panned) { /* cos and sin of the place, over the middle's 0.707, halved: times 0.707 */
@@ -285,8 +279,8 @@ static void control_tick(bricks_state *s)
         }
         bool silent = true;
         for (unsigned op = 0; op < OPS; op++) {
-            v->level[op] = v->target[op];
-            if (((algorithms[s->algorithm].carriers >> op) & 1u) && v->level[op]) {
+            v->op[op].level = v->target[op];
+            if (((algorithms[s->algorithm].carriers >> op) & 1u) && v->op[op].level) {
                 silent = false;
             }
         }
@@ -306,10 +300,8 @@ static void start(bricks_state *s, unsigned i)
     voice *v = &s->voices[i];
     const jim_voice *shared = &s->shared.voice[i];
     for (unsigned op = 0; op < OPS; op++) {
-        v->phase[op] = 0;
-        v->level[op] = 0;
+        v->op[op] = (jim_op){ 0 };
     }
-    v->y1 = v->y2 = 0;
     v->menv = (jim_adsr){ 0, JIM_ADSR_IDLE };
     int32_t keyed = Q15_MAX - ((int32_t)shared->note - 60) * 512; /* 1/64 a semitone */
     keyed = keyed > Q15_MAX ? Q15_MAX : keyed < 8192 ? 8192 : keyed;
@@ -385,59 +377,13 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/* One operator over a span: its sine at its phase, moved by `mod` (null: not modulated), times its ramped level (Q30),
- * shifted down `shift` bits, written to `out` or added to it. Inlined with `mod`, `add` and `shift` constant, so each
- * use is its own short loop. `mod` and `out` may be the same buffer: each sample is read before it is written. */
-JIM_INLINE void op_pass(voice *v, unsigned op, const int32_t *mod, int32_t *out, int add, int shift, uint32_t frames)
-{
-    jim_phase p = v->phase[op];
-    q31 level = v->level[op];
-    const q31 step = v->step[op];
-    const uint32_t inc = v->increment[op];
-    for (uint32_t i = 0; i < frames; i++) {
-        level += step;
-        const jim_phase at = mod ? p + ((uint32_t)mod[i] << MOD_SHIFT) : p;
-        /* sine times level, Q30: one 16 x 16 multiply (Q31, never saturating: the level is never negative) */
-        const int32_t y = q15_mul_q31(jim_sine_q15_at(at), (q15)(level >> 16)) >> (shift + 1);
-        out[i] = add ? out[i] + y : y;
-        p += inc;
-    }
-    v->phase[op] = p;
-    v->level[op] = level;
-}
-
-/* Operator 4, fed back: its phase moved by the mean of its last two outputs times the feedback (16 x 16 bits, Q30,
- * doubled: a unit is half a cycle). Otherwise as op_pass, unmodulated. */
-JIM_INLINE void op_feedback(voice *v, q15 fb, int32_t *out, int add, int shift, uint32_t frames)
-{
-    jim_phase p = v->phase[3];
-    q31 level = v->level[3];
-    const q31 step = v->step[3];
-    const uint32_t inc = v->increment[3];
-    int32_t y1 = v->y1, y2 = v->y2;
-    for (uint32_t i = 0; i < frames; i++) {
-        level += step;
-        const q31 back = q15_mul_q31((q15)((y1 + y2) >> 1), fb); /* Q31: a unit half a cycle */
-        const q15 y = jim_sine_q15_at(p + (uint32_t)back);
-        y2 = y1;
-        y1 = y;
-        const int32_t sample = q15_mul_q31(y, (q15)(level >> 16)) >> (shift + 1);
-        out[i] = add ? out[i] + sample : sample;
-        p += inc;
-    }
-    v->phase[3] = p;
-    v->level[3] = level;
-    v->y1 = y1;
-    v->y2 = y2;
-}
-
 /* Operator 4 into `out`: fed back if there is feedback, else the cheaper plain loop. */
 #define TOP(OUT, ADD, SHIFT)                                                                                          \
     do {                                                                                                              \
         if (s->fb) {                                                                                                  \
-            op_feedback(v, s->fb, OUT, ADD, SHIFT, frames);                                                           \
+            jim_op_feedback(&v->op[3], s->fb, OUT, ADD, SHIFT, frames);                                                           \
         } else {                                                                                                      \
-            op_pass(v, 3, 0, OUT, ADD, SHIFT, frames);                                                                \
+            jim_op_render(&v->op[3], 0, OUT, ADD, SHIFT, frames);                                                                \
         }                                                                                                             \
     } while (0)
 
@@ -448,39 +394,39 @@ static void render_ops(const bricks_state *s, voice *v, int32_t *acc, int32_t *r
     switch (s->algorithm) {
     case BRICKS_STACK:
         TOP(x, 0, 0);
-        op_pass(v, 2, x, x, 0, 0, frames);
-        op_pass(v, 1, x, x, 0, 0, frames);
-        op_pass(v, 0, x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], x, x, 0, 0, frames);
+        jim_op_render(&v->op[1], x, x, 0, 0, frames);
+        jim_op_render(&v->op[0], x, acc, 1, ACC_SHIFT, frames);
         break;
     case BRICKS_BRANCH:
         TOP(x, 0, 0);
-        op_pass(v, 2, x, y, 0, 0, frames);
-        op_pass(v, 1, 0, y, 1, 0, frames);
-        op_pass(v, 0, y, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], x, y, 0, 0, frames);
+        jim_op_render(&v->op[1], 0, y, 1, 0, frames);
+        jim_op_render(&v->op[0], y, acc, 1, ACC_SHIFT, frames);
         break;
     case BRICKS_THREE:
         TOP(x, 0, 0);
-        op_pass(v, 2, 0, x, 1, 0, frames);
-        op_pass(v, 1, 0, x, 1, 0, frames);
-        op_pass(v, 0, x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], 0, x, 1, 0, frames);
+        jim_op_render(&v->op[1], 0, x, 1, 0, frames);
+        jim_op_render(&v->op[0], x, acc, 1, ACC_SHIFT, frames);
         break;
     case BRICKS_PAIRS:
         TOP(x, 0, 0);
-        op_pass(v, 2, x, acc, 1, ACC_SHIFT, frames);
-        op_pass(v, 1, 0, x, 0, 0, frames);
-        op_pass(v, 0, x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[1], 0, x, 0, 0, frames);
+        jim_op_render(&v->op[0], x, acc, 1, ACC_SHIFT, frames);
         break;
     case BRICKS_FAN:
         TOP(x, 0, 0);
-        op_pass(v, 2, x, acc, 1, ACC_SHIFT, frames);
-        op_pass(v, 1, x, acc, 1, ACC_SHIFT, frames);
-        op_pass(v, 0, x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[1], x, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[0], x, acc, 1, ACC_SHIFT, frames);
         break;
     default: /* parallel */
         TOP(acc, 1, ACC_SHIFT);
-        op_pass(v, 2, 0, acc, 1, ACC_SHIFT, frames);
-        op_pass(v, 1, 0, acc, 1, ACC_SHIFT, frames);
-        op_pass(v, 0, 0, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[2], 0, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[1], 0, acc, 1, ACC_SHIFT, frames);
+        jim_op_render(&v->op[0], 0, acc, 1, ACC_SHIFT, frames);
         break;
     }
 }

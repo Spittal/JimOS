@@ -26,10 +26,14 @@ jim_sine_table
 [jim/dsp/osc_blep.h] the band-limited sawtooth (polyBLEP; the rest inline)
 jim_blep_norm_for
 
-[jim/dsp/osc.h] the oscillators, pure to 80 dB: saw, triangle, sine, and square and pulse as two saws (rest inline)
+[jim/dsp/osc.h] the oscillators, pure to 80 dB: saw, triangle, sine, square and pulse as two saws; hard sync (rest inline)
 jim_saw_add
+jim_saw_sync_add
 jim_sine_add
 jim_triangle_add
+jim_triangle_sync_add
+
+[jim/dsp/fm.h] FM: an operator, modulated, summed or fed back (inline)
 
 [jim/dsp/svf.h] the state-variable filter (zero-delay feedback): its design from a pitch and a resonance; low- and band-pass from one step (inline)
 jim_svf_damping
