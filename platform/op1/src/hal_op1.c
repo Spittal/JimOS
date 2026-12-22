@@ -263,14 +263,15 @@ uint32_t jim_hal_present(void)
  * rotations repeat every 32 words, two rows of a block: content moved two rows, or changed in ways that cancel
  * within those classes, summed the same, the block was skipped and the panel kept the old pixels (the help box
  * part-drawn, the EQ's curve missing; 188 of 11316 changed blocks across 14 simulator screens collided). Multiplying
- * each word in mixes every bit and position: none of those collide. */
+ * each word in mixes every bit and position: none of those collide. The halves swapped each step: a change in a word's
+ * top bits (a red pixel in an odd column) stays there when multiplied, and an even number of them cancelled. */
 static uint32_t block_sum(const jim_rgb565 *p, int stride, int w, int h)
 {
     uint32_t sum = 0x811C9DC5u;
     for (int y = 0; y < h; y++) {
         const uint32_t *row = (const uint32_t *)(p + y * stride);
         for (int i = 0; i < w / 2; i++) {
-            sum = (sum ^ row[i]) * 0x01000193u;
+            sum = ((sum << 16 | sum >> 16) ^ row[i]) * 0x01000193u;
         }
     }
     return sum;
