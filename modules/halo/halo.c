@@ -213,14 +213,6 @@ JIM_INLINE void glide(glider *g)
     g->value = jim_glide(g->value, g->target, GLIDE_SHIFT);
 }
 
-/* x times 2^k, saturated. */
-JIM_INLINE q31 shift_sat(q31 x, int k)
-{
-    const q31 high = Q31_MAX >> k, low = -high - 1;
-    x = x > high ? high : x < low ? low : x;
-    return (q31)((uint32_t)x << k);
-}
-
 /*
  * The start of a tick: the glides, and each delay's course over the next 16 frames. A line's delay at the tick's end
  * is its base length (gliding) plus its drift, motion x sin(phase); it moves there in a straight line, a step a frame
@@ -438,8 +430,8 @@ static void run(halo_state *s, const q31 *in_l, const q31 *in_r, q31 *out_l, q31
     for (uint32_t i = 0; i < n; i++) {
         q31 mid = (left[i] >> 1) + (right[i] >> 1), side = q31_mul_q31((left[i] >> 1) - (right[i] >> 1), width);
         q31 x_l = in_l[i], x_r = in_r[i]; /* read before out[i] is written: in place is allowed (ADR 0007) */
-        out_l[i] = q31_crossfade(x_l, shift_sat(mid + side, WET_SHIFT), mix);
-        out_r[i] = q31_crossfade(x_r, shift_sat(mid - side, WET_SHIFT), mix);
+        out_l[i] = q31_crossfade(x_l, q31_shl_sat(mid + side, WET_SHIFT), mix);
+        out_r[i] = q31_crossfade(x_r, q31_shl_sat(mid - side, WET_SHIFT), mix);
         q31 heard = jim_svf_step_g(&alias, ALIAS_A1, ALIAS_A2, ALIAS_G_HALF, left[i]).low;
         rumble = jim_lowpass(rumble, heard, RUMBLE);
         feed[i] = q31_sub_sat(heard, rumble);

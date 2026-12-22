@@ -115,6 +115,14 @@ static inline q15 q31_to_q15_portable(q31 a)
     return (q15)(q31_add_sat_portable(a, 0x8000) >> 16);
 }
 
+/* a * 2^n, saturated: n is 0 to 15. */
+static inline q31 q31_shl_sat_portable(q31 a, int n)
+{
+    const q31 shifted = (q31)((uint32_t)a << n);
+    const int32_t overflow = -(int32_t)((shifted >> n) != a);
+    return (shifted & ~overflow) | (((a >> 31) ^ Q31_MAX) & overflow);
+}
+
 /* a - b, saturated. */
 static inline q31 q31_sub_sat_portable(q31 a, q31 b)
 {
@@ -324,6 +332,17 @@ static inline q31 q31_mul2(q31 a, q31 b, q31 c, q31 d)
                           + (int64_t)(c >> 16) * (d & 0xFFFF) + (int64_t)(d >> 16) * (c & 0xFFFF);
     const int64_t sum = ((int64_t)(a >> 16) * (b >> 16) + (int64_t)(c >> 16) * (d >> 16)) * 2 + (cross >> 15);
     return sum > Q31_MAX ? Q31_MAX : sum < Q31_MIN ? Q31_MIN : (q31)sum;
+#endif
+}
+
+static inline q31 q31_shl_sat(q31 a, int n)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    q31 shifted;
+    __asm__("%0 = ASHIFT %1 BY %2.L (S);" : "=d"(shifted) : "d"(a), "d"(n));
+    return shifted;
+#else
+    return q31_shl_sat_portable(a, n);
 #endif
 }
 

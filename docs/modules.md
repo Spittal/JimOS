@@ -536,12 +536,12 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | Header | What it gives |
 |---|---|
 | `jim/module.h` | the contract: the descriptor, events, actions, the config, the services' tables, `JIM_COLD` |
-| `jim/dsp/fixed.h` | `q31`/`q15`, saturating add and multiply, `q31_soft_clip`, `q31_crossfade`, `JIM_INLINE` (inline) |
+| `jim/dsp/fixed.h` | `q31`/`q15`, saturating add and multiply, `q31_shl_sat` (a gain of 2^n), `q31_soft_clip`, `q31_crossfade`, `JIM_INLINE` (inline) |
 | `jim/dsp/osc_sine.h` | the sine oscillator: a phase accumulator, a table, a note's phase increment |
 | `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down; hard sync, 70 dB |
 | `jim/dsp/fm.h` | FM: a sine operator modulated by a buffer, added to one or fed back into itself (inline) |
 | `jim/dsp/svf.h` | the zero-delay-feedback state-variable filter: design from a pitch and a damping, `jim_svf_step`, `jim_svf_lowpass` |
-| `jim/dsp/twice.h` | distortion at twice the sample rate: up, down, and the dry in step; a clipper's aliases 15 to 20 dB lower |
+| `jim/dsp/twice.h` | distortion at twice the sample rate: up, down, and the dry in step; a clipper's aliases 15 to 20 dB lower; `jim_fold`, a wave folder |
 | `jim/dsp/env.h` | the ADSR envelope at control rate (gate on and off, one tick at a time; inline) |
 | `jim/dsp/drum_env.h` | the drum channel's dynamic envelope, for a drum source |
 | `jim/dsp/voice.h` | the shared voice bank: eight voices, glide, unison, bend, the OP-1's voice modes |
@@ -549,7 +549,7 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/dsp/sample.h` | sample playback and recording: heads, steps, gain, reversing |
 | `jim/dsp/fft.h` | the FFT: complex and real transforms, a Hann window, magnitudes in dB |
 | `jim/dsp/groove.h` | the song's groove as a sequencer reads it (the transport service's `state->groove`) |
-| `jim/dsp/ring.h` | a ring of words: a delay line in bulk memory, read and written in bursts, at a moving or fractional delay too (inline) |
+| `jim/dsp/ring.h` | a ring of words: a delay line in bulk memory, read and written in bursts, at a moving or fractional delay too, by two words or, brighter, four (inline) |
 | `jim/dsp/noise.h` | random numbers: white, pink (3 dB down an octave), a hash, a smooth random curve (inline) |
 | `jim/dsp/smooth.h` | a control's glide, which lands exactly; a straight ramp; the one-pole low-pass; the DC blocker (inline) |
 | `jim/dsp/level.h` | how loud a buffer is: its mean level, a follower, octaves and dB for a picture (inline) |

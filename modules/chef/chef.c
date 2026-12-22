@@ -157,14 +157,6 @@ JIM_INLINE void glide(glider *g)
     g->value = jim_glide(g->value, g->target, GLIDE_SHIFT);
 }
 
-/* x times 2^k, saturated. */
-JIM_INLINE q31 shift_sat(q31 x, int k)
-{
-    const q31 high = Q31_MAX >> k, low = -high - 1;
-    x = x > high ? high : x < low ? low : x;
-    return (q31)((uint32_t)x << k);
-}
-
 /* The drive table at a control value v (Q15 in Q31), interpolated. */
 static q31 drive_at(q31 v, unsigned column)
 {
@@ -262,9 +254,9 @@ JIM_INLINE uint32_t cook(const q31 *band, q31 *wet, uint32_t n, q31 gain, q31 bi
     for (uint32_t i = 0; i < n; i++) {
         q31 x = band[i];
         sum += level_of(x);
-        q31 c = shift_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
+        q31 c = q31_shl_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
         q31 y = (q31_soft_clip(q31_add_sat(c, bias)) >> 1) - (clip_bias >> 1);
-        q31 out = shift_sat(q31_mul_q31(y, comp), COMP_SHIFT);
+        q31 out = q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT);
         wet[i] = first ? out : q31_add_sat(wet[i], out);
     }
     return sum;
@@ -280,9 +272,9 @@ static uint32_t cook_high(const q31 *band, q31 *wet, uint32_t n, q31 gain, q31 b
     for (uint32_t i = 0; i < n; i++) {
         q31 x = band[i];
         sum += level_of(x);
-        q31 c = shift_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
+        q31 c = q31_shl_sat(q31_mul_q31(x, gain), GAIN_SHIFT);
         q31 y = (q31_soft_clip(q31_add_sat(c, bias)) >> 1) - (clip_bias >> 1);
-        q31 out = shift_sat(q31_mul_q31(y, comp), COMP_SHIFT);
+        q31 out = q31_shl_sat(q31_mul_q31(y, comp), COMP_SHIFT);
         lp = q31_add_sat(lp, q31_mul_q31(q31_sub_sat(out, lp), fizz));
         wet[i] = q31_add_sat(wet[i], lp);
     }
@@ -307,7 +299,7 @@ JIM_INLINE void finish_loop(chef_state *s, channel_state *ch, const q31 *in, q31
         } else {
             lp = jim_lowpass(lp, y, tone);
             q31 m = q31_crossfade(x, q31_add_sat(lp, lp), mix);
-            out[i] = shift_sat(q31_mul_q31(m, level), 1);
+            out[i] = q31_shl_sat(q31_mul_q31(m, level), 1);
         }
     }
     ch->dc = dc;

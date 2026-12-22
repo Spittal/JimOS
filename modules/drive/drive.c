@@ -31,8 +31,6 @@
 #define GAIN_UNITY 341 /* 2^15 / 2^6 * 2/3, rounded: 0.999x */
 #define GAIN_TOP 21845 /* 64x that: 63.99x, +36 dB */
 #define TWICE_SHIFT 2 /* the signal is a quarter of full scale at twice the rate */
-#define GAIN_HIGH (Q31_MAX >> (GAIN_SHIFT + TWICE_SHIFT)) /* largest value whose shift fits */
-#define GAIN_LOW (-GAIN_HIGH - 1)                         /* shifts to exactly Q31_MIN */
 
 /* Tone: the lowpass coefficient, from TONE_DARK (a = 0.13, a cutoff near 1 kHz at 44.1 kHz) to Q15_MAX (open). */
 #define TONE_DARK 4260
@@ -113,10 +111,7 @@ static void handle_event(void *state, const jim_event *event)
 /* Gain, then the soft clipper: a quarter of full scale in and out. */
 JIM_INLINE q31 shape(q31 x, q31 gain)
 {
-    q31 g = q31_mul_q31(x, gain);
-    g = g > GAIN_HIGH ? GAIN_HIGH : g;
-    g = g < GAIN_LOW ? GAIN_LOW : g;
-    return q31_soft_clip((q31)((uint32_t)g << (GAIN_SHIFT + TWICE_SHIFT))) >> TWICE_SHIFT;
+    return q31_soft_clip(q31_shl_sat(q31_mul_q31(x, gain), GAIN_SHIFT + TWICE_SHIFT)) >> TWICE_SHIFT;
 }
 
 /* The four settings, gliding. */

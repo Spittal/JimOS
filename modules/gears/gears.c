@@ -438,11 +438,7 @@ static void handle_event(void *state, const jim_event *event)
 JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 bias, q31 rest, q31 gap, q15 out_gain,
                           q15 grind_v)
 {
-    q31 g = q31_mul_q15(x, drive);
-    g = q31_add_sat(g, g);
-    g = q31_add_sat(g, g);
-    g = q31_add_sat(g, g);
-    g = q31_add_sat(g, g);         /* the gain, saturating */
+    q31 g = q31_shl_sat(q31_mul_q15(x, drive), 4); /* the gain, saturating */
     g = q31_soft_clip(q31_add_sat(g, bias));
     g = q31_soft_clip(q31_add_sat(g, q31_mul_q15(g, grind_v))); /* the power stage: 1 + v */
     g = q31_sub_sat(g, rest);      /* silence is 0: no step at a note's start or as the bias moves */

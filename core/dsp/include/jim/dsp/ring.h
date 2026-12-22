@@ -78,7 +78,7 @@ static inline void jim_ring_put(jim_ring *r, const int32_t *in, uint32_t count)
  *
  * The delay changes by less than a frame a frame, one way in a block. `burst` holds n + 1 words, and one more for each
  * frame the delay falls by; never more than `most` are read. A straight line between words dulls what is between them:
- * 2.4 dB at 10 kHz half way.
+ * 2.4 dB at 10 kHz half way, 6.4 at 15; four words' curve, 0.7 and 3.5: jim_ring_span4 and jim_ring_at4, below.
  */
 static inline void jim_ring_span(const jim_ring *r, uint32_t first, uint32_t last, int32_t *burst, uint32_t n,
                                  uint32_t most)
@@ -91,6 +91,28 @@ JIM_INLINE q31 jim_ring_at(const int32_t *burst, uint32_t first, uint32_t delay,
 {
     const int32_t *older = burst + (first - (delay >> 12) + i);
     return q31_crossfade(older[1], older[0], (q31)((delay & 4095u) << 19));
+}
+
+/* The same with a curve through four words (a cubic, its slopes the neighbours'), for a string, a chorus or a pitch
+ * shift, where each pass dulls the sound again. `from` and `to`: the block's first and last delay, Q12; between them it
+ * goes one way, or turns within a frame. Each is at least n + 2 frames. Reads n + 5 words, and one more for each frame
+ * the delay moves by, never more than `most`. Returns what jim_ring_at4 calls `first`. */
+static inline uint32_t jim_ring_span4(const jim_ring *r, uint32_t from, uint32_t to, int32_t *burst, uint32_t n,
+                                      uint32_t most)
+{
+    const uint32_t long_ = (from > to ? from : to) >> 12, short_ = (from > to ? to : from) >> 12;
+    jim_ring_span(r, long_ + 2u, short_ - 2u, burst, n, most);
+    return long_ + 2u;
+}
+
+JIM_INLINE q31 jim_ring_at4(const int32_t *burst, uint32_t first, uint32_t delay, uint32_t i)
+{
+    const int32_t *older = burst + (first - (delay >> 12) + i);
+    const q31 t = (q31)((delay & 4095u) << 19);
+    const q31 a = older[2] >> 4, b = older[1] >> 4, c = older[0] >> 4, d = older[-1] >> 4; /* room for the sums */
+    const q31 cube = 3 * (b - c) + d - a, square = 2 * a - 5 * b + 4 * c - d;
+    const q31 bend = q31_mul_q31(q31_mul_q31(q31_mul_q31(cube, t) + square, t) + c - a, t);
+    return q31_shl_sat(b + (bend >> 1), 4);
 }
 
 #endif

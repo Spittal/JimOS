@@ -20,7 +20,7 @@
 #ifndef JIM_DSP_TWICE_H
 #define JIM_DSP_TWICE_H
 
-#include "jim/dsp/fixed.h"
+#include "jim/dsp/osc_sine.h"
 
 typedef struct jim_twice {
     q31 up[2][3], down[2][3], dry[3]; /* each chain's last input, middle and output */
@@ -34,5 +34,12 @@ void jim_twice_down(jim_twice *t, const q31 *restrict two, q31 *restrict out, ui
 
 /* What jim_twice_up() was given, late as the sound through both is: from its output, before it is shaped. */
 void jim_twice_dry(jim_twice *t, const q31 *restrict two, q31 *restrict out, uint32_t frames);
+
+/* A shape for between them, at their scale: a sine wave's folds. The output turns back at the top instead of clipping
+ * there, `folds` / Q31_MAX x 4 times over for a wave at full scale, and once more on each side of nought. */
+JIM_INLINE q31 jim_fold(q31 x, q31 folds)
+{
+    return jim_sine_at((uint32_t)q31_mul_q31(x, folds) << 4) >> 2;
+}
 
 #endif

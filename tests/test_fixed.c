@@ -52,6 +52,24 @@ static const q31 edge_q31[] = { 0, 1, -1, 2, -2, 0x7FFF, 0x8000, -0x8000, 0x7FFF
 static const q15 edge_q15[] = { 0, 1, -1, 2, 0x3FFF, 0x4000, -0x4000, Q15_MAX, Q15_MIN, Q15_MIN + 1 };
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+/* a 2^n: both spellings against 64 bits, each shift. */
+static void test_shl_sat(void)
+{
+    uint32_t seed = 7;
+    for (int n = 0; n < 16; n++) {
+        for (unsigned i = 0; i < COUNT(edge_q31) + 500u; i++) {
+            const q31 a = i < COUNT(edge_q31) ? edge_q31[i] : (q31)lcg(&seed) >> (i & 15u);
+            const int64_t wide = (int64_t)a * (1 << n);
+            const q31 want = wide > Q31_MAX ? Q31_MAX : wide < Q31_MIN ? Q31_MIN : (q31)wide;
+            if (q31_shl_sat(a, n) != want || q31_shl_sat_portable(a, n) != want) {
+                CHECK_EQ_I(q31_shl_sat(a, n), want);
+                CHECK_EQ_I(q31_shl_sat_portable(a, n), want);
+                return;
+            }
+        }
+    }
+}
+
 /*
  * Every operation that DSP code calls equals its portable definition and a
  * 64-bit reference. On Blackfin, name() is a builtin and this is the proof
@@ -262,6 +280,7 @@ int main(void)
     RUN(test_add_sat);
     RUN(test_q15_mul_q31);
     RUN(test_q31_mul_q15);
+    RUN(test_shl_sat);
     RUN(test_q31_to_q15);
     RUN(test_fast_paths_match);
     RUN(test_soft_clip);
