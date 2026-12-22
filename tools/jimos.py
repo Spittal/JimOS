@@ -150,6 +150,7 @@ import json
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
@@ -338,6 +339,7 @@ def log(args: list[str]) -> int:
 
 
 SCREEN_REQUEST, SCREEN_SIZE = 7, 0xFFFFFFFF  # E64: hal_op1.c's comment
+STREAM_REQUEST, STREAM_ENDPOINT, STREAM_HEADER = 14, 0x87, 16  # E188: the screen stream (hal_op1.c's copy_begin)
 
 
 def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
@@ -350,10 +352,63 @@ def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
                      + chunk(b"IEND", b""))
 
 
+def stream_frame(dev, seconds: float = 3.0) -> tuple[int, int, bytes] | None:
+    """One whole frame from the unit's screen stream (E188): the frame shown last, copied between two presents, so
+    never part of the next (issue #129). Width, height and the pixels column by column; None if none came (an image
+    before E188). The stream is stopped again after it."""
+    dev.claim(0)
+    dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
+    try:
+        pending, until = b"", time.monotonic() + seconds
+        while time.monotonic() < until:
+            pending += dev.bulk_in(STREAM_ENDPOINT, STREAM_HEADER + 320 * 160 * 2 + 512, 200)
+            start = pending.find(b"JSCR")
+            if start < 0:
+                pending = pending[-3:]  # a frame cut off by a stream stopped before: wait for the next start
+                continue
+            pending = pending[start:]
+            if len(pending) < STREAM_HEADER:
+                continue
+            width, height = struct.unpack("<HH", pending[12:16])
+            if len(pending) >= STREAM_HEADER + width * height * 2:
+                return width, height, pending[STREAM_HEADER:STREAM_HEADER + width * height * 2]
+        return None
+    finally:
+        dev.vendor_out(STREAM_REQUEST, 0, 0, b"")
+
+
 def screenshot_target(out: str, args: list[str]) -> int:
-    """The screen of a running jimos-os image on the unit, column by column, as a PNG."""
-    read, _ = connect("screenshot", args)
+    """The screen of a running jimos-os image on the unit, column by column, as a PNG: one whole frame from its screen
+    stream; from request 7 if the image has none (read while it may be redrawn: it can mix two frames)."""
+    if option(args, "--target", "device") != "device":
+        usage("jimos: screenshot --target device")
+    dev = tool("op1_usb").Device("jimos screenshot")
     started = time.monotonic()
+    try:
+        got = stream_frame(dev)
+    except OSError:
+        got = None
+    if got:
+        width, height, data = got
+    else:
+        print("jimos: screenshot: no screen stream (an image before E188?): read as shown, which can mix two frames",
+              file=sys.stderr)
+        width, height, data = screen_read(lambda request, at: dev.vendor_in(request, 64, at & 0xFFFF, at >> 16))
+    rgb = bytearray(width * height * 3)
+    for x in range(width):
+        for y in range(height):
+            at = (x * height + y) * 2
+            v = data[at] | data[at + 1] << 8
+            r, g, b = v >> 11, (v >> 5) & 0x3F, v & 0x1F
+            o = (y * width + x) * 3
+            rgb[o:o + 3] = bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
+    write_png(Path(out), width, height, bytes(rgb))
+    print(f"jimos: {out}: {width}x{height} in {time.monotonic() - started:.1f} s")
+    return 0
+
+
+def screen_read(read) -> tuple[int, int, bytes]:
+    """The screen as shown, by request 7 (E64), 64 bytes at a time."""
     try:
         size = read(SCREEN_REQUEST, SCREEN_SIZE)
     except OSError as e:
@@ -367,17 +422,7 @@ def screenshot_target(out: str, args: list[str]) -> int:
         if not part:
             sys.exit(f"jimos: screenshot: empty reply at {len(data)}")
         data += part
-    rgb = bytearray(width * height * 3)
-    for x in range(width):
-        for y in range(height):
-            at = (x * height + y) * 2
-            v = data[at] | data[at + 1] << 8
-            r, g, b = v >> 11, (v >> 5) & 0x3F, v & 0x1F
-            o = (y * width + x) * 3
-            rgb[o:o + 3] = bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
-    write_png(Path(out), width, height, bytes(rgb))
-    print(f"jimos: {out}: {width}x{height} in {time.monotonic() - started:.1f} s")
-    return 0
+    return width, height, bytes(data)
 
 
 CRASH_REQUEST, CRASH_SIZE = 8, 256  # E69: platform/op1/src/crash.h's record

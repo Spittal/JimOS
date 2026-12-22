@@ -186,8 +186,18 @@ def image_in(request: int, value: int, index: int) -> bytes:
 class Usb:
     """tools/op1_usb.py's Device."""
 
+    streams = True  # the image has the screen stream (E188); False: request 14 stalls, as an image before it
+
     def __init__(self, use: str | None = None) -> None:
         events.append(("usb.open", use))
+        self.stream: list[bytes] = []
+
+    def claim(self, interface: int) -> None:
+        events.append(("usb.claim", interface))
+
+    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 1000) -> bytes:
+        events.append(("usb.bulk", endpoint))
+        return self.stream.pop(0) if self.stream else b""
 
     def vendor_in(self, request: int, length: int, value: int = 0, index: int = 0) -> bytes:
         events.append(("usb.in", request, length, value, index))
@@ -199,6 +209,14 @@ class Usb:
             raise OSError("stalled")
         if request == 16 and not fake_clock.out(value, bytes(data)):
             raise OSError("stalled")
+        if request == 14:
+            if not Usb.streams:
+                raise OSError("stalled")
+            if value == 1:  # a cut-off frame's tail from a stream stopped before, then a whole frame in two reads
+                w, h, px = SCREEN
+                frame = b"JSCR" + (7).to_bytes(4, "little") + (1234000).to_bytes(4, "little") + \
+                    w.to_bytes(2, "little") + h.to_bytes(2, "little") + px
+                self.stream = [b"\x12\x34" * 5, frame[:10], frame[10:]]
 
 
 class Refused(Exception):
@@ -271,17 +289,28 @@ status, said, ev = misused(["log", "--target", "sim"])
 check(status == 2 and said == "jimos: log --target device (in the simulator the log is jimos-sim's stderr)" and not ev,
       f"log, no such target: {status!r}")
 
-# screenshot: request 7, the size at 0xFFFFFFFF, then the pixels from each offset reached.
+# screenshot (issue #129): one whole frame from the screen stream (request 14 on, endpoint 0x87, request 14 off), past
+# what was left of an earlier stream; an image without the stream: request 7, the size at 0xFFFFFFFF, then the pixels
+# from each offset reached.
+PIXELS = bytes.fromhex("00 ff0000 0000ff 00 00ff00 ffffff")
 with tempfile.TemporaryDirectory() as d:
     png = os.path.join(d, "s.png")
-    reads = [(0xFFFF, 0xFFFF), (0, 0), (5, 0)]
     status, out, ev = call(["screenshot", png, "--target", "device"])
     check(status == 0 and "2x2" in out, "screenshot, the unit")
-    check(ev == [("usb.open", "jimos screenshot")] + [("usb.in", 7, 64, v, i) for v, i in reads],
-          f"screenshot, the unit: {ev}")
+    check(ev == [("usb.open", "jimos screenshot"), ("usb.claim", 0), ("usb.out", 14, 1, 0, b"")]
+          + [("usb.bulk", 0x87)] * 3 + [("usb.out", 14, 0, 0, b"")], f"screenshot, the unit's stream: {ev}")
     first = Path(png).read_bytes()
-    check(first[:8] == b"\x89PNG\r\n\x1a\n" and zlib.decompress(first[41:-12])
-          == bytes.fromhex("00 ff0000 0000ff 00 00ff00 ffffff"), "the PNG's pixels")
+    check(first[:8] == b"\x89PNG\r\n\x1a\n" and zlib.decompress(first[41:-12]) == PIXELS, "the PNG's pixels")
+    Usb.streams = False
+    reads = [(0xFFFF, 0xFFFF), (0, 0), (5, 0)]
+    with contextlib.redirect_stderr(io.StringIO()):
+        status, out, ev = call(["screenshot", png, "--target", "device"])
+    Usb.streams = True
+    check(status == 0 and "2x2" in out, "screenshot, an image without the stream")
+    check(ev == [("usb.open", "jimos screenshot"), ("usb.claim", 0), ("usb.out", 14, 1, 0, b"")]
+          + [("usb.in", 7, 64, v, i) for v, i in reads],
+          f"screenshot, an image without the stream: {ev}")
+    check(Path(png).read_bytes() == first, "the same PNG either way")
 status, said, ev = misused(["screenshot", "x.png", "--target", "bogus"])
 check(status == 2 and said == "jimos: screenshot --target device" and not ev, f"screenshot, no such target: {status!r}")
 
