@@ -9,7 +9,7 @@
  *   - a four-pole ladder low-pass: four one-pole stages in a row, the last one's output fed back to the input (the
  *     resonance), the input through a soft clip (warm saturation, and the loop can't run away). Its own envelope moves
  *     the cutoff, slow when swell is up; the cutoff follows the keyboard half way. A ladder thins the low end as the
- *     resonance rises; half of that is made up after it.
+ *     resonance rises; about half of that, in dB, is made up after it.
  * Lo-fi, one knob: each voice's pitch drifts by itself, slowly, and the whole instrument wavers (wow), up to about 40
  * and 12 cents; past a twentieth, the output loses bits (16 down to 7) and is held for longer than a sample (down to
  * about a sixth of the rate), the grit of a cheap old sampler.
@@ -19,12 +19,7 @@
  * Eight voices; the shared voice (jim/dsp/voice.h; the expression service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2).
  *
- * The ladder, a sample: with x the input, g the stages' coefficient, k the feedback,
- *     u = soft_clip(drive x - k y4)   (its small-signal gain 0.75)
- *     y1 += g (u - y1),  y2 += g (y1 - y2),  y3 += g (y2 - y3),  y4 += g (y3 - y4)
- * g from the cutoff's frequency f: w = 2 pi f / 44100, g = w / (1 + w) (one division a tick); the feedback is the last
- * sample's y4 (a sample's delay round the loop). The loop is computed at an eighth of its scale so no sum overflows,
- * and brought back up into the clip with two saturating doublings, as Gears' grind.
+ * The ladder is jim/dsp/ladder.h's: its peak at the cutoff and as tall at the top as at the bottom.
  *
  * Control rate as Gears: every TICK frames on an absolute grid the envelopes, pitches, drift and filter are updated and
  * each gain ramps linearly to the next tick's; the output doesn't depend on how the host splits blocks.
@@ -35,6 +30,7 @@
 #include <stddef.h>
 
 #include "jim/dsp/env.h"
+#include "jim/dsp/ladder.h"
 #include "jim/dsp/level.h"
 #include "jim/dsp/noise.h"
 #include "jim/dsp/osc.h"
@@ -74,8 +70,8 @@ typedef struct voice {
     /* Audio rate. */
     jim_osc saw[3], sub;    /* the first saw, the two detuned from it, the square an octave below */
     q31 tail[JIM_OSC_TAIL]; /* the oscillators' last samples, unfinished: the next pass's first */
-    q31 y1, y2, y3, y4;     /* the ladder's stages */
-    q31 g, k;               /* its coefficient and feedback (an eighth of it, Q31) */
+    jim_ladder ladder;
+    jim_ladder_coefs coefs;
     q31 level, level_step, level_target; /* the amp envelope times the velocity times the drive (a quarter), ramped */
     q31 gain_l, gain_r;     /* the place in the stereo field, the voice's gain and the ladder's make-up in them */
     /* Control rate. */
@@ -92,8 +88,8 @@ typedef struct hottub_state {
     uint32_t ticks;         /* ticks since init: the drift's epochs */
     int32_t cutoff;         /* 1/256 semitone */
     int32_t env_amount;     /* 1/256 semitone at the envelope's top */
-    q31 k;                  /* the feedback, an eighth of it, Q31 */
-    q31 comp;               /* make-up for the ladder's lost low end, Q31: the voice's out is y4 (0.5 + comp) */
+    q31 k;                  /* the ladder's feedback, Q28 */
+    q31 comp;               /* make-up for the ladder's lost low end and its half scale, a quarter of it */
     q15 drive;              /* a quarter of the drive into the clip (1..4) */
     int32_t detune;         /* Q15 of DETUNE_PER_STEP's ratio */
     q15 level23, sub;
@@ -145,11 +141,10 @@ static void set_param(hottub_state *s, uint8_t index, q15 value)
     switch (index) {
     case PARAM_CUTOFF: s->cutoff = (24 << 8) + ((v * 25600) >> 15); break; /* notes 24 .. 124 */
     case PARAM_RESONANCE: {
-        /* k up to 4.3 (where the loop rings by itself), an eighth of it, with the clip's 0.75 gain: k / 6 */
-        s->k = (q31)((uint32_t)v * 46988u); /* 0 .. 0.717, Q31 */
-        /* a ladder's low end falls to 1 / (1 + 0.75 k); a third of that made up: 1 + 0.25 k, at half scale 0.5 plus the
-         * eighth */
-        s->comp = s->k;
+        s->k = (q31)((uint32_t)v * 35227u); /* 0 .. 4.3, Q28: from 4 the ladder sings by itself */
+        /* its low end falls to 1 / (1 + k); some of that made up, and the half scale it comes out at: 0.75 + 0.25 k (at
+         * most 1.8), a quarter of it */
+        s->comp = 402653184 + (q31)((uint32_t)v * 17614u);
         break;
     }
     case PARAM_DETUNE:
@@ -182,16 +177,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_expression_open(&s->style, config ? config->expression : 0);
-}
-
-/* The ladder's coefficient for a cutoff pitch: w = 2 pi f / fs from the pitch's phase increment (f / fs is it over
- * 2^32), then w / (1 + w), Q31. */
-static q31 ladder_g(int32_t pitch)
-{
-    const uint32_t inc = jim_pitch_increment(pitch);
-    const uint32_t w = ((inc >> 12) * 6434u) >> 2;          /* Q28: inc pi / 8 = 2 pi inc / 2^32, times 2^28 */
-    const uint32_t g16 = w / ((268435456u + w) >> 16);     /* Q16, below 1 */
-    return (q31)((g16 > 65535u ? 65535u : g16) << 15);
 }
 
 /* The three saws' increments from the voice's pitch now, the drift and the wow on it. */
@@ -230,16 +215,14 @@ static inline __attribute__((always_inline)) void voice_control_as(hottub_state 
     if (timbre) { /* E326: a note's timbre (MPE's controller 74) opens its */
         pitch += ((int32_t)s->expression.note[slot].timbre - 64) * 96; /* ladder, 24 semitones either way */
     }
-    v->g = ladder_g(pitch);
-    /* less feedback as the cutoff rises: the loop's delay would ring it louder there */
-    v->k = s->k - q31_mul_q31(s->k, v->g >> 1);
+    v->coefs = jim_ladder_design(pitch, s->k);
+    v->coefs.in *= 4; /* the level has a quarter of the drive in it; `in` is at most 1/12 */
     v->level_target = q31_mul_q15(q31_mul_q15(amp, shared->velocity), s->drive); /* the drive in the level: one product */
     const jim_phase pan = (uint32_t)(shared->pan + 32768) << 14; /* centred but in unison */
     const q31 gain_l = q31_mul_q15((q31)jim_sine_q15_at(pan + 0x40000000u) << 16, VOICE_GAIN);
     const q31 gain_r = q31_mul_q15((q31)jim_sine_q15_at(pan) << 16, VOICE_GAIN);
-    /* the make-up (half scale out of the ladder, then the low end): 0.5 + comp, in the gains (at most 0.67) */
-    v->gain_l = (gain_l >> 1) + q31_mul_q31(gain_l, s->comp);
-    v->gain_r = (gain_r >> 1) + q31_mul_q31(gain_r, s->comp);
+    v->gain_l = q31_shl_sat(q31_mul_q31(gain_l, s->comp), 2);
+    v->gain_r = q31_shl_sat(q31_mul_q31(gain_r, s->comp), 2);
     v->level_step = frames == TICK ? (v->level_target - v->level) >> TICK_SHIFT
                                    : (v->level_target - v->level) / (int32_t)frames;
 }
@@ -266,7 +249,7 @@ static inline __attribute__((always_inline)) void control_voices(hottub_state *s
             continue;
         }
         v->level = v->level_target;
-        if (!s->shared.voice[i].active && v->level == 0 && v->y4 < SETTLED && v->y4 > -SETTLED) {
+        if (!s->shared.voice[i].active && v->level == 0 && v->ladder.s[3] < SETTLED && v->ladder.s[3] > -SETTLED) {
             v->active = false;
             continue;
         }
@@ -305,7 +288,7 @@ static void start(hottub_state *s, unsigned slot)
     for (unsigned n = 0; n < JIM_OSC_TAIL; n++) {
         v->tail[n] = 0;
     }
-    v->y1 = v->y2 = v->y3 = v->y4 = 0;
+    v->ladder = (jim_ladder){ { 0 } };
     v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->drift = (int32_t)(jim_hash(s->ticks / DRIFT_EPOCH * 8u + slot + 1u) >> 16) - 32768; /* already somewhere */
     v->level = 0;
@@ -393,26 +376,14 @@ static void render_voice(const hottub_state *s, voice *v, q31 *restrict centre, 
     /* Pass 2: the level (ramped, the drive in it) and the ladder, in place. Its own loop: with the panning in it there
      * are more live values than the Blackfin has registers (E8). */
     {
-        q31 y1 = v->y1, y2 = v->y2, y3 = v->y3, y4 = v->y4;
-        const q31 g = v->g, k = v->k;
+        jim_ladder ladder = v->ladder;
+        const jim_ladder_coefs coefs = v->coefs;
         q31 level = v->level;
         const q31 step = v->level_step;
         for (uint32_t n = 0; n < frames; n++, level += step) {
-            /* an eighth of (drive x - k y4), times four, into the clip: 0.75 (drive x - k y4) for small signals */
-            q31 u = q31_sub_sat(q31_mul_q31(buffer[n], level) >> 1, q31_mul_q31(y4, k));
-            u = q31_add_sat(u, u);
-            u = q31_add_sat(u, u);
-            u = q31_soft_clip(u);
-            y1 = q31_add_sat(y1, q31_mul_q31(g, q31_sub_sat(u, y1)));
-            y2 = q31_add_sat(y2, q31_mul_q31(g, q31_sub_sat(y1, y2)));
-            y3 = q31_add_sat(y3, q31_mul_q31(g, q31_sub_sat(y2, y3)));
-            y4 = q31_add_sat(y4, q31_mul_q31(g, q31_sub_sat(y3, y4)));
-            buffer[n] = y4;
+            buffer[n] = jim_ladder_step(&ladder, &coefs, q31_mul_q31(buffer[n], level));
         }
-        v->y1 = y1;
-        v->y2 = y2;
-        v->y3 = y3;
-        v->y4 = y4;
+        v->ladder = ladder;
         v->level = level;
     }
     /* Pass 3: into the output. A voice in the centre (all but unison's) goes into `centre`, added to both sides once

@@ -1,20 +1,17 @@
 /*
- * Fabric's wavetables: each frame summed from sines, its harmonics' levels from a recipe per table that changes
+ * Fabric's wavetables: each frame a jim/dsp wave, its harmonics' levels from a recipe per table that changes
  * across the eight frames (x = frame / 7):
  *   grid    a saw whose even harmonics fade: saw to square
  *   twist   a saw under a bump that sweeps from the 1st harmonic to the 31st: a vowel opening
  *   zigzag  a saw through a comb whose notches sweep closer: phasing, hard-sync-like
  *   bands   drawbars: a flute (1, 2, 3) to a full organ (1, 2, 3, 4, 5, 6, 8, 10, 12)
  *   braid   a jagged spectrum, two random sets blended: digital
- * Each frame at seven band limits (the top 127, 64 ... 2 harmonics), all scaled by the full frame's peak to 90 % of
- * full scale, so a level change sounds the same loud.
+ * jim/dsp/wave.h makes the frame from them.
  */
 #include "wavetable.h"
 
 #include "jim/dsp/noise.h"
 #include "jim/dsp/osc_sine.h"
-
-const uint8_t fabric_level_top[FABRIC_LEVELS] = { 127, 64, 32, 16, 8, 4, 2 };
 
 int32_t fabric_harmonic(int t, int f, int h)
 {
@@ -47,49 +44,15 @@ int32_t fabric_harmonic(int t, int f, int h)
     }
 }
 
-void fabric_build(int16_t *tables, int32_t *work)
+void fabric_build(int16_t *waves, int32_t *work)
 {
+    q15 *const harmonic = (q15 *)(void *)(work + JIM_WAVE_WORK);
     for (int t = 0; t < FABRIC_TABLES; t++) {
         for (int f = 0; f < FABRIC_FRAMES; f++) {
-            int32_t *top = work; /* level 0's sums; snapshots for the lower levels after */
-            for (int i = 0; i < FABRIC_LENGTH; i++) {
-                top[i] = 0;
+            for (int h = 1; h <= JIM_WAVE_HARMONICS; h++) {
+                harmonic[h - 1] = (q15)fabric_harmonic(t, f, h);
             }
-            for (int h = 1; h <= FABRIC_HARMONICS; h++) {
-                const int32_t a = fabric_harmonic(t, f, h);
-                if (a) {
-                    for (int i = 0; i < FABRIC_LENGTH; i++) {
-                        /* sin(2 pi h i / 256): the table's 512 points a turn */
-                        top[i] += (a * jim_sine_table[(h * i * 2) & 511]) >> 15;
-                    }
-                }
-                for (int l = 1; l < FABRIC_LEVELS; l++) { /* a level's band limit reached: keep its sums */
-                    if (h == fabric_level_top[l]) {
-                        int32_t *keep = work + l * FABRIC_LENGTH;
-                        for (int i = 0; i < FABRIC_LENGTH; i++) {
-                            keep[i] = top[i];
-                        }
-                    }
-                }
-            }
-            int32_t peak = 1;
-            for (int i = 0; i < FABRIC_LENGTH; i++) {
-                const int32_t v = top[i] < 0 ? -top[i] : top[i];
-                peak = v > peak ? v : peak;
-            }
-            /* 90 % of full scale over the full frame's peak, Q15; a sum is at most about 1.5 peaks (a level with fewer
-             * harmonics can ring past the full one's), so a sum times it stays in 32 bits */
-            peak = peak < 64 ? 64 : peak;
-            const int32_t scale = (int32_t)((29491u << 15) / (uint32_t)peak);
-            for (int l = 0; l < FABRIC_LEVELS; l++) {
-                const int32_t *sums = work + l * FABRIC_LENGTH;
-                int16_t *out = tables + (((t * FABRIC_FRAMES + f) * FABRIC_LEVELS + l) * FABRIC_LENGTH);
-                for (int i = 0; i < FABRIC_LENGTH; i++) {
-                    int32_t v = (sums[i] * scale) >> 15;
-                    v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-                    out[i] = (int16_t)v;
-                }
-            }
+            jim_wave_build(waves + (t * FABRIC_FRAMES + f) * JIM_WAVE_LENGTH, harmonic, work);
         }
     }
 }

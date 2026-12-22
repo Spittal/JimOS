@@ -26,6 +26,7 @@ set(JIM_TEST_MODULES
     "gain4|gain|effect||test.gain4|gain 4|"
     "gain5|gain|effect||test.gain5|gain 5|"
     "pluck|pluck|synth|expression|test.pluck|pluck|"
+    "bar|bar|synth||test.bar|bar|"
     "chorus|chorus|effect||test.chorus|chorus|"
     "fold|fold|effect||test.fold|fold|"
     "octave|octave|note||test.octave|octave|"

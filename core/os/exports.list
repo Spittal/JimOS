@@ -34,6 +34,15 @@ jim_twice_down
 jim_twice_dry
 jim_twice_up
 
+[jim/dsp/ladder.h] the ladder low-pass (its step inline)
+jim_ladder_design
+
+[jim/dsp/resonator.h] a mode of something struck: a sine that dies away (its step inline)
+jim_resonator_design
+
+[jim/dsp/wave.h] wavetables: a cycle from its harmonics, read at any pitch without aliasing (the rest inline)
+jim_wave_build
+
 [jim/dsp/osc_sine.h] the sine oscillator: a phase accumulator and a table, a note's phase increment
 jim_note_to_increment
 jim_sine_table

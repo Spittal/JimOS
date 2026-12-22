@@ -4,11 +4,11 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN 0xea35bd8cu
+#define GOLDEN 0xbf1acb1cu
 #define MAX_BLOCK 64u
 
 static uint64_t state[2048];
-static uint64_t bulk[(5u * 8u * 7u * 256u * 2u + 7u * 256u * 4u) / 8u + 1u];
+static uint64_t bulk[65536];
 
 typedef struct step {
     uint32_t frame;
@@ -92,7 +92,7 @@ static void test_pressure(void)
 int main(void)
 {
     test_print("test_engine_fabric\n");
-    CHECK(jim_engine_fabric.state_size <= sizeof state);
+    CHECK(jim_engine_fabric.state_size <= sizeof state && jim_engine_fabric.bulk_size <= sizeof bulk);
     RUN(test_golden_and_blocks);
     RUN(test_silent_without_tables);
     RUN_HOST(test_pressure);

@@ -541,7 +541,10 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/dsp/osc.h` | the oscillators: saw, square, pulse, triangle and sine added to a buffer, every harmonic at its level and the rest 80 dB down; hard sync, 70 dB |
 | `jim/dsp/fm.h` | FM: a sine operator modulated by a buffer, added to one or fed back into itself (inline) |
 | `jim/dsp/svf.h` | the zero-delay-feedback state-variable filter: design from a pitch and a damping, `jim_svf_step`, `jim_svf_lowpass` |
+| `jim/dsp/wave.h` | wavetables: a cycle built from its harmonics' levels, read at any pitch, 55 to 73 dB clean |
 | `jim/dsp/twice.h` | distortion at twice the sample rate: up, down, and the dry in step; a clipper's aliases 15 to 20 dB lower; `jim_fold`, a wave folder |
+| `jim/dsp/ladder.h` | the ladder low-pass, 24 dB an octave: in tune and as resonant at every cutoff, with a soft clip in its loop |
+| `jim/dsp/resonator.h` | a mode of something struck: a sine that dies away, its pitch and its length exact; a few make a bar, a bell or a skin |
 | `jim/dsp/env.h` | the ADSR envelope at control rate (gate on and off, one tick at a time; inline) |
 | `jim/dsp/drum_env.h` | the drum channel's dynamic envelope, for a drum source |
 | `jim/dsp/voice.h` | the shared voice bank: eight voices, glide, unison, bend, the OP-1's voice modes |

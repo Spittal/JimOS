@@ -1,3 +1,4 @@
+#include "jim/dsp/ladder.h"
 #include "jim/dsp/svf.h"
 
 #include "tables.h"
@@ -11,23 +12,46 @@ q31 jim_svf_damping(q15 resonance)
     return (q31)((2 << 28) - r * DAMPING_PER_STEP);
 }
 
-jim_svf_coefs jim_svf_design(int32_t pitch, q31 damping)
+/* tan(pi f / 44100) for a pitch, Q28. */
+static q31 warped(int32_t pitch)
 {
     pitch = pitch < 0 ? 0 : pitch > JIM_SVF_PITCH_MAX ? JIM_SVF_PITCH_MAX : pitch;
     int32_t index = pitch >> 8;
     int32_t fraction = pitch & 0xFF;
     q31 g0 = jim_svf_g_table[index];
     q31 g1 = jim_svf_g_table[index + 1];
-    q31 g = g0 + ((g1 - g0) >> 8) * fraction; /* Q28 */
+    return g0 + ((g1 - g0) >> 8) * fraction;
+}
 
+/* 1 / d, Q31, for d in Q25 from 1 to under 8. A Newton step after the division: its 12 bits are too few for a low
+ * cutoff (E474). */
+static q31 one_over(q31 d)
+{
+    const q31 a = (q31)(u32_div_u15(0x7FFFFFFFu, (uint32_t)(d >> 13)) << 12);
+    return q31_add_sat(a, q31_mul_q31(a, ((1 << 25) - q31_mul_q31(d, a)) * 64));
+}
+
+jim_svf_coefs jim_svf_design(int32_t pitch, q31 damping)
+{
+    const q31 g = warped(pitch);
     /* 1 + g (g + k): Q28 x Q28 through q31_mul_q31 is Q25. */
-    q31 denominator = (1 << 25) + q31_mul_q31(g, g + damping);
-    int32_t denominator_q12 = denominator >> 13; /* 4096 to about 24000 */
     jim_svf_coefs c;
-    c.a1 = (q31)(u32_div_u15(0x7FFFFFFFu, (uint32_t)denominator_q12) << 12);
-    /* A Newton step, a1 += a1 (1 - a1 denominator): 12 bits are too few for a low cutoff's damping, g k (E474). */
-    c.a1 = q31_add_sat(c.a1, q31_mul_q31(c.a1, ((1 << 25) - q31_mul_q31(denominator, c.a1)) * 64));
+    c.a1 = one_over((1 << 25) + q31_mul_q31(g, g + damping));
     c.a2 = (q31)((uint32_t)q31_mul_q31(g, c.a1) << 3);  /* Q28 -> Q31 */
     c.a3 = (q31)((uint32_t)q31_mul_q31(g, c.a2) << 3);
+    return c;
+}
+
+jim_ladder_coefs jim_ladder_design(int32_t pitch, q31 k)
+{
+    const q31 rest = one_over((1 << 25) + (warped(pitch) >> 3)); /* 1 / (1 + g) */
+    const q31 g = Q31_MAX - rest, g2 = q31_mul_q31(g, g);
+    const q31 loop = one_over((1 << 25) + (q31_mul_q31(k, q31_mul_q31(g2, g2)) >> 3)); /* 1 / (1 + k g^4) */
+    jim_ladder_coefs c;
+    c.g = g;
+    /* an eighth, for the sums' room (the step's shift by 3), and the 2/3 that makes the clip's slope 1 */
+    c.in = q31_mul_q31(loop, 178956971);
+    /* k the same, twice over: the stages are at half scale. Q28 to Q31 is the eighth. And the step's share. */
+    c.back = q31_mul_q31(q31_mul_q31(q31_mul_q31(k, loop), 1431655765), rest) * 2;
     return c;
 }

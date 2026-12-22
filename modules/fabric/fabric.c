@@ -33,7 +33,6 @@
 #define TICK_SHIFT 5
 #define OSCS 3
 #define VOICE_GAIN ((q15)9830) /* 0.3 a voice */
-#define LIMIT 1753076000u      /* an increment times the top harmonic kept stays under this: 18 kHz */
 #define DRIFT_STEP 466957u     /* 0.15 Hz a tick: 2^32 x 0.15 / 1378.125 */
 
 enum { PARAM_TABLE, PARAM_POSITION, PARAM_TIGHT, PARAM_SPREAD, PARAM_WARP, PARAM_DRIFT, PARAM_FOLD, PARAM_WIDTH };
@@ -41,7 +40,7 @@ enum { PARAM_TABLE, PARAM_POSITION, PARAM_TIGHT, PARAM_SPREAD, PARAM_WARP, PARAM
 typedef struct voice {
     jim_phase phase[OSCS];
     uint32_t inc[OSCS];
-    uint8_t level_index; /* the band limit read (fabric_level_top) */
+    uint8_t limit;       /* the band limit read (jim_wave_limit) */
     bool active;
     q31 level, level_step, level_target; /* the amp envelope times the velocity, ramped per sample */
     q15 pan_l, pan_r;
@@ -153,12 +152,8 @@ static void voice_control(fabric_state *s, voice *v, uint32_t frames)
     v->inc[2] = inc - (inc >> 16) * d;
     /* the band limit: the bend runs part of the cycle faster, so its highest harmonic higher */
     const uint32_t k = s->k1 > s->k2 ? s->k1 : s->k2;
-    const uint32_t fastest = (v->inc[1] >> 16) * k; /* the increment times k / 4096, over 16 */
-    unsigned l = 0;
-    while (l + 1 < FABRIC_LEVELS && fastest > (LIMIT / fabric_level_top[l]) >> 4) {
-        l++;
-    }
-    v->level_index = (uint8_t)l;
+    const uint32_t fastest = (v->inc[1] >> 16) * k; /* k is Q12 */
+    v->limit = (uint8_t)jim_wave_limit(fastest >> 28 ? 0xFFFFFFFFu : fastest << 4);
     v->level_target = q31_mul_q15(amp, shared->velocity);
     /* every note in the centre (the owner, 2026-12-07), unison's voices in their spread (jim_voice's pan: 0 but
      * unison) */
@@ -242,17 +237,16 @@ static void handle_event(void *state, const jim_event *event)
 }
 
 /* One oscillator's sample, Q15: the phase bent, then read from two frames, each between two samples, blended. */
-static inline int32_t read(const int16_t *a, const int16_t *b, uint32_t ff, jim_phase p, uint32_t bend, uint32_t k1,
-                           uint32_t k2, bool one)
+static inline int32_t read(const int16_t *a, const int16_t *b, unsigned bits, uint32_t ff, jim_phase p, uint32_t bend,
+                           uint32_t k1, uint32_t k2, bool one)
 {
-    const uint32_t p16 = p >> 16;
-    const uint32_t q = p16 < bend ? (p16 * k1) << 4 : 0x80000000u + (((p16 - bend) * k2) << 4);
-    const uint32_t i = q >> 24, j = (i + 1u) & (FABRIC_LENGTH - 1u), fr = (q >> 8) & 0xFFFFu;
-    const int32_t x = a[i] + (((a[j] - a[i]) * (int32_t)fr) >> 16);
+    const uint32_t p20 = p >> 12;
+    const uint32_t q = p20 < bend ? p20 * k1 : 0x80000000u + (p20 - bend) * k2;
+    const int32_t x = jim_wave_at(a, bits, q);
     if (one) { /* ff is 0: the blend below gives x exactly */
         return x;
     }
-    const int32_t y = b[i] + (((b[j] - b[i]) * (int32_t)fr) >> 16);
+    const int32_t y = jim_wave_at(b, bits, q);
     return x + (((y - x) * (int32_t)ff) >> 16);
 }
 
@@ -269,11 +263,12 @@ static inline int32_t fold(int32_t x, int32_t gain_q13)
 JIM_INLINE void render_oscs(const fabric_state *s, voice *v, const int16_t *a, const int16_t *b, uint32_t ff, bool one,
                             bool sides, int32_t *restrict l, int32_t *restrict r, uint32_t frames)
 {
-    const uint32_t bend = s->bend, k1 = s->k1, k2 = s->k2;
+    const unsigned bits = jim_wave_bits(v->limit);
+    const uint32_t bend = s->bend << 4, k1 = s->k1, k2 = s->k2;
     jim_phase p = v->phase[0];
     uint32_t inc = v->inc[0];
     for (uint32_t n = 0; n < frames; n++, p += inc) {
-        l[n] = read(a, b, ff, p, bend, k1, k2, one);
+        l[n] = read(a, b, bits, ff, p, bend, k1, k2, one);
     }
     v->phase[0] = p;
     if (!sides) {
@@ -286,7 +281,7 @@ JIM_INLINE void render_oscs(const fabric_state *s, voice *v, const int16_t *a, c
     p = v->phase[1];
     inc = v->inc[1];
     for (uint32_t n = 0; n < frames; n++, p += inc) {
-        const int32_t up = read(a, b, ff, p, bend, k1, k2, one), c = l[n] << 14;
+        const int32_t up = read(a, b, bits, ff, p, bend, k1, k2, one), c = l[n] << 14;
         l[n] = c + up * near;
         r[n] = c + up * far;
     }
@@ -294,7 +289,7 @@ JIM_INLINE void render_oscs(const fabric_state *s, voice *v, const int16_t *a, c
     p = v->phase[2];
     inc = v->inc[2];
     for (uint32_t n = 0; n < frames; n++, p += inc) {
-        const int32_t down = read(a, b, ff, p, bend, k1, k2, one);
+        const int32_t down = read(a, b, bits, ff, p, bend, k1, k2, one);
         l[n] = (((l[n] + down * far) >> 14) * norm) >> 15;
         r[n] = (((r[n] + down * near) >> 14) * norm) >> 15;
     }
@@ -311,8 +306,8 @@ static void render_voice(const fabric_state *s, voice *v, q31 *restrict left, q3
         f0 = FABRIC_FRAMES - 2;
         ff = 0xFFFFu;
     }
-    const int16_t *a = fabric_frame(s->tables, s->table, (int)f0, v->level_index);
-    const int16_t *b = fabric_frame(s->tables, s->table, (int)f0 + 1, v->level_index);
+    const int16_t *a = jim_wave_cycle(s->tables + (s->table * FABRIC_FRAMES + f0) * JIM_WAVE_LENGTH, v->limit);
+    const int16_t *b = a + JIM_WAVE_LENGTH;
     const bool sides = s->spread > 0, folding = s->fold > 0;
     int32_t l[TICK], r[TICK];
     if (ff == 0) {

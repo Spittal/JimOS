@@ -202,6 +202,9 @@ jim_make_test(test_disk test_disk.c "jim_engine_api" 1 "" HOST_ONLY TIMEOUT 600 
 jim_make_test(test_fm test_fm.c jim_dsp 1 "" HOST_ONLY)
 jim_make_test(test_twice test_twice.c jim_dsp 1 "" HOST_ONLY)
 jim_make_test(test_blocks test_blocks.c "jim_test_pluck;jim_test_chorus;jim_test_fold" 1 "" HOST_ONLY)
+jim_make_test(test_wave test_wave.c jim_dsp 1 "" HOST_ONLY)
+jim_make_test(test_ladder test_ladder.c jim_dsp 1 "" HOST_ONLY)
+jim_make_test(test_resonator test_resonator.c "jim_test_bar" 1 "" HOST_ONLY)
 jim_make_test(test_svf_ideal test_svf_ideal.c jim_dsp 1 "" HOST_ONLY)
 
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.

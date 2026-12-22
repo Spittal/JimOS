@@ -30,8 +30,9 @@ extern const jim_module jim_test_desk;   /* mixer: the tracks and the live sound
 extern const jim_module jim_test_disc;   /* recorder: a page, the master passed on */
 extern const jim_module jim_test_take;   /* synth that takes a sample: big memory the core fills, played from the start */
 extern const jim_module jim_test_hand;   /* input that hands a sample over: the library's first, on an orange click */
-/* three from jim/dsp's blocks alone, no DSP of their own (E475): what they can't be made from is the next block */
+/* four from jim/dsp's blocks alone, no DSP of their own (E475, E476): what they can't be made from is the next block */
 extern const jim_module jim_test_pluck;  /* synth: a plucked string */
+extern const jim_module jim_test_bar;    /* synth: a struck bar */
 extern const jim_module jim_test_chorus; /* effect */
 extern const jim_module jim_test_fold;   /* effect: a wave folder at twice the rate */
 
