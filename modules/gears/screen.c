@@ -15,9 +15,8 @@
  * two rings, a few sparks, so the picture draws in one refresh, 60 a second.
  *
  * Fixed point throughout: the plane and the screen in JIM_SUB units (1/16 pixel), turns of a circle as 32-bit
- * phases (2^32 a turn, the sine table's), the train's angles in 1/65536 of a turn. Called once per strip of the
- * screen (20 rows on the unit) with a 4 KB stack: a gear whose box misses the strip costs only its placing, and one
- * ring of points (448 bytes) is the biggest thing on the stack.
+ * phases (2^32 a turn, the sine table's), the train's angles in 1/65536 of a turn. Called once a frame, into the
+ * frame's list; each gear's outline is worked out once, for its walls, its top and its rim.
  */
 #include "screen.h"
 
@@ -138,23 +137,31 @@ static uint32_t step_of(int n)
     return 0xFFFFFFFFu / (uint32_t)n + 1u;
 }
 
-/* Where in a tooth its PER_TOOTH points sit (32-bit phases, a tooth 2^32): evenly, but for the square and the
- * pulse, at their edges, so a narrow tooth is never missed. */
-static void tooth_points(const gears_picture *p, uint32_t *at)
+/* Where in a tooth its points sit (32-bit phases, a tooth 2^32); returns how many, at most PER_TOOTH. Only a wave's
+ * corners need one: a segment costs about 2,000 cycles a frame. Of the sixths of a tooth, a sine keeps its shoulders,
+ * the straight-sided waves their ends (a morph from the sine curves: all six); the square and the pulse have theirs at
+ * their edges, so a narrow tooth is never missed, and one in the middle of a pulse's long root. */
+static int tooth_points(const gears_picture *p, uint32_t *at)
 {
+    static const uint8_t corners[3][2] = { { 0x36, 0x3F }, { 0x29, 0x29 }, { 0x29, 0x2D } }; /* whole, morphing */
+    int n = 0;
     if (p->span < 3) {
         for (int j = 0; j < PER_TOOTH; j++) {
-            at[j] = (uint32_t)j * step_of(PER_TOOTH);
+            if (corners[p->span][p->morph > 0] >> j & 1) {
+                at[n++] = (uint32_t)j * step_of(PER_TOOTH);
+            }
         }
-        return;
+        return n;
     }
-    const uint32_t w = p->width, edge = 1u << 26; /* 1/64 of a tooth either side of an edge */
-    at[0] = 0;
-    at[1] = w >> 1;
-    at[2] = w - edge;
-    at[3] = w;
-    at[4] = w + ((0u - w) >> 1);
-    at[5] = 0u - edge;
+    const uint32_t w = p->width, edge = 1u << 26; /* 1/64 of a tooth before an edge */
+    at[n++] = 0;
+    at[n++] = w - edge;
+    at[n++] = w;
+    if (p->morph) {
+        at[n++] = w + ((0u - w) >> 1);
+    }
+    at[n++] = 0u - edge;
+    return n;
 }
 
 /* The gear's outline at height z, on the screen. Returns the point count. E177: the points are fixed to the gear and
@@ -162,86 +169,64 @@ static void tooth_points(const gears_picture *p, uint32_t *at)
  * them, a square or pulse tooth's points fell on and off it, and teeth flashed in and out. */
 static int outline(const gears_picture *p, const gear *g, int32_t angle, int z, jim_point *ring)
 {
-    const int n = g->teeth * PER_TOOTH;
     const uint32_t tooth_turn = step_of(g->teeth), turn = (uint32_t)angle << 16;
     uint32_t at[PER_TOOTH], along[PER_TOOTH];
-    tooth_points(p, at);
-    for (int j = 0; j < PER_TOOTH; j++) {
-        along[j] = at[j] / (uint32_t)g->teeth; /* the point's angle within its tooth */
-    }
     int r[PER_TOOTH];
-    for (int j = 0; j < PER_TOOTH; j++) {
+    const int per = tooth_points(p, at);
+    for (int j = 0; j < per; j++) {
+        along[j] = at[j] / (uint32_t)g->teeth; /* the point's angle within its tooth */
         r[j] = g->radius + ((tooth(p, at[j]) * g->depth) >> 15);
     }
     for (int t = 0, k = 0; t < g->teeth; t++) {
-        for (int j = 0; j < PER_TOOTH; j++, k++) {
+        for (int j = 0; j < per; j++, k++) {
             const uint32_t a = (uint32_t)t * tooth_turn + along[j] - turn;
             ring[k] = project(g->x + ((r[j] * cos_of(a)) >> 15), g->y + ((r[j] * sin_of(a)) >> 15), z);
         }
     }
-    return n;
+    return g->teeth * per;
 }
 
-/* Points as a path (jim/path.h): stroked at `width` (JIM_SUB units), or filled when width is 0. Main loop only: one
- * buffer of words for every path the picture draws. */
-static void trace(const jim_canvas *c, const jim_point *pts, int n, int closed, int width, jim_rgb565 colour, int alpha)
+/* Points as a path (jim/path.h), in the library's words: one path at a time. */
+static void path_of(jim_path *path, const jim_point *pts, int n, int closed)
 {
-    jim_path path;
-    jim_path_begin(&path, 0, 0); /* the library's words: one path at a time */
-    jim_move(&path, pts[0].x, pts[0].y);
+    jim_path_begin(path, 0, 0);
+    jim_move(path, pts[0].x, pts[0].y);
     for (int k = 1; k < n; k++) {
-        jim_line_to(&path, pts[k].x, pts[k].y);
+        jim_line_to(path, pts[k].x, pts[k].y);
     }
     if (closed) {
-        jim_close(&path);
+        jim_close(path);
     }
-    if (!width) {
-        jim_fill_path(c, &path, colour, alpha);
-        return;
-    }
+}
+
+static void stroke(const jim_canvas *c, const jim_path *path, int width, jim_rgb565 colour, int alpha)
+{
     jim_style style = JIM_STYLE(colour);
     style.width = widened(width);
     style.alpha = alpha;
     style.join = JIM_JOIN_MITER;
-    jim_stroke(c, &path, &style);
+    jim_stroke(c, path, &style);
+}
+
+static void trace(const jim_canvas *c, const jim_point *pts, int n, int closed, int width, jim_rgb565 colour, int alpha)
+{
+    jim_path path;
+    path_of(&path, pts, n, closed);
+    stroke(c, &path, width, colour, alpha);
 }
 
 #define CIRCLE_MAX 48
 
-/* A circle on the plane at height z, as `n` segments (at most CIRCLE_MAX); nothing if it misses the canvas's rows. */
+/* A circle on the plane at height z, as `n` segments (at most CIRCLE_MAX). */
 static void circle(const jim_canvas *c, int x, int y, int r, int z, int n, int width, jim_rgb565 colour, int alpha)
 {
-    const jim_point centre = project(x, y, z);
-    const int reach = ((zoomed(r) * 46341) >> 16) + widened(width); /* the ellipse's half height: r / sqrt 2 */
-    if (!jim_canvas_rows(c, (centre.y - reach) >> 4, ((centre.y + reach) >> 4) + 1)) {
-        return;
-    }
-    static jim_point points[CIRCLE_MAX]; /* not on the stack (E170, as ring) */
+    static jim_point points[CIRCLE_MAX]; /* not on the stack (E170, as rings) */
     const uint32_t step = step_of(n);
     for (int k = 0; k < n; k++) {
         const uint32_t a = (uint32_t)k * step;
         points[k] = project(x + ((r * cos_of(a)) >> 15), y + ((r * sin_of(a)) >> 15), z);
     }
     trace(c, points, n, 1, width, colour, alpha);
-}
-
-/* A segment, if it can touch the canvas's rows (a cheaper test than a call). */
-static void segment(const jim_canvas *c, jim_point a, jim_point b, int width, jim_rgb565 colour, int alpha)
-{
-    const int top = c->y0 * JIM_SUB - width, bottom = (c->y0 + c->height) * JIM_SUB + width;
-    if ((a.y < top && b.y < top) || (a.y >= bottom && b.y >= bottom)) {
-        return;
-    }
-    const jim_point two[2] = { a, b };
-    trace(c, two, 2, 0, width, colour, alpha);
-}
-
-/* Whether a gear (its teeth, its height, `margin` round it) can touch the canvas's rows. */
-static int in_rows(const jim_canvas *c, const gear *g, int margin)
-{
-    const jim_point centre = project(g->x, g->y, 0);
-    const int reach = ((zoomed(g->radius + g->depth + margin) * 46341) >> 16) + PX(2); /* the ellipse's half height */
-    return jim_canvas_rows(c, (centre.y - reach - zoomed(g->height)) >> 4, ((centre.y + reach) >> 4) + 2);
 }
 
 static jim_rgb565 colour_of(uint8_t part)
@@ -255,54 +240,36 @@ static jim_rgb565 colour_of(uint8_t part)
 }
 
 /* A wall under a facing edge from a to b (on the screen, b left of a): each pixel column whose centre is in [b, a)
- * filled from the edge down `h`: the side of the extrusion, exactly, drawn once. */
+ * filled from the edge down `h`: the side of the extrusion, exactly, drawn once. Columns covering the same rows are
+ * one fill (E180). */
 static void wall(const jim_canvas *c, jim_point a, jim_point b, int h, jim_rgb565 colour)
 {
-    const int top = (a.y < b.y ? a.y : b.y) >> 4, bottom = ((a.y > b.y ? a.y : b.y) + h) >> 4;
-    if (!jim_canvas_rows(c, top, bottom + 1)) {
-        return;
-    }
-    int x0 = (b.x - JIM_SUB / 2 + JIM_SUB - 1) >> 4, x1 = (a.x - JIM_SUB / 2 + JIM_SUB - 1) >> 4;
-    x0 = x0 < c->x0 ? c->x0 : x0;
-    x1 = x1 > c->x0 + c->width ? c->x0 + c->width : x1;
+    const int x0 = (b.x + JIM_SUB / 2 - 1) >> 4, x1 = (a.x + JIM_SUB / 2 - 1) >> 4;
     if (x0 >= x1) {
         return;
     }
     const int32_t slope = ((int32_t)(a.y - b.y) << 12) / (a.x - b.x); /* the top edge's y a unit of x, Q12 */
     int32_t y = ((int32_t)b.y << 12) + slope * (x0 * JIM_SUB + JIM_SUB / 2 - b.x);
-    const int r_lo = c->y0, r_hi = c->y0 + c->height;
-    int run = x0, run_r0 = 0, run_r1 = 0; /* columns covering the same rows: one fill (E180) */
+    int run = x0, r0 = 0, r1 = 0;
     for (int x = x0; x < x1; x++, y += slope * JIM_SUB) {
         const int edge = (int)(y >> 12);
-        int r0 = (edge - JIM_SUB / 2 + JIM_SUB - 1) >> 4, r1 = (edge + h - JIM_SUB / 2 + JIM_SUB - 1) >> 4;
-        r0 = r0 < r_lo ? r_lo : r0;
-        r1 = r1 > r_hi ? r_hi : r1;
-        if (c->list) { /* written down, not drawn (jim/gfx.h, jim_list) */
-            if (x > run && (r0 != run_r0 || r1 != run_r1)) {
-                jim_fill(c, run, run_r0, x, run_r1, colour);
-                run = x;
-            }
-            run_r0 = r0;
-            run_r1 = r1;
-            if (x + 1 == x1) {
-                jim_fill(c, run, run_r0, x1, run_r1, colour);
-            }
-            continue;
+        const int top = (edge + JIM_SUB / 2 - 1) >> 4, bottom = (edge + h + JIM_SUB / 2 - 1) >> 4;
+        if (x > run && (top != r0 || bottom != r1)) {
+            jim_fill(c, run, r0, x, r1, colour);
+            run = x;
         }
-        jim_rgb565 *pixel = c->pixels + (r0 - c->y0) * c->stride + (x - c->x0);
-        for (int r = r0; r < r1; r++, pixel += c->stride) {
-            *pixel = colour;
-        }
+        r0 = top;
+        r1 = bottom;
     }
+    jim_fill(c, run, r0, x1, r1, colour);
 }
 
 /* A gear's walls. Every gear's walls go before any top (the owner, 2026-12-12: drawn whole, one gear covered the
  * other's teeth where they meet): the gears are one height, so the tops share a plane nothing is above. */
-static void draw_walls(const jim_canvas *c, const gears_picture *p, const gear *g, jim_point *ring)
+static void draw_walls(const jim_canvas *c, const gear *g, const jim_point *ring, int n)
 {
     const int h = g->height, a = g->alpha;
     const jim_rgb565 col = colour_of(g->part);
-    const int n = outline(p, g, g->angle, h, ring);
     /* The walls, faded tints of the gear's colour: a wall faces us where the outline runs left on screen, and is lit
      * where it faces left (its top edge falls to the right). The top, drawn after, hides the rest. No edge lines on
      * them (E175, E176). */
@@ -316,42 +283,34 @@ static void draw_walls(const jim_canvas *c, const gears_picture *p, const gear *
     }
 }
 
-static void draw_top(const jim_canvas *c, const gears_picture *p, const gear *g, jim_point *ring)
+static void draw_top(const jim_canvas *c, const gears_picture *p, const gear *g, const jim_point *ring, int n)
 {
     const int h = g->height, a = g->alpha;
     const jim_rgb565 col = colour_of(g->part);
-    const int n = outline(p, g, g->angle, h, ring);
     int glow = ((TOP_STILL + ((p->heard * TOP_MORE) >> 15)) * a) >> 8;
     if (g->part == PART_TRAIN) { /* the resonance fills the green tops: none, black; full, brighter than the driver */
         glow = (((glow * 3) >> 1) * p->resonance) >> 15;
     }
     const uint32_t turn = (uint32_t)g->angle << 16;
-    /* The top: the brightest tint, its rim in the part's colour. Opaque, the rim covers the top's edge: a solid fill,
-     * without the edge's shading (E180: a quarter of the frame's time went on the tops' edges, unseen under the rims). */
-    if (a >= 256) {
-        jim_path top;
-        jim_path_begin(&top, 0, 0);
-        jim_move(&top, ring[0].x, ring[0].y);
-        for (int k = 1; k < n; k++) {
-            jim_line_to(&top, ring[k].x, ring[k].y);
-        }
-        jim_close(&top);
-        jim_fill_path_solid(c, &top, dimmed(col, glow));
-    } else {
-        trace(c, ring, n, 1, 0, JIM_BLACK, a); /* fading in: what is behind goes, then its own light comes */
-        trace(c, ring, n, 1, 0, dimmed(col, (glow << 8) / a), a);
-    }
-    trace(c, ring, n, 1, RIM, col, a);
+    /* The top: the brightest tint, its rim in the part's colour. The rim covers the top's edge: a solid fill, without
+     * the edge's shading (E180). Fading in, it comes out of black, as its walls do. */
+    jim_path path; /* the rim's too */
+    path_of(&path, ring, n, 1);
+    jim_fill_path_solid(c, &path, dimmed(col, glow));
+    stroke(c, &path, RIM, col, a);
     /* The face: a hub ring, three spokes, the axle. */
     const int hub = (g->radius * 19005) >> 15, axle = (g->radius * 5243) >> 15; /* 0.58, 0.16 */
     circle(c, g->x, g->y, hub, h, 16, ONE, col, (230 * a) >> 8);
 
+    jim_path_begin(&path, 0, 0);
     for (int s = 0; s < 3; s++) {
         const uint32_t at = (uint32_t)s * step_of(3) - turn;
         const jim_point in = project(g->x + ((axle * cos_of(at)) >> 15), g->y + ((axle * sin_of(at)) >> 15), h);
         const jim_point out = project(g->x + ((hub * cos_of(at)) >> 15), g->y + ((hub * sin_of(at)) >> 15), h);
-        segment(c, in, out, EDGE, col, (205 * a) >> 8);
+        jim_move(&path, in.x, in.y);
+        jim_line_to(&path, out.x, out.y);
     }
+    stroke(c, &path, EDGE, col, (205 * a) >> 8);
     circle(c, g->x, g->y, axle, h, 8, AXLE, col, a);
     /* Grind: an orange ring round the driver's hub. */
     if (g->part == PART_DRIVER && p->grind > 1638) {
@@ -448,8 +407,8 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
     view = p->camera.zoom ? p->camera : gears_picture_aim(p);
     static gear train[TRAIN]; /* not on the stack (E170, as ring) */
     const int count = place(p, train);
-    static jim_point ring[RING]; /* not on the stack: draw() runs in the present, on the unit's 4 KB stack shared with
-                                  * the audio interrupt (E170); main loop only, one picture at a time */
+    static jim_point rings[TRAIN][RING]; /* not on the stack: draw() runs in the present, on the unit's 4 KB stack
+                                          * shared with the audio interrupt (E170); main loop only */
 
     /* The sub: a big ring under the movement. */
     if (p->sub > 1638) {
@@ -466,19 +425,18 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
         }
         order[k] = i;
     }
+    int points[TRAIN];
     for (int i = 0; i < count; i++) {
         const gear *g = &train[order[i]];
-        if (g->alpha < 3 || !in_rows(c, g, 0)) {
-            continue;
+        points[i] = g->alpha < 3 ? 0 : outline(p, g, g->angle, g->height, rings[i]);
+        if (points[i]) {
+            draw_walls(c, g, rings[i], points[i]);
         }
-        draw_walls(c, p, g, ring);
     }
     for (int i = 0; i < count; i++) {
-        const gear *g = &train[order[i]];
-        if (g->alpha < 3 || !in_rows(c, g, 0)) {
-            continue;
+        if (points[i]) {
+            draw_top(c, p, &train[order[i]], rings[i], points[i]);
         }
-        draw_top(c, p, g, ring);
     }
     /* Grind: sparks where teeth meet, flying up and out while the sound is heard (E178: not when silent), more and
      * longer as it rises and as it sounds louder, each orange with a white-hot core (the owner, 2026-12-12: more
@@ -492,21 +450,19 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
             const jim_point m = project(a->x + (((b->x - a->x) * t) >> 8), a->y + (((b->y - a->y) * t) >> 8),
                                         b->height + PX(1));
             const int reach = zoomed(PX(3) + ((PX(14) * heat) >> 15));
-            if (!jim_canvas_rows(c, ((m.y - reach) >> 4) - 2, (m.y >> 4) + 4)) {
-                continue;
-            }
-            for (int s = 0; s < sparks; s++) {
-                const uint32_t r = jim_hash(p->frame * 977u + (uint32_t)k * 131u + (uint32_t)s * 7919u);
-                const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 45000u; /* up, +-0.34 turn */
-                const int length = (reach * (int)(8192 + ((r >> 17) & 0x5FFF))) >> 15; /* a quarter to all of it */
-                const int dx = cos_of(direction), dy = sin_of(direction);
-                const int from_at = zoomed(PX(1));
-                const jim_point from = { (int16_t)(m.x + ((dx * from_at) >> 15)), (int16_t)(m.y + ((dy * from_at) >> 15)) };
-                const jim_point to = { (int16_t)(m.x + ((dx * length) >> 15)), (int16_t)(m.y + ((dy * length) >> 15)) };
-                const jim_point core = { (int16_t)(m.x + ((dx * (length >> 1)) >> 15)),
-                                         (int16_t)(m.y + ((dy * (length >> 1)) >> 15)) };
-                segment(c, from, to, RIM, colour_of(PART_GRIND), b->alpha);
-                segment(c, from, core, ONE, JIM_RGB(0xff, 0xf0, 0xc0), b->alpha);
+            const int from_at = zoomed(PX(1));
+            for (int hot = 0; hot < 2; hot++) { /* a contact's sparks in one stroke, then their cores, half as long */
+                jim_path path;
+                jim_path_begin(&path, 0, 0);
+                for (int s = 0; s < sparks; s++) {
+                    const uint32_t r = jim_hash(p->frame * 977u + (uint32_t)k * 131u + (uint32_t)s * 7919u);
+                    const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 45000u; /* up, +-0.34 turn */
+                    const int length = (reach * (int)(8192 + ((r >> 17) & 0x5FFF))) >> 15; /* a quarter to all of it */
+                    const int dx = cos_of(direction), dy = sin_of(direction), to = length >> hot;
+                    jim_move(&path, m.x + ((dx * from_at) >> 15), m.y + ((dy * from_at) >> 15));
+                    jim_line_to(&path, m.x + ((dx * to) >> 15), m.y + ((dy * to) >> 15));
+                }
+                stroke(c, &path, hot ? ONE : RIM, hot ? JIM_RGB(0xff, 0xf0, 0xc0) : colour_of(PART_GRIND), b->alpha);
             }
         }
     }
