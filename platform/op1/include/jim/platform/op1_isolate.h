@@ -112,6 +112,8 @@ uint32_t jim_op1_isolate_lend(jim_op1_domain *d, uint32_t base, uint32_t bytes, 
 /* The exchange of a call `d` makes now (the audio path's from a handler, else the main loop's): in its context, above
  * the user stack. `d`'s windows are put in first (E236). */
 void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes);
+/* The end of a handler that made calls: the windows of the main loop's call it preempted, if any, put back. */
+void jim_op1_isolate_resume(void);
 /* The draw window: the rest of the main loop's MB above its stack and exchange, scratch the core sets up for each
  * drawing call (E234) and checks after it; writable by the main loop's calls (E331: the stack's MB). */
 void *jim_op1_isolate_draw_window(uint32_t *bytes);

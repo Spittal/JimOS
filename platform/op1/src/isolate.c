@@ -489,9 +489,9 @@ void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes)
     }
     const uint32_t ctx = audio ? audio_ctx() : main_ctx();
     /* E236: the call's windows put in now, so the core's writes to the exchange (the queue, the buffers) go through
-     * them, not through entry 10's 1 KB pages (a miss each, and one of the rotation's lines). Not over a main-loop call
-     * the audio path preempted (its windows stay; the exchange is then reached through entry 10 as before). */
-    if (!(audio && main_level.busy) && (current != d || current_ctx != ctx)) {
+     * them, not through entry 10's 1 KB pages (a miss each, and one of the rotation's lines). Over a main-loop call the
+     * audio path preempted too: its windows are put back once, at the interrupt's end (jim_op1_isolate_resume). */
+    if (current != d || current_ctx != ctx) {
         install(d, ctx);
     }
     return (void *)(ctx + (audio ? JIM_OP1_STACK_AUDIO : JIM_OP1_STACK_MAIN)); /* E331: above the stack */
@@ -529,15 +529,8 @@ int jim_op1_readable(uint32_t p, uint32_t bytes)
 static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
 {
     /* E222: the windows stay as they are after a call (the next call of the same module, the audio path's next
-     * block, puts in none), unless the audio path preempted a main-loop call still open: its windows back. A drawing
-     * call's window is taken back at once (E234: writable only while it draws). Outside a call the core reaches the
-     * arena through entry 10 whatever the windows hold. */
-    if (l == &audio_level && main_level.busy) {
-        if (current != main_level.d || current_ctx != main_level.ctx) {
-            install(main_level.d, main_level.ctx);
-        }
-        lend_set(main_level.d->lent_lo, main_level.d->lent_hi); /* E286: and what it is lent */
-    }
+     * block, puts in none; a main-loop call the audio path preempted gets its own back: jim_op1_isolate_resume).
+     * Outside a call the core reaches the arena through entry 10 whatever the windows hold. */
     l->busy = 0;
     if (out) {
         out->status = status;
@@ -554,6 +547,16 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
         }
     }
     return status;
+}
+
+void jim_op1_isolate_resume(void)
+{
+    if (main_level.busy) {
+        if (current != main_level.d || current_ctx != main_level.ctx) {
+            install(main_level.d, main_level.ctx);
+        }
+        lend_set(main_level.d->lent_lo, main_level.d->lent_hi); /* E286: and what it is lent */
+    }
 }
 
 uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *args, uint32_t nargs,

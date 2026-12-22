@@ -1,4 +1,5 @@
 #include "jim/platform/op1_audio.h"
+#include "jim/platform/op1_isolate.h"
 #include "jim/platform/op1_usb.h"
 
 #include "jim/dsp/fixed.h"
@@ -138,6 +139,7 @@ static void render(uint32_t half)
 #ifdef JIM_TEST_ISOLATE
     jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
 #endif
+    jim_op1_isolate_resume(); /* the windows of the main loop's call this interrupt preempted */
     /* the USB plan's step 2, issue #125: what a computer hears went chunk by chunk, from the render (jim_hal_usb_audio) */
     if (!usb_input) { /* E342: the computer's sound out of the unit, like any audio interface; under the volume knob */
         jim_op1_usb_audio_mix(left, right, JIM_OP1_AUDIO_HALF);
