@@ -38,16 +38,17 @@ jim_rgb565 jim_ui_track_colour(unsigned track)
 
 int jim_ui_meter_db(int32_t peak, int span)
 {
-    if (peak <= 0) {
+    if (peak <= 128) { /* -48 dB: sixteenth 7 * 16 and below */
         return 0;
     }
-    int b = 0;
+    int b = 7;
     while (b < 15 && (peak >> (b + 1))) {
         b++;
     }
-    const int sixteenths = b * 16 + (int)(((peak - (1 << b)) * 16) >> b); /* 0 .. 255 */
-    const int from = 7 * 16, to = 15 * 16 + 16;                            /* -48 dB .. 0 dB */
-    return sixteenths <= from ? 0 : (sixteenths - from) * span / (to - from);
+    const int above = (b - 7) * 16 + (int)(((peak - (1 << b)) * 16) >> b); /* sixteenths over it: 143 is 0 dB */
+    /* a waveform asks for a column each, so no division (the Blackfin has none): n / 144 exactly, for n under 72,000 */
+    const uint32_t n = (uint32_t)(above * span);
+    return n < 72000u ? (int)((n * 58255u) >> 23) : above * span / 144;
 }
 
 void jim_ui_set_safe(jim_rect area)

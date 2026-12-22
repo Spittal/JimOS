@@ -618,11 +618,27 @@ static inline void line(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 /* `al` (0..32) of the colour over a pixel, without a branch (a mispredicted one costs 8 cycles, PRM 4-21): 32 gives
  * the colour itself. E201: bg + (fg - bg) al / 32, one 32-bit multiply, not two: the lanes' borrows cancel, and it is
  * (fg al + bg (32 - al)) / 32 exactly (every colour against a seventh of the others, every al: none differ). */
-static inline void blend(jim_rgb565 *px, uint32_t fg, uint32_t al)
+HOT uint32_t both(uint32_t px) /* a pixel in both halves of a word */
 {
-    const uint32_t bg = ((uint32_t)*px | ((uint32_t)*px << 16)) & 0x07E0F81Fu;
-    const uint32_t m = (bg + (((fg - bg) * al) >> 5)) & 0x07E0F81Fu;
+#if defined(__bfin__)
+    uint32_t r;
+    __asm__("%0 = PACK(%h1, %h1);" : "=d"(r) : "d"(px));
+    return r;
+#else
+    return px | px << 16;
+#endif
+}
+
+HOT void blend(jim_rgb565 *px, uint32_t fg, uint32_t al)
+{
+    const uint32_t bg = both(*px) & 0x07E0F81Fu;
+    uint32_t m = (bg + (((fg - bg) * al) >> 5)) & 0x07E0F81Fu;
+#if defined(__bfin__)
+    __asm__("%h0 = %h0 + %d0 (NS);" : "+d"(m)); /* the halves share no bit: their sum is one over the other */
+    *px = (jim_rgb565)m;
+#else
     *px = (jim_rgb565)(m | (m >> 16));
+#endif
 }
 
 typedef uint32_t __attribute__((may_alias)) pixel_pair; /* two RGB565 pixels stored as a word (E377) */
@@ -1030,6 +1046,13 @@ static inline int32_t word32(const uint16_t *w)
     return (int32_t)((uint32_t)w[0] | (uint32_t)w[1] << 16);
 }
 
+/* A pixel's share h (0..256) of w (0..256) of alpha, 0..32. */
+HOT uint32_t alpha_part(int h, int w, int alpha)
+{
+    h = w == Q8_ONE ? h : mul16(h, w) >> 8;
+    return ((uint32_t)mul16(h, alpha) + 1024u) >> 11;
+}
+
 /* `h` (0..256: a pixel's share) of the colour over the pixel. */
 HOT void shade(const thin *b, jim_rgb565 *p, int h)
 {
@@ -1097,91 +1120,79 @@ static __attribute__((noinline)) void run_level(const thin *b, const uint16_t *r
     }
 }
 
-/* A run blended into the box. */
-static void run_draw(const thin *b, const uint16_t *r)
+/* One column (row, if steep) of a run: the slab from c - v to c + v across it, `w` of 256 of its width, over `line`
+ * (the column's pixel where across is 0), `step` pixels from one to the next. */
+HOT void slab(jim_rgb565 *line, int step, int32_t c, int v, int32_t lim0, int32_t lim1, int w, uint32_t fg, int alpha,
+              jim_rgb565 whole)
+{
+    int32_t top = (c >> 8) - v, bot = (c >> 8) + v;
+    top = top < lim0 ? lim0 : top;
+    bot = bot > lim1 ? lim1 : bot;
+    if (UNLIKELY(top >= bot)) {
+        return;
+    }
+    const int r0 = (int)(top >> 8);
+    int more = (int)((bot - 1) >> 8) - r0;
+    jim_rgb565 *p = line + mul16(r0, step);
+    if (more == 0) {
+        blend(p, fg, alpha_part((int)(bot - top), w, alpha));
+        return;
+    }
+    blend(p, fg, alpha_part((r0 + 1) * Q8_ONE - (int)top, w, alpha));
+    for (p += step; --more > 0; p += step) {
+        if (w == Q8_ONE && alpha == Q8_ONE) {
+            *p = whole;
+        } else {
+            blend(p, fg, alpha_part(Q8_ONE, w, alpha));
+        }
+    }
+    blend(p, fg, alpha_part((int)((bot - 1) & 255) + 1, w, alpha));
+}
+
+static __attribute__((noinline)) void slab_end(jim_rgb565 *line, int step, int32_t c, int v, int32_t lim0,
+                                               int32_t lim1, int w, const thin *b)
+{
+    slab(line, step, c, v, lim0, lim1, w, b->fg, b->alpha, (jim_rgb565)(b->fg | b->fg >> 16));
+}
+
+#if defined(__bfin__) && !defined(__clang__)
+#define ONE_LOOP __attribute__((optimize("no-unswitch-loops"))) /* or four copies of its loop, 540 bytes of L1 */
+#else
+#define ONE_LOOP
+#endif
+/* A run blended into the box. One loop for flat runs and steep: only the pixels' steps differ. */
+static ONE_LOOP void run_draw(const thin *b, const uint16_t *r)
 {
     const int k0 = (int16_t)r[R_K0], k1 = (int16_t)r[R_K1];
-    const int wa = (r[R_ENDS] & 0xFF) + 1, wb = (r[R_ENDS] >> 8) + 1;
-    const int v = r[R_V] & 0x7FFF, tall = r[R_V] >> 15;
+    const int v = r[R_V] & 0x7FFF, tall = r[R_V] >> 15, alpha = b->alpha;
     const int32_t m = word32(r + R_M);
     const int a0 = tall ? b->y0 : b->x0, an = tall ? b->h : b->w; /* the box along the run */
     const int i0 = tall ? b->x0 : b->y0, in = tall ? b->w : b->h; /* and across it */
-    const int ka = k0 < a0 ? a0 : k0, kb = k1 > a0 + an - 1 ? a0 + an - 1 : k1;
-    if (ka > kb) {
-        return;
-    }
-    /* E201: a whole pixel's share (a run's middle) blends at one alpha: worked out once, not a pixel at a time. Zero:
-     * no pixel of the run shows (a part never gets more than a whole one) */
-    const uint32_t full = ((uint32_t)mul16(Q8_ONE, b->alpha) + 1024u) >> 11;
-    if (!full) {
+    int ka = k0 < a0 ? a0 : k0;
+    const int kb = k1 > a0 + an - 1 ? a0 + an - 1 : k1;
+    if (ka > kb || alpha < 4) { /* (under 4 of 256 no pixel shows: alpha_part) */
         return;
     }
     int32_t c = word32(r + R_C0) + (ka - k0) * m;
     const int32_t lim0 = (int32_t)i0 * Q8_ONE, lim1 = (int32_t)(i0 + in) * Q8_ONE;
-    const int stride = b->stride;
-    const uint32_t fg = b->fg;
     if (!tall && m == 0) { /* E201: level (FWFFT's lines' flat ends): every column alike, a row at a time */
         run_level(b, r, ka, kb, c, lim0, lim1);
         return;
     }
-    if (!tall) {
-        jim_rgb565 *col = b->px + (ka - b->x0);
-        for (int k = ka; k <= kb; k++, c += m, col++) {
-            int32_t top = (c >> 8) - v, bot = (c >> 8) + v;
-            top = top < lim0 ? lim0 : top;
-            bot = bot > lim1 ? lim1 : bot;
-            if (top >= bot) {
-                continue;
-            }
-            const int w = k == k0 ? wa : k == k1 ? wb : Q8_ONE;
-            int r0 = (int)(top >> 8);
-            const int r1 = (int)((bot - 1) >> 8);
-            jim_rgb565 *p = col + mul16(r0 - b->y0, stride);
-            if (r0 == r1) {
-                shade(b, p, mul16((int)(bot - top), w) >> 8);
-                continue;
-            }
-            shade(b, p, mul16((r0 + 1) * Q8_ONE - (int)top, w) >> 8);
-            if (w == Q8_ONE) {
-                for (r0++, p += stride; r0 < r1; r0++, p += stride) {
-                    blend(p, fg, full);
-                }
-            } else {
-                for (r0++, p += stride; r0 < r1; r0++, p += stride) {
-                    shade(b, p, w);
-                }
-            }
-            shade(b, p, mul16((int)bot - r1 * Q8_ONE, w) >> 8);
-        }
-        return;
+    const uint32_t fg = b->fg;
+    const jim_rgb565 whole = (jim_rgb565)(fg | fg >> 16);
+    const int step = tall ? 1 : b->stride, along = tall ? b->stride : 1;
+    jim_rgb565 *line = b->px + mul16(ka - a0, along) - i0 * step;
+    /* the first column's share, the whole ones', the last one's: slab() twice in the code, the ends' not inlined */
+    if (ka == k0) {
+        slab_end(line, step, c, v, lim0, lim1, (r[R_ENDS] & 0xFF) + 1, b);
+        ka++, c += m, line += along;
     }
-    jim_rgb565 *row = b->px + mul16(ka - b->y0, stride);
-    for (int k = ka; k <= kb; k++, c += m, row += stride) {
-        int32_t left = (c >> 8) - v, right = (c >> 8) + v;
-        left = left < lim0 ? lim0 : left;
-        right = right > lim1 ? lim1 : right;
-        if (left >= right) {
-            continue;
-        }
-        const int w = k == k0 ? wa : k == k1 ? wb : Q8_ONE;
-        int c0 = (int)(left >> 8);
-        const int c1 = (int)((right - 1) >> 8);
-        jim_rgb565 *p = row + (c0 - b->x0);
-        if (c0 == c1) {
-            shade(b, p, mul16((int)(right - left), w) >> 8);
-            continue;
-        }
-        shade(b, p++, mul16((c0 + 1) * Q8_ONE - (int)left, w) >> 8);
-        if (w == Q8_ONE) {
-            for (c0++; c0 < c1; c0++) {
-                blend(p++, fg, full);
-            }
-        } else {
-            for (c0++; c0 < c1; c0++) {
-                shade(b, p++, w);
-            }
-        }
-        shade(b, p, mul16((int)right - c1 * Q8_ONE, w) >> 8);
+    for (int n = kb - ka + (kb < k1); n > 0; n--, c += m, line += along) {
+        slab(line, step, c, v, lim0, lim1, Q8_ONE, fg, alpha, whole);
+    }
+    if (kb == k1 && ka <= kb) {
+        slab_end(b->px + mul16(kb - a0, along) - i0 * step, step, c, v, lim0, lim1, (r[R_ENDS] >> 8) + 1, b);
     }
 }
 
@@ -1273,7 +1284,7 @@ static void run_piece(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_
         y1 = (int)((hi - 1) >> 8);
     }
     uint16_t own[JIM_RUN_WORDS];
-    uint16_t *r = l->list ? jim_list_run(l->list) : own; /* E174: written in place in the list */
+    uint16_t *r = l->list ? jim_list_run(l->list, y0, y1 + 1) : own; /* E174: written in place in the list */
     if (!r) {
         return; /* the list is full: it overflows, and the frame is drawn without it */
     }
@@ -1752,7 +1763,7 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         *k = (sink){ .stroke = 2 };
         k->ln = (liner){ .hw = thw, .hw2 = thw * thw, .cap = s->cap, .join = s->join };
         if (c->list) {
-            if (uy1 > c->y0 && uy0 < c->y0 + c->height && jim_list_runs_begin(c, colour, alpha, ux0, uy0, ux1, uy1)) {
+            if (uy1 > c->y0 && uy0 < c->y0 + c->height && jim_list_runs_begin(c, colour, alpha, ux0, ux1)) {
                 k->ln.list = c;
                 walk(k, p);
             }

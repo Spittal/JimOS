@@ -92,7 +92,7 @@ static void lists_checked(void)
     /* Refused: a call of no kind, no clip first, an unreadable image, a length past the list */
     c = recorded(allowed);
     jim_fill(&c, 0, 0, W, H, 0xF800);
-    lw[list.used - 7u] = 0x77u;
+    lw[list.used - 8u] = 0x77u;
     CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
     c = jim_list_canvas(&list, lw, 4096, W, H);
     jim_fill(&c, 0, 0, W, H, 0xF800);
@@ -102,7 +102,7 @@ static void lists_checked(void)
     CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
     c = recorded(allowed);
     jim_fill(&c, 0, 0, W, H, 0xF800);
-    lw[list.used - 7u + 1u] = 4000u;
+    lw[list.used - 8u + 1u] = 4000u;
     CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
     c = recorded(allowed);
     jim_fill(&c, 0, 0, W, H, 0xF800);

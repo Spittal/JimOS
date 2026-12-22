@@ -1,9 +1,9 @@
 /*
  * A page's frame drawn the unit's way (issue #31; platform/op1/src/hal_op1.c), against the same frame
  * drawn once into a whole-screen canvas, the yardstick (E160). The unit's way: the scene written down once as a list
- * of its drawing calls (jim_list, jim/gfx.h; E164), one of two lists; a list word for word the one shown isn't played
- * (E199); otherwise its calls are indexed by strip, and a strip whose calls are the shown frame's, which were the
- * frame before it's, isn't played either (E201); the rest are played into the 20-row strip from the index (E389).
+ * of its drawing calls (jim_list, jim/gfx.h; E164), its calls indexed and summed by strip (E480); a frame whose every
+ * strip is the shown one's isn't played (E199), nor a strip that is the shown frame's and the frame before it's (E201);
+ * the rest are played into the 20-row strip from the index (E389).
  * The panel's two frames, drawn into in turn, are modelled (not timed) and each checked against the scene drawn whole,
  * pixel for pixel. A line a page:
  *   os frame | PAGE | whole N | E201 strips kept N (strips kept A of B, frames not played C, a frame played D, of it
@@ -36,13 +36,14 @@ static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
 static jim_rgb565 screen[W * H] __attribute__((aligned(4)));
 static int whole; /* 1: one canvas, the whole screen; 0: the unit's way */
 static uint32_t frame_cycles, frames_drawn;
-static uint16_t pair_words[2][32768];
-static jim_list pair[2];
-static int pair_at, pair_shown;
+static uint16_t list_words[32768] __attribute__((aligned(4)));
+static jim_list list;
+static int pair_shown;
 static jim_rgb565 panel[2][W * H];
 static int panel_back;
 static uint8_t strip_kept[H / STRIP];
-static jim_list_bands pair_bands[2];
+static jim_list_bands list_bands;
+static jim_list_sums shown_sums;
 static uint32_t frames_same, strips_kept, panel_differ, index_cycles, make_cycles; /* the strips indexed and compared */
 static uint32_t moved_cycles, moved_frames; /* the frames played (moving), alone */
 
@@ -56,31 +57,29 @@ static uint32_t draw_frame(void)
         frames_drawn++;
         return 0;
     }
-    jim_list *const now = &pair[pair_at], *const shown = &pair[pair_at ^ 1];
-    const jim_canvas rec = jim_list_canvas(now, pair_words[pair_at], 32768u, W, H);
+    jim_list *const now = &list;
+    const jim_canvas rec = jim_list_canvas(now, list_words, 32768u, W, H);
     jim_os_draw(&rec);
-    int same = pair_shown && jim_list_same(now, shown);
     const uint32_t i0 = jim_cycles();
-    if (!same) {
-        jim_list_bands_make(now, &pair_bands[pair_at], STRIP, H / STRIP);
+    jim_list_bands_make(now, &list_bands, STRIP, H / STRIP);
+    make_cycles += jim_cycles() - i0;
+    uint8_t kept_now[H / STRIP];
+    int same = pair_shown;
+    for (int s = 0; s < H / STRIP; s++) {
+        kept_now[s] = (uint8_t)(pair_shown && jim_list_band_same(&list_bands.sums, &shown_sums, s));
+        same &= kept_now[s];
     }
     index_cycles += jim_cycles() - i0;
-    make_cycles += jim_cycles() - i0;
-    uint8_t kept_now[H / STRIP] = { 0 };
     int played_strips = 0;
     uint32_t untimed = 0;
     for (int s = 0; s < H / STRIP && !same; s++) {
-        const uint32_t c0 = jim_cycles();
-        kept_now[s] = (uint8_t)(pair_shown && jim_list_band_same(now, &pair_bands[pair_at], shown,
-                                                                &pair_bands[pair_at ^ 1], s));
-        index_cycles += jim_cycles() - c0;
         if (kept_now[s] && strip_kept[s]) {
             strips_kept++;
             continue;
         }
         played_strips++;
         const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
-        jim_list_play_band(now, &pair_bands[pair_at], s, &c); /* E389: as the unit, from the index */
+        jim_list_play_band(now, &list_bands, s, &c); /* E389: as the unit, from the index */
         const uint32_t t = jim_cycles(); /* not timed: the strip into the panel's frame */
         for (int i = 0; i < W * STRIP; i++) {
             panel[panel_back][s * STRIP * W + i] = strip[i];
@@ -91,7 +90,7 @@ static uint32_t draw_frame(void)
     frames_same += (uint32_t)same;
     if (!same) {
         pair_shown = !now->overflow;
-        pair_at ^= 1;
+        shown_sums = list_bands.sums;
         for (int s = 0; s < H / STRIP; s++) {
             strip_kept[s] = (uint8_t)(pair_shown && kept_now[s]);
         }

@@ -674,6 +674,19 @@ static void scene_with_text(const jim_canvas *c, jim_rgb565 fill)
     (void)jim_text(c, 50, 14, 2, "abc", JIM_WHITE); /* odd */
 }
 
+/* Every strip of the two lists the same: the frame shown already (E199). */
+static int frame_same(const jim_list *a, const jim_list *b)
+{
+    static jim_list_bands ia, ib;
+    int same = 1;
+    jim_list_bands_make(a, &ia, 20, H / 20);
+    jim_list_bands_make(b, &ib, 20, H / 20);
+    for (int band = 0; band < H / 20; band++) {
+        same &= jim_list_band_same(&ia.sums, &ib.sums, band);
+    }
+    return same;
+}
+
 static void test_same(void)
 {
     for (uint32_t i = 0; i < (uint32_t)(sizeof list_words / sizeof list_words[0]); i++) {
@@ -686,25 +699,25 @@ static void test_same(void)
     scene_with_text(&ra, JIM_WHITE);
     scene_with_text(&rb, JIM_WHITE);
     CHECK(!a.overflow && !b.overflow);
-    CHECK(jim_list_same(&a, &b));
-    CHECK(jim_list_same(&b, &a));
+    CHECK(frame_same(&a, &b));
+    CHECK(frame_same(&b, &a));
     rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
     scene_with_text(&rb, JIM_BLACK); /* one fill's colour */
-    CHECK(!jim_list_same(&a, &b));
+    CHECK(!frame_same(&a, &b));
     rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
     screen(&rb); /* shorter */
-    CHECK(!jim_list_same(&a, &b));
+    CHECK(!frame_same(&a, &b));
     rb = jim_list_canvas(&b, other_words, 64u, W, H); /* too small: it overflows */
     scene_with_text(&rb, JIM_WHITE);
     CHECK(b.overflow);
-    CHECK(!jim_list_same(&b, &b));
+    CHECK(!frame_same(&b, &b));
     static const jim_rgb565 picture[4] = { JIM_WHITE, JIM_BLACK, JIM_BLACK, JIM_WHITE };
     ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
     jim_image(&ra, picture, 2, 10, 10, 2, 2);
-    CHECK(!jim_list_same(&a, &a)); /* the same list, but its pixels may have changed behind the pointer */
+    CHECK(!frame_same(&a, &a)); /* the same list, but its pixels may have changed behind the pointer */
     ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
     rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
-    CHECK(jim_list_same(&a, &b)); /* empty, both */
+    CHECK(frame_same(&a, &b)); /* empty, both */
 }
 
 /* The oracle for jim_list_band_same: 1 when `a` and `b` give the same pixels in rows y0..y1-1, by a plain walk of both
@@ -828,12 +841,12 @@ static void test_same_rows(void)
                                                                          : (y == 40 || y == 60);
             CHECK(changed || same);
             CHECK_EQ_I(list_same_rows(&b, &a, y, y + 20), same);
-            CHECK_EQ_I(jim_list_band_same(&a, &ia, &b, &ib, y / 20), same); /* the index: the same answer */
-            CHECK_EQ_I(jim_list_band_same(&b, &ib, &a, &ia, y / 20), same);
+            CHECK_EQ_I(jim_list_band_same(&ia.sums, &ib.sums, y / 20), same); /* the index: the same answer */
+            CHECK_EQ_I(jim_list_band_same(&ib.sums, &ia.sums, y / 20), same);
             strips_same += same;
         }
         CHECK(k == 0 ? strips_same == H / 20 : strips_same > 0 && strips_same < H / 20);
-        CHECK_EQ_I(jim_list_same(&a, &b), k == 0);
+        CHECK_EQ_I(frame_same(&a, &b), k == 0);
     }
     /* an image in the rows: never the same; outside them: no matter */
     static const jim_rgb565 picture[4] = { JIM_WHITE, JIM_BLACK, JIM_BLACK, JIM_WHITE };
@@ -845,9 +858,9 @@ static void test_same_rows(void)
     CHECK(list_same_rows(&a, &a, 0, 20));
     static jim_list_bands ia;
     jim_list_bands_make(&a, &ia, 20, H / 20);
-    CHECK(!jim_list_band_same(&a, &ia, &a, &ia, 2));
-    CHECK(jim_list_band_same(&a, &ia, &a, &ia, 0));
-    /* more calls in a band than the index holds: never the same; an overflowed list: never */
+    CHECK(!jim_list_band_same(&ia.sums, &ia.sums, 2));
+    CHECK(jim_list_band_same(&ia.sums, &ia.sums, 0));
+    /* more calls in a band than the index holds: the same, by its sum; an overflowed list: never */
     jim_list c;
     const jim_canvas rc = jim_list_canvas(&c, other_words, sizeof other_words / sizeof other_words[0], W, H);
     for (int i = 0; i < JIM_LIST_BAND_CALLS + 5; i++) {
@@ -856,11 +869,11 @@ static void test_same_rows(void)
     CHECK(!c.overflow);
     static jim_list_bands ic;
     jim_list_bands_make(&c, &ic, 20, H / 20);
-    CHECK(!jim_list_band_same(&c, &ic, &c, &ic, 1));
-    CHECK(jim_list_band_same(&c, &ic, &c, &ic, 0));
+    CHECK(jim_list_band_same(&ic.sums, &ic.sums, 1));
+    CHECK(jim_list_band_same(&ic.sums, &ic.sums, 0));
     c.overflow = 1;
     jim_list_bands_make(&c, &ic, 20, H / 20);
-    CHECK(!jim_list_band_same(&c, &ic, &c, &ic, 0));
+    CHECK(!jim_list_band_same(&ic.sums, &ic.sums, 0));
 }
 
 /* E389: a strip played from the list's index (jim_list_play_band) holds the pixels jim_list_play gives it: frames of
@@ -1020,7 +1033,7 @@ static void test_play_band(void)
     jim_fill(&rec, 10, 30, 90, 35, JIM_WHITE);
     CHECK(!list.overflow);
     jim_list_bands_make(&list, &index, 20, H / 20);
-    CHECK(index.count[0] > JIM_LIST_BAND_CALLS && index.count[1] == 1);
+    CHECK(index.sums.count[0] > JIM_LIST_BAND_CALLS && index.sums.count[1] == 1);
     CHECK(band_plays_same(&list, &index, 0, 0, 0, W, 20));
     CHECK(band_plays_same(&list, &index, 1, 0, 20, W, 40));
     /* a kind that is no call's: a strip with its rows stops there, walked or from the index; the others pass it */
@@ -1028,7 +1041,7 @@ static void test_play_band(void)
     jim_fill(&rec, 10, 2, 90, 8, JIM_WHITE);
     jim_fill(&rec, 10, 22, 90, 28, JIM_WHITE);
     jim_fill(&rec, 10, 24, 90, 30, JIM_RGB(0x40, 0x80, 0xC0));
-    list_words[7] = 77; /* the second call's kind */
+    list_words[8] = 77; /* the second call's kind */
     jim_list_bands_make(&list, &index, 20, H / 20);
     CHECK(band_plays_same(&list, &index, 0, 0, 0, W, 20));
     CHECK(band_plays_same(&list, &index, 1, 0, 20, W, 40));

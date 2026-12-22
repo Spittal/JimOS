@@ -86,28 +86,27 @@ typedef struct jim_list {
 
 jim_canvas jim_list_canvas(jim_list *list, uint16_t *words, uint32_t max_words, int width, int height);
 void jim_list_play(const jim_list *list, const jim_canvas *c);
-/* 1 when `a` and `b` are the same frame: both whole (neither overflowed), their words equal, and nothing in them read
- * from outside the list when played (an image's pixels may have changed behind its pointer), so either played gives
- * the other's pixels. E199: a screen redrawn with nothing changed (a module animating while still) is then not played
- * again. Stops at the first word that differs. */
-int jim_list_same(const jim_list *a, const jim_list *b);
-/* jim_list_same for every strip of a screen at once, cheaply: 1 when `a` and `b` give the same pixels in a band's rows
- * (only the calls a canvas of those rows plays, and every clip, compared in order). E201: a strip of a moving screen
- * whose part didn't move (the blocks under FWFFT's picture, the bar under Gears') is then not played again. A list's
- * calls are indexed by the bands of `band_h` rows from row 0 that they touch (one walk of the list), then a band of two
- * indexed lists compared call by call, each in its clip, stopping at the first difference (tests/test_gfx_path.c
- * holds the plain walk it must agree with). A band with more calls than the index holds is never the same. */
+/* A list's calls by the bands of `band_h` rows from row 0 that they touch, made in one walk of it (E201): what a strip is
+ * played from, and what says whether a strip shows what the last frame's did, so a still strip of a moving screen (the
+ * blocks under FWFFT's picture, the bar under Gears'), and a whole still screen (E199), isn't played again. Each band
+ * has the checksum of its calls' words, each with its clip's, in order: two bands of one count and sum give the same
+ * pixels, so the last frame's list need not be kept or read. A band holding an image is never the same (its pixels
+ * are read through a pointer when played: they may have changed), nor one of a list that overflowed. */
 #define JIM_LIST_BANDS 10       /* 200 rows of 20 */
 #define JIM_LIST_BAND_CALLS 400 /* Gears' frame: 387 calls in all */
-typedef struct jim_list_bands {
+typedef struct jim_list_sums {
     int band_h, bands;
+    uint32_t unknown; /* a bit a band: never the same */
+    uint32_t sum[JIM_LIST_BANDS];
     uint16_t count[JIM_LIST_BANDS];
+} jim_list_sums;
+typedef struct jim_list_bands {
+    jim_list_sums sums;
     uint16_t call[JIM_LIST_BANDS][JIM_LIST_BAND_CALLS]; /* where each call is, in words */
     uint16_t clip[JIM_LIST_BANDS][JIM_LIST_BAND_CALLS]; /* where its clip is (0xFFFF: none, the canvas's own) */
 } jim_list_bands;
 void jim_list_bands_make(const jim_list *list, jim_list_bands *out, int band_h, int bands);
-int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_list *b, const jim_list_bands *bb,
-                       int band);
+int jim_list_band_same(const jim_list_sums *a, const jim_list_sums *b, int band);
 /* jim_list_play for a canvas whose rows lie in band `band` of the list's index (`bands`: made from this list as it
  * is now): the same pixels, from the band's calls alone, where jim_list_play passes over every call of the frame
  * (E389). A band with more calls than the index holds, or a canvas with rows outside the band, is played by

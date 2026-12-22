@@ -166,7 +166,7 @@ void *jim_hal_op1_idle_scratch(uint32_t *bytes)
 static uint32_t sums[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 static uint8_t copied[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 
-static int list_at, list_shown; /* E199: below */
+static int list_shown; /* E199: below */
 /* E201: 1 where the shown frame's strip was its list's the same as the frame before it's (jim_list_band_same): the
  * frame drawn into now (the one before the shown one, with two) holds that strip's pixels already */
 static uint8_t strip_kept[STRIPS];
@@ -200,14 +200,13 @@ static frame_stats frames;
 /* E164: the scene drawn once a present, written down as a list of its drawing calls (in SDRAM, read through the data
  * cache), then played into each strip in L1: a module's draw() is called once a frame and never sees the strips. The
  * tape's page: 329 calls, 4.7 KB. A list that overflows: the scene drawn into each strip, as before. */
-static uint16_t list_words[2][32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
-/* E199: two lists, this present's and the shown frame's. A present whose list is word for word the one the panel
- * shows (list_shown: played, every block copied) has nothing new to show: it isn't played, checked or swapped. On the
- * unit a module animating while still (Gears with its voices on but silent, its sparks or a turned part's name gone)
- * was played into the strips 42 times a second for nothing: 13 of its 21 ms. */
-static jim_list lists[2] __attribute__((section(".sdram")));
-/* E201: each list's calls by the strips they touch (jim_list_bands_make), 16 KB each, in the write-back SDRAM */
-static jim_list_bands list_bands[2] __attribute__((section(".sdram")));
+static uint16_t list_words[32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
+static jim_list frame_list __attribute__((section(".sdram")));
+/* E201: its calls by the strips they touch (jim_list_bands_make), 16 KB, in the write-back SDRAM, and the shown
+ * frame's checksums by strip (list_shown: played, every block copied). E199: a present whose every strip is the one the
+ * panel shows has nothing new to show: it isn't played, checked or swapped. */
+static jim_list_bands list_bands __attribute__((section(".sdram")));
+static jim_list_sums shown_sums __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
 /* E169: the frame to draw into. With two frames, the one not shown: the one queued last must be streaming first (the
@@ -334,19 +333,22 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         const uint32_t used = (uint32_t)stride * STRIP * sizeof(jim_rgb565), spare = sizeof strip - used;
         jim_path_scratch(spare > 1536u + 512u ? (uint8_t *)strip + used : 0, spare - 512u);
     }
-    jim_list *const list = &lists[list_at];
+    jim_list *const list = &frame_list;
+    uint8_t kept_now[STRIPS] = { 0 };
     int same, fails = 0;
     {
-        jim_canvas c = jim_list_canvas(list, list_words[list_at], sizeof list_words[0] / sizeof list_words[0][0],
+        jim_canvas c = jim_list_canvas(list, list_words, sizeof list_words / sizeof list_words[0],
                                        x1 - x0, y1 - y0);
         c.x0 = x0;
         c.y0 = y0;
         list->clip = (jim_rect){ x0, y0, x1, y1 };
         const uint32_t d0 = jim_op1_cycles();
         jim_os_draw(&c);
-        same = list_shown && jim_list_same(list, &lists[list_at ^ 1]); /* E199: the frame shown already */
-        if (!same) { /* E201: its calls by strip, to compare each strip with the shown frame's */
-            jim_list_bands_make(list, &list_bands[list_at], STRIP, STRIPS);
+        jim_list_bands_make(list, &list_bands, STRIP, STRIPS); /* E201: its calls by strip */
+        same = list_shown && y0 == 0;
+        for (int s = 0; s * STRIP < y1; s++) { /* E199: every strip the shown frame's: shown already */
+            kept_now[s] = (uint8_t)(list_shown && y0 == 0 && jim_list_band_same(&list_bands.sums, &shown_sums, s));
+            same &= kept_now[s];
         }
         draw_cycles += jim_op1_cycles() - d0;
         frames.record += (jim_op1_cycles() - d0) / 400u; /* E170: of drawing, the list written (draw() itself) */
@@ -356,14 +358,10 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
      * before it's (strip_kept): the frame drawn into holds its pixels already (with two frames it is that frame before,
      * with one the shown one), and its checksums and copies stand: not played, summed or copied. A moving page's still
      * part (the blocks under FWFFT's picture, Gears' bar) costs nothing. */
-    uint8_t kept_now[STRIPS] = { 0 };
     int played = 0;
     for (int sy = y0; sy < y1 && !same; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
         const int si = sy / STRIP;
-        kept_now[si] = (uint8_t)(list_shown && y0 == 0 &&
-                                 jim_list_band_same(list, &list_bands[list_at], &lists[list_at ^ 1],
-                                                    &list_bands[list_at ^ 1], si));
         if (kept_now[si] && strip_kept[si]) {
             frames.kept++;
             continue;
@@ -374,7 +372,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
         if (!list->overflow) { /* E389: the strip's calls from the index made above (the walk, if it has no such band) */
-            jim_list_play_band(list, &list_bands[list_at], si, &c);
+            jim_list_play_band(list, &list_bands, si, &c);
         } else { /* too long a list: the scene itself, as before */
             jim_os_draw(&c);
         }
@@ -427,7 +425,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     }
     if (!same) { /* E199: this list is now the shown frame's, if every block of it went into the frame */
         list_shown = !list->overflow && !fails;
-        list_at ^= 1;
+        shown_sums = list_bands.sums;
         for (int s = 0; s < STRIPS; s++) { /* E201: the frame now shown, strip by strip, the same as the one before */
             strip_kept[s] = (uint8_t)(list_shown && kept_now[s]);
         }
