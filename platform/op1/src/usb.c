@@ -297,6 +297,7 @@ static volatile uint32_t audio_write, audio_read; /* frames, free-running */
 static volatile int audio_streaming;            /* the host chose alternate 1 or 2 */
 static volatile uint32_t audio_words = 1u;      /* issue #124: words a frame: 1 (alternate 1, stereo) or 4 (2: eight) */
 static uint32_t audio_acc;                      /* tenths of a frame: 44.1 a millisecond */
+static int audio_waiting;                       /* E467: packets to load until the computer is known to be reading */
 static volatile uint32_t audio_packets, audio_short, audio_long, audio_empty, audio_underruns;
 static volatile uint32_t audio_dropped;         /* issue #125: frames the render found no room for (the oldest went) */
 static volatile uint32_t audio_dma_packets, audio_dma_errors; /* issue #125: packets loaded by DMA; bus errors */
@@ -456,6 +457,12 @@ static void audio_send_body(void)
         room = csr & (TXCSR_TXPKTRDY | TXCSR_FIFO_NOT_EMPTY) ? 0u : 1u;
     }
     while (room--) {
+        /* E467: the FIFO holds two packets, so the third is the first the computer has made room for. It starts reading
+         * some 20 ms after it asks for the stream: what the ring gathered meanwhile is left, or it went out as packets
+         * a frame too long, the sound 2 % fast for most of a second. */
+        if (audio_waiting && --audio_waiting == 0) {
+            audio_read = audio_write - AUDIO_LEAD;
+        }
         audio_acc += 441u;
         uint32_t n = audio_acc / 10u;
         audio_acc -= n * 10u;
@@ -630,10 +637,12 @@ static void audio_in_select(int on)
 
 /* The frame sending's next step, once a start of frame. A panel line is 256 pixels, 512 bytes: one packet, one column of
  * the screen. The lines go in the order they lie in memory, from the last column's, so the columns come right to left.
- * SCREEN_LINES of them a start of frame, by USB DMA, mode 1 (HRM rev 1.2 p26-94; the procedure p26-31): a whole frame
- * at once held SDRAM so long the audio's render waited (E190). Then the trailer by the core, a short packet: the
+ * SCREEN_LINES of them a start of frame, by USB DMA, mode 1 (HRM rev 1.2 p26-94; the procedure p26-31). A whole frame
+ * at once held SDRAM so long the audio's render waited (E190); two lines took 20 ms a frame, and a synth's chord, whose
+ * render keeps the start of frame waiting, stretched that until nearly every frame was cut (E467). The Samsung frame
+ * wraps after the first 8 lines sent, so 8 at most, and a power of 2. Then the trailer by the core, a short packet: the
  * transfer's end. */
-#define SCREEN_LINES 2
+#define SCREEN_LINES 8
 static void screen_send(void)
 {
     if (!screen_sending) {
@@ -834,6 +843,7 @@ static void audio_select(unsigned alternate)
     __asm__ volatile("SSYNC; CLI %0;" : "=d"(mask));
     audio_read = audio_write - (on ? AUDIO_LEAD : 0u);
     audio_acc = 0;
+    audio_waiting = 3;
     audio_streaming = on && interrupt_on;
     __asm__ volatile("STI %0;" : : "d"(mask));
     sof_update(); /* E390: paced from now */
