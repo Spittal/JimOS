@@ -2,7 +2,7 @@
 #include "tables.h"
 
 /* cos(2*pi*i/2048) in Q31 for i = 0..512: the FFT's twiddles (sines are the same table backwards). */
-const q31 jim_fft_cos_table[JIM_FFT_COS_POINTS] = {
+JIM_SLOW_RODATA const q31 jim_fft_cos_table[JIM_FFT_COS_POINTS] = {
      2147483647,  2147473542,  2147443222,  2147392690,  2147321946,  2147230991,
      2147119825,  2146988450,  2146836866,  2146665076,  2146473080,  2146260881,
      2146028480,  2145775880,  2145503083,  2145210092,  2144896910,  2144563539,

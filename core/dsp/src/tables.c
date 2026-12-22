@@ -97,7 +97,7 @@ const q31 jim_svf_g_table[JIM_SVF_G_POINTS] = {
 };
 
 /* Phase increment per sample at 44100 Hz for MIDI notes 0..127 (A4 = 440 Hz). */
-const uint32_t jim_note_increment[128] = {
+JIM_SLOW_RODATA const uint32_t jim_note_increment[128] = {
         796254u,     843601u,     893765u,     946911u,
        1003217u,    1062871u,    1126073u,    1193033u,
        1263974u,    1339134u,    1418763u,    1503127u,

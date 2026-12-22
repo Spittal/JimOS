@@ -19,7 +19,7 @@ prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when
 | code | the core's audio path, the isolated modules' calls, interrupts, DSP kernels, the display list, the cache set-up and the data CPLB miss handler (no module's code) | 9.9 KB |
 | A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.875 KB, E326)** | 0.5 KB |
 | A2 | **the data cache** (16 KB, write-through, over SDRAM): nothing may be placed here (op1.ld asserts it) | |
-| B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers (the render's; the USB out's eight streams, a chunk long: 2 KB, E442), **fast region B (5 KB)** | 0.7 KB |
+| B | the DSP tables (sine, filter, the oscillators' step), the font, audio buffers (the render's; the USB out's eight streams, a chunk long: 2 KB, E442), **fast region B (5 KB)** | 0.7 KB |
 | B2 | the screen's strip buffer | 0.4 KB |
 
 The core's main-loop state (the UI kit's record, the shell's) is in SDRAM, cached. The fast regions (6.9 KB) are

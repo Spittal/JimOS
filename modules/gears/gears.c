@@ -3,8 +3,8 @@
  * M1 reference voice, whose voice it grew from.
  *
  * Per voice:
- *   - two oscillators of one shape, morphing sine, triangle, saw, square, narrow pulse, all band-limited (polyBLEP
- *     saws, a polyBLAMP triangle, the sine table); the second detuned, and faded in with the detune (at none it isn't computed);
+ *   - two oscillators of one shape, morphing sine, triangle, saw, square, narrow pulse, all band-limited
+ *     (jim/dsp/osc.h); the second detuned, and faded in with the detune (at none it isn't computed);
  *   - a sub oscillator, a square an octave below the first;
  *   - the voice's level (the shared voice's amp envelope and velocity), applied here, before the grind, so the
  *     grind hears the note die away;
@@ -41,8 +41,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "jim/dsp/osc_blep.h"
-#include "jim/dsp/osc_sine.h"
+#include "jim/dsp/osc.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
@@ -92,10 +91,8 @@ enum { SPAN_SINE_TRI, SPAN_TRI_SAW, SPAN_SAW_SQUARE, SPAN_SQUARE_PULSE };
 
 typedef struct voice {
     /* Audio rate, read every sample. */
-    jim_phase phase1, phase2, phase_sub;
-    uint32_t increment1, increment2, increment_sub;
-    jim_blep_norm norm1, norm2, norm_sub;
-    uint32_t normed1, normed2, normed_sub; /* the increments the norms were made for */
+    jim_osc osc1, osc2, sub;
+    q31 tail[JIM_OSC_TAIL]; /* the oscillators' last 32 samples, unfinished: the next pass's first */
     jim_svf filter;
     jim_svf_coefs coefs;
     grind_state grind;
@@ -234,27 +231,18 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
-/* A polyBLEP norm kept within 1/64 of its increment: while glide or bend move the pitch every tick, it is remade only
- * when the increment has moved more than that since (a 32-bit division, about 190 cycles; bench_voice). The
- * correction's shape is then off by at most 1.6 %, against a correction that is itself a few percent of the step. */
-static void renorm(uint32_t increment, uint32_t *normed, jim_blep_norm *norm)
+static uint32_t detuned(const gears_state *s, uint32_t increment)
 {
-    const uint32_t moved = increment > *normed ? increment - *normed : *normed - increment;
-    if (moved > *normed >> 6) {
-        *norm = jim_blep_norm_for(increment);
-        *normed = increment;
-    }
+    return increment + (increment >> 15) * (uint32_t)s->detune;
 }
 
 /* The oscillators' increments from the shared voice's pitch now (glide, bend and unison in it). */
 static void tune(const gears_state *s, voice *v, jim_voice *shared)
 {
-    v->increment1 = shared->increment;
-    v->increment2 = v->increment1 + (v->increment1 >> 15) * (uint32_t)s->detune;
-    v->increment_sub = v->increment1 >> 1;
-    renorm(v->increment1, &v->normed1, &v->norm1);
-    renorm(v->increment2, &v->normed2, &v->norm2);
-    renorm(v->increment_sub, &v->normed_sub, &v->norm_sub);
+    const uint32_t increment = shared->increment;
+    jim_osc_tune(&v->osc1, increment);
+    jim_osc_tune(&v->osc2, detuned(s, increment));
+    jim_osc_tune(&v->sub, increment >> 1);
     shared->moved = 0;
 }
 
@@ -266,7 +254,7 @@ static inline __attribute__((always_inline)) void voice_control_as(gears_state *
     const unsigned slot = (unsigned)(v - s->voices);
     jim_voice *shared = &s->shared.voice[slot];
     q31 amp = jim_voice_tick(&s->shared, slot);
-    if (shared->moved || v->increment2 != v->increment1 + (v->increment1 >> 15) * (uint32_t)s->detune) {
+    if (shared->moved || v->osc2.increment != detuned(s, v->osc1.increment)) {
         tune(s, v, shared); /* a new pitch, or a new detune */
     }
 
@@ -363,11 +351,13 @@ static void control_tick(gears_state *s)
 static void start(gears_state *s, unsigned slot)
 {
     voice *v = &s->voices[slot];
-    v->normed1 = v->normed2 = v->normed_sub = 0; /* norms made afresh */
     tune(s, v, &s->shared.voice[slot]);
-    v->phase1 = 0;
-    v->phase2 = slot << 28;
-    v->phase_sub = 0;
+    v->osc1.phase = 0;
+    v->osc2.phase = slot << 28;
+    v->sub.phase = 0;
+    for (unsigned i = 0; i < JIM_OSC_TAIL; i++) {
+        v->tail[i] = 0;
+    }
     v->filter = (jim_svf){ 0, 0 };
     v->grind = (grind_state){ 0, 0, 0 };
     v->level = 0;
@@ -448,33 +438,6 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-/*
- * One oscillator's sample, +-0.5, for the shape's span (the same for a whole tick, so the loops below branch once,
- * outside): sine to saw, saw to square (the saw less a saw half a cycle on), square to a narrow pulse (two saws,
- * the second's offset narrowing). Each span ends where the next begins, so the morph has no step.
- */
-JIM_INLINE q31 osc_sine_tri(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
-{
-    const q31 sine = jim_sine_at(p) >> 1, tri = jim_blamp_tri(p, inc, n) >> 1;
-    return q31_add_sat(sine, q31_mul_q15(tri - sine, morph));
-}
-
-JIM_INLINE q31 osc_tri_saw(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
-{
-    const q31 tri = jim_blamp_tri(p, inc, n) >> 1, saw = jim_blep_saw(p, inc, n) >> 1;
-    return q31_add_sat(tri, q31_mul_q15(saw - tri, morph));
-}
-
-JIM_INLINE q31 osc_saw_square(jim_phase p, uint32_t inc, jim_blep_norm n, q15 morph)
-{
-    return (jim_blep_saw(p, inc, n) >> 1) - q31_mul_q15(jim_blep_saw(p + HALF_CYCLE, inc, n) >> 1, morph);
-}
-
-JIM_INLINE q31 osc_pulse(jim_phase p, uint32_t inc, jim_blep_norm n, uint32_t width)
-{
-    return (jim_blep_saw(p, inc, n) >> 1) - (jim_blep_saw(p + width, inc, n) >> 1);
-}
-
 /* One sample of grind: the drive (16 x a sixteenth, saturating), the bias, a soft clip, a second soft clip at twice
  * 1 + v (the power stage), the gear's slack, the output gain, the offset (the bias's and the slack's) taken out. */
 JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 bias, q31 rest, q31 gap, q15 out_gain,
@@ -503,139 +466,129 @@ JIM_INLINE q31 grind_step(q31 x, grind_state *g_state, q15 drive, q31 bias, q31 
 }
 
 /*
- * The audio-rate voice, in passes over at most TICK samples. One loop doing everything has more live values than the
- * Blackfin has registers, and GCC spills (E8); a few tight loops each fit in registers, at the price of a buffer
- * that stays in L1.
+ * The audio-rate voice, in passes over at most TICK samples, each a function of its own: one loop doing everything has
+ * more live values than the Blackfin has registers, and GCC spills (E8).
+ *
+ * Pass 1: the oscillators, each a quarter of full scale, so the three together leave the filter headroom for its
+ * resonance (the narrow pulse's peak is higher: the sums saturate). A shape is two waves crossfaded, or for the square
+ * and the pulse a saw less a saw further on in its cycle; each span ends where the next begins, so the morph has no step.
  */
-static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31 *restrict right, uint32_t frames)
+static void add_shape(const gears_state *s, const jim_osc *o, q15 level, q31 *restrict out, uint32_t frames)
 {
-    q31 buffer[TICK];
+    const q15 to = (q15)((level * s->morph) >> 15), from = (q15)(level - to);
+    switch (s->span) {
+    case SPAN_SINE_TRI:
+        jim_sine_add(out, o, from, frames);
+        jim_triangle_add(out, o, to, frames);
+        break;
+    case SPAN_TRI_SAW:
+        jim_triangle_add(out, o, from, frames);
+        jim_saw_add(out, o, 0, to, frames);
+        break;
+    case SPAN_SAW_SQUARE:
+        jim_saw_add(out, o, 0, level, frames);
+        jim_saw_add(out, o, HALF_CYCLE, (q15)-to, frames);
+        break;
+    default:
+        jim_saw_add(out, o, 0, level, frames);
+        jim_saw_add(out, o, s->width, (q15)-level, frames);
+        break;
+    }
+}
 
-    /* Pass 1: the oscillators, both in one loop when the second sounds (the buffer written once), then the sub added in
-     * when it sounds (a whole wave's two oscillators in one loop; a blend's apart, below). Each at half its +-0.5 (the
-     * three together +-0.75 at most, nominally), leaving the filter headroom for its resonance; the narrow pulse's
-     * peak is higher, so the sums saturate. The span is the same for the whole tick, so the branch is outside. */
-    {
-        jim_phase p1 = v->phase1, p2 = v->phase2;
-        const uint32_t inc1 = v->increment1, inc2 = v->increment2, width = s->width;
-        const jim_blep_norm n1 = v->norm1, n2 = v->norm2;
-        const q15 morph = s->morph, level2 = s->osc2_level;
-#define OSC_PASS(ONE)                                                                                                 \
-    if (level2 > 0) {                                                                                                 \
-        for (uint32_t i = 0; i < frames; i++, p1 += inc1, p2 += inc2) {                                              \
-            buffer[i] = q31_add_sat(ONE(p1, inc1, n1) >> 1, q31_mul_q15(ONE(p2, inc2, n2) >> 1, level2));          \
-        }                                                                                                             \
-    } else {                                                                                                          \
-        for (uint32_t i = 0; i < frames; i++, p1 += inc1) {                                                          \
-            buffer[i] = ONE(p1, inc1, n1) >> 1;                                                                       \
-        }                                                                                                             \
-        p2 += inc2 * frames; /* silent, but in step: no jump when it fades in */                                     \
+static void render_oscillators(const gears_state *s, voice *v, q31 *restrict out, uint32_t frames)
+{
+    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
+        out[i] = v->tail[i];
     }
-/* A blend (two waveforms an oscillator) has too many live values for one loop of both: each its own loop (the
- * simulator, a voice-sample: the saw-square span 207 against 211 in one loop, the pulse 178 against 196). */
-#define OSC_PASS_SPLIT(ONE)                                                                                           \
-    for (uint32_t i = 0; i < frames; i++, p1 += inc1) {                                                              \
-        buffer[i] = ONE(p1, inc1, n1) >> 1;                                                                           \
-    }                                                                                                                 \
-    if (level2 > 0) {                                                                                                 \
-        for (uint32_t i = 0; i < frames; i++, p2 += inc2) {                                                          \
-            buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(ONE(p2, inc2, n2) >> 1, level2));                        \
-        }                                                                                                             \
-    } else {                                                                                                          \
-        p2 += inc2 * frames;                                                                                          \
+    for (uint32_t i = 0; i < frames; i++) {
+        out[JIM_OSC_TAIL + i] = 0;
     }
-#define SINE_(p, inc, n) (jim_sine_at(p) >> 1)
-#define SAW_(p, inc, n) (jim_blep_saw(p, inc, n) >> 1)
-#define TRI_(p, inc, n) (jim_blamp_tri(p, inc, n) >> 1)
-#define SINE_TRI_(p, inc, n) osc_sine_tri(p, inc, n, morph)
-#define TRI_SAW_(p, inc, n) osc_tri_saw(p, inc, n, morph)
-#define SAW_SQUARE_(p, inc, n) osc_saw_square(p, inc, n, morph)
-#define PULSE_(p, inc, n) osc_pulse(p, inc, n, width)
-        switch (s->span) {
-        case SPAN_SINE_TRI:
-            if (morph == 0) {
-                OSC_PASS(SINE_)
-            } else {
-                OSC_PASS_SPLIT(SINE_TRI_)
-            }
-            break;
-        case SPAN_TRI_SAW:
-            if (morph == 0) {
-                OSC_PASS(TRI_)
-            } else {
-                OSC_PASS_SPLIT(TRI_SAW_)
-            }
-            break;
-        case SPAN_SAW_SQUARE:
-            if (morph == 0) {
-                OSC_PASS(SAW_)
-            } else {
-                OSC_PASS_SPLIT(SAW_SQUARE_)
-            }
-            break;
-        default:
-            OSC_PASS_SPLIT(PULSE_)
-            break;
-        }
-#undef OSC_PASS
-#undef OSC_PASS_SPLIT
-#undef SINE_
-#undef SAW_
-#undef TRI_
-#undef SINE_TRI_
-#undef TRI_SAW_
-#undef SAW_SQUARE_
-#undef PULSE_
-        v->phase1 = p1;
-        v->phase2 = p2;
+    add_shape(s, &v->osc1, Q15_MAX, out, frames);
+    add_shape(s, &v->osc2, s->osc2_level, out, frames);
+    jim_saw_add(out, &v->sub, 0, s->sub_level, frames);
+    jim_saw_add(out, &v->sub, HALF_CYCLE, (q15)-s->sub_level, frames);
+    jim_osc_advance(&v->osc1, frames);
+    jim_osc_advance(&v->osc2, frames); /* silent, still in step: no jump when it fades in */
+    jim_osc_advance(&v->sub, frames);
+    for (uint32_t i = 0; i < JIM_OSC_TAIL; i++) {
+        v->tail[i] = out[frames + i];
     }
-    {
-        jim_phase p = v->phase_sub;
-        const uint32_t inc = v->increment_sub;
-        if (s->sub_level > 0) {
-            const jim_blep_norm n = v->norm_sub;
-            const q15 level = s->sub_level;
-            for (uint32_t i = 0; i < frames; i++, p += inc) {
-                buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(osc_pulse(p, inc, n, HALF_CYCLE) >> 1, level));
-            }
-        } else {
-            p += inc * frames;
-        }
-        v->phase_sub = p;
-    }
+}
 
-    /* Pass 2: the voice's level (ramped), then grind, then the filter, in place. */
-    {
-        jim_svf filter = v->filter;
-        const jim_svf_coefs coefs = v->coefs;
-        grind_state grind = v->grind;
-        q31 level = v->level;
-        const q31 step = v->level_step, gap = s->gap, bias = s->bias, rest = s->rest;
-        const q15 drive = s->drive, out_gain = s->out, grind_v = s->grind_v;
-        if (!s->grind) {
-            for (uint32_t i = 0; i < frames; i++, level += step) {
-                buffer[i] = jim_svf_lowpass(&filter, &coefs, q31_mul_q31(buffer[i], level));
-            }
-        } else {
-            for (uint32_t i = 0; i < frames; i++, level += step) {
-                buffer[i] = jim_svf_lowpass(&filter, &coefs,
-                                            grind_step(q31_mul_q31(buffer[i], level), &grind, drive, bias, rest, gap, out_gain,
-                                                       grind_v));
-            }
-        }
-        v->filter = filter;
-        v->grind = grind;
-        v->level = level;
+/* Pass 2, when it is on: the voice's level (ramped), then grind. */
+static __attribute__((noinline)) void render_grind(const gears_state *s, voice *v, q31 *restrict out, uint32_t frames)
+{
+    grind_state grind = v->grind;
+    q31 level = v->level;
+    const q31 step = v->level_step, gap = s->gap, bias = s->bias, rest = s->rest;
+    const q15 drive = s->drive, out_gain = s->out, grind_v = s->grind_v;
+    for (uint32_t i = 0; i < frames; i++, level += step) {
+        out[i] = grind_step(q31_mul_q31(out[i], level), &grind, drive, bias, rest, gap, out_gain, grind_v);
     }
+    v->grind = grind;
+}
 
-    /* Pass 3: the place in the stereo field, accumulated into the outputs. */
-    {
-        const q31 gain_l = v->gain_l, gain_r = v->gain_r;
+/* Pass 3: the filter, with the level when grind hasn't had it. */
+static __attribute__((noinline)) void render_filter(const gears_state *s, voice *v, q31 *restrict out, uint32_t frames)
+{
+    jim_svf filter = v->filter;
+    const jim_svf_coefs coefs = v->coefs;
+    q31 level = v->level;
+    const q31 step = v->level_step;
+    if (s->grind) {
         for (uint32_t i = 0; i < frames; i++) {
-            left[i] = q31_add_sat(left[i], q31_mul_q31(buffer[i], gain_l));
-            right[i] = q31_add_sat(right[i], q31_mul_q31(buffer[i], gain_r));
+            out[i] = jim_svf_lowpass(&filter, &coefs, out[i]);
+        }
+    } else {
+        for (uint32_t i = 0; i < frames; i++, level += step) {
+            out[i] = jim_svf_lowpass(&filter, &coefs, q31_mul_q31(out[i], level));
         }
     }
+    v->filter = filter;
+    v->level += step * (int32_t)frames;
+}
+
+/* Pass 4: the place in the stereo field, accumulated. `side`: what the right has more than the left (process() adds the
+ * two at the end), so a voice in the centre, as all are but unison's, is one product and one sum. */
+static __attribute__((noinline)) void render_place(const voice *v, const q31 *restrict in, q31 *restrict left,
+                                                   q31 *restrict side, uint32_t frames)
+{
+    const q31 gain_l = v->gain_l, gain_r = v->gain_r;
+    if (gain_l == gain_r) {
+        for (uint32_t i = 0; i < frames; i++) {
+            left[i] = q31_add_sat(left[i], q31_mul_q31(in[i], gain_l));
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < frames; i++) {
+        const q31 l = q31_mul_q31(in[i], gain_l);
+        left[i] = q31_add_sat(left[i], l);
+        side[i] = q31_add_sat(side[i], q31_mul_q31(in[i], gain_r) - l);
+    }
+}
+
+static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31 *restrict side, uint32_t frames)
+{
+    q31 buffer[TICK + JIM_OSC_TAIL];
+    render_oscillators(s, v, buffer, frames);
+    if (s->grind) {
+        render_grind(s, v, buffer, frames);
+    }
+    render_filter(s, v, buffer, frames);
+    render_place(v, buffer, left, side, frames);
+}
+
+/* The voices are in: the right is the left and `side`. The sum of the magnitudes, Q15, of the two's mean. */
+static __attribute__((noinline)) uint32_t finish(const q31 *restrict left, q31 *restrict right, uint32_t frames)
+{
+    uint32_t sum = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        const q31 l = left[n], r = q31_add_sat(l, right[n]);
+        right[n] = r;
+        sum += (uint32_t)(q31_abs_sat((l >> 1) + (r >> 1)) >> 16);
+    }
+    return sum;
 }
 
 /* log2 of x in Q8 (the fraction linear between powers of two, within 0.09); 0 for x < 2. A loop, not a library
@@ -685,7 +638,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
-        right[n] = 0;
+        right[n] = 0; /* until the voices are in: what it has more than the left (render_place, finish) */
     }
     uint32_t done = 0;
     while (done < frames) {
@@ -716,17 +669,13 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
      * 2^(3x) - 1 over 7; along the pitch, 0.35 to all of it, 2^(2x) - 1 over 3. At most 1.5 turns a second: faster,
      * the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back; a note about 0.35, a chord
      * about 0.6, a high chord about 0.9. */
+    const uint32_t sum = finish(left, right, frames);
     if (frames) {
-        uint32_t sum = 0;
-        for (uint32_t n = 0; n < frames; n++) {
-            const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
-            sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-        }
         uint32_t weight = 0, weighted = 0;
         for (size_t i = 0; i < VOICES; i++) {
             if (s->voices[i].active) {
                 const uint32_t w = (uint32_t)(s->voices[i].level >> 20); /* 0..2047 */
-                const uint32_t hz = ((s->voices[i].increment1 >> 16) * JIM_SAMPLE_RATE) >> 16;
+                const uint32_t hz = ((s->voices[i].osc1.increment >> 16) * JIM_SAMPLE_RATE) >> 16;
                 weight += w;
                 weighted += w * (hz > 20000u ? 20000u : hz);
             }
