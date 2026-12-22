@@ -25,6 +25,8 @@ jim_svf_coefs jim_svf_design(int32_t pitch, q31 damping)
     int32_t denominator_q12 = denominator >> 13; /* 4096 to about 24000 */
     jim_svf_coefs c;
     c.a1 = (q31)(u32_div_u15(0x7FFFFFFFu, (uint32_t)denominator_q12) << 12);
+    /* A Newton step, a1 += a1 (1 - a1 denominator): 12 bits are too few for a low cutoff's damping, g k (E474). */
+    c.a1 = q31_add_sat(c.a1, q31_mul_q31(c.a1, ((1 << 25) - q31_mul_q31(denominator, c.a1)) * 64));
     c.a2 = (q31)((uint32_t)q31_mul_q31(g, c.a1) << 3);  /* Q28 -> Q31 */
     c.a3 = (q31)((uint32_t)q31_mul_q31(g, c.a2) << 3);
     return c;

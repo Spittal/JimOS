@@ -10,8 +10,8 @@
 #include "support/module_checks.h"
 #include "support/test.h"
 
-#define GOLDEN_PATTERN 0x779e1d89u
-#define GOLDEN_LOFI 0x955f81cdu /* the factory kit "lo-fi", loaded, playing a few keys (test_presets) */
+#define GOLDEN_PATTERN 0x1352a0f9u
+#define GOLDEN_LOFI 0xeeb5eb05u /* the factory kit "lo-fi", loaded, playing a few keys (test_presets) */
 
 #define MAX_BLOCK 64u
 #define NOTE(k) ((uint8_t)(JIM_DRUMSYNTH_NOTE_BASE + (k)))

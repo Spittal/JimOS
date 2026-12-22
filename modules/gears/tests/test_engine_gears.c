@@ -13,10 +13,10 @@
 #include "support/expression.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x16d8cd3du
+#define GOLDEN_CHORDS 0x2e1daec1u
 /* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
-#define GOLDEN_PLAY_MODES 0x888233c9u
-#define GOLDEN_GRIND 0x7ab16e7du
+#define GOLDEN_PLAY_MODES 0xd2526c49u
+#define GOLDEN_GRIND 0x22d824edu
 /* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
  * ./jimos screenshot out.png --do "press synth; ..." (its session, tests/ui/gears.jss, draws the same). */
 #define GOLDEN_SCREEN 0x49019525u
