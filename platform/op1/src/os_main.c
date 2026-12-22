@@ -1332,40 +1332,29 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
         sof_was = sof;
     }
     { /* E188: the screen stream's frames and costs, every 10 s while it sends */
-        static uint32_t at, frames_was, isr_was, copy_was, dropped_was, copy_ticks_was, send_ticks_was;
+        static uint32_t at, was[JIM_OP1_USB_SCREEN_STATS];
         if (now_ms - at >= 10000u) {
-            uint32_t isr;
-            const uint32_t frames = jim_op1_usb_screen_frames(&isr), copy = jim_hal_op1_screen_stream_cycles();
-            if (at && frames != frames_was) {
-                const uint32_t n = frames - frames_was;
-                char line[160], d[12];
-                jim_str_copy(line, sizeof line, "screen stream: frames ");
-                jim_decimal(d, (int32_t)n);
-                jim_str_append(line, sizeof line, d);
-                jim_str_append(line, sizeof line, ", dropped ");
-                jim_decimal(d, (int32_t)(jim_hal_op1_screen_stream_dropped() - dropped_was));
-                jim_str_append(line, sizeof line, d);
-                jim_str_append(line, sizeof line, ", copy/send ticks a frame ");
-                jim_decimal(d, (int32_t)((jim_hal_op1_screen_stream_ticks() - copy_ticks_was) / n));
-                jim_str_append(line, sizeof line, d);
-                jim_str_append(line, sizeof line, "/");
-                jim_decimal(d, (int32_t)((jim_op1_usb_screen_send_ticks() - send_ticks_was) / n));
-                jim_str_append(line, sizeof line, d);
-                jim_str_append(line, sizeof line, ", start us a frame ");
-                jim_decimal(d, (int32_t)((copy - copy_was) / n / JIM_OP1_CYCLES_PER_US));
-                jim_str_append(line, sizeof line, d);
-                jim_str_append(line, sizeof line, ", sending us a frame ");
-                jim_decimal(d, (int32_t)((isr - isr_was) / n / JIM_OP1_CYCLES_PER_US));
-                jim_str_append(line, sizeof line, d);
+            uint32_t now[JIM_OP1_USB_SCREEN_STATS];
+            jim_op1_usb_screen_stats(now);
+            const uint32_t n = now[0] - was[0], cut = now[1] - was[1];
+            if (at && n + cut) {
+                const uint32_t values[] = { n, cut, (now[2] - was[2]) / (n + cut),
+                                            (now[3] - was[3]) / (n + cut) / JIM_OP1_CYCLES_PER_US };
+                static const char *const names[] = { "screen stream: frames ", ", cut ", ", ticks a frame ",
+                                                     ", us a frame " };
+                char line[120], d[12];
+                line[0] = 0;
+                for (unsigned i = 0; i < 4u; i++) {
+                    jim_decimal(d, (int32_t)values[i]);
+                    jim_str_append(line, sizeof line, names[i]);
+                    jim_str_append(line, sizeof line, d);
+                }
                 jim_hal_log(JIM_LOG_INFO, "usb", line);
             }
             at = now_ms;
-            frames_was = frames;
-            isr_was = isr;
-            copy_was = copy;
-            dropped_was = jim_hal_op1_screen_stream_dropped();
-            copy_ticks_was = jim_hal_op1_screen_stream_ticks();
-            send_ticks_was = jim_op1_usb_screen_send_ticks();
+            for (unsigned i = 0; i < JIM_OP1_USB_SCREEN_STATS; i++) {
+                was[i] = now[i];
+            }
         }
     }
     static int ready_logged;
@@ -1460,7 +1449,6 @@ static void __attribute__((noinline, noreturn)) run(void)
     uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
-        jim_hal_op1_screen_stream(); /* E188: the screen to a computer that asks for it */
         usb_pass(now_ms); /* M7: the keyboard's notes to the host as USB MIDI, and USB's counts */
         rejoin_check(now_ms); /* E361 */
 #ifndef JIM_DIAG_NO_STORE

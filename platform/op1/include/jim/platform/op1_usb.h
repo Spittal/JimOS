@@ -14,6 +14,8 @@
 
 #include <stdint.h>
 
+#include "jim/platform/op1_display.h"
+
 enum {
     JIM_OP1_USB_MANUFACTURER = 1,
     JIM_OP1_USB_PRODUCT = 2,
@@ -63,22 +65,13 @@ uint32_t jim_op1_usb_audio_pairs(void);
  * the FIFO) and the render's (frames into the ring). Main loop. */
 void jim_op1_usb_audio_cycles(uint32_t *send, uint32_t *put);
 void jim_op1_usb_audio_stats(uint32_t out[JIM_OP1_USB_AUDIO_STATS]);
-/* E188, E190: the screen stream's two buffers (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes each). _wanted: 1 if
- * the computer streams the screen and a buffer is free (one may be sending). _take: that buffer, now being filled (0
- * if none). Then _send (it goes after the one sending; from the start of frame, or with interrupts off) or _drop (it
- * is free again). _filling: 1 while a taken buffer is neither sent nor dropped (a reset or the stream's end frees it). */
-int jim_op1_usb_screen_on(void); /* the computer streams the screen */
-int jim_op1_usb_screen_wanted(void);
-uint8_t *jim_op1_usb_screen_take(void);
-void jim_op1_usb_screen_send(void);
-void jim_op1_usb_screen_drop(void);
-int jim_op1_usb_screen_filling(void);
-/* E190: called each start of frame (IVG10) once set: hal_op1.c's copy of a frame into the buffer taken, a step at a
- * time. A hook, as the diagnostic images link usb.c without hal_op1.c. */
-void jim_op1_usb_screen_tick(void (*tick)(void));
-/* frames sent, and (cycles) the start of frame's cycles spent loading them, since start */
-uint32_t jim_op1_usb_screen_frames(uint32_t *cycles);
-uint32_t jim_op1_usb_screen_send_ticks(void); /* E190: starts of frame with a frame sending, since start */
+/* E188, E466: the screen stream, sent from the panel's own frames. _show: `frame` was queued for the panel at `ms`, whole,
+ * and stays as it is until _release, called before it is drawn into again. Main loop. */
+void jim_op1_usb_screen_show(const jim_rgb565 *frame, jim_op1_screen screen, uint32_t ms);
+void jim_op1_usb_screen_release(const jim_rgb565 *frame);
+/* since start: frames sent whole, frames cut, starts of frame with one sending, the cycles those took */
+#define JIM_OP1_USB_SCREEN_STATS 4
+void jim_op1_usb_screen_stats(uint32_t out[JIM_OP1_USB_SCREEN_STATS]);
 /* E186: the computer's sound (the OP-1 as its output), for the audio render: `frames` of it in Q31, 0; or silence and
  * -1 (not streaming, or not enough yet). */
 int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames);
@@ -116,12 +109,13 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
  * (tools/op1_usb.py --reboot). Acknowledged; jim_op1_usb_service then polls a little longer (the host sees the
  * status stage) and restarts the unit through its watchdog (jim_op1_restart). */
 #define JIM_OP1_USB_RESTART_REQUEST 2u
-/* E188: the screen stream, vendor OUT with no data: value 1 on, 0 off (bulk IN endpoint 7). Each frame: a 16-byte
- * header ("JSCR", the frame's number, its time in microseconds since boot by the log's millisecond clock, width and
- * height, 16 bits each), then the pixels as the screen request sends them (RGB565 little-endian, column by column:
- * x 0 to width-1, each column top to bottom). */
+/* E188, E466: the screen stream, vendor OUT with no data: value 1 on, 0 off (bulk IN endpoint 7; high speed only). Each
+ * frame is one transfer: the screen's columns, right to left, each 512 bytes (its pixels top to bottom, RGB565
+ * little-endian, then what the panel doesn't show), then a 16-byte trailer ("JSCR", the frame's number, its time in
+ * microseconds since boot by the log's millisecond clock, width and height, 16 bits each). A transfer of any other
+ * length is a frame cut short, to be dropped (tools/screen_stream.py). */
 #define JIM_OP1_USB_STREAM_REQUEST 14u
-#define JIM_OP1_USB_SCREEN_HEADER 16u
+#define JIM_OP1_USB_SCREEN_TRAILER 16u
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u
 
 /* M7: USB MIDI (USB Device Class Definition for MIDI Devices 1.0): a MIDI function beside the vendor interface,

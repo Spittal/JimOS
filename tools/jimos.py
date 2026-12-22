@@ -339,7 +339,6 @@ def log(args: list[str]) -> int:
 
 
 SCREEN_REQUEST, SCREEN_SIZE = 7, 0xFFFFFFFF  # E64: hal_op1.c's comment
-STREAM_REQUEST, STREAM_ENDPOINT, STREAM_HEADER = 14, 0x87, 16  # E188: the screen stream (hal_op1.c's copy_begin)
 
 
 def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
@@ -353,28 +352,21 @@ def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
 
 
 def stream_frame(dev, seconds: float = 3.0) -> tuple[int, int, bytes] | None:
-    """One whole frame from the unit's screen stream (E188): the frame shown last, copied between two presents, so
-    never part of the next (issue #129). Width, height and the pixels column by column; None if none came (an image
-    before E188). The stream is stopped again after it."""
+    """One whole frame from the unit's screen stream (tools/screen_stream.py), so never part of the next (issue #129):
+    the frame shown last. Width, height and the pixels column by column; None if none came. The stream is stopped again
+    after it."""
+    stream = tool("screen_stream")
     dev.claim(0)
-    dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
+    dev.vendor_out(stream.STREAM_REQUEST, 1, 0, b"")
     try:
-        pending, until = b"", time.monotonic() + seconds
-        while time.monotonic() < until:
-            pending += dev.bulk_in(STREAM_ENDPOINT, STREAM_HEADER + 320 * 160 * 2 + 512, 200)
-            start = pending.find(b"JSCR")
-            if start < 0:
-                pending = pending[-3:]  # a frame cut off by a stream stopped before: wait for the next start
-                continue
-            pending = pending[start:]
-            if len(pending) < STREAM_HEADER:
-                continue
-            width, height = struct.unpack("<HH", pending[12:16])
-            if len(pending) >= STREAM_HEADER + width * height * 2:
-                return width, height, pending[STREAM_HEADER:STREAM_HEADER + width * height * 2]
-        return None
+        until = time.monotonic() + seconds
+        for frame in stream.frames(dev):
+            if frame:
+                return frame[2:]
+            if time.monotonic() >= until:
+                return None
     finally:
-        dev.vendor_out(STREAM_REQUEST, 0, 0, b"")
+        dev.vendor_out(stream.STREAM_REQUEST, 0, 0, b"")
 
 
 def screenshot_target(out: str, args: list[str]) -> int:
@@ -391,7 +383,7 @@ def screenshot_target(out: str, args: list[str]) -> int:
     if got:
         width, height, data = got
     else:
-        print("jimos: screenshot: no screen stream (an image before E188?): read as shown, which can mix two frames",
+        print("jimos: screenshot: no screen stream (an older image, or full speed USB): read as shown, which can mix two frames",
               file=sys.stderr)
         width, height, data = screen_read(lambda request, at: dev.vendor_in(request, 64, at & 0xFFFF, at >> 16))
     rgb = bytearray(width * height * 3)

@@ -26,17 +26,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import op1_usb  # noqa: E402
+import screen_stream  # noqa: E402
 import stage_window  # noqa: E402
 
-LOG_REQUEST, INPUT_REQUEST, STREAM_REQUEST, HEADER = 3, 6, 14, 16  # tools/jimos.py's, E37, E61, E188
-SIZE = HEADER + 320 * 160 * 2
+LOG_REQUEST, INPUT_REQUEST = 3, 6  # tools/jimos.py's, E37, E61
 STAGE_STREAM_VERSION, STAGE_DOWN, STAGE_UP, STAGE_TURN = 1, 0, 1, 2  # platform/host/stage/stream.h
 LINE = re.compile(r"\[\s*(\d+)\.(\d{3})\] \w+\s+input: (\S+) (down|up|turned [+-]\d+)$")
 STAMP = re.compile(r"\[\s*(\d+)\.(\d{3})\]")
 
 
 class UnitClock:
-    """The unit's milliseconds since boot. Its log's lines carry them in full; a screen's header carries microseconds
+    """The unit's milliseconds since boot. Its log's lines carry them in full; a screen's trailer carries microseconds
     in 32 bits, which wrap every 71.6 minutes (2^32 us): a screen's time is put in the lap the log's clock says it is
     in, or after 71 minutes of uptime the screens were 4,295 s behind the keys."""
 
@@ -156,7 +156,7 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
     shown = stage_window.window(window, flags)
     stop = threading.Event()
     writing = threading.Lock()  # the screens' thread and the log's both write to the window
-    count = {"frames": 0, "keys": 0, "lost": 0}
+    count = {"frames": 0, "keys": 0}
     began = threading.Event()  # the stream starts at the unit's time of its first screen
     clock = UnitClock()
 
@@ -174,29 +174,19 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
         stop.set()
 
     def screens() -> None:
-        """The screens as they come, on their own thread so nothing waits behind them. A frame is sent once and only
-        when the screen changed: one cut by a read's timeout is put back together, not dropped (a dropped one left the
-        old screen up until the next change)."""
-        pending = b""
+        """The screens as they come, on their own thread so nothing waits behind them."""
         try:
-            while not stop.is_set():
-                pending += dev.bulk_in(0x87, SIZE + 512, 200)
-                if len(pending) < HEADER:
+            for frame in screen_stream.frames(dev):
+                if stop.is_set():
+                    break
+                if not frame:
                     continue
-                if pending[:4] != b"JSCR":
-                    pending = b""  # not a frame's start: wait for the next
-                    count["lost"] += 1
-                    continue
-                _, us, width, height = struct.unpack("<IIHH", pending[4:HEADER])
-                size = HEADER + width * height * 2
-                if len(pending) < size:
-                    continue
-                frame, pending = pending[:size], pending[size:]
+                _, us, width, height, pixels = frame
                 ms = clock.screen_ms(us)
                 if not began.is_set():
                     send(packet(b"JSTR", ms, struct.pack("<I", STAGE_STREAM_VERSION)))
                     began.set()
-                send(packet(b"JSCR", ms, frame[12:]))
+                send(packet(b"JSCR", ms, struct.pack("<HH", width, height) + pixels))
                 count["frames"] += 1
         except (OSError, ValueError):
             pass
@@ -206,7 +196,7 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
         dev.claim(0)
         _, pos, partial = log_keys(dev, 0, "", clock)  # the log up to now: only what comes next counts
         partial = ""
-        dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
+        dev.vendor_out(screen_stream.STREAM_REQUEST, 1, 0, b"")
         threading.Thread(target=from_window, daemon=True).start()
         threading.Thread(target=screens, daemon=True).start()
         if commands:
@@ -225,14 +215,13 @@ def watch(window: Path, flags: list[str], commands: str = "", seconds: float | N
     finally:
         stop.set()
         try:
-            dev.vendor_out(STREAM_REQUEST, 0, 0, b"")
+            dev.vendor_out(screen_stream.STREAM_REQUEST, 0, 0, b"")
         finally:
             time.sleep(0.25)  # the screens' thread out of its last read
             dev.close()
             end(shown)
     frames, keys = count["frames"], count["keys"]
     if frames == 0:
-        sys.exit("jimos: watch: no frame came from the unit (an image before E188?)")
-    lost = f" ({count['lost']} pieces of a frame lost)" if count["lost"] else ""
-    print(f"jimos: from the unit {frames} screens, {keys} key events and turns{lost}")
+        sys.exit("jimos: watch: no frame came from the unit (an older image? `jimos run` this checkout's)")
+    print(f"jimos: from the unit {frames} screens, {keys} key events and turns")
     return 0

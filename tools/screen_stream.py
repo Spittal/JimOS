@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The unit's screen, streamed over USB (the USB plan's step 6, E188).
+"""The unit's screen, streamed over USB (E188, E466).
 
 A running jimos-os image sends a whole frame on bulk endpoint 7 each time the screen changes, while the computer asks
-for it (vendor request 14, value 1). Each frame: "JSCR", its number, its time on the unit (microseconds), width and
-height, then the pixels column by column (RGB565), as the screenshot request sends them.
+for it (vendor request 14, value 1), as platform/op1's op1_usb.h has it: the panel's own lines, then a trailer.
+`frames` is the one reader of it, for `jimos watch` and `jimos screenshot` too.
 
     python3 -I tools/screen_stream.py SECONDS [--png LAST.png] [--frames DIR]
 
@@ -18,7 +18,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import op1_usb  # noqa: E402
 
-STREAM_REQUEST, HEADER = 14, 16
+STREAM_REQUEST, ENDPOINT = 14, 0x87
+WIDTH, HEIGHT, LINE, TRAILER = 320, 160, 512, 16  # LINE: a column on the wire, in bytes, its pixels first
+SIZE = WIDTH * LINE + TRAILER
+
+
+def frames(dev, timeout_ms: int = 200):
+    """The stream's whole frames, for ever: (number, microseconds, width, height, the pixels column by column from the
+    left), or None each time nothing whole came."""
+    data = b""
+    while True:
+        data += dev.bulk_in(ENDPOINT, WIDTH * LINE + 512, timeout_ms)
+        if len(data) % 512 == 0:  # no short packet: nothing, or a transfer cut by the timeout, its rest to come
+            yield None
+            continue
+        frame, data = data[-SIZE:], b""  # the end of it: a stream stopped before may have left a piece in front
+        if len(frame) < SIZE or frame[-TRAILER:-TRAILER + 4] != b"JSCR":
+            yield None  # cut short by the unit: the screen changed under it, and the next is on its way
+            continue
+        columns = (frame[x * LINE:x * LINE + HEIGHT * 2] for x in reversed(range(WIDTH)))
+        yield *struct.unpack("<IIHH", frame[-TRAILER + 4:]), b"".join(columns)
 
 
 def rgb_of(width: int, height: int, pixels: bytes) -> bytes:
@@ -46,26 +65,21 @@ def main(argv: list[str]) -> int:
     dev = op1_usb.Device("screen stream")
     index = []
     last = None
-    count = bad = 0
+    count = 0
     try:
         dev.claim(0)
         dev.vendor_out(STREAM_REQUEST, 1, 0, b"")
         started = time.monotonic()
-        while time.monotonic() - started < seconds:
-            data = dev.bulk_in(0x87, HEADER + 320 * 160 * 2 + 512, 1000)
-            if not data:
+        for frame in frames(dev):
+            if time.monotonic() - started >= seconds:
+                break
+            if not frame:
                 continue
-            if len(data) < HEADER or data[:4] != b"JSCR":
-                bad += 1
-                continue
-            number, us, width, height = struct.unpack("<IIHH", data[4:HEADER])
-            if len(data) != HEADER + width * height * 2:
-                bad += 1
-                continue
+            number, us, width, height, pixels = frame
             count += 1
-            last = (width, height, data[HEADER:])
+            last = (width, height, pixels)
             if frames_dir:
-                (frames_dir / f"{count:06d}.rgb565").write_bytes(data[HEADER:])
+                (frames_dir / f"{count:06d}.rgb565").write_bytes(pixels)
                 index.append(f"{count} {number} {us} {width} {height}")
         elapsed = time.monotonic() - started
     finally:
@@ -75,13 +89,13 @@ def main(argv: list[str]) -> int:
             dev.close()
     if frames_dir:
         (frames_dir / "frames.txt").write_text("\n".join(index) + "\n")
-    print(f"screen stream: {count} frames in {elapsed:.1f} s ({count / elapsed:.1f} a second), {bad} malformed")
+    print(f"screen stream: {count} frames in {elapsed:.1f} s ({count / elapsed:.1f} a second)")
     if png and last:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import jimos  # noqa: E402
         jimos.write_png(png, last[0], last[1], rgb_of(*last))
         print(f"last frame: {png}")
-    return 0 if count and not bad else 1
+    return 0 if count else 1
 
 
 if __name__ == "__main__":

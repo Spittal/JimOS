@@ -53,8 +53,6 @@ static jim_op1_screen panel_screen;
  * told to stream. `panel_frames[1]` null: one frame, drawn while shown (the other panels). */
 static jim_rgb565 *panel_frames[2];
 static int queued;
-static uint32_t queued_serial, streamed_serial; /* E188: frames queued; the last one streamed */
-static uint32_t stream_cycles; /* E188: the main loop's cycles copying frames for the stream, since start */
 /* E179: the panel's refresh, measured at start from the video's position: cycles a refresh, the last frame start seen,
  * and the refreshes counted since. 0 cycles: not measured (one frame, or the other panels). */
 static uint32_t refresh_cycles, refresh_start, refresh_count;
@@ -211,7 +209,6 @@ static jim_list lists[2] __attribute__((section(".sdram")));
 /* E201: each list's calls by the strips they touch (jim_list_bands_make), 16 KB each, in the write-back SDRAM */
 static jim_list_bands list_bands[2] __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
-static void capture_finish(int frame);
 
 /* E169: the frame to draw into. With two frames, the one not shown: the one queued last must be streaming first (the
  * video takes it at its next refresh), so this waits for that refresh at most, a pass that presents faster than the
@@ -234,7 +231,7 @@ static uint32_t back_frame(int *back)
         frames.swap_late++;
     }
     *back = queued ^ 1;
-    capture_finish(*back); /* E188: the stream's copy of it done before it is drawn into */
+    jim_op1_usb_screen_release(panel_frames[*back]); /* E466: the screen stream sends from it no more */
     return jim_op1_cycles() - t0;
 }
 
@@ -439,8 +436,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     } else if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;
-        queued_serial++; /* E188: a new whole frame for the screen stream */
-        jim_hal_op1_screen_stream(); /* E190: its copy started now, not at the next pass: a whole frame's time */
+        jim_op1_usb_screen_show(panel_frames[back], panel_screen, now_ms); /* E188: to a computer that streams it */
     } else {
         jim_op1_display_show(panel_frame, panel_screen);
     }
@@ -834,176 +830,6 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     log_put(": ");
     log_put(text);
     log_put("\n");
-}
-
-/* E188, E190: the screen stream (usb.c): when the computer wants a frame and a buffer is free, the frame queued last,
- * whole, copied as the screen request reads it, column by column; once per frame queued (a still screen sends one,
- * then nothing), the first at once. By memory DMA (the frame is uncached and the video comes first on SDRAM: the
- * core's reads took 23 ms a frame), in chunks of CAPTURE_COLUMNS columns: a whole frame at once (100 KB, 8 ms) held
- * the bus so long the audio's render, waiting on SDRAM behind it, was late 400 times in 20 s.
- *
- * E190: the chunks are started by the start of frame (jim_hal_op1_screen_tick, 8000 a second at high speed) on memory
- * DMA stream 1, the lowest priority there is, each CAPTURE_GAP starts of frame after the last finished: a frame copies
- * in a fixed time whatever the main loop does. E188 started one a main-loop pass, so a busy page (the tape recording)
- * took longer to copy than a frame lasts and nearly every copy was dropped. The main loop only starts a copy
- * (jim_hal_op1_screen_stream). A present about to draw into the frame being copied drops the copy (capture_finish):
- * no frame is ever torn. */
-#define CAPTURE_COLUMNS 8 /* 2.5 KB, about 0.2 ms of memory DMA */
-/* E455: a start of frame left free between chunks. With none (E190), a frame's 40 chunks ran back to back for 5 ms and
- * the render, waiting on SDRAM behind them, was late: 659 times in 22 s of chords over a playing tape at 7 frames a
- * second streamed; with one, 0, and at 20 frames a second too. A frame then copies in 10.6 ms, under the panel's 23.8. */
-#define CAPTURE_GAP 1u    /* starts of frame between chunks: 125 us each */
-static volatile int capture_frame = -1, capture_next; /* the frame being copied (-1: none), its next column */
-static volatile uint32_t capture_wait;                /* starts of frame before the next chunk */
-static uint8_t *capture_to;                           /* the buffer's pixels */
-static uint32_t capture_dropped, capture_ticks;       /* copies a present overtook; starts of frame copying */
-
-/* Columns [x, x + n) of the frame being copied, from column x down to line 0 at most (the frame's wrap): column x is
- * line first - x, so lines go down through memory. The columns started. */
-static int capture_start(int x, int n)
-{
-    const int h = panel_screen.height, stride = panel_screen.stride;
-    const int16_t modify = (int16_t)(-stride * 2 - (h / 2 - 1) * 4);
-    int line = panel_screen.first - x;
-    if (line < 0) {
-        line += panel_screen.lines;
-    }
-    const int run = line + 1 < n ? line + 1 : n;
-    jim_op1_mdma1_gather_start(capture_to + x * h * 2, panel_frames[capture_frame] + line * stride,
-                               (uint16_t)(h / 2), (uint16_t)run, modify);
-    return run;
-}
-
-static void copy_begin(int from_tick);
-
-/* From the start of frame (IVG10, usb.c's hook): the copy's next chunk once the last has finished and the gap has
- * passed; a copy done goes to be sent. */
-static void screen_tick(void)
-{
-    if (capture_frame < 0) {
-        return;
-    }
-    capture_ticks++;
-    const int busy = jim_op1_mdma1_poll();
-    if (busy > 0) {
-        return;
-    }
-    if (busy < 0 || !jim_op1_usb_screen_filling()) { /* an error, or the stream ended: dropped */
-        jim_op1_mdma1_stop();
-        capture_frame = -1;
-        jim_op1_usb_screen_drop();
-        return;
-    }
-    if (capture_wait) {
-        capture_wait--;
-        return;
-    }
-    const int w = panel_screen.width;
-    if (capture_next >= w) {
-        capture_frame = -1;
-        jim_op1_usb_screen_send();
-        copy_begin(1); /* a frame queued while this one copied: at once */
-        return;
-    }
-    const int n = w - capture_next < CAPTURE_COLUMNS ? w - capture_next : CAPTURE_COLUMNS;
-    capture_next += capture_start(capture_next, n);
-    capture_wait = CAPTURE_GAP;
-}
-
-/* Before a present draws into `frame`: a copy of it under way is stopped and dropped (finishing it at once is a burst
- * on SDRAM that holds the audio's interrupt off); the next frame queued is copied instead. */
-static void capture_finish(int frame)
-{
-    uint32_t mask;
-    __asm__ volatile("CLI %0;" : "=d"(mask));
-    if (capture_frame == frame) {
-        jim_op1_mdma1_stop();
-        capture_frame = -1;
-        jim_op1_usb_screen_drop();
-        capture_dropped++;
-    }
-    __asm__ volatile("STI %0;" : : "d"(mask));
-}
-
-static int stream_first = 1; /* the stream's first frame goes at once, still screen or not */
-
-/* A copy of the frame queued last into a free buffer, if there is a new one: from the main loop with interrupts off,
- * or from the start of frame as the last copy ends (at high speed only: at full speed the whole buffer's cache is
- * flushed here, too long for an interrupt). */
-static void copy_begin(int from_tick)
-{
-    if (capture_frame >= 0 || !jim_op1_usb_screen_wanted()) {
-        return; /* copying, or both buffers busy: one sending, one waiting */
-    }
-    const int w = panel_screen.width, h = panel_screen.height, high = jim_op1_usb_speed_high();
-    if ((from_tick && !high) || !panel_frames[1] || w <= 0 || h <= 0 || w > 320 || h > 160 || (h & 1) ||
-        (panel_screen.stride & 1) || ((uint32_t)panel_frames[queued] & 3u) ||
-        (!stream_first && streamed_serial == queued_serial)) {
-        return;
-    }
-    uint8_t *out = jim_op1_usb_screen_take();
-    if (!out) {
-        return;
-    }
-    stream_first = 0;
-    streamed_serial = queued_serial;
-    const uint32_t us = now_ms * 1000u; /* the log's clock (ms since boot): a recording lines frames up with keys */
-    const uint8_t header[JIM_OP1_USB_SCREEN_HEADER] = {
-        'J', 'S', 'C', 'R', (uint8_t)queued_serial, (uint8_t)(queued_serial >> 8), (uint8_t)(queued_serial >> 16),
-        (uint8_t)(queued_serial >> 24), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24),
-        (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8),
-    };
-    for (unsigned i = 0; i < sizeof header; i++) {
-        out[i] = header[i];
-    }
-    /* The core touches the buffer only here and (usb.c) in its last 16 bytes, the frame's short packet: the header's
-     * line written back and dropped, as the copy's DMA writes the rest of it; the last line dropped too (usb.c
-     * reads it after the DMA). The USB DMA reads the rest from SDRAM itself. */
-    const uint32_t bytes = JIM_OP1_USB_SCREEN_HEADER + (uint32_t)w * (uint32_t)h * 2u;
-    if (high) {
-        jim_op1_dcache_flush_invalidate(out, JIM_OP1_USB_SCREEN_HEADER);
-        jim_op1_dcache_flush_invalidate(out + bytes - 32u, 32u);
-    } else {
-        jim_op1_dcache_flush_invalidate(out, bytes); /* full speed: the core loads every packet itself */
-    }
-    capture_to = out + JIM_OP1_USB_SCREEN_HEADER;
-    capture_next = 0;
-    capture_wait = 0;
-    capture_frame = queued; /* the start of frame takes it from here */
-}
-
-void jim_hal_op1_screen_stream(void)
-{
-    static int hooked;
-    if (!hooked) {
-        hooked = 1;
-        jim_op1_usb_screen_tick(screen_tick);
-    }
-    if (!jim_op1_usb_screen_on()) {
-        stream_first = 1;
-        return;
-    }
-    const uint32_t t0 = jim_op1_cycles();
-    uint32_t mask;
-    __asm__ volatile("CLI %0;" : "=d"(mask));
-    copy_begin(0);
-    __asm__ volatile("STI %0;" : : "d"(mask));
-    stream_cycles += jim_op1_cycles() - t0;
-}
-
-uint32_t jim_hal_op1_screen_stream_ticks(void)
-{
-    return capture_ticks;
-}
-
-uint32_t jim_hal_op1_screen_stream_dropped(void)
-{
-    return capture_dropped;
-}
-
-uint32_t jim_hal_op1_screen_stream_cycles(void)
-{
-    return stream_cycles;
 }
 
 int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max)

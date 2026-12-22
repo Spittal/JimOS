@@ -34,6 +34,8 @@ IMAGE = bytes(range(120))                       # three chunks: 56, 56, 8
 LOG_TEXT = b"[   1.234] info  os: hello\n"
 LOG_START = 0x12345                             # the ring's start: past 16 bits, so value and index both matter
 SCREEN = (2, 2, bytes.fromhex("00f8e007 1f00ffff"))  # 2x2 RGB565, column by column: red, green, blue, white
+screen_stream = load("screen_stream")
+screen_stream.WIDTH, screen_stream.HEIGHT, screen_stream.SIZE = 2, 2, 2 * 512 + 16  # that small screen's stream
 
 
 # The files over USB (ADR 0011, store_usb.h): a fake storage that answers as store_usb.c does.
@@ -212,11 +214,12 @@ class Usb:
         if request == 14:
             if not Usb.streams:
                 raise OSError("stalled")
-            if value == 1:  # a cut-off frame's tail from a stream stopped before, then a whole frame in two reads
+            if value == 1:  # a stopped stream's tail, a frame the unit cut, then a whole one in two reads
                 w, h, px = SCREEN
-                frame = b"JSCR" + (7).to_bytes(4, "little") + (1234000).to_bytes(4, "little") + \
-                    w.to_bytes(2, "little") + h.to_bytes(2, "little") + px
-                self.stream = [b"\x12\x34" * 5, frame[:10], frame[10:]]
+                columns = [px[x * h * 2:(x + 1) * h * 2].ljust(512, b"\x55") for x in reversed(range(w))]
+                frame = b"".join(columns) + b"JSCR" + (7).to_bytes(4, "little") + (1234000).to_bytes(4, "little") + \
+                    w.to_bytes(2, "little") + h.to_bytes(2, "little")
+                self.stream = [b"\x12\x34" * 5, columns[0] + b"JSCR\7\0\0\0", frame[:512], frame[512:]]
 
 
 class Refused(Exception):
@@ -245,6 +248,7 @@ class Fakes:
 
 MODULES = {
     "op1_usb": types.SimpleNamespace(Device=Usb),
+    "screen_stream": screen_stream,
     "device_lock": types.SimpleNamespace(guard=Fakes.guard),
     "mkpkg": types.SimpleNamespace(build=Fakes.build, check=lambda path: (b"blob", IMAGE), Refused=Refused),
 }
@@ -298,7 +302,7 @@ with tempfile.TemporaryDirectory() as d:
     status, out, ev = call(["screenshot", png, "--target", "device"])
     check(status == 0 and "2x2" in out, "screenshot, the unit")
     check(ev == [("usb.open", "jimos screenshot"), ("usb.claim", 0), ("usb.out", 14, 1, 0, b"")]
-          + [("usb.bulk", 0x87)] * 3 + [("usb.out", 14, 0, 0, b"")], f"screenshot, the unit's stream: {ev}")
+          + [("usb.bulk", 0x87)] * 4 + [("usb.out", 14, 0, 0, b"")], f"screenshot, the unit's stream: {ev}")
     first = Path(png).read_bytes()
     check(first[:8] == b"\x89PNG\r\n\x1a\n" and zlib.decompress(first[41:-12]) == PIXELS, "the PNG's pixels")
     Usb.streams = False
