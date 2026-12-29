@@ -1,0 +1,17 @@
+# For editors that use clangd (Zed, VS Code...): how each file is compiled, from the Mac build.
+CompileFlags:
+  CompilationDatabase: build/host
+---
+# The OP-1's drivers aren't in the Mac build: tell clangd where their headers are (paths from build/host).
+If:
+  PathMatch: platform/op1/.*
+CompileFlags:
+  Add:
+    - -I../../platform/op1/include
+    - -I../../platform/op1/src
+    - -I../../core/hal/include
+    - -I../../core/gfx/include
+    - -I../../core/ui/include
+    - -I../../core/os/include
+    - -I../../core/engine/include
+    - -I../../core/dsp/include
