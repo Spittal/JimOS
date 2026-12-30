@@ -998,7 +998,7 @@ JIM_COLD static void apply_defaults(int first)
     } places[] = {
         { JIM_UNIT_SYNTH, JIM_STYLE_PLACE, JIM_MODULE_SYNTH_EXPRESSION, 0 }, /* E283: each channel's expression */
         { JIM_UNIT_DRUM, JIM_STYLE_PLACE, JIM_MODULE_DRUM_EXPRESSION, 0 },   /* page (T2) */
-        { JIM_UNIT_TAPE, 0, JIM_MODULE_TAPE, "the tape" },
+        { JIM_UNIT_TAPE, 0, JIM_MODULE_MULTITRACK, "the tape" },
         { JIM_UNIT_MIXER, 0, JIM_MODULE_MIXER, "the mixer" },
         { JIM_UNIT_SYNTH, 0, JIM_MODULE_SYNTH, "the synth" },
         { JIM_UNIT_DRUM, 0, JIM_MODULE_DRUM, "the drum" },

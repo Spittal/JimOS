@@ -2247,7 +2247,7 @@ static void expression_shapes_isolated(void)
  * through its call's queue of asks, where only a multitrack's are carried out. */
 static void the_song_is_the_multitracks(void)
 {
-    static const jim_module tape = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_TAPE,
+    static const jim_module tape = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MULTITRACK,
                                      .id = "com.example.tape", .name = "tape" };
     fresh();
     caps = JIM_MODFILE_CAP_TRACKS;

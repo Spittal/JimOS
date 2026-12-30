@@ -1021,13 +1021,13 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         return;
     }
     if (ask->op == JIM_ASK_TRACKS_LINK) { /* E353: the multitrack's stereo pairs */
-        if ((caps & JIM_MODFILE_CAP_TRACKS) && who->kind == JIM_MODULE_TAPE && ask->a <= 0xFFu) {
+        if ((caps & JIM_MODFILE_CAP_TRACKS) && who->kind == JIM_MODULE_MULTITRACK && ask->a <= 0xFFu) {
             tracks_stereo(ask->a);
         }
         return;
     }
     if (ask->op >= JIM_ASK_SONG_FETCH && ask->op <= JIM_ASK_SONG_TABLE) { /* E302: the multitrack's song */
-        if (!(caps & JIM_MODFILE_CAP_TRACKS) || who->kind != JIM_MODULE_TAPE || !has_storage()) {
+        if (!(caps & JIM_MODFILE_CAP_TRACKS) || who->kind != JIM_MODULE_MULTITRACK || !has_storage()) {
             return; /* not the multitrack's, or it was given no song: the queue forged */
         }
         /* The place is an offset into the multitrack's big memory, which song.c holds and checks against: nothing
@@ -1325,9 +1325,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     /* E285: the multitrack's tracks, to whoever declares them (the multitrack writes them, the others read); the
      * album's ring to a recorder (its big memory is the ring: audio.c) */
     config->tracks = !(caps & JIM_MODFILE_CAP_TRACKS) ? 0
-                     : m->kind != JIM_MODULE_TAPE ? &tracks_table
-                     : has_storage()               ? &multitrack_song_table
-                                                   : &multitrack_table;
+                     : m->kind != JIM_MODULE_MULTITRACK ? &tracks_table
+                     : has_storage()                    ? &multitrack_song_table
+                                                        : &multitrack_table;
     config->album = (caps & JIM_MODFILE_CAP_ALBUM) && m->kind == JIM_MODULE_RECORDER ? &album_table : 0;
     /* E313: USB MIDI: what arrives and messages out. Every platform has the ring (the simulator's `midi` command
      * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */
@@ -1354,7 +1354,8 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
                                               iso_storage_append, iso_storage_close };
     }
     config->samples = own && config->samples ? &own->samples : 0; /* E272: the library, asked the same way */
-    if (config->tracks && m->kind == JIM_MODULE_TAPE) { /* E285: the one that writes them: lent in its call's exchange */
+    if (config->tracks && m->kind == JIM_MODULE_MULTITRACK) {
+        /* E285: the one that writes them: lent in its call's exchange */
         config->tracks = config->tracks->song ? &iso_multitrack_song_table : &iso_multitrack_table;
     }
     config->radio = config->radio ? &iso_radio_table : 0;

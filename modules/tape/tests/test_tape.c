@@ -1395,7 +1395,7 @@ static void test_settings_saved(void)
     CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
     CHECK(note_is("tape.zoom", "8 s"));
     CHECK(note_is("tape.loop_rec", "stops"));
-    CHECK_EQ_I(jim_engine_tape.kind, JIM_MODULE_TAPE); /* a multitrack: its load may be given the live state */
+    CHECK_EQ_I(jim_engine_tape.kind, JIM_MODULE_MULTITRACK); /* a multitrack: its load may be given the live state */
 }
 
 /* With the host's clock the count-in's beats are the clock's; the transport runs while counting (the tape says START),

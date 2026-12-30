@@ -300,7 +300,7 @@ static void tape8_process(void *state, const q31 *in_left, const q31 *in_right, 
 
 static const jim_module tape8 = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_TAPE,
+    .kind = JIM_MODULE_MULTITRACK,
     .id = "org.jimos.bench.tape8",
     .name = "tape8",
     .state_size = 4,
@@ -490,7 +490,7 @@ static void cases(void)
         one("two octaves down", -1, 0, -24);
         one("two octaves up", -1, 0, 24);
     }
-    if (module->kind == JIM_MODULE_TAPE && place(0) == 0) { /* a take recorded with the chord held, then played */
+    if (module->kind == JIM_MODULE_MULTITRACK && place(0) == 0) { /* a take recorded with the chord held, then played */
         notes(module, 1, 0);
         press("tape");
         key("rec", 1);
@@ -546,7 +546,7 @@ static void screen(void)
 
 static const char *kind_name(uint32_t kind)
 {
-    static const char *const names[] = { "?", "synth", "effect", "input", "tape", "note", "modulator", "mixer",
+    static const char *const names[] = { "?", "synth", "effect", "input", "multitrack", "note", "modulator", "mixer",
                                          "recorder", "clock", "utility", "drum", "synth-expression",
                                          "drum-expression", "master" };
     return kind < sizeof names / sizeof names[0] ? names[kind] : "?";

@@ -178,7 +178,7 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
 
 const jim_module jim_test_reel = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_TAPE,
+    .kind = JIM_MODULE_MULTITRACK,
     .id = TEST_ID,
     .name = TEST_NAME,
     .state_size = sizeof(reel_state),

@@ -19,7 +19,7 @@ static const char *kind_name(uint32_t kind)
     case JIM_MODULE_SYNTH: return "synth";
     case JIM_MODULE_EFFECT: return "effect";
     case JIM_MODULE_INPUT: return "input";
-    case JIM_MODULE_TAPE: return "tape";
+    case JIM_MODULE_MULTITRACK: return "multitrack";
     case JIM_MODULE_NOTE: return "note";
     case JIM_MODULE_MODULATOR: return "modulator";
     case JIM_MODULE_MIXER: return "mixer";

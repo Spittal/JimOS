@@ -812,9 +812,9 @@ JIM_COLD static unsigned slot_unit(jim_slot slot)
  * effects; 0: none (the note and expression places outside synth and drum). */
 JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 {
-    static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_DRUM,     JIM_MODULE_INPUT,
-                                                JIM_MODULE_TAPE,  JIM_MODULE_MASTER, JIM_MODULE_MIXER,
-                                                JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
+    static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH,      JIM_MODULE_DRUM,   JIM_MODULE_INPUT,
+                                                JIM_MODULE_MULTITRACK, JIM_MODULE_MASTER, JIM_MODULE_MIXER,
+                                                JIM_MODULE_RECORDER,   JIM_MODULE_CLOCK };
     if (unit >= JIM_UNITS || place >= PLACES) {
         return 0;
     }
@@ -1758,7 +1758,7 @@ JIM_COLD static int make_tracks(const jim_module *e)
     if (!e || !(jim_os_module_capabilities(e) & JIM_MODFILE_CAP_TRACKS)) {
         return 1;
     }
-    const jim_module *tape = e->kind == JIM_MODULE_TAPE ? e : view[JIM_UNIT_TAPE][0].module;
+    const jim_module *tape = e->kind == JIM_MODULE_MULTITRACK ? e : view[JIM_UNIT_TAPE][0].module;
     const unsigned want = tape && (jim_os_module_capabilities(tape) & JIM_MODFILE_CAP_TRACKS)
                               ? (tape->tracks < TRACKS_MAX ? tape->tracks : TRACKS_MAX) : 0u;
     for (unsigned i = track_count; i < want; i++) {
@@ -1776,10 +1776,11 @@ JIM_COLD static int make_tracks(const jim_module *e)
 }
 
 /* E285: whether load() may be given `m`'s live state from the audio path: what a multitrack and a mixer are (jim/module.h,
- * JIM_MODULE_TAPE): the song's setup, kept across restarts, in modules too big or too much the song's to put again. */
+ * JIM_MODULE_MULTITRACK): the song's setup, kept across restarts, in modules too big or too much the song's to put
+ * again. */
 JIM_COLD int jim_os_live_loadable(const jim_module *m)
 {
-    return m && m->load && (m->kind == JIM_MODULE_TAPE || m->kind == JIM_MODULE_MIXER);
+    return m && m->load && (m->kind == JIM_MODULE_MULTITRACK || m->kind == JIM_MODULE_MIXER);
 }
 
 JIM_COLD int jim_os_set_source(jim_unit unit, const jim_module *e, const int16_t *values, const void *data,
@@ -2762,7 +2763,7 @@ static void apply(uint32_t t)
         const unsigned k = queue[i].event.note;
         const place_t *g = &graph[unit][place];
         if (k < LIVE_LOADS && g->module && g->module->load &&
-            (g->module->kind == JIM_MODULE_TAPE || g->module->kind == JIM_MODULE_MIXER)) {
+            (g->module->kind == JIM_MODULE_MULTITRACK || g->module->kind == JIM_MODULE_MIXER)) {
             (void)jim_module_call_load(g->module, g->state, live_loads[k].data, live_loads[k].bytes, live_loads[k].version);
         }
         break;

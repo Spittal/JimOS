@@ -66,7 +66,7 @@ MMR = 0xFFC00000
 DESCRIPTOR_BYTES = 272  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
-KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
+KINDS = {1: "synth", 2: "effect", 3: "input", 4: "multitrack", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
          9: "clock", 10: "utility", 11: "drum", 12: "synth-expression", 13: "drum-expression",
          14: "master"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
@@ -171,7 +171,7 @@ TYPES = {
         keys={},
         capabilities=("transport", "motion", "levels"),
         calls="`init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks."),
-    "tape": dict(
+    "multitrack": dict(
         what="The multitrack: it records what is heard and plays its tracks into the mix.",
         place="The tape key. Shift + tape: the multitracks to choose from. The first in that list (by name) fills the place on a fresh start.",
         keys={},

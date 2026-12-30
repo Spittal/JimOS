@@ -998,7 +998,7 @@ static const struct {
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
 } slot_lists[10] = {
-    { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
+    { "multitracks", "no multitracks installed", "use it", JIM_MODULE_MULTITRACK, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
       "the tape" },
     { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
     { "recorders", "no recorders installed", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0,

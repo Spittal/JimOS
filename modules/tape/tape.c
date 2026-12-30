@@ -4144,7 +4144,7 @@ static JIM_COLD void background(void *state)
 
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_TAPE,
+    .kind = JIM_MODULE_MULTITRACK,
     .id = "org.jimos.tape",
     .name = "tape",
     .state_size = sizeof(tape_state),

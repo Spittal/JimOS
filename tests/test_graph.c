@@ -612,7 +612,7 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
                                     .name = #var, .state_size = sizeof(one_state), .state_align = 4,                 \
                                     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
                                     .init = tracks_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
-M5T(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2);
+M5T(tape2, JIM_MODULE_MULTITRACK, tape_process, .tracks = 2);
 /* Issue #124: the same tape, sending its two tracks over USB while chosen (with a mixer: each track its own) */
 static const jim_usb_out_status *seen_usb;
 static void tape_send_init(void *state, const jim_module_config *config)
@@ -627,7 +627,7 @@ static void tape_send_process(void *state, const q31 *il, const q31 *ir, q31 *ol
         (void)jim_usb_out_add(seen_usb, 0, seen_tracks->track[0], seen_tracks->track[1], n);
     }
 }
-static const jim_module tape_send = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_TAPE,
+static const jim_module tape_send = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MULTITRACK,
                                       .id = "test.tape.send", .name = "tape send", .state_size = sizeof(one_state),
                                       .state_align = 4, .params = { { "a", 0 } }, .tracks = 2,
                                       .init = tape_send_init, .handle_event = one_event, .process = tape_send_process };
@@ -774,7 +774,7 @@ static void loud_tape(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *o
     }
 }
 MODULE(loud_synth, JIM_MODULE_SYNTH, "test.loud", "loud", loud, 0);
-M5T(tape_loud, JIM_MODULE_TAPE, loud_tape, .tracks = 2);
+M5T(tape_loud, JIM_MODULE_MULTITRACK, loud_tape, .tracks = 2);
 static q15 no_offset(void *state, uint32_t frames)
 {
     (void)state, (void)frames;

@@ -182,7 +182,7 @@ static void mixer_process(void *state, const q31 *in_left, const q31 *in_right, 
 
 static const jim_module tape8 = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_TAPE,
+    .kind = JIM_MODULE_MULTITRACK,
     .id = "org.jimos.bench.tape8",
     .name = "tape8",
     .state_size = 4,

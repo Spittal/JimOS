@@ -39,9 +39,6 @@ Astro.response.headers.set("Cache-Control", "public, max-age=60");
 
     <div class="min-w-0">
       <h1 class="mb-3 font-px text-px4 text-bright">{kind ? kindOf(kind).plural : "MODULES"}</h1>
-      <p class="mb-8 max-w-measure text-lg">
-        {kind ? kindOf(kind).what : "Everything a musician touches in JimOS is a module: a small file the unit loads and runs fenced off from the hardware. Read what one declares before you install it."}
-      </p>
       {q && (
         <div class="mb-8 flex flex-wrap items-center gap-4">
           <span class="font-px text-px2 text-dim">{shown.length} FOR “{q.toUpperCase()}”</span>
@@ -52,10 +49,7 @@ Astro.response.headers.set("Cache-Control", "public, max-age=60");
       {groups.map((g) => (
         <section class="mb-10" aria-labelledby={`kind-${g.kind}`} data-kind={kind ? undefined : g.kind}>
           {!kind && (
-            <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-line pb-2">
-              <h2 id={`kind-${g.kind}`} class="font-px text-px3 text-bright">{g.plural}</h2>
-              <span class="text-sm text-dim">{g.what}</span>
-            </div>
+            <h2 id={`kind-${g.kind}`} class="mb-4 border-b-2 border-line pb-2 font-px text-px3 text-bright">{g.plural}</h2>
           )}
           <div class="grid grid-cols-1 gap-4">
             {g.modules.map((m) => <ModuleCard m={m} />)}

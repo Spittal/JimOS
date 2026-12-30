@@ -114,8 +114,8 @@ type that uses services only, and says a line in the log:
 | `synth-expression` | a page showing four of the synth channel's expression settings and asking for changes | synth mode: shift + T2 |
 | `drum-expression` | the same for the drum's dynamic envelope | drum mode: shift + T2 |
 
-A tape, a mixer and a recorder have no scaffold (`new` says so): each is a whole part of the instrument. Start from
-JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
+A multitrack, a mixer and a recorder have no scaffold (`new` says so): each is a whole part of the instrument. Start
+from JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
 
 **3. Test it.**
 
@@ -387,7 +387,7 @@ defaults filled in.
 | Capabilities it typically declares | `transport`, `motion`, `levels` |
 | What the core calls | `init`, `handle_event`, `modulate` (once a chunk); `draw` or the kit's blocks. |
 
-**`tape`**
+**`multitrack`**
 
 | | |
 |---|---|

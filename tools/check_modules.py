@@ -254,9 +254,9 @@ def self_test() -> int:
     ]
     failures = 0
     WARNINGS.clear()
-    # E285: a tape, a mixer and a recorder run isolated on the tracks and album services; E288: a utility too. No kind
+    # E285: a multitrack, a mixer and a recorder run isolated on the tracks and album services; E288: a utility too. No kind
     # needs privileges: none is a problem without them, each is warned about with them.
-    for kind in ("tape", "mixer", "recorder", "utility"):
+    for kind in ("multitrack", "mixer", "recorder", "utility"):
         if check_manifest({**good, "kind": kind}, {**descriptor, "kind": kind}, "case") or WARNINGS:
             failures += 1
             print(f"self-test: a {kind} that doesn't declare privileged is a problem or a warning")

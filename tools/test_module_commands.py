@@ -193,7 +193,7 @@ def scaffolded(work: Path) -> None:
     hum = work / "hum"
     jimos("module", "new", "hum", cwd=work, has="a synth called hum")
     jimos("module", "new", "hum", cwd=work, status=2, has="exists and isn't empty")
-    jimos("module", "new", "reel", "--kind", "tape", cwd=work, status=2, has="no scaffold for a tape")
+    jimos("module", "new", "reel", "--kind", "multitrack", cwd=work, status=2, has="no scaffold for a multitrack")
     jimos("module", "new", "piano", "--kind", "piano", cwd=work, status=2, has="KIND: synth")
     jimos("module", "new", "Hum", cwd=work, status=2, has="lower case")
     jimos("module", "check", hum, has="test_hum.c: passed")

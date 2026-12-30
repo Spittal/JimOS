@@ -71,7 +71,7 @@ typedef enum jim_module_kind {
      * tracks service, capability "tracks"). It and the mixer hold the song's setup, kept across restarts: they are too
      * big, or too much the song's, to be put again, so their load() may be given their live state, by the host from
      * the audio path between process() calls. Their load must then be short: plain fields, no allocation (E285). */
-    JIM_MODULE_TAPE = 4,
+    JIM_MODULE_MULTITRACK = 4,
     JIM_MODULE_NOTE = 5,      /* takes notes, gives notes (`notes`, which it must have); no audio: process() is never
                                * called and may be null (a sequencer, an arpeggiator) */
     JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`, which it must have; an
@@ -1472,8 +1472,8 @@ typedef struct jim_module {
     /* All optional from here (ADR 0009). */
     /* Presets: what the host's values don't hold (a kit, slice points), 0 for nothing; main loop, reads state as draw
      * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init (or, for a
-     * multitrack and a mixer, its live state from the audio path: JIM_MODULE_TAPE above). `in` is 8-byte aligned, so
-     * load may read it as its own struct. */
+     * multitrack and a mixer, its live state from the audio path: JIM_MODULE_MULTITRACK above). `in` is 8-byte aligned,
+     * so load may read it as its own struct. */
     uint32_t (*save)(const void *state, void *out, uint32_t max);
     int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);
     /* How many bytes at bulk's start hold its sample (16-bit mono, 44.1 kHz, little-endian). The host keeps samples in

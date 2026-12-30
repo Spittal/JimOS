@@ -121,7 +121,7 @@ JIM_COLD static int kind_of(const jim_system_installed *m)
     case JIM_MODULE_SYNTH_EXPRESSION: return SK_SYNTH; /* an expression's page: with its channel's instruments */
     case JIM_MODULE_DRUM:
     case JIM_MODULE_DRUM_EXPRESSION: return SK_DRUM;
-    case JIM_MODULE_TAPE: return SK_TAPE;
+    case JIM_MODULE_MULTITRACK: return SK_TAPE;
     case JIM_MODULE_MIXER:
     case JIM_MODULE_MASTER: return SK_MIXER; /* the master's second page: with the mixer (E300) */
     case JIM_MODULE_RECORDER: return SK_REC;

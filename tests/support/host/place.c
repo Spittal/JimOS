@@ -13,7 +13,7 @@ jim_place jim_place_of(const jim_module *m)
     case JIM_MODULE_SYNTH_EXPRESSION: return (jim_place){ JIM_UNIT_SYNTH, JIM_STYLE_PLACE, 0, 1 };
     case JIM_MODULE_DRUM_EXPRESSION: return (jim_place){ JIM_UNIT_DRUM, JIM_STYLE_PLACE, 0, 1 };
     case JIM_MODULE_MODULATOR: return (jim_place){ JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0, 1 };
-    case JIM_MODULE_TAPE: return (jim_place){ JIM_UNIT_TAPE, 0, "tape", 1 };
+    case JIM_MODULE_MULTITRACK: return (jim_place){ JIM_UNIT_TAPE, 0, "tape", 1 };
     case JIM_MODULE_MIXER: return (jim_place){ JIM_UNIT_MIXER, 0, "mixer", 1 };
     case JIM_MODULE_RECORDER: return (jim_place){ JIM_UNIT_RECORDER, 0, 0, 1 };
     case JIM_MODULE_CLOCK: return (jim_place){ JIM_UNIT_CLOCK, 0, 0, 1 };

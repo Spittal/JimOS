@@ -34,11 +34,11 @@ set(JIM_TEST_MODULES
     "feed|feed|input|input,usb-out|test.feed|feed|"
     "feed2|feed|input|input,usb-out|test.feed2|feed 2|TEST_ROUTE=JIM_ROUTE_LINE"
     "feed3|feed|input|input,usb-out|test.feed3|feed 3|"
-    "reel|reel|tape|transport,tracks,history|test.reel|reel|"
-    "reel2|reel|tape|transport,tracks|test.reel2|reel 2|"
-    "reel_hum|reel|tape|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
-    "reel_pairs|reel|tape|transport,tracks|test.reel.pairs|reel pairs|TEST_PAIRS=1"   # eight tracks that link in pairs
-    "reel_noise|reel|tape|transport,tracks|test.reel.noise|reel noise|TEST_NOISE=1"   # four tracks that sound
+    "reel|reel|multitrack|transport,tracks,history|test.reel|reel|"
+    "reel2|reel|multitrack|transport,tracks|test.reel2|reel 2|"
+    "reel_hum|reel|multitrack|transport,tracks|test.reel.hum|reel hum|TEST_HUM=1"   # track 1 sounds while it runs
+    "reel_pairs|reel|multitrack|transport,tracks|test.reel.pairs|reel pairs|TEST_PAIRS=1"   # eight tracks that link in pairs
+    "reel_noise|reel|multitrack|transport,tracks|test.reel.noise|reel noise|TEST_NOISE=1"   # four tracks that sound
     "take|take|synth||test.take|take|"   # an instrument that takes a sample
     "hand|hand|input|input,samples|test.hand|hand|"   # an input that hands a sample over
     "disc|disc|recorder||test.disc|disc|"

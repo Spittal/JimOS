@@ -138,7 +138,7 @@ prototyping; that is expected. When the owner says it is settled, wrap up: updat
 at and listen to each), its sessions, the core's tests for any new `core/dsp` operation, then the gates and one
 commit. The path, for a module here or anywhere:
 
-1. `./jimos module new <name> [--kind KIND] [DIR]`: a working, tested module (any type but tape, mixer, recorder).
+1. `./jimos module new <name> [--kind KIND] [DIR]`: a working, tested module (any type but multitrack, mixer, recorder).
 2. `./jimos module push DIR --target sim` or `--target device`, change it, push again: the loop above.
 3. Once it settles: `./jimos module test DIR` (its own tests and sessions) and `./jimos module build DIR` (the module
    file, and the requirements).

@@ -58,7 +58,7 @@ static void clear(void *p, uint32_t n)
 
 static int has_tracks(const jim_module *e)
 {
-    return e->kind == JIM_MODULE_TAPE || e->kind == JIM_MODULE_MIXER;
+    return e->kind == JIM_MODULE_MULTITRACK || e->kind == JIM_MODULE_MIXER;
 }
 
 static void start(const jim_module *e, void *state, void *bulk, jim_album_status *album)

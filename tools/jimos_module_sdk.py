@@ -20,7 +20,7 @@ usage:
           clock                the tempo's page and a click on each beat
           utility              a page in settings, with no audio
           synth-expression, drum-expression   the page on T2 that shows a channel's expression and asks for changes
-        A tape, a mixer and a recorder have no scaffold: start from JimOS's own (modules/tape, mixer, recorder).
+        A multitrack, a mixer and a recorder have no scaffold: start from JimOS's own (modules/tape, mixer, recorder).
   jimos module build DIR [--sim-only]
         DIR/build/: the module file for the unit (ID-VERSION.jmod: compiled with the SDK's Blackfin toolchain, linked
         and checked by mkjmod: only the SDK's exports, no hardware, the stack), and the simulator's (ID-VERSION.sim.jmod:
@@ -1866,7 +1866,7 @@ SCAFFOLDS = {
         "and the plateau's place", '{ "attack", 0 }, { "middle", 0 }, { "release", 0 }, { "region", 0 }', ""),
 }
 NO_SCAFFOLD = {
-    "tape": "a multitrack is the tape itself (the tracks service, big memory, its keys and its own screen): start "
+    "multitrack": "it is the tape itself (the tracks service, big memory, its keys and its own screen): start "
             "from JimOS's own, modules/tape",
     "mixer": "it mixes the multitrack's tracks through the tracks service, with its own screen: start from JimOS's "
              "own, modules/mixer",

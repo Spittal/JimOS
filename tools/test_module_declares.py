@@ -78,7 +78,7 @@ def main() -> int:
     check("requests: both", mk.requests_word({"privileged": True, "capabilities": ["log", "screen-set"]}) ==
           1 | mk.CAPABILITIES["log"] | mk.CAPABILITIES["screen-set"])
     # every kind runs isolated (E288): the warning for a privilege not needed
-    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "tape", "mixer", "recorder", "utility",
+    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "multitrack", "mixer", "recorder", "utility",
                  "master"):
         check(f"{kind}: warned when privileged", bool(mk.privileged_warning({"privileged": True}, kind)))
         check(f"{kind}: no warning when isolated", mk.privileged_warning({}, kind) is None)
