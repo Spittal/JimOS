@@ -6,7 +6,6 @@
 import Base from "@/ui/Base.astro";
 import logo from "@/generated/logo.svg?raw";
 import Splash from "@/home/splash/Splash.vue";
-import Features from "@/home/Features.astro";
 import Install from "@/home/install/Install.astro";
 ---
 <Base title="JimOS">
@@ -14,8 +13,30 @@ import Install from "@/home/install/Install.astro";
     <div class="mx-auto mb-6 w-[min(520px,80%)] text-bright [&>svg]:block [&>svg]:h-auto [&>svg]:w-full" set:html={logo} />
     <p class="text-center font-px text-px3">The new Modular OS for your OP-1</p>
     <Splash client:load />
-    <p class="pt-14 text-center font-px text-px3">Why JimOS?</p>
-    <Features />
+
+    <div></div>
+
+    <h2 class="mb-3 font-px text-px4 text-bright text-center mt-14 py-14 border-t-2 border-line">Why JimOS?</h2>
+
+    <section class="w-full grid grid-cols-2 gap-14">
+        <div>
+            <h3 class="font-px text-px3 pb-3 text-bright">Performance</h3>
+            <p class="max-w-measure">JimOS eeks out as much performance as possible from the OP-1 meaning you get stereo end to end, multiple effects per synth, multiple LFOs, 8 tracks of tape, and a lot more.</p>
+        </div>
+        <div>
+            <h3 class="font-px text-px3 pb-3 text-bright">Modularity</h3>
+            <p class="max-w-measure">JimOS comes with a few modules built in, but makes no assumptions as to how you want your OP-1, you can load, swap, delete any module you want. <a href="/modules">Check them out here.</a> You can manage your modules in the browser too!</p>
+        </div>
+        <div>
+            <h3 class="font-px text-px3 pb-3 text-bright">Future Proof</h3>
+            <p class="max-w-measure">JimOS is fully open source, and built to last. As your expectations change, you can change your load-out of modules and breath fresh life into your OP-1.</p>
+        </div>
+        <div>
+            <h3 class="font-px text-px3 pb-3 text-bright">Developer Experience</h3>
+            <p class="max-w-measure">It's the age of AI, everyone is building their dream synth and JimOS makes that easy. It's designed with the tools developers need to build amazing and mindbending modules. If you're a dev, you'll love JimOS.</p>
+        </div>
+    </section>
+
     <Install />
   </section>
 </Base>

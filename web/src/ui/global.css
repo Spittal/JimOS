@@ -1,7 +1,3 @@
-/* jimos.biz: the unit's screen, on the web (ADR 0022). Always dark. Tailwind 4 (the owner, 2026-12-14): its theme is
- * the screen's palette, generated from core/gfx and core/ui (src/generated/palette.css), and the site's two fonts;
- * Tailwind's own colours are cleared so only the screen's exist. Pages style with utilities; custom CSS only where a
- * utility can't say it. */
 @import "tailwindcss";
 @import "../generated/palette.css";
 
