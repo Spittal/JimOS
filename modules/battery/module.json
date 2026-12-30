@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.battery",
+  "version": "1.0.0",
+  "kind": "utility",
+  "abi": 1,
+  "name": "battery",
+  "description": "The battery: what it holds, whether it charges, the current in or out of it, and about how long until it is full or empty.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "screen": "screen.png",
+  "capabilities": [
+    "power"
+  ]
+}

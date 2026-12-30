@@ -43,6 +43,10 @@ void jim_os_tick(uint32_t now_ms);
 void jim_os_power(int on, uint32_t now_ms);
 /* 1 while in standby (E74, E83: the switch off, or the battery ran low): the platform may power the panel down. */
 int jim_os_standby(void);
+/* E483: the LED strip while the screen is off or the screensaver is up and the unit is plugged in: how many of the five
+ * are lit now (0-5), or JIM_OS_LEDS_METER: the strip isn't the battery's now (the level meter's, or dark in standby). */
+#define JIM_OS_LEDS_METER (-1)
+int jim_os_charge_leds(uint32_t now_ms);
 void jim_os_crash(const char *const *lines, int count);
 /* The same page for a module file the OS stopped while running (ADR 0019: a fault, an overrun, a refused gate): titled
  * "module stopped", not as a crash of the last run. */

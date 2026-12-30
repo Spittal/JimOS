@@ -127,7 +127,8 @@ gap kept clear above it:
 - **A status** before the battery, brighter, when something is worth saying ("mic in", "saved NAME").
 - **The audio's load**, as a small bar: dim, yellow from 60 %, red from 80 %. At 80 % the core refuses to add an
   effect (the owner, 2026-12-03). The bar isn't drawn where nothing measures the load.
-- **The battery's percent**, with "+" while charging.
+- **The battery's percent**, with a lightning bolt while plugged in (the owner, 2026-12-29): still when it isn't charging,
+  filling from its foot again and again while it is.
 
 The bezel's lip hides the screen's bottom edge from most angles, so only what isn't critical goes in the bar.
 

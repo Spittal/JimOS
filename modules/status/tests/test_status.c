@@ -153,7 +153,7 @@ static void the_battery(void)
 {
     jim_module_config config = { 0 };
     config.power = &power_service;
-    power = (jim_power_status){ -1, 0, 0, 0, 0 };
+    power = (jim_power_status){ .percent = -1 };
     put(&config);
     CHECK(shows("status.battery", "not known yet"));
     power.percent = 62;
@@ -166,7 +166,7 @@ static void the_battery(void)
     CHECK(shows("status.battery", "62 %  usb: computer")); /* a full battery on a computer */
     power.charging = 1;
     CHECK(shows("status.battery", "62 %  charging  usb: computer"));
-    power = (jim_power_status){ 3, 0, 1, 0, 0 };
+    power = (jim_power_status){ .percent = 3, .low = 1 };
     CHECK(shows("status.battery", "3 %  low"));
 }
 

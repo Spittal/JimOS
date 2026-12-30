@@ -17,4 +17,9 @@ void jim_ui_work_use(void *mem);
  * motion (jim_ui_animated). Call with the core's own in use. */
 void jim_ui_work_merge(const void *mem);
 
+/* E483: the last frame drew the bottom bar's bolt charging: it moves a step each JIM_UI_BOLT_MS of the frame's clock, so
+ * the shell draws again then, not at every frame (a page redrawn whole for five pixels). */
+#define JIM_UI_BOLT_MS 128u
+int jim_ui_bolt_moves(void);
+
 #endif

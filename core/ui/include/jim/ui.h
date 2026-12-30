@@ -152,11 +152,15 @@ void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colou
 void jim_ui_pages(const jim_canvas *c, int x1, int y, int count, int at, const char *name, uint32_t switched_ms);
 
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / gears") and the
- * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small
+ * battery's percent on the right ("94%"; nothing when `percent` is negative), then a lightning bolt while the unit is
+ * plugged in (the owner, 2026-12-29; `power`, below): still, or filling up again and again while the battery charges
+ * (recorded as "bar.power": "plugged in", "charging"). With `back`, a small
  * blue arrow pointing left before the crumbs: a blue click goes back (the owner, 2026-12-01). Records "bar.mode" (the
  * first crumb), "bar.crumbs" (all of them), "bar.back" and "bar.battery". `status`, if not null or empty, is shown
  * before the battery, brighter ("mic in"), and recorded as "bar.status". */
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
+#define JIM_UI_POWER_CHARGING 1 /* `power`: plugged in and charging; 0 (or less): on the battery, or not known */
+#define JIM_UI_POWER_PLUGGED 2  /* plugged in, not charging (full) */
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int power, int back,
                 const char *status);
 /* The audio's load for the bottom bar (the owner, 2026-12-03): per mille of the audio time, or -1 (not measured: no
  * meter). jim_ui_bar draws it as a small bar left of the battery, filled to the load: dim, yellow from

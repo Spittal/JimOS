@@ -1,0 +1,4 @@
+add_library(jim_engine_battery STATIC battery.c)
+target_include_directories(jim_engine_battery PUBLIC include)
+target_link_libraries(jim_engine_battery PUBLIC jim_engine_api jim_gfx jim_ui)
+jim_module_test(test_battery tests/test_battery.c LIBS jim_engine_battery jim_ui jim_gfx)

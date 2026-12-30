@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "org.jimos.clock",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
   "abi": 1,
   "name": "clock",

@@ -186,6 +186,14 @@ int jim_hal_battery_percent(void)
     return hal_percent;
 }
 
+static jim_hal_battery hal_battery; /* E483: its capacity 0: no gauge */
+
+int jim_hal_battery_charge(jim_hal_battery *out)
+{
+    *out = hal_battery;
+    return hal_battery.capacity_mah ? 0 : -1;
+}
+
 int jim_hal_battery_low(void)
 {
     return hal_low;
@@ -559,6 +567,7 @@ static void fresh(void)
     hal_percent = -1;
     hal_low = 0;
     hal_usb = -1;
+    hal_battery = (jim_hal_battery){ 0, 0, 0 };
     hal_has_clock = 0;
     clock_waiting = 0;
     hal_sets = 0;
@@ -590,6 +599,34 @@ static void power_only_with_the_capability_and_a_battery(void)
     const jim_power_service *direct = c.power;
     jim_services_isolated(&hum, &c);
     CHECK(c.power == direct); /* read only: the same table isolated */
+}
+
+static void power_has_the_gauges_charge(void) /* E483 */
+{
+    fresh();
+    const jim_power_status *p = &jim_service_power;
+    jim_services_tick(10);
+    CHECK_EQ_I(p->capacity_mah, 0); /* no gauge: nothing known */
+    CHECK_EQ_I(p->current_ma, 0);
+    hal_battery = (jim_hal_battery){ 1068, 1800, 153 };
+    uint32_t rev = jim_signals_revision();
+    jim_services_tick(1100);
+    CHECK_EQ_I(p->charge_mah, 1068);
+    CHECK_EQ_I(p->capacity_mah, 1800);
+    CHECK_EQ_I(p->current_ma, 153);
+    CHECK(jim_signals_revision() != rev);
+    hal_battery.current_ma = -120; /* the current alone moves the signal; negative: out of it */
+    rev = jim_signals_revision();
+    jim_services_tick(2200);
+    CHECK_EQ_I(p->current_ma, -120);
+    CHECK(jim_signals_revision() != rev);
+    hal_battery = (jim_hal_battery){ -5, 1800, -99999 }; /* a gauge's nonsense stays within the fields */
+    jim_services_tick(3300);
+    CHECK_EQ_I(p->charge_mah, 0);
+    CHECK_EQ_I(p->current_ma, -32767);
+    hal_battery.capacity_mah = 0; /* the gauge gone: not known again */
+    jim_services_tick(4400);
+    CHECK_EQ_I(p->capacity_mah, 0);
 }
 
 static void power_follows_the_signals_and_the_platform(void)
@@ -2920,6 +2957,7 @@ int main(void)
     RUN(radio_isolated_requests_need_the_capability);
     RUN(radio_state_follows_the_receiver);
     RUN(power_only_with_the_capability_and_a_battery);
+    RUN(power_has_the_gauges_charge);
     RUN(power_follows_the_signals_and_the_platform);
     RUN(time_only_with_the_capability);
     RUN(time_follows_the_clock);

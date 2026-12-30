@@ -6,6 +6,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
+#include "jim/ui_work.h"
 #include "jim/path.h"
 #include "album.h"
 #include "albumname.h" /* E360 */
@@ -97,6 +98,7 @@ static struct {
     int help;   /* the help key is held */
     int help_scroll; /* E104: the first line of help shown (orange scrolls a help that doesn't fit) */
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
+    int bolt;        /* E483: 1 + the step the bar's bolt was drawn at while it charges, or 0: none on screen */
     int moving;      /* the page's module said `animating` at the last look: one more frame when it stops (jim_os_tick) */
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
@@ -220,6 +222,17 @@ static const char *const over_names[] = { "", "expression", "sequencer", "sequen
 #define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_SEND2_LIST)
 /* E357: the master's send effects' pages (the mixer key's T3 list, its "fx send" rows): k 0 or 1, else -1 */
 #define SEND_PAGE(o) ((o) == OVER_SEND1 ? 0 : (o) == OVER_SEND2 ? 1 : -1)
+
+/* E483: what the bottom bar's bolt shows (jim_ui_bar's `power`). */
+static int plugged_in(void)
+{
+    return jim_signal_get(JIM_SIGNAL_CHARGING) == 1 || (jim_signal_get(JIM_SIGNAL_POWER) & 2) != 0;
+}
+
+static int bar_power(void)
+{
+    return jim_signal_get(JIM_SIGNAL_CHARGING) == 1 ? JIM_UI_POWER_CHARGING : plugged_in() ? JIM_UI_POWER_PLUGGED : 0;
+}
 
 static int clamp(int v, int lo, int hi)
 {
@@ -895,7 +908,7 @@ static void __attribute__((noinline)) draw_no_style(const jim_canvas *c)
     const jim_unit u = mode_channel(os.mode);
     const jim_module *src = jim_os_slot_module(u, 0);
     jim_ui_bar(c, mode_names[os.mode], "expression", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-               (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+               bar_power(), 0, 0);
     if (!uses_style(u)) {
         static char line[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
         jim_str_copy(line, sizeof line, src ? src->name : "this instrument");
@@ -920,7 +933,7 @@ static void __attribute__((noinline)) draw_none_chosen(const jim_canvas *c)
 {
     const int clock = os.over == OVER_TEMPO;
     jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-               (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+               bar_power(), 0, 0);
     const jim_ui_hint how[] = { clock ? jim_ui_key_hint(JIM_UI_KEY_TEMPO, 0, "clock list")
                                       : jim_ui_key_hint(JIM_UI_KEY_T2, 0, "master list") };
     jim_ui_empty(c, clock ? "no clock" : "no master", how, 1);
@@ -943,7 +956,7 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
     } else { /* a list of what is installed of a kind: empty only when none is */
         draw_none_installed(c, empty);
     }
-    jim_ui_bar(c, mode_names[os.mode], what, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
+    jim_ui_bar(c, mode_names[os.mode], what, (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 1, 0);
     if (os.help) {
         const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0),
                                       jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
@@ -1553,7 +1566,7 @@ static void __attribute__((noinline)) draw_undo_list(const jim_canvas *c)
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK); /* as help: the page isn't drawn under it */
     jim_ui_modal_list(c, "history", rows, (int)n + 1, (int)undo.marker);
     jim_ui_bar(c, "history", 0, (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-               (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+               bar_power(), 0, 0);
 }
 
 static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
@@ -1788,7 +1801,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         } else {
             draw_none_installed(c, "no utilities installed");
         }
-        jim_ui_bar(c, "settings", "utilities", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
+        jim_ui_bar(c, "settings", "utilities", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 1, 0);
         if (os.help) {
             jim_ui_hint hints[4];
             int h = 0;
@@ -1802,7 +1815,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
     if (os.settings && storage.open) { /* the storage page: what uses the storage; orange scrolls, blue goes back */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_storage_page_draw(c, &storage.view, storage.row);
-        jim_ui_bar(c, "settings", "storage", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1,
+        jim_ui_bar(c, "settings", "storage", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 1,
                    storage.view.simulated ? "simulated" : 0);
         if (os.help) {
             char *const line = storage.line;
@@ -1856,7 +1869,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             const jim_ui_column l = { left, 0, count, os.setting };
             const jim_ui_column r = { right, marks, (int)n, os.setting_row2 };
             jim_ui_columns(c, &l, &r, os.setting_col);
-            jim_ui_bar(c, "settings", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.setting_col, 0);
+            jim_ui_bar(c, "settings", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), os.setting_col, 0);
             if (os.help) {
                 static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
                 jim_str_copy(title, sizeof title, "settings / ");
@@ -1878,7 +1891,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         }
         os.setting_col = 0;
         jim_ui_list(c, rows, count, os.setting);
-        jim_ui_bar(c, "settings", "page 1", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0); /* the top: nothing to go back to */
+        jim_ui_bar(c, "settings", "page 1", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 0, 0); /* the top: nothing to go back to */
         if (os.help) { /* the help conventions: blue, then orange; what orange does depends on the row */
             static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
             jim_str_copy(title, sizeof title, "settings / ");
@@ -1917,11 +1930,11 @@ static int __attribute__((noinline)) draw_mode_page(const jim_canvas *c)
 {
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     if (jim_browser_is_open()) { /* The sound browser's page */
-        jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
+        jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), os.help, os.help_scroll);
         return 1;
     }
     if (jim_album_name_is_open() && os.over == OVER_ALBUM) { /* E360: the album's name, asked by its recorder */
-        jim_album_name_draw(c, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help,
+        jim_album_name_draw(c, (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), os.help,
                             os.help_scroll);
         return 1;
     }
@@ -1945,12 +1958,12 @@ static int __attribute__((noinline)) draw_mode_page(const jim_canvas *c)
     if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
         !kind_installed(JIM_MODULE_NOTE)) {
         jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+                   bar_power(), 0, 0);
         draw_none_installed(c, "no sequencers installed"); /* ADR 0018: nothing to turn on */
         return 1;
     }
     if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
-        jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 0, 0);
         const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
         jim_ui_empty(c, "sequencer off", off, 1);
         if (os.help) {
@@ -1962,7 +1975,7 @@ static int __attribute__((noinline)) draw_mode_page(const jim_canvas *c)
     }
     if (jim_modules_none()) { /* ADR 0018: zero modules is a JimOS that runs: it says so, and how to add them */
         jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
-                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
+                   bar_power(), 0,
                    (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
         draw_none_installed(c, "no modules installed");
         return 1;
@@ -1982,7 +1995,7 @@ static void draw_scene(const jim_canvas *c)
         static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "battery low", lines, 2);
-        jim_ui_bar(c, "battery", "", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        jim_ui_bar(c, "battery", "", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 0, 0);
         return;
     }
     if (os.splash) {
@@ -2004,7 +2017,7 @@ static void draw_scene(const jim_canvas *c)
     if (disk.on) { /* disk mode's page: nothing else until it's left */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_disk_page_draw(c, &disk.info, disk.asked);
-        jim_ui_bar(c, "settings", "disk mode", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        jim_ui_bar(c, "settings", "disk mode", (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), 0, 0);
         if (os.help) {
             jim_ui_hint hints[6];
             const int n = jim_disk_page_hints(&disk.info, hints, 6);
@@ -2075,7 +2088,7 @@ static void draw_scene(const jim_canvas *c)
         }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, pg.where, place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing || pg.loose,
+    jim_ui_bar(c, pg.where, place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), bar_power(), listing || pg.loose,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
                : input_now().monitor || jim_audio_hears_input(module) ? source_name() /* heard, or sampled */
                                                             : 0);
@@ -2240,6 +2253,7 @@ static void present(void)
     os.module_shown = mode_module(os.mode); /* this frame is its page (jim_os_tick: a change under it draws again) */
     paced(jim_hal_present());
     os.animated = jim_ui_animated(); /* E104: it drew icons: they move, so the next frame comes too */
+    os.bolt = jim_ui_bolt_moves() ? 1 + (int)(os.now_ms / JIM_UI_BOLT_MS & 0xFFFFu) : 0;
     os.frames++;
     os.dirty = 0;
 }
@@ -3980,6 +3994,9 @@ void jim_os_tick(uint32_t now_ms)
     if (os.animated && !os.asleep && !os.standby) {
         os.dirty = 1; /* E104: icons on screen move (a turn's arrows go round, a click bursts): a frame every FRAME_MS */
     }
+    if (os.bolt && os.bolt != 1 + (int)(now_ms / JIM_UI_BOLT_MS & 0xFFFFu)) {
+        os.dirty = 1; /* E483: the bar's bolt, charging: at most eight frames a second on a page that is otherwise still */
+    }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown, and one
        * more when it stops saying so: that frame shows what it came to rest at (a meter at zero, a transport that
        * reached its end and stopped). Without it the page kept the last frame it was still moving in until a key
@@ -4082,6 +4099,24 @@ void jim_os_module_stopped(const char *const *lines, int count)
 int jim_os_standby(void)
 {
     return os.standby;
+}
+
+/* E483 (the owner, 2026-12-29): a LED for each fifth of the battery. Charging, they fill from the bottom one to that
+ * fifth, hold, go dark and start again; plugged in and not charging (full), they stand still. */
+#define LED_STEP_MS 350u
+#define LED_HOLD 3u /* steps */
+int jim_os_charge_leds(uint32_t now_ms)
+{
+    const int32_t percent = jim_signal_get(JIM_SIGNAL_BATTERY);
+    if ((!os.standby && !os.asleep) || percent < 0 || !plugged_in()) {
+        return JIM_OS_LEDS_METER;
+    }
+    const uint32_t lit = percent >= 80 ? 5u : (uint32_t)percent / 20u + 1u;
+    if (jim_signal_get(JIM_SIGNAL_CHARGING) != 1) {
+        return (int)lit;
+    }
+    const uint32_t step = now_ms / LED_STEP_MS % (lit + 1u + LED_HOLD); /* 0 dark, 1..lit filling, then the hold */
+    return (int)(step < lit ? step : lit);
 }
 
 int jim_os_pending(void)

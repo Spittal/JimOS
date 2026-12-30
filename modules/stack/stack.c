@@ -750,7 +750,7 @@ JIM_COLD static void draw_runs(const stack_state *s, const jim_canvas *c)
 JIM_COLD static void draw_bar(const stack_state *s, const jim_canvas *c)
 {
     const jim_power_status *p = s->power ? s->power->state : 0;
-    jim_ui_bar(c, "utilities", "stack", p ? p->percent : -1, p ? p->charging : 0, 1, 0);
+    jim_ui_bar(c, "utilities", "stack", p ? p->percent : -1, jim_power_bar(s->power), 1, 0);
 }
 
 JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)

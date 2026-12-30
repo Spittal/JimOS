@@ -369,7 +369,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
     }
     /* the bottom bar: a utility with its own draw() has the whole screen (E281), so the bar is its own to draw */
     const jim_power_status *p = s->power ? s->power->state : 0;
-    jim_ui_bar(canvas, "utilities", "status", p ? p->percent : -1, p ? p->charging : 0, 1, 0);
+    jim_ui_bar(canvas, "utilities", "status", p ? p->percent : -1, jim_power_bar(s->power), 1, 0);
 }
 
 /* The seconds and the levels move by themselves (the time's signal follows the minute, a level has none): drawn every

@@ -4,9 +4,11 @@
 /* E234 (ADR 0019): what drawing writes besides the canvas: the record, whether an icon moved, help's scroll. `ui` is the
  * core's own, or while an isolated module draws, a copy in its draw window (jim/ui_work.h): the module runs the kit's
  * own code in its user mode, writing only that; the core takes its records in after, each checked. */
+#define ICON_DRAWN 1 /* E104: an icon: every frame moves */
+#define BOLT_DRAWN 2 /* E483: the bar's bolt, charging: a frame each JIM_UI_BOLT_MS (jim_ui_bolt_moves) */
 typedef struct ui_work {
     int count;
-    int icons_drawn;     /* E104: an icon was drawn since the clock was last set: the frame moves */
+    int icons_drawn;     /* since the clock was last set: ICON_DRAWN, BOLT_DRAWN */
     int help_scroll_max; /* the most jim_ui_hints' scroll can be */
     jim_ui_item items[JIM_UI_MAX_ITEMS];
     int help_body[64], help_height[64]; /* help's lines (not on the stack: E179) */
@@ -158,7 +160,7 @@ void jim_ui_pages(const jim_canvas *c, int x1, int y, int count, int at, const c
         jim_blend(&colour, JIM_UI_TEXT,
                   age < PAGE_NAME_MS ? 256 : (int)((PAGE_NAME_MS + PAGE_FADE_MS - age) >> 1));
         jim_text(c, x0 - 4 - jim_text_width(1, name), y, 1, name, colour);
-        ui->icons_drawn = 1; /* the frames go on while it fades */
+        ui->icons_drawn |= ICON_DRAWN; /* the frames go on while it fades */
     }
     if (at > 0) {
         jim_ui_arrow(c, x0, y, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
@@ -309,7 +311,7 @@ static void spinner(const jim_canvas *c, int x, int y)
 {
     static const int8_t ring[8][2] = { { 4, 0 }, { 7, 1 }, { 8, 4 }, { 7, 7 }, { 4, 8 }, { 1, 7 }, { 0, 4 }, { 1, 1 } };
     const unsigned head = (jim_ui_time() >> 7) & 7u; /* 128 ms a place: powers of two only, no division here */
-    ui->icons_drawn = 1;
+    ui->icons_drawn |= ICON_DRAWN;
     for (unsigned behind = 0; behind < 3u; behind++) {
         const unsigned i = (head - behind) & 7u;
         jim_fill(c, x + ring[i][0], y + ring[i][1], x + ring[i][0] + 2, y + ring[i][1] + 2,
@@ -415,7 +417,32 @@ void jim_ui_set_load(int per_mille)
     bar_load = per_mille;
 }
 
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
+/* E483: the bolt at (x, y), 5 x 7: whole when only plugged in; charging, dark and filling from its foot a row each
+ * JIM_UI_BOLT_MS, a second in all, held full for another, then again. */
+static void bar_bolt(const jim_canvas *c, int x, int y, int charging)
+{
+    static const uint8_t rows[JIM_GLYPH_H] = { 0x02, 0x06, 0x0C, 0x1F, 0x06, 0x0C, 0x08 }; /* bit 4 the leftmost */
+    const int at = (int)(jim_ui_time() / JIM_UI_BOLT_MS & 15u); /* powers of two only: no division here (as the icons) */
+    const int step = at > JIM_GLYPH_H ? JIM_GLYPH_H : at;
+    const int dark = charging ? JIM_GLYPH_H - step : 0; /* the rows from the top not filled yet */
+    for (int r = 0; r < JIM_GLYPH_H; r++) {
+        int from = 0;
+        while (!(rows[r] & (0x10u >> from))) {
+            from++;
+        }
+        int to = from;
+        while (to < 5 && (rows[r] & (0x10u >> to))) {
+            to++;
+        }
+        jim_fill(c, x + from, y + r, x + to, y + r + 1, r < dark ? JIM_RGB(80, 72, 24) : JIM_UI_ACCENT);
+    }
+    if (charging) {
+        ui->icons_drawn |= BOLT_DRAWN;
+    }
+    jim_ui_note("bar.power", charging ? "charging" : "plugged in", x, y, 5, JIM_GLYPH_H);
+}
+
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int power, int back,
                 const char *status)
 {
     const jim_rect a = area_of(c);
@@ -438,11 +465,15 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
     jim_ui_note("bar.crumbs", crumbs, x, y, jim_text_width(1, crumbs), JIM_GLYPH_H);
     int right = a.x1 - JIM_UI_MARGIN;
     if (percent >= 0) {
+        if (power > 0) {
+            right -= 5;
+            bar_bolt(c, right, y, power == JIM_UI_POWER_CHARGING);
+            right -= 3;
+        }
         char text[8];
         const int n = jim_decimal(text, percent > 100 ? 100 : percent);
         text[n] = '%';
-        text[n + 1] = charging == 1 ? '+' : 0;
-        text[n + 2] = 0;
+        text[n + 1] = 0;
         const int w = jim_text_width(1, text);
         right -= w;
         jim_text(c, right, y, 1, text, JIM_UI_DIM);
@@ -682,13 +713,18 @@ uint32_t jim_ui_time(void)
 
 int jim_ui_animated(void)
 {
-    return ui->icons_drawn;
+    return (ui->icons_drawn & ICON_DRAWN) != 0;
+}
+
+int jim_ui_bolt_moves(void)
+{
+    return (ui->icons_drawn & BOLT_DRAWN) != 0;
 }
 
 void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int press)
 {
     const jim_rgb565 colour = jim_ui_encoder_colour(encoder);
-    ui->icons_drawn = 1;
+    ui->icons_drawn |= ICON_DRAWN;
     disc(c, cx, cy, colour);
     if (press) { /* a burst: eight rays fly out from the disc, two pixels long, then a pause; every 512 ms. Within
                   * 6 pixels of the centre, so it stays on its own line of help. Powers of two only: no division here
@@ -860,7 +896,7 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
                               : m->colour == 3 ? JIM_RGB(235, 60, 50)
                               : m->colour == 4 ? jim_ui_encoder_colour(JIM_ENCODER_1)
                                                : JIM_UI_TEXT;
-    ui->icons_drawn = 1;
+    ui->icons_drawn |= ICON_DRAWN;
     const int mx = cx - mark_width(m) / 2, x0 = mx - 2, x1 = mx + mark_width(m) + 2; /* 5 wide: cx - 4 .. cx + 4 */
     jim_frame(c, x0, cy - 5, x1, cy + 6, JIM_UI_DIM); /* the cap */
     mark(c, mx, cy - 3, m, 1, colour);
@@ -1399,7 +1435,7 @@ void jim_ui_text_draw(const jim_canvas *c, const jim_ui_text *t, const char *tit
         const int x = left + t->cursor * advance;
         jim_fill(c, x, line, x + JIM_GLYPH_W * scale, line + thick, choosing);
     }
-    ui->icons_drawn = 1; /* the cursor flashes: frames keep coming */
+    ui->icons_drawn |= ICON_DRAWN; /* the cursor flashes: frames keep coming */
     char n[12];
     jim_decimal(n, t->cursor);
     jim_ui_note("text", t->text, left, top, cells * advance, line + thick - top);
@@ -1453,7 +1489,5 @@ void jim_ui_work_merge(const void *mem)
         to->name[JIM_UI_NAME_MAX - 1] = 0; /* each ends inside its own field */
         to->value[JIM_UI_VALUE_MAX - 1] = 0;
     }
-    if (w->icons_drawn) {
-        core_ui.icons_drawn = 1;
-    }
+    core_ui.icons_drawn |= w->icons_drawn & (ICON_DRAWN | BOLT_DRAWN);
 }

@@ -56,6 +56,14 @@ int jim_hal_battery_percent(void);
 int jim_hal_motion(int16_t mg[3]);
 /* 1 if the battery is charging now, 0 if not, -1 if the platform can't tell (E70). */
 int jim_hal_battery_charging(void);
+/* E483: the battery's charge as the platform's gauge counts it, for the power service. 0, or -1: no gauge, or nothing
+ * known yet. Main loop; must not block. */
+typedef struct jim_hal_battery {
+    int32_t charge_mah;   /* what it holds now (an estimate, as the percent) */
+    int32_t capacity_mah; /* what it holds full */
+    int32_t current_ma;   /* into it (charging) or, negative, out of it, over the last minute or so */
+} jim_hal_battery;
+int jim_hal_battery_charge(jim_hal_battery *out);
 /* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row
  * while not charging), else 0. */
 int jim_hal_battery_low(void);

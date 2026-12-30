@@ -574,10 +574,19 @@ typedef struct jim_power_status {
     uint8_t low;      /* it is about to run out: the unit goes to standby soon */
     uint8_t usb;      /* the USB cable carries power: a computer or a charger, the battery full or not */
     uint8_t computer; /* a computer is talking on the USB cable (0 for a charger, and for a computer asleep) */
+    /* E483: the platform's gauge, read every few seconds; all 0 where there is none, or before it has read */
+    int16_t current_ma;    /* into the battery, or out of it (negative), over about the last minute */
+    uint16_t charge_mah;   /* what the battery holds now (an estimate, as the percent) */
+    uint16_t capacity_mah; /* what it holds full; 0: none of the three is known */
 } jim_power_status;
 typedef struct jim_power_service {
     const jim_power_status *state;
 } jim_power_service;
+/* What jim_ui_bar's `power` shows (jim/ui.h, its bolt): 1 charging, 2 plugged in, 0 on the battery (or no service). */
+static inline int jim_power_bar(const jim_power_service *power)
+{
+    return !power ? 0 : power->state->charging ? 1 : power->state->usb ? 2 : 0;
+}
 
 /* The time (capability "time"; null on a platform without a clock): the date and the time of day from the
  * platform's real-time clock, and the seconds since JimOS started. Read only (setting the clock is a capability

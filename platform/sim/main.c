@@ -32,12 +32,16 @@
  *                            (or JIMOS_UPDATE_GOLDENS=1) the golden is written instead. On a mismatch the screen
  *                            goes to PATH with .actual.png, and the differing pixels are counted.
  *   expect log TEXT          some log line so far contains TEXT ("expect no log TEXT": none does)
+ *   expect leds N|meter      the LED strip: N of five lit for the battery (E483), or not the battery's now
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   expect audio peak > N    that peak, of 32767, is above N (or "< N": below it) (E314)
  *   expect audio pitch HZ    one note sounds, within 1.5 % of HZ: the left and right sum's upward zero crossings
  *                            over the last 100 ms, first to last (E314)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
+ *   switch on|off            the power switch with the cable in (E74): standby, and back (the unit restarts instead)
+ *   gauge MAH CAPACITY MA    what the battery's gauge counts: the charge, the capacity, the current (negative: out of
+ *                            it), for the power service (E483); "gauge none": no gauge, as at start
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   usb power|computer|off      the USB cable from now (E277): carrying power (a charger), a computer talking on it,
  *                               or no power on it; "usb none": the platform can't tell (as at start: the core then
@@ -311,6 +315,14 @@ static int battery_low; /* "battery PERCENT low" (E83) */
 int jim_hal_battery_low(void)
 {
     return battery_low;
+}
+
+static jim_hal_battery battery_gauge; /* E483: "gauge": its capacity 0: none */
+
+int jim_hal_battery_charge(jim_hal_battery *out)
+{
+    *out = battery_gauge;
+    return battery_gauge.capacity_mah ? 0 : -1;
 }
 
 int jim_hal_battery_percent(void)
@@ -1386,6 +1398,20 @@ static void run_line(char *line)
         battery_percent = strcmp(a, "none") ? atoi(a) : -1;
         battery_charging = battery_percent < 0 ? -1 : state != NULL && !strcmp(state, "charging");
         battery_low = state != NULL && !strcmp(state, "low");
+    } else if (!strcmp(command, "gauge") && a) {
+        const char *full = strtok(NULL, " \t"), *ma = full ? strtok(NULL, " \t") : NULL;
+        if (strcmp(a, "none") && !ma) {
+            bad_command("gauge MAH CAPACITY MA (or none), not '%s'", a);
+        }
+        battery_gauge = (jim_hal_battery){ 0, 0, 0 };
+        if (ma) {
+            battery_gauge = (jim_hal_battery){ atoi(a), atoi(full), atoi(ma) };
+        }
+    } else if (!strcmp(command, "switch") && a) { /* E483: the power switch, the cable in */
+        if (strcmp(a, "on") && strcmp(a, "off")) {
+            bad_command("switch on|off, not '%s'", a);
+        }
+        jim_os_power(!strcmp(a, "on"), now_ms);
     } else if (!strcmp(command, "crash") && a) {
         char *more = strtok(NULL, "");
         char text[256];
@@ -1462,6 +1488,13 @@ static void run_line(char *line)
             const int there = jim_hal_store_read(path, 0, &probe, 1) >= 0;
             if (there != want) {
                 fail(want ? "no file '%s' in the store%s" : "a file '%s' in the store%s", path, "");
+            }
+        } else if (!strcmp(a, "leds") && rest) { /* E483 */
+            char got[12];
+            const int lit = jim_os_charge_leds(now_ms);
+            snprintf(got, sizeof got, "%d", lit);
+            if (strcmp(lit == JIM_OS_LEDS_METER ? "meter" : got, rest)) {
+                fail("the LEDs: %s, expected %s", lit == JIM_OS_LEDS_METER ? "meter" : got, rest);
             }
         } else if (!strcmp(a, "screen") && rest) {
             expect_screen(rest);

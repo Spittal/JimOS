@@ -748,6 +748,11 @@ int jim_hal_battery_low(void)
     return jim_gauge_low(); /* the gauge's VBAT alert (gauge.h, E83) */
 }
 
+int jim_hal_battery_charge(jim_hal_battery *out)
+{
+    return jim_gauge_charge(&out->charge_mah, &out->capacity_mah, &out->current_ma); /* gauge.h, E483 */
+}
+
 int jim_hal_battery_charging(void)
 {
     return jim_gauge_charging(); /* the gauge's count rising (gauge.h, E70) */

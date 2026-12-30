@@ -54,6 +54,16 @@ JIM_TWI_ALLOW(0x58, 0x07, 0x03, "E3")
  * prescaler 16, the AL/CC pin off, running. Written once at start when it reads otherwise (E207: this unit's read 0xFF,
  * shut down; the owner's approval, 2026-12-08). */
 JIM_TWI_ALLOW(0x64, 0x01, 0xE0, "E52")
+/* Control 0xF0: the same with the prescaler 64 (B[5:3] = 110; LTC2941 data sheet Rev. C, Table 3), what the stock
+ * firmware's gauge callback switches to when the count overflows at 16 (E66). At 16 the count holds about 700 mAh of
+ * the 1,800 mAh battery; at 64 about 2,800 mAh. The owner's approval, 2026-12-29 (E482). */
+JIM_TWI_ALLOW(0x64, 0x01, 0xF0, "E66")
+/* The count (registers 2 and 3) set to the full mark, 0xF611, when a charge ends, with the analog part shut down for the
+ * write (control bit 0) as the data sheet asks (Rev. C, p. 11). The stock firmware rewrites the count too (E66); this
+ * value is measured (E482). The gauge only counts: nothing charges by it. The owner's approval, 2026-12-29. */
+JIM_TWI_ALLOW(0x64, 0x01, 0xF1, "E482")
+JIM_TWI_ALLOW(0x64, 0x02, 0xF6, "E482")
+JIM_TWI_ALLOW(0x64, 0x03, 0x11, "E482")
 
 /* 0x20-0x27: MCP23017 I/O expanders (keys, encoders, LEDs; some outputs
  * may switch power enables, which is why they are listed value by value). */

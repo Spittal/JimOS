@@ -1578,7 +1578,10 @@ static void __attribute__((noinline, noreturn)) run(void)
                 jim_op1_restart();
             }
         }
-        if (!jim_os_standby()) {
+        const int charge_leds = jim_os_charge_leds(now_ms);
+        if (charge_leds != JIM_OS_LEDS_METER) {
+            jim_leds_show(charge_leds); /* E483: standby or the screensaver, plugged in: the battery */
+        } else if (!jim_os_standby()) {
             jim_leds_vu(now_ms, jim_op1_audio_heard()); /* E85: the LED strip as a VU meter */
         } else {
             jim_leds_off();

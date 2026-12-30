@@ -182,6 +182,7 @@ endforeach()
 # decoding (E38).
 jim_make_test(test_log_ring test_log_ring.c "" 1 "" SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/log_ring.c)
 jim_make_test(test_keys_decode test_keys_decode.c "jim_hal" 1 "" SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/keys_decode.c)
+jim_make_test(test_gauge test_gauge.c "jim_hal;jim_gfx" 1 "" SOURCES ${PROJECT_SOURCE_DIR}/platform/op1/src/gauge.c INCLUDES ${PROJECT_SOURCE_DIR}/platform/op1/include)
 
 # The unit's storage over a NAND in memory (support/nand_ram.c; megabytes: host only), the filesystem's sources
 # from platform/op1:

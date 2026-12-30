@@ -128,6 +128,12 @@ int jim_hal_battery_charging(void)
     return -1;
 }
 
+int jim_hal_battery_charge(jim_hal_battery *out)
+{
+    (void)out;
+    return -1;
+}
+
 int jim_hal_battery_percent(void)
 {
     return -1;

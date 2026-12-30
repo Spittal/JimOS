@@ -74,6 +74,11 @@ void jim_leds_vu(uint32_t now_ms, uint32_t heard)
     }
 }
 
+void jim_leds_show(int lit)
+{
+    show(lit < 0 ? 0 : lit > 5 ? 5 : lit);
+}
+
 void jim_leds_off(void)
 {
     show(0);

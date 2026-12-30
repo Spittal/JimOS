@@ -79,6 +79,7 @@ add_subdirectory(modules/recorder) # the recorder slot: one recording of the mas
 add_subdirectory(modules/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
 add_subdirectory(modules/stack)
 add_subdirectory(modules/clock)   # E278: the unit's date and time, shown and set (the time-set service)
+add_subdirectory(modules/battery) # E483: the battery, drawn (the power service)
 add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the bundled set
 # ADR 0018: the bundled set: the modules an image (and the simulator) carries as files and seeds into the storage's
 # modules folder. It is a list of files and nothing more (the owner, 2026-12-12): a module here is checked, tested
@@ -88,7 +89,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 set(JIM_BUNDLED_MODULES
     gears bricks sampler belt fabric sink hottub drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo volume endless arp twin chord key
-    input_mic input_line input_usb input_master input_radio library lfo value tape recorder safearea stack clock mixer metronome)
+    input_mic input_line input_usb input_master input_radio library lfo value tape recorder safearea stack clock battery mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

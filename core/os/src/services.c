@@ -115,7 +115,7 @@ JIM_COLD static void starting_values(void)
 {
     jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0,
                                             JIM_RADIO_DEEMPHASIS_75 }; /* the receiver's own until asked (hal.h) */
-    jim_service_power = (jim_power_status){ -1, 0, 0, 0, 0 };
+    jim_service_power = (jim_power_status){ .percent = -1 };
     jim_service_time = (jim_time_status){ 0 };
     jim_service_output.speaker = 1;
     jim_service_output.volume = -1;
@@ -1454,6 +1454,16 @@ JIM_COLD static void power_step(uint32_t now_ms)
         const int usb = jim_hal_usb_power();
         sv.power_next = now_ms + POWER_POLL_MS;
         sv.low = jim_hal_battery_low() != 0;
+        jim_hal_battery b; /* E483: what the gauge counts */
+        if (jim_hal_battery_charge(&b) != 0) {
+            b = (jim_hal_battery){ 0, 0, 0 };
+        }
+        const int32_t ma = b.current_ma;
+        jim_service_power.current_ma = (int16_t)(ma > 32767 ? 32767 : ma < -32767 ? -32767 : ma);
+        jim_service_power.charge_mah = (uint16_t)(b.charge_mah < 0 ? 0 : b.charge_mah > 8191 ? 8191 : b.charge_mah);
+        jim_service_power.capacity_mah = (uint16_t)(b.capacity_mah < 0      ? 0
+                                                    : b.capacity_mah > 8191 ? 8191
+                                                                            : b.capacity_mah);
         sv.computer = usb > 0 && (usb & JIM_HAL_USB_COMPUTER) != 0;
         sv.usb = sv.computer || (usb > 0 && (usb & JIM_HAL_USB_POWER) != 0);
     }
@@ -1465,7 +1475,9 @@ JIM_COLD static void power_step(uint32_t now_ms)
     jim_service_power.usb = (uint8_t)(sv.usb || charging);
     jim_service_power.computer = sv.computer;
     jim_signal_set(JIM_SIGNAL_POWER,
-                   jim_service_power.low | jim_service_power.usb << 1 | jim_service_power.computer << 2);
+                   (int32_t)((uint32_t)jim_service_power.low | (uint32_t)jim_service_power.usb << 1 |
+                             (uint32_t)jim_service_power.computer << 2 | (uint32_t)jim_service_power.charge_mah << 3 |
+                             (uint32_t)(uint16_t)jim_service_power.current_ma << 16));
 }
 
 /* 0 Monday .. 6 Sunday (Sakamoto's method; main loop: its divisions are by constants). */

@@ -1,16 +1,13 @@
 /*
  * The battery gauge (M3.10, E66): an LTC2941 coulomb counter at 0x64 (op1hacks' board notes; E52: the stock
- * firmware reads its registers 0-3 every 8 s). Reads only: the status (register 0), the control (1: 0xE0 as the
- * stock firmware leaves it, kept by the gauge, which runs from the battery) and the 16-bit charge count (2-3,
+ * firmware reads its registers 0-3 every 8 s). Read: the status (register 0), the control (1: 0xF0, the
+ * prescaler 64, E482; kept by the gauge, which runs from the battery) and the 16-bit charge count (2-3,
  * big-endian), rising while charging and falling while the unit runs from the battery.
  *
- * The percentage is an ESTIMATE (E67), from constants not yet checked against the data sheet or the unit (the
- * follow-up: issue #28, 3.10b):
- *   - the prescaler M = 2^(control bits 5-3): 16 for the stock firmware's 0xE0;
- *   - a count is 0.085 mAh x (50 mOhm / R_sense) x M / 128, R_sense taken as 50 mOhm (the data sheet's example);
- *   - full is the count's top, 0xFFFF (the stock firmware charges up to it, then rescales: Opus's notes);
- *   - the battery holds 1,800 mAh (op1hacks).
- * The count is relative to wherever it was last set, so this can be well off.
+ * The percentage is measured (E482): the count at full and the counts from empty to full, from one whole charge on
+ * the test unit. The mAh are those counts taken as the rated 1,800 mAh (the sense resistor isn't known).
+ * The count is relative to where the gauge last started: it runs from the battery, and one drained flat starts it again
+ * at 0x7FFF. So when a charge ends, jim_gauge_poll sets the count to the full mark (E482, the owner's approval).
  */
 #ifndef JIM_GAUGE_H
 #define JIM_GAUGE_H
@@ -36,5 +33,9 @@ int jim_gauge_charging(void);
 int jim_gauge_low(void);
 /* Call from the main loop: reads every 8 s and logs the count and its change. */
 void jim_gauge_poll(uint32_t now_ms);
+
+/* E483: the charge now, the capacity (both estimates, as the percent) and the current over about the last minute (into
+ * the battery; negative out of it). 0, or -1 before the first read. */
+int jim_gauge_charge(int32_t *charge_mah, int32_t *capacity_mah, int32_t *current_ma);
 
 #endif
