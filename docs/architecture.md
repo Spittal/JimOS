@@ -114,6 +114,83 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
   requests; the core carries each as an action and its reducer applies them. It never holds a pointer it writes into the core through. ABI 6's doors (`clock_out`, the
   multitrack's `cue`, `input_gain`) are gone ([issue #56](https://github.com/Spittal/JimOS/issues/56)). Don't add another.
 
+## Two examples, end to end
+
+The volume knob is a *value*: the core keeps the latest one and modules read it when they like. A key press is an
+*event*: it is delivered once, to whoever should act on it. Each is followed here through the source by function name.
+
+### A value: the volume knob
+
+```
+knob's ADC -> volume.c -+-> audio_op1.c                         the loudness
+                        +-> hal_op1.c -> services.c -> module   the position, to show
+```
+
+1. **The driver** ([volume.c](../platform/op1/src/volume.c), `jim_volume_poll`). The main loop calls it on every pass.
+   It reads the knob's chip over I²C every 20 ms while the knob moves and every 60 ms at rest, starting a read in one
+   pass and taking the result in a later one, so the loop never waits for it (only the first read, at start, blocks).
+   A change of less than 2 counts is noise and is ignored.
+2. **The loudness** ([audio_op1.c](../platform/op1/src/audio_op1.c), `jim_op1_audio_set_gain`). The driver turns the
+   reading into a gain and stores it. The audio interrupt multiplies the finished sound by it, ramping from the old
+   gain to the new one so a turn never clicks. No module is involved.
+3. **The hardware layer** ([hal_op1.c](../platform/op1/src/hal_op1.c), `jim_hal_volume`). The core asks for the
+   position through `jim/hal.h` and never sees the chip. The simulator answers the same call with a pretend knob.
+4. **The service** ([services.c](../core/os/src/services.c), `output_step`). Ten times a second the core copies the
+   position into the `output` service's state and sets its signal, `JIM_SIGNAL_VOLUME`; if the value changed, the
+   screen is drawn again.
+5. **The module** ([status.c](../modules/status/status.c)). It lists `output` under `capabilities` in its
+   `module.json`, so the core gives it `config->output`; without that it would get null. It reads
+   `output->state->volume` as it draws, and can't write it.
+
+With the knob half way:
+
+| Where | Value |
+|---|---|
+| The chip's reading | 128 (22 is fully up, 234 fully down) |
+| Gain, to the audio | 8191 of 32767: the square of the travel, about a quarter |
+| Position, to the core | 500 of 1000 |
+| The status page | `volume 50 %` |
+
+### An event: a key press
+
+```
+key's pin -> keys.c -> os.c -> queue -> audio.c -> fabric.c -> speaker
+'-------- main loop --------'          '------ audio interrupt ------'
+```
+
+This is C4 played on `fabric`, at the normal octave and with no note effect on.
+
+1. **The driver** ([keys.c](../platform/op1/src/keys.c), `jim_keys_poll`). The keys are on four I/O expander chips. A
+   fifth, which holds the encoders, also has a line from each that says "something changed", so only a chip with news
+   is read (and each in turn in the background, in case a change was missed). `scan_expander` compares the 16 pins
+   with the last reading. [keys_decode.c](../platform/op1/src/keys_decode.c) turns the pin into a `jim_key`, and the
+   driver passes a `jim_input` to the function it was given: `jim_os_input`.
+2. **The core decides** ([os.c](../core/os/src/os.c), `jim_os_input`). Each part of the OS that might want the key is
+   asked in turn: the screensaver, an open menu, the module on screen, the page keys. A piano key nobody took goes to
+   `play`, which works out the note, remembers it for the release, sends it over USB MIDI, and makes a `jim_event`.
+3. **The queue** ([audio.c](../core/os/src/audio.c), `push`). The audio interrupt can stop the main loop at any
+   instant, so the main loop never touches a playing module: it copies the event into a ring buffer. The main loop
+   moves only `head`, after the entry is complete, and the interrupt moves only `tail`, so neither has to lock.
+4. **The audio interrupt** (`jim_os_audio`, the same file). At the start of each block of 128 frames (2.9 ms) it
+   empties the queue; `apply` hands each event to the module in its slot.
+5. **The module** ([fabric.c](../modules/fabric/fabric.c)). `handle_event` picks one of its eight voices and starts
+   it; nothing sounds yet. The core then calls `process`, which adds up the active voices. A voice's pitch is how far
+   it steps through its stored wave for each sample.
+6. **Out.** The channel's effects, the tape, the mixer and the master effects follow, then the volume knob's gain.
+
+Letting go takes the same way as a `NOTE_OFF`, for the note that was remembered: changing octave with a key held
+leaves no note hanging. The voice fades by its envelope, and is free once silent.
+
+| Where | Value |
+|---|---|
+| The chip | expander `0x24`, bit 12 goes from 1 to 0 (a pressed key reads 0) |
+| `keys.c` | `{ JIM_INPUT_KEY_DOWN, JIM_KEY_NOTE_0 + 7 }` |
+| `os.c` | `{ JIM_EVENT_NOTE_ON, note 60, velocity 100 }` (the unit's own keys always send 100) |
+| `fabric.c` | a voice stepping about 25.5 million of 2^32 a sample: 261.6 Hz |
+
+**The main loop decides, the audio interrupt plays, and the queue joins them.** That is how audio is never late
+(principle 7), whatever the screen or the storage is doing.
+
 ## Test tiers
 
 | Tier | Runs | Proves | Speed |
