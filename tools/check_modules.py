@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODULES = ROOT / "modules"
 
 SCHEMA = 1
-DOCS = ROOT / "docs" / "modules.md"
+DOCS = ROOT / "docs" / "to-be-replaced" / "modules.md"
 DOCS_BEGIN = "<!-- the manifest by type: written by tools/check_modules.py --write-docs from tools/mkjmod.py -->"
 DOCS_END = "<!-- the manifest by type: end -->"
 NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)

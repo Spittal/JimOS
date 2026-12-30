@@ -1,14 +1,11 @@
 ---
-// The docs (ADR 0022): the repository's own Markdown with a nested sidebar (src/docs/nav.ts), as the style
-// guide's docs page draws it. Further reading (docs/further-reading: the lab notebook, written by AI agents;
-// the plans are GitHub issues now) isn't rendered here: the sidebar links to the folder on GitHub (the owner, 2026-12-14).
+// The docs: the repository's docs/ folder (src/content.config.ts) with its sidebar (src/docs/nav.ts). A component an .mdx
+// page uses is given to <Content> here.
 import { getCollection, render } from "astro:content";
 import Base from "@/ui/Base.astro";
 import Row from "@/ui/Row.astro";
-import BoardMap from "@/docs/board/BoardMap.astro";
-import BoardParts from "@/docs/board/BoardParts.astro";
-import { NAV, FURTHER_READING } from "@/docs/nav.ts";
-import { docUrl } from "@/docs/paths.mjs";
+import BoardMap from "@/docs/BoardMap.astro";
+import { NAV, HIDDEN, docUrl } from "@/docs/nav.ts";
 import "@/docs/doc.css";
 
 export async function getStaticPaths() {
@@ -29,22 +26,17 @@ const title = h1;
     <aside class="flex flex-col gap-0.5 min-[1001px]:sticky min-[1001px]:top-6 min-[1001px]:max-h-[calc(100vh-48px)] min-[1001px]:self-start min-[1001px]:overflow-y-auto" aria-label="Docs">
       {NAV.map((s) => (
         <>
-          <p class="mt-6 mb-1 border-b-2 border-line pb-1 pl-5 font-px text-px2 text-bright first:mt-0">{s.label}</p>
+          {s.label && <p class="mt-6 mb-1 border-b-2 border-line pb-1 pl-5 font-px text-px2 text-bright first:mt-0">{s.label}</p>}
           {s.pages.map((p) => (
-            <>
-              <Row name={p.label} href={docUrl(p.id)} selected={p.id === id} />
-            </>
+            <Row name={p.label} href={docUrl(p.id)} selected={p.id === id} />
           ))}
         </>
       ))}
-      <a href={FURTHER_READING} class="mt-8 pl-5 font-px text-px2 text-[color-mix(in_srgb,var(--dim)_50%,black)] no-underline hover:text-dim">FURTHER READING</a>
+      {HIDDEN.map((f) => <a href={f.href} class="mt-8 pl-5 font-px text-px2 text-[color-mix(in_srgb,var(--dim)_50%,black)] no-underline hover:text-dim">{f.label}</a>)}
     </aside>
 
     <div class="min-w-0">
-      <article class="doc"><Content /></article>
-      {id === "hardware" && (<><BoardMap /><BoardParts /></>)}
-
-
+      <article class="doc"><Content components={{ BoardMap }} /></article>
     </div>
 
     {toc.length > 2 && (

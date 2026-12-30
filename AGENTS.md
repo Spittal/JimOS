@@ -1,7 +1,7 @@
 # JimOS: guide for AI agents
 
 JimOS is an open-source, from-scratch firmware for the original Teenage Engineering OP-1 (ADSP-BF524 Blackfin,
-400 MHz, no FPU). README.md has the vision, docs/architecture.md the structure.
+400 MHz, no FPU). README.md has the vision, docs/to-be-replaced/architecture.md the structure.
 
 ## The shape
 
@@ -40,11 +40,11 @@ If a task seems to need anything else the rules cover, stop and ask.
 
 | You are | Work in | Read | Your gate |
 |---|---|---|---|
-| Writing or changing a module | its folder | docs/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
-| Changing the core | `core/`, `tests/` | docs/architecture.md | `./jimos check --device` |
-| Drawing a screen, UI | the simulator | docs/ui-guidelines.md, docs/drawing.md | sessions and their goldens |
+| Writing or changing a module | its folder | docs/to-be-replaced/modules.md | `./jimos module push DIR` while prototyping; `module test`, `module build` once settled |
+| Changing the core | `core/`, `tests/` | docs/to-be-replaced/architecture.md | `./jimos check --device` |
+| Drawing a screen, UI | the simulator | docs/to-be-replaced/ui-guidelines.md, docs/to-be-replaced/drawing.md | sessions and their goldens |
 | Changing a driver | `platform/op1` | SAFETY.md, the chip's manual | the above, then the unit |
-| At a milestone or a release | | docs/first-flash.md | `./jimos check --all` |
+| At a milestone or a release | | docs/to-be-replaced/first-flash.md | `./jimos check --all` |
 
 ## The gates
 
@@ -72,8 +72,8 @@ A check that fails stops you: read its exit status directly, and never chain a c
 
 - In the main checkout, commit and push to `main` as you see fit: no branch, no worktree, no need to ask. Before a
   commit: `./jimos check` passes (`--device` too when `core/` changed) and the experiment log
-  (docs/further-reading/experiments/, one file an entry) is current.
-- A change to SAFETY.md, docs/safety-in-full.md, `tools/check_safety.py` or `panel_sequence.def` goes in a dedicated
+  (docs/_further-reading/experiments/, one file an entry) is current.
+- A change to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` goes in a dedicated
   commit that explains the change and its evidence. Allowlist and read entries may go with the code that needs them,
   each citing its source.
 - Golden hashes and golden screens change only on purpose: render and listen, or look at every changed PNG, then
@@ -84,7 +84,7 @@ A check that fails stops you: read its exit status directly, and never chain a c
 ## Working in parallel
 
 Only an agent working beside another takes a worktree (`./jimos worktree NAME`), removed with its branch once
-merged. Read [docs/parallel.md](docs/parallel.md) first: lanes own files, and the module ABI is frozen.
+merged. Read [docs/_further-reading/hardware_details/parallel.md](docs/_further-reading/hardware_details/parallel.md) first: lanes own files, and the module ABI is frozen.
 
 - **The unit has one holder at a time.** Every `--target device` command takes or renews the claim and is refused
   while another agent holds it. `./jimos device status` shows who has it; release it when done. Without the unit,
@@ -101,7 +101,7 @@ merged. Read [docs/parallel.md](docs/parallel.md) first: lanes own files, and th
 - **Fixed point** goes through `jim/dsp/fixed.h`. A new operation needs exact semantics, edge-case tests and a sweep
   against a 64-bit reference (`tests/support/reference.h`). Use `core/dsp`'s operations; don't write them out again.
   DSP a second module needs moves to `core/dsp`, then both call it.
-- **Everything a module touches is a service** (docs/architecture.md, principle 8; ADR 0020; the owner: "this is the
+- **Everything a module touches is a service** (docs/to-be-replaced/architecture.md, principle 8; ADR 0020; the owner: "this is the
   whole architecture"). What a module needs from the OS or the hardware comes through a service in its config,
   declared as a capability in its `module.json`. Never add a field, an action, a flag or an export for one module's
   need; never name a module in the core; if a module here needs what no service gives, build the service.
@@ -116,13 +116,13 @@ merged. Read [docs/parallel.md](docs/parallel.md) first: lanes own files, and th
   on the unit. `bench/` holds the core's benchmarks only.
 - **Read the manual before touching a chip or a core feature** (registers, interrupts, caches, DMA): cite the
   chapter and page in the comment and the experiment entry. The PDFs are in `local/datasheets/`, as text in
-  `local/datasheets/text/`; docs/hardware/references.md is the index. The manual predicts, the unit confirms.
+  `local/datasheets/text/`. The manual predicts, the unit confirms.
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - **Names:** `jim_` prefix, `snake_case`, public headers under `include/jim/...`, private headers beside the sources.
 
 ## Writing a module
 
-[docs/modules.md](docs/modules.md) is the guide; its first section gets one running in ten minutes.
+[docs/to-be-replaced/modules.md](docs/to-be-replaced/modules.md) is the guide; its first section gets one running in ten minutes.
 
 **Prototype first, test later** (the owner, 2026-12-12: "this type of rapid development is rad"). While a module's
 sound or page is being found, the loop is edit, push, look and listen, nothing else: no tests, goldens, hashes or
@@ -146,7 +146,7 @@ commit. The path, for a module here or anywhere:
 
 Tools any author may use, never requirements (the owner, 2026-12-12): a golden hash of a rendered passage, a
 block-size test, the Blackfin simulator (`./jimos module test DIR --device`), `./jimos module bench DIR`, a session
-(`.jss`) against a golden screen. docs/modules.md says what each catches.
+(`.jss`) against a golden screen. docs/to-be-replaced/modules.md says what each catches.
 
 A module kept here is laid out as any author's: `modules/<name>/` with `module.json`, its sources, its
 `CMakeLists.txt` and its tests in `tests/` (added with `jim_module_test`). `JIM_BUNDLED_MODULES` in the root
@@ -155,10 +155,10 @@ pass, and its order never matters (the owner, 2026-12-12). The saved setup decid
 (the tape, the mixer, a channel's source); a place it names nothing for takes the first of its list, and every list
 of modules is by the name it shows (`./jimos module list` prints that order).
 
-Good to know before you write one (docs/modules.md has the rest):
+Good to know before you write one (docs/to-be-replaced/modules.md has the rest):
 
 - Without a `draw()`, the page is the UI kit's blocks; help is built from your declared parameters and `key_help`,
-  so name every control well. With a `draw()`, follow docs/drawing.md.
+  so name every control well. With a `draw()`, follow docs/to-be-replaced/drawing.md.
 - Your state may be moved between `process()` calls: it holds no pointers into itself. Code off the audio path is
   `JIM_COLD`. Heavy main-loop work goes in `idle()`, in `config->idle_scratch`.
 - An instrument plays by its channel's expression: declare the capability `expression` and follow it
@@ -208,7 +208,7 @@ With the unit (set `JIMOS_AGENT`; one holder at a time):
 
 ## Where things are
 
-- Further reading (docs/further-reading/): written by AI agents, kept for reference, not shown on the docs site.
+- Further reading (docs/_further-reading/): written by AI agents, kept for reference, not shown on the docs site.
   - Experiments and measured results: its `experiments/`, one file an entry (`E276.md`). Log new ones there, numbered.
 - **Project tracking is GitHub's** (the owner, 2026-12-18): the roadmap is the milestones, the work is issues, labelled by
   area (`area: core`, `area: hardware`...); `needs decision` waits on the owner. `gh issue list -m "1.0.0"`,
@@ -217,6 +217,6 @@ With the unit (set `JIMOS_AGENT`; one holder at a time):
   old plans and the roadmap are closed issues, each linking its text as it last stood.
 - Decisions: GitHub issues labelled `decision` (`gh issue list -l decision -s all`), titled `ADR NNNN: ...`;
   ADR NNNN is issue #NNNN, so a new decision's title takes its issue's number.
-- Memory by role: docs/memory.md. Hardware notes: docs/hardware/.
+- Memory by role: docs/_further-reading/hardware_details/memory.md. Hardware notes: docs/hardware.mdx.
 - `local/` and `docs/research/` are git-ignored and only on the original machine: vendor manuals, unpacked TE
   firmware, third-party clones (`local/sources/`, read-only reference).

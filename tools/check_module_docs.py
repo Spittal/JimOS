@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GUIDE = ROOT / "docs" / "modules.md"
+GUIDE = ROOT / "docs" / "to-be-replaced" / "modules.md"
 DOCS = (GUIDE, ROOT / "AGENTS.md")
 # names a guide uses as patterns, not as identifiers: `jim_*_service`, `jim_engine_<name>`, a prefix before "..."
 PATTERN = re.compile(r"[*<]|\.\.\.")

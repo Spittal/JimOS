@@ -2,8 +2,8 @@
 
 Every JimOS screen speaks one language, whether the core draws it or a module does. This page collects that language
 in one place. Until now it lived in the UI kit's plan ([issue #30](https://github.com/Spittal/JimOS/issues/30)),
-the comments in `jim/ui.h` and the commit log. [docs/drawing.md](drawing.md) covers what pictures look like and what
-makes them fast. [The widget gallery](ui-gallery.md) shows each widget. This page covers how a screen
+the comments in `jim/ui.h` and the commit log. [docs/drawing.md](https://jimos.biz/docs/drawing/) covers what pictures look like and what
+makes them fast. [The widget gallery](https://jimos.biz/docs/ui-gallery/) shows each widget. This page covers how a screen
 *behaves*: what the colours, clicks, keys and words mean.
 
 The conventions take their cues from the OP-1's own workflow (the owner, 2026-12-03: read the OP-1 guide first).
@@ -69,7 +69,7 @@ never scroll a list (the owner, 2026-12-03).
 
 ## A page is blocks, and the picture above them
 
-The default look is the UI kit's blocks (the owner, 2026-12-07; [docs/drawing.md](drawing.md), "Style"). One block
+The default look is the UI kit's blocks (the owner, 2026-12-07; [docs/drawing.md](https://jimos.biz/docs/drawing/), "Style"). One block
 is one encoder's control: a strip of the encoder's colour, the label small and dim, the value large in the encoder's
 colour, and a gauge along the bottom that suits the value. A page is two rows:
 
@@ -159,7 +159,7 @@ safe area. In the simulator, `expect visible` fails a screen that puts a widget 
 
 ## Motion
 
-From [docs/drawing.md](drawing.md), which has the reasons and the measurements:
+From [docs/drawing.md](https://jimos.biz/docs/drawing/), which has the reasons and the measurements:
 
 - **Turning a control changes only its part.** Nothing else dims, and nothing pops up to say what the picture already
   shows.

@@ -1,55 +1,20 @@
-import { REPO } from "@/docs/paths.mjs";
+// The docs' sidebar, from what is in docs/: each page by its # title (up to a colon), each folder a section.
+import { getCollection } from "astro:content";
 
-// The docs' sidebar: the sections, in order, and the pages in each by their id (src/docs/paths.mjs). A page left
-// out still has its URL and its links; it just isn't listed. Labels are in the unit's font, which has capitals,
-// digits and a few signs only (" !'#%&()+,-./:<=>?_"), so they are written here rather than taken from each title.
+export const docUrl = (id: string) => (id === "index" ? "/docs/" : `/docs/${id}/`);
+const label = (name: string) => name.replace(/[_-]/g, " ").trim().toUpperCase();
 
-export interface NavPage { id: string; label: string }
-export interface NavSection { label: string; pages: NavPage[] }
+const pages = (await getCollection("docs"))
+  .map(({ id, body }) => ({
+    id,
+    label: (body?.match(/^# ([^:\n]+)/m)?.[1] ?? id).toUpperCase(),
+    section: id.includes("/") ? label(id.slice(0, id.lastIndexOf("/"))) : "",
+  }))
+  .sort((a, b) => Number(b.id === "index") - Number(a.id === "index") || a.label.localeCompare(b.label));
 
-export const NAV: NavSection[] = [
-  {
-    label: "START",
-    pages: [
-      { id: "index", label: "JIMOS" },
-      { id: "first-flash", label: "THE FIRST FLASH" },
-      { id: "safety", label: "SAFETY" },
-      { id: "contributing", label: "CONTRIBUTING" },
-    ],
-  },
-  {
-    label: "MODULES",
-    pages: [
-      { id: "modules", label: "WRITING A MODULE" },
-      { id: "drawing", label: "DRAWING A SCREEN" },
-      { id: "ui-guidelines", label: "UI GUIDELINES" },
-      { id: "ui-gallery", label: "WIDGET GALLERY" },
-    ],
-  },
-  {
-    label: "THE CORE",
-    pages: [
-      { id: "architecture", label: "ARCHITECTURE" },
-      { id: "memory", label: "MEMORY" },
-      { id: "parallel", label: "WORKING IN PARALLEL" },
-      { id: "safety-in-full", label: "SAFETY IN FULL" },
-    ],
-  },
-  {
-    label: "THE HARDWARE",
-    pages: [
-      { id: "hardware", label: "THE BOARD" },
-      { id: "hardware/boot-chain", label: "BOOT CHAIN" },
-      { id: "hardware/display", label: "DISPLAY" },
-      { id: "hardware/audio-codec", label: "AUDIO CODEC" },
-      { id: "hardware/keys", label: "KEYS AND ENCODERS" },
-      { id: "hardware/i2c-bus", label: "I2C BUS" },
-      { id: "hardware/l1-memory", label: "L1 MEMORY" },
-      { id: "hardware/references", label: "REFERENCE MANUALS" },
-    ],
-  },
-];
+export const NAV = [...new Set(pages.map((p) => p.section))].sort()
+  .map((section) => ({ label: section, pages: pages.filter((p) => p.section === section) }));
 
-/** Further reading: docs/further-reading on GitHub, not rendered here. Written by AI agents and kept for reference, so
- *  the sidebar gives it one quiet link and nothing more (the owner, 2026-12-14). */
-export const FURTHER_READING = `${REPO}/tree/main/docs/further-reading`;
+/** The folders starting with _, on GitHub. */
+export const HIDDEN = [...new Set(Object.keys(import.meta.glob("../../../docs/_*/*.md")).map((f) => f.split("/").at(-2)!))]
+  .map((dir) => ({ label: label(dir), href: `https://github.com/Spittal/JimOS/tree/main/docs/${dir}` }));

@@ -7,6 +7,6 @@ One experiment to a file, `E<n>.md`, numbered in the order they were started. Co
 
 ## Adding one
 
-The next number is one past the highest here (`ls docs/further-reading/experiments`). Start the file with
+The next number is one past the highest here (`ls docs/_further-reading/experiments`). Start the file with
 `# E<n>: <what was asked> (<date>, <branch or lane>)`, then the question, how to reproduce it, what was seen,
 and on what: the simulator, the Blackfin simulator or the unit.

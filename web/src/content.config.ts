@@ -1,15 +1,7 @@
-// The docs: the repository's own Markdown, read where it is (ADR 0022). Which files, and the id each gets, are in
-// src/docs/paths.mjs.
+// The docs: the repository's docs/ folder. A folder starting with _ isn't shown (src/docs/nav.ts links it on GitHub).
 import { defineCollection } from "astro:content";
 import { glob } from "astro/loaders";
-import { DOC_FILES, docId } from "@/docs/paths.mjs";
 
-const docs = defineCollection({
-  loader: glob({
-    pattern: DOC_FILES,
-    base: "..",
-    generateId: ({ entry }) => docId(entry) ?? entry,
-  }),
-});
+const docs = defineCollection({ loader: glob({ pattern: ["**/*.{md,mdx}", "!_*/**"], base: "../docs" }) });
 
 export const collections = { docs };

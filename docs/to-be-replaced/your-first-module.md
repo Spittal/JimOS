@@ -24,7 +24,7 @@ From nothing to a module playing on your OP-1: install the SDK, make a module, h
 
 - `sudo apt install build-essential python3 libusb-1.0-0` (or your distribution's packages).
 - `curl -fsSL https://jimos.biz/install | sh` (puts `jimos` in `~/.local/bin`), or Homebrew on Linux.
-- The udev rule, once, so you can reach the unit without root ([the module guide](modules.md), step 1, "On Linux").
+- The udev rule, once, so you can reach the unit without root ([the module guide](https://jimos.biz/docs/modules/), step 1, "On Linux").
 - Check: `jimos --version`.
 
 ### Windows
@@ -43,7 +43,7 @@ From nothing to a module playing on your OP-1: install the SDK, make a module, h
 ## Make a module
 
 - `jimos module new NAME`: a synth that plays from the first build.
-- The other types: `--kind effect`, `drum`, `note`... ([the module guide](modules.md), the table under step 2).
+- The other types: `--kind effect`, `drum`, `note`... ([the module guide](https://jimos.biz/docs/modules/), the table under step 2).
 - What's in the folder: `module.json`, `NAME.c`, its header, its tests.
 
 ## Hear it
@@ -74,10 +74,10 @@ From nothing to a module playing on your OP-1: install the SDK, make a module, h
 ## When something goes wrong
 
 - "no JimOS device found": the cable, the unit running JimOS; Linux: the udev rule; WSL2: usbipd attach.
-- A module refused at build: what the message means ([the module guide](modules.md), "The rules").
+- A module refused at build: what the message means ([the module guide](https://jimos.biz/docs/modules/), "The rules").
 - A module stopped on the unit: `jimos log`, `jimos crash`.
 
 ## Next
 
-- [The module guide](modules.md): the services, the libraries, testing, the rules.
-- [Drawing a screen](drawing.md).
+- [The module guide](https://jimos.biz/docs/modules/): the services, the libraries, testing, the rules.
+- [Drawing a screen](https://jimos.biz/docs/drawing/).

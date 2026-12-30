@@ -11,7 +11,7 @@
 3. **Bits, not vibes.** Fixed-point semantics are exactly specified, so host and
    device output is bit-identical. Golden tests prove it on both.
 4. **Measure, then optimise.** Every performance claim has a benchmark behind it.
-5. **Safety is code.** See [SAFETY.md](../SAFETY.md).
+5. **Safety is code.** See [SAFETY.md](https://github.com/Spittal/JimOS/blob/main/SAFETY.md).
 6. **One state, read by all, changed by asking** (the owner, 2026-12-04). What the whole system shares (the tempo
    and transport, the input) is one state the core owns: every module reads it, none writes it. A module that wants
    it changed sends a request, and the core decides what the request does to the state, in one place, the same way
@@ -27,7 +27,7 @@
 7. **Audio first, the screen a close second** (the owner, 2026-12-07). Audio is never late: its interrupt preempts
    everything, and nothing may delay it. The screen comes right after, nearly as important: every animation steady at
    the panel's full rate, 42 a second (it refreshes at 42.3 Hz, E179), through one drawing system
-   ([drawing.md](drawing.md), [issue #31](https://github.com/Spittal/JimOS/issues/31)). So the screen takes every
+   ([drawing.md](https://jimos.biz/docs/drawing/), [issue #31](https://github.com/Spittal/JimOS/issues/31)). So the screen takes every
    resource audio doesn't need: the whole main loop between audio's interrupts (`FRAME_SHARE` 1, E170), L1 for
    drawing's hot code and state, the data cache written back for drawing's memory (E171). Storage, USB and the rest
    fit around the two; they wait, the picture doesn't. Don't hold the screen back "to be safe for audio" without a
@@ -126,19 +126,19 @@ knob's ADC -> volume.c -+-> audio_op1.c                         the loudness
                         +-> hal_op1.c -> services.c -> module   the position, to show
 ```
 
-1. **The driver** ([volume.c](../platform/op1/src/volume.c), `jim_volume_poll`). The main loop calls it on every pass.
+1. **The driver** ([volume.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/volume.c), `jim_volume_poll`). The main loop calls it on every pass.
    It reads the knob's chip over I²C every 20 ms while the knob moves and every 60 ms at rest, starting a read in one
    pass and taking the result in a later one, so the loop never waits for it (only the first read, at start, blocks).
    A change of less than 2 counts is noise and is ignored.
-2. **The loudness** ([audio_op1.c](../platform/op1/src/audio_op1.c), `jim_op1_audio_set_gain`). The driver turns the
+2. **The loudness** ([audio_op1.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/audio_op1.c), `jim_op1_audio_set_gain`). The driver turns the
    reading into a gain and stores it. The audio interrupt multiplies the finished sound by it, ramping from the old
    gain to the new one so a turn never clicks. No module is involved.
-3. **The hardware layer** ([hal_op1.c](../platform/op1/src/hal_op1.c), `jim_hal_volume`). The core asks for the
+3. **The hardware layer** ([hal_op1.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/hal_op1.c), `jim_hal_volume`). The core asks for the
    position through `jim/hal.h` and never sees the chip. The simulator answers the same call with a pretend knob.
-4. **The service** ([services.c](../core/os/src/services.c), `output_step`). Ten times a second the core copies the
+4. **The service** ([services.c](https://github.com/Spittal/JimOS/blob/main/core/os/src/services.c), `output_step`). Ten times a second the core copies the
    position into the `output` service's state and sets its signal, `JIM_SIGNAL_VOLUME`; if the value changed, the
    screen is drawn again.
-5. **The module** ([status.c](../modules/status/status.c)). It lists `output` under `capabilities` in its
+5. **The module** ([status.c](https://github.com/Spittal/JimOS/blob/main/modules/status/status.c)). It lists `output` under `capabilities` in its
    `module.json`, so the core gives it `config->output`; without that it would get null. It reads
    `output->state->volume` as it draws, and can't write it.
 
@@ -160,20 +160,20 @@ key's pin -> keys.c -> os.c -> queue -> audio.c -> fabric.c -> speaker
 
 This is C4 played on `fabric`, at the normal octave and with no note effect on.
 
-1. **The driver** ([keys.c](../platform/op1/src/keys.c), `jim_keys_poll`). The keys are on four I/O expander chips. A
+1. **The driver** ([keys.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/keys.c), `jim_keys_poll`). The keys are on four I/O expander chips. A
    fifth, which holds the encoders, also has a line from each that says "something changed", so only a chip with news
    is read (and each in turn in the background, in case a change was missed). `scan_expander` compares the 16 pins
-   with the last reading. [keys_decode.c](../platform/op1/src/keys_decode.c) turns the pin into a `jim_key`, and the
+   with the last reading. [keys_decode.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/keys_decode.c) turns the pin into a `jim_key`, and the
    driver passes a `jim_input` to the function it was given: `jim_os_input`.
-2. **The core decides** ([os.c](../core/os/src/os.c), `jim_os_input`). Each part of the OS that might want the key is
+2. **The core decides** ([os.c](https://github.com/Spittal/JimOS/blob/main/core/os/src/os.c), `jim_os_input`). Each part of the OS that might want the key is
    asked in turn: the screensaver, an open menu, the module on screen, the page keys. A piano key nobody took goes to
    `play`, which works out the note, remembers it for the release, sends it over USB MIDI, and makes a `jim_event`.
-3. **The queue** ([audio.c](../core/os/src/audio.c), `push`). The audio interrupt can stop the main loop at any
+3. **The queue** ([audio.c](https://github.com/Spittal/JimOS/blob/main/core/os/src/audio.c), `push`). The audio interrupt can stop the main loop at any
    instant, so the main loop never touches a playing module: it copies the event into a ring buffer. The main loop
    moves only `head`, after the entry is complete, and the interrupt moves only `tail`, so neither has to lock.
 4. **The audio interrupt** (`jim_os_audio`, the same file). At the start of each block of 128 frames (2.9 ms) it
    empties the queue; `apply` hands each event to the module in its slot.
-5. **The module** ([fabric.c](../modules/fabric/fabric.c)). `handle_event` picks one of its eight voices and starts
+5. **The module** ([fabric.c](https://github.com/Spittal/JimOS/blob/main/modules/fabric/fabric.c)). `handle_event` picks one of its eight voices and starts
    it; nothing sounds yet. The core then calls `process`, which adds up the active voices. A voice's pitch is how far
    it steps through its stored wave for each sample.
 6. **Out.** The channel's effects, the tape, the mixer and the master effects follow, then the volume knob's gain.

@@ -240,7 +240,7 @@ calls, so keep no pointers into it.
 
 Everything shared is a service. You read a service's state (`config->transport->state`: the tempo, the position, the
 groove) and ask for changes with its requests (`jim_transport_tempo(...)`). The core decides; you never write its
-state (docs/architecture.md, principles 6 and 8).
+state (architecture.md, principles 6 and 8).
 
 **What `init` is given** (`jim_module_config`) is your memory, the contract's one number, and services:
 
@@ -500,7 +500,7 @@ of 2026-12-10, E332) is open on purpose (the owner, 2026-12-09: "open for whatev
 do"; ADR 0020, section 3). JimOS ships none: mixer mode's T2 is empty until the owner installs one and chooses
 it from shift + T2's list, where "none" empties the place again.
 
-- **Its page** is any module's: your own `draw()` (docs/drawing.md) or the kit's blocks from your parameters, `show`
+- **Its page** is any module's: your own `draw()` (drawing.md) or the kit's blocks from your parameters, `show`
   and `visual`; turns, taps and the keys you ask for arrive in `handle_event` while it is on screen; `idle()` for
   main-loop work; `save` and `load` keep its state with the setup. It needs `init`, `handle_event`, and either
   `draw` or a named first parameter.
@@ -940,7 +940,7 @@ E362).
   pass; the old file plays until the new one is whole), your saved state copied into it again.
   A new recording starts unnamed: the recorder clears its name on T1. The recorder asks for the entry on T4.
 
-A tape's and a recorder's big memory is their role's share (docs/memory.md). Isolated, it is lent to them in whole
+A tape's and a recorder's big memory is their role's share (memory.md). Isolated, it is lent to them in whole
 4 MB pages (E286): on the unit a tape has 24 MB (27 privileged) and a recorder's ring 4 MB (6 privileged).
 
 **`motion`**: the accelerometer.
@@ -1336,7 +1336,7 @@ case JIM_EVENT_EXPRESSION:
 - In mono, legato and unison the note that sounds has every voice and its expression goes to all of them; a held
   note that isn't sounding has none.
 - Without the block the voices take every note as a plain one and ignore expression: `jim_voices_note_on_id` is
-  then `jim_voices_note_on`. The block is optional because a synth's fast state is 1792 bytes (docs/memory.md):
+  then `jim_voices_note_on`. The block is optional because a synth's fast state is 1792 bytes (memory.md):
   check your `state_size` before adding it.
 - A note effect that passes notes on keeps the event's `value` (the id) as it came; a note it makes has none (0),
   so two notes never share an id (E327: endless's recorded keys, the note scaffold's played note).
@@ -1556,7 +1556,7 @@ In both cases:
   state holds no pointers, so it can live in your state. Advance a spring in `idle()`, read it in `draw()`, and say
   `animating` while `jim_tween_moving` or `jim_spring_moving` is true.
 
-The style and the budget are [docs/drawing.md](drawing.md)'s: line widths, the encoders' colours, motion, and under
+The style and the budget are [drawing.md](https://jimos.biz/docs/drawing/)'s: line widths, the encoders' colours, motion, and under
 about 15 ms a frame. Read it before your first screen.
 
 ## Testing
@@ -1646,7 +1646,7 @@ it").
 
 **Isolated**, each callback runs in the processor's user mode:
 - It writes only its own memory: its states, its bulk and its static data, in pages of the isolation arena taken as
-  they are needed, and what the call hands it (docs/memory.md, "An isolated module's memory"):
+  they are needed, and what the call hands it (memory.md, "An isolated module's memory"):
   - a state, or anything up to 4 KB, in a 4 KB page; 4 to 16 KB in small pages in a row;
   - more in a 1 MB page (six of those for all isolated modules), or the one 4 MB page for more than 1.5 MB;
   - with none free a bulk gets less, as the ABI allows: run with what you get;
@@ -1792,7 +1792,7 @@ a tree the test links it with `jim_module_test(... LIBS jim_engine_<dir> jim_mod
   modules' sessions does.
 - `--update-goldens` writes the goldens; a session's name after `DIR` runs that one. Look at every PNG it writes.
 
-**The moved-state check** (ADR 0013, docs/memory.md): `jimos module build` builds the SDK's `test/support/moved.c`
+**The moved-state check** (ADR 0013, memory.md): `jimos module build` builds the SDK's `test/support/moved.c`
 with your module and runs it before a module file is written. A module whose state can't be moved between
 `process()` calls is refused there. In a tree it is also the test `moved_<dir>`, on both targets.
 

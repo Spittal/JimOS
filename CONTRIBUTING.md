@@ -5,7 +5,7 @@ Thanks for helping build a future for the OP-1.
 ## Before you start
 
 - Read [SAFETY.md](SAFETY.md). It is short and it is not optional.
-- Read [docs/architecture.md](docs/architecture.md) for the module rules.
+- Read [docs/to-be-replaced/architecture.md](docs/to-be-replaced/architecture.md) for the module rules.
 
 ## Workflow
 
@@ -17,7 +17,7 @@ Thanks for helping build a future for the OP-1.
 3. If you change how something sounds, the golden test will fail. Listen to a
    render, update the hash, and explain the change in the commit message.
 4. If you claim something is faster, include before and after benchmark numbers.
-5. Log experiments in [docs/further-reading/experiments](docs/further-reading/experiments/README.md), including the
+5. Log experiments in [docs/_further-reading/experiments](docs/_further-reading/experiments/README.md), including the
    ones that did not work.
 
 ## Style
@@ -32,4 +32,4 @@ Thanks for helping build a future for the OP-1.
 
 Never copy Teenage Engineering code or assets into JimOS, and never commit
 material derived from them. Describing observed behaviour (like the I²C writes in
-docs/hardware) is fine; reproducing their implementation is not.
+docs/hardware.mdx) is fine; reproducing their implementation is not.

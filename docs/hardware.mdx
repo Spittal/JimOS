@@ -1,0 +1,176 @@
+# The OP-1's hardware
+
+The original OP-1 is a small computer built around one processor: an Analog Devices Blackfin, with its memory, a
+display, a codec for sound, and a bus of small chips for the keys, the lights, the battery and the radio. JimOS was
+written from what the processor's manuals say and what the unit shows when measured. This section is what was
+learned, for anyone curious about the OP-1 or writing code for it.
+
+<BoardMap />
+
+A map of what connects to what, not the board's real layout, which was never measured. A dashed box is inferred.
+
+## The parts
+
+Each part says how sure we are of it: **measured on a unit**, **from the data sheet** (not yet checked on a unit), or
+**inferred** from the boot loader's behaviour or other evidence. A module never touches a part itself: it asks for the
+[services](https://jimos.biz/docs/modules/#the-services) listed, and the driver does the rest.
+
+### The processor
+
+Analog Devices ADSP-BF524C; measured on a unit.
+
+Analog Devices' Blackfin: one core at 400 MHz with no floating point, 48 KB of L1 code memory and 64 KB of L1 data,
+and the peripherals below built in. The C in its name means it carries an audio codec on the die.
+
+- **Services:** `system`
+- **Driver:** [clocks.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/clocks.c), [cache.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/cache.c), [isolate.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/isolate.c)
+
+### Codec
+
+SSM2603-compatible, inside the BF524C, on the audio bus; from the data sheet.
+
+24-bit stereo in and out at 44.1 kHz, over SPORT0 as I2S; controlled over I2C at 0x1A. Every sound JimOS makes leaves
+through it.
+
+- **Services:** `output`, `input`, `tracks`
+- **Driver:** [codec.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/codec.c), [audio_op1.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/audio_op1.c)
+
+### Real-time clock
+
+The processor's real-time clock; measured on a unit.
+
+Built into the processor and kept by the battery: the date and the time of day. Setting it is its own capability
+([SAFETY.md](https://github.com/Spittal/JimOS/blob/main/SAFETY.md) S11).
+
+- **Services:** `time`, `time-set`
+- **Driver:** [rtc.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/rtc.c)
+
+### Display
+
+Samsung panel, 320 x 160 seen, on the video bus; measured on a unit.
+
+Streamed as 16-bit RGB video from the PPI, set up over SPI as the boot loader does. 320 x 160 pixels show; the bezel
+hides 3 columns and 13 rows, the safe area.
+
+- **Services:** `screen`, `screen-set`
+- **Driver:** [op1_display.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/op1_display.c), [panel.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/panel.c)
+
+### SDRAM
+
+64 MB, on the memory bus; measured on a unit.
+
+Everything that isn't in L1: the core's main loop, modules' big memory, the screen's frame buffers. Shared with the
+video DMA, so heavy traffic can starve the screen (E40, E103).
+
+- **Services:** `system`
+- **Driver:** [mem.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/mem.c), [cache.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/cache.c)
+
+### NAND
+
+Micron MT29F4G08ABBDA, 512 MB, on the memory bus; measured on a unit.
+
+The storage: the boot loader in its first blocks (never written: [SAFETY.md](https://github.com/Spittal/JimOS/blob/main/SAFETY.md)), then JimOS's files. A
+computer sees it in disk mode.
+
+- **Services:** `storage`, `samples`
+- **Driver:** [nand_read.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/nand_read.c), [nand_write.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/nand_write.c), [yaffs_fs.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/yaffs_fs.c)
+
+### USB
+
+The processor's USB OTG controller, on the USB bus; measured on a unit.
+
+The Mentor OTG core in the processor. Carries MIDI, disk mode, the log and the developer commands, and tells the power
+service when the cable carries power.
+
+- **Services:** `midi`, `power`
+- **Driver:** [usb.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/usb.c), [bulk.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/bulk.c), [disk_mode.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/disk_mode.c)
+
+### Jacks
+
+Line in, headphone out, on the audio bus; measured on a unit.
+
+The codec's line input and headphone output. Each jack's switch is read on expander 0x27 (E198), so the speaker goes
+quiet when a cable is in.
+
+- **Services:** `input`, `output`
+
+### Microphone
+
+The built-in microphone, on the audio bus; inferred.
+
+Into the codec's microphone input. The input service routes it, sets its gain and monitors it.
+
+- **Services:** `input`
+
+### Keys and encoders
+
+Five MCP23017 I/O expanders, on the I2C bus at 0x20-0x26; measured on a unit.
+
+All 57 keys, the four encoders and the power switch, measured pin by pin on a unit (E38). The core turns them into the
+events every page receives; no capability needed.
+
+- **Services:** none needed; the core reads it for every page
+- **Driver:** [keys.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/keys.c), [keys_decode.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/keys_decode.c)
+
+### LEDs
+
+MCP23008 I/O expander, on the I2C bus at 0x27; measured on a unit.
+
+Lights the level LEDs and reads the two jack switches.
+
+- **Services:** `output`, `input`
+- **Driver:** [leds.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/leds.c)
+
+### Power
+
+Linear LTC3576 power manager, on the I2C bus at 0x09; inferred.
+
+Charger, USB power and three regulators. JimOS writes only what the boot loader writes ([SAFETY.md](https://github.com/Spittal/JimOS/blob/main/SAFETY.md) S4):
+a wrong value here could harm the unit.
+
+- **Services:** `power`
+
+### Battery gauge
+
+Linear LTC2941 coulomb counter, on the I2C bus at 0x64; inferred.
+
+Counts the charge in and out of the battery, read every 8 s. The percentage is still an estimate (E67).
+
+- **Services:** `power`
+- **Driver:** [gauge.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/gauge.c)
+
+### Motion
+
+ADXL345-style accelerometer, on the I2C bus at 0x53; measured on a unit.
+
+Three axes in milli-g, read ten times a second while a module wants them (E79).
+
+- **Services:** `motion`
+- **Driver:** [accel.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/accel.c)
+
+### Volume knob
+
+The volume knob, read as a value, on the I2C bus at 0x54; inferred.
+
+Moves no expander pin; it is read over I2C at 0x54 (E38, E52). The output service shows where it is.
+
+- **Services:** `output`
+- **Driver:** [volume.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/volume.c)
+
+### Radio
+
+Silicon Labs Si4704 FM receiver, on the I2C bus at 0x11; measured on a unit.
+
+On a flex cable; commands, not registers (E208-E210). Powered only while the input's route is the radio.
+
+- **Services:** `radio`, `input`
+- **Driver:** [radio.c](https://github.com/Spittal/JimOS/blob/main/platform/op1/src/radio.c)
+
+### Amplifier
+
+Class-D speaker amplifier, on the I2C bus at 0x58; inferred.
+
+Drives the speaker, set up over I2C with the boot loader's values; JimOS turns it off while a cable is in the output
+jack.
+
+- **Services:** `output`

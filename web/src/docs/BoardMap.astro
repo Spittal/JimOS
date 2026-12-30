@@ -1,13 +1,42 @@
 ---
-// The OP-1's board as a map (src/docs/board/board.ts): the processor in the middle, each part where its bus leads, the
-// traces in the encoder colours by bus. A map, not the board's geometry; every part links to its entry below.
-import { BUS, CPU, CPU_BLOCKS, PARTS, type Bus } from "@/docs/board/board.ts";
-
+// The OP-1's board as a map, for docs/hardware.mdx: each part where its bus leads, linked to its heading on that page.
+// A map, not the board's geometry.
 const W = 960, H = 600;
-// Where each block inside the processor leads: the part on its bus.
-const BLOCK_TO: Record<string, string> = { ppi: "display", ebiu: "sdram", nfc: "nand", "usb-otg": "usb", twi: "keys" };
+const BUS = {
+  i2c: { label: "I2C", colour: "var(--green)" },
+  audio: { label: "AUDIO", colour: "var(--orange)" },
+  video: { label: "VIDEO", colour: "var(--blue)" },
+  memory: { label: "MEMORY", colour: "var(--white)" },
+  usb: { label: "USB", colour: "var(--accent)" },
+};
+// The parts, then the blocks inside the processor. to: the heading's anchor; box: x, y, w, h.
+const PARTS = [
+  { to: "display", name: "DISPLAY", detail: "PPI VIDEO + SPI SET-UP", bus: "video", box: [300, 40, 360, 80] },
+  { to: "sdram", name: "SDRAM", detail: "64 MB, CACHED", bus: "memory", box: [56, 190, 180, 64] },
+  { to: "nand", name: "NAND", detail: "512 MB, YAFFS2", bus: "memory", box: [56, 300, 180, 64] },
+  { to: "usb", name: "USB", detail: "MIDI, DISK, LOG", bus: "usb", box: [740, 190, 164, 64] },
+  { to: "jacks", name: "JACKS", detail: "IN + OUT, SENSED", bus: "audio", box: [740, 280, 164, 52] },
+  { to: "microphone", name: "MIC", detail: "TO THE CODEC", bus: "audio", box: [740, 344, 164, 52], inferred: true },
+  { to: "keys-and-encoders", name: "KEYS", detail: "0x20-0x26", bus: "i2c", box: [40, 480, 128, 64] },
+  { to: "leds", name: "LEDS", detail: "0x27", bus: "i2c", box: [176, 480, 96, 64] },
+  { to: "power", name: "POWER", detail: "0x09", bus: "i2c", box: [280, 480, 96, 64], inferred: true },
+  { to: "battery-gauge", name: "GAUGE", detail: "0x64", bus: "i2c", box: [384, 480, 96, 64], inferred: true },
+  { to: "motion", name: "MOTION", detail: "0x53", bus: "i2c", box: [488, 480, 96, 64] },
+  { to: "volume-knob", name: "VOLUME", detail: "0x54", bus: "i2c", box: [592, 480, 96, 64], inferred: true },
+  { to: "radio", name: "RADIO", detail: "0x11", bus: "i2c", box: [696, 480, 96, 64] },
+  { to: "amplifier", name: "AMP", detail: "0x58", bus: "i2c", box: [800, 480, 104, 64], inferred: true },
+] as const;
+const BLOCKS = [
+  { to: "display", name: "PPI", bus: "video", box: [440, 254, 80, 26] },
+  { to: "sdram", name: "SDRAM", bus: "memory", box: [356, 254, 76, 26] },
+  { to: "nand", name: "NAND", bus: "memory", box: [356, 314, 76, 26] },
+  { to: "usb", name: "USB", bus: "usb", box: [528, 254, 76, 26] },
+  { to: "codec", name: "CODEC", bus: "audio", box: [528, 314, 76, 26] },
+  { to: "keys-and-encoders", name: "TWI", bus: "i2c", box: [440, 314, 80, 26] },
+  { to: "real-time-clock", name: "RTC", bus: "memory", box: [356, 354, 76, 26] },
+] as const;
 // The traces: from a block inside the processor to its parts, as right-angled runs.
-const traces: { bus: Bus; d: string }[] = [
+const traces: { bus: keyof typeof BUS; d: string }[] = [
   { bus: "video", d: "M480 254 V120" },
   { bus: "memory", d: "M356 267 H236 V222" },
   { bus: "memory", d: "M356 327 H236 V332" },
@@ -25,7 +54,7 @@ const ticks = (x: number, y: number, w: number, h: number, step = 14) => {
   for (let j = y + step; j < y + h - 4; j += step) d += `M${x - 6} ${j} H${x} M${x + w} ${j} H${x + w + 6} `;
   return d;
 };
-const [cx, cy, cw, ch] = CPU.box;
+const [cx, cy, cw, ch] = [340, 180, 280, 220];
 ---
 <figure class="board not-prose mb-10">
   <svg viewBox={`0 0 ${W} ${H}`} class="block h-auto w-full max-w-[960px]" role="img"
@@ -42,14 +71,14 @@ const [cx, cy, cw, ch] = CPU.box;
     {traces.map((t) => <path d={t.d} fill="none" stroke={BUS[t.bus].colour} stroke-width="2" stroke-linecap="square" />)}
 
     <!-- the processor -->
-    <a href={`#${CPU.id}`} class="part">
+    <a href="#the-processor" class="part">
       <path d={ticks(cx, cy, cw, ch)} stroke="var(--dim)" stroke-width="2" />
       <rect x={cx} y={cy} width={cw} height={ch} fill="var(--bg)" stroke="var(--bright)" stroke-width="2" class="edge" />
-      <text x={cx + 16} y={cy + 30} font-size="16" fill="var(--bright)">{CPU.name}</text>
-      <text x={cx + 16} y={cy + 52} font-size="16" fill="var(--dim)">{CPU.detail}</text>
+      <text x={cx + 16} y={cy + 30} font-size="16" fill="var(--bright)">ADSP-BF524C</text>
+      <text x={cx + 16} y={cy + 52} font-size="16" fill="var(--dim)">BLACKFIN 400 MHZ</text>
     </a>
-    {CPU_BLOCKS.map((b) => (
-      <a href={`#${BLOCK_TO[b.id] ?? b.id}`} class="part">
+    {BLOCKS.map((b) => (
+      <a href={`#${b.to}`} class="part">
         <rect x={b.box[0]} y={b.box[1]} width={b.box[2]} height={b.box[3]} fill="var(--bg)" stroke={BUS[b.bus].colour} stroke-width="2" class="edge" />
         <text x={b.box[0] + b.box[2] / 2} y={b.box[1] + 18} font-size="16" text-anchor="middle" fill="var(--text)">{b.name}</text>
       </a>
@@ -59,9 +88,9 @@ const [cx, cy, cw, ch] = CPU.box;
     {PARTS.map((p) => {
       const [x, y, w, h] = p.box;
       return (
-        <a href={`#${p.id}`} class="part">
+        <a href={`#${p.to}`} class="part">
           <rect x={x} y={y} width={w} height={h} fill="var(--bg)" stroke={BUS[p.bus].colour} stroke-width="2" class="edge"
-            stroke-dasharray={p.confidence === "inferred" ? "6 4" : undefined} />
+            stroke-dasharray={"inferred" in p ? "6 4" : undefined} />
           <text x={x + 12} y={y + 26} font-size="16" fill="var(--bright)">{p.name}</text>
           <text x={x + 12} y={y + h - 14} font-size="13" font-family="JetBrains Mono Variable, ui-monospace, monospace" class="detail" fill="var(--dim)">{p.detail}</text>
         </a>
@@ -73,7 +102,7 @@ const [cx, cy, cw, ch] = CPU.box;
 
     <!-- legend -->
     {Object.values(BUS).map((b, i) => (
-      <g transform={`translate(${40 + i * 0} ${44 + i * 22})`}>
+      <g transform={`translate(40 ${44 + i * 22})`}>
         <path d="M0 -5 H24" stroke={b.colour} stroke-width="2" />
         <text x="34" y="0" font-size="16" fill="var(--dim)">{b.label}</text>
       </g>

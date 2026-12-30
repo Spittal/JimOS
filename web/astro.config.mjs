@@ -2,8 +2,7 @@ import { defineConfig } from "astro/config";
 import cloudflare from "@astrojs/cloudflare";
 import vue from "@astrojs/vue";
 import tailwindcss from "@tailwindcss/vite";
-import { satteri } from "@astrojs/markdown-satteri";
-import docsLinks from "./src/docs/links.mjs";
+import mdx from "@astrojs/mdx";
 
 // The site (ADR 0022): pages are prerendered HTML unless they say `export const prerender = false` (the API, the
 // registry's own pages); Vue only where a page needs script.
@@ -13,10 +12,9 @@ export default defineConfig({
   // sessions are the registry's own, in D1.
   adapter: cloudflare({ imageService: "passthrough" }),
   session: false,
-  integrations: [vue()],
+  integrations: [vue(), mdx()],
   devToolbar: { enabled: false },
-  // The docs are the repository's Markdown, its relative links made into the site's (src/docs/links.mjs).
-  markdown: { processor: satteri({ mdastPlugins: [docsLinks] }) },
   // Tailwind 4 through its Vite plugin (the owner, 2026-12-14); its theme is in src/ui/global.css.
-  vite: { plugins: [tailwindcss()] },
+  // fs.allow: the docs' images are outside web/, which the dev server refuses otherwise.
+  vite: { plugins: [tailwindcss()], server: { fs: { allow: [".", "../tests/ui/golden"] } } },
 });

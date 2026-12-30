@@ -14,8 +14,9 @@
 
 # Background research: quotes strings from TE's firmware as evidence and links
 # into local/. Kept on the machine it was written on, not published.
-/docs/research/
-/docs/research
+/research
+research
+research/
 
 # Editors and OS
 .DS_Store
