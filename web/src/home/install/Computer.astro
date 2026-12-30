@@ -1,0 +1,36 @@
+---
+// A step's picture: an old computer, the JimOS file on its screen, a hand on its mouse, and the JimOS face watching.
+// The slot is what else its screen shows. steps.css moves the parts, by `name`.
+import face from "@/generated/face.svg?raw";
+import hand from "./hand.svg?raw";
+import "./steps.css";
+
+interface Props { name: string; label: string; cursor: [number, number] }
+const { name, label, cursor } = Astro.props;
+const scanlines = Array.from({ length: 42 }, (_, i) => `M126 ${(8 + i * 1.6).toFixed(1)}h118`).join("");
+---
+<svg class:list={["step", name]} viewBox="-4 -14 366 126" role="img" aria-label={label}>
+  <g fill="none" stroke="#fff" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M-4 106H362" stroke-width="0.32" stroke-opacity="0.4" />
+    <rect x="110" y="-8" width="150" height="104" rx="10" />
+    <rect x="120" y="2" width="130" height="78" rx="8" />
+    <rect x="126" y="7" width="118" height="68" rx="10" fill="#07100b" stroke="none" />
+    <circle cx="238" cy="88" r="2.4" /><circle cx="229" cy="88" r="2.4" />
+    <path d="M128 86h20M128 89h20M128 92h20" stroke-opacity="0.6" />
+    <path d="M152 96l-6 10h78l-6-10" />
+    <g class="glass">
+      <path d="M142 26h9l4 4v13h-13zM151 26v4h4" />
+      <text x="148.5" y="51">JIMOS.OP1</text>
+      <slot />
+      <g class="cursor">
+        <path transform={`translate(${cursor.join(" ")})`} d="M0 0v9l2.4-2.2 1.8 4 1.6-.7-1.8-3.9 3.3-.2z" fill="#fff" stroke="#000" stroke-width="0.4" />
+      </g>
+      <path d={scanlines} stroke="#000" stroke-width="0.5" stroke-opacity="0.35" />
+    </g>
+    <g class="mouse">
+      <path d="M282 106C282 95 302 95 302 106Z" fill="#000" /><path d="M292 97v4" />
+      <g transform="translate(290 98.5)"><g class="press" set:html={hand} /></g>
+    </g>
+  </g>
+  <svg x="2" y="-8" width="95" height="103.64" color="#fff" set:html={face} />
+</svg>

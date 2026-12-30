@@ -1,7 +1,7 @@
-/* The stage (stage.h): the website's drawing of the unit (unit_shapes.c, from web/src/art/unit.ts) drawn in pixels,
+/* The stage (stage.h): the website's drawing of the unit (unit_shapes.c, from web/scripts/unit.ts) drawn in pixels,
  * its shapes by their distance fields: an outline's coverage is how far a pixel's centre lies within half the line's
  * width of the shape's edge, a fill's how far inside it, so lines are smooth at any scale. White lines on black, a held
- * control filled white at 85 %, as the front page lights its keys (src/art/Unit.vue); each key's legend in JimOS's own
+ * control filled white at 85 %; each key's legend in JimOS's own
  * marks and font, in colour. Only what changes is drawn
  * again: a control's box, an encoder's, the screen's. */
 #include "stage.h"

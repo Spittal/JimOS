@@ -4,7 +4,7 @@
 //     its own advance (proportional, issue #113), and the widths as JSON for the pages that lay text out;
 //   - the palette (core/gfx's JIM_* colours, core/ui's encoder and track colours) as CSS custom properties and JSON;
 //   - the logo and the face (tools/gen_logo.py --rows) as SVG;
-//   - the keys' marks (core/ui/src/ui.c) and the font's rows, as JSON, for the drawing of the unit (src/art/unit.ts);
+//   - the keys' marks (core/ui/src/ui.c) and the font's rows, as JSON, for the drawing of the unit, and that drawing (unit.ts) as SVG;
 //   - a few of the simulator's golden screens, copied to public/screens/ for the pages that show the unit.
 // Output in src/generated/ (git-ignored); every `npm run dev`, `build` and `check` runs this first.
 import { execFileSync } from "node:child_process";
@@ -184,7 +184,7 @@ export function readMarks(source) {
   return marks;
 }
 
-/** The key marks and the font, for the drawing of the unit (src/art/unit.ts draws each key's legend with them). */
+/** The key marks and the font, for the drawing of the unit (unit.ts draws each key's legend with them). */
 export function writeKeyMarks() {
   const gfx = readFileSync(join(ROOT, "core", "gfx", "src", "gfx.c"), "utf8");
   const glyphs = readGlyphs(gfx), widths = readWidths(gfx);
@@ -208,6 +208,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(join(OUT, "logo.svg"), bitmapSvg(logoRows(), "JimOS"));
   writeFileSync(join(OUT, "face.svg"), bitmapSvg(logoRows("face"), "JimOS"));
   writeKeyMarks();
+  const { unitSvg } = await import("./unit.ts"); // reads the palette and the marks just written
+  writeFileSync(join(OUT, "unit.svg"), unitSvg());
   mkdirSync(join(WEB, "public", "screens", "types"), { recursive: true });
   for (const [name, from] of Object.entries(SCREENS)) copyFileSync(join(ROOT, from), join(WEB, "public", "screens", name));
   console.log(`gen: font (${glyphs.size} glyphs), palette, logo -> src/generated/`);

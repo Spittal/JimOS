@@ -3,13 +3,12 @@
 import Base from "@/ui/Base.astro";
 import Badge from "@/ui/Badge.astro";
 import Button from "@/ui/Button.astro";
-import IsoGears from "@/art/IsoGears.astro";
-import IsoModule from "@/art/IsoModule.astro";
 import Panel from "@/ui/Panel.astro";
 import Row from "@/ui/Row.astro";
 import Screen from "@/ui/Screen.astro";
 import palette from "@/generated/palette.json";
 import logo from "@/generated/logo.svg?raw";
+import op1 from "@/generated/unit.svg?raw";
 
 const glyphs = " !'#%&()+,-./0123456789:<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZ_";
 const roles = [
@@ -149,11 +148,13 @@ const square = "M0 40 L0 4 L60 4 L60 40 L120 40 L120 4 L180 4 L180 40 L240 40 L2
 
     <section class={sec}>
       <h2 class={h2}>5 / DRAWINGS</h2>
-      <p class={lede}>Line drawings lit in an encoder colour: isometric solids, as gears and fabric draw on the unit,
-        and the screen's own waveforms. Drawn as SVG from code, so they stay sharp and small.</p>
-      <div class="grid grid-cols-1 items-end gap-8 min-[761px]:grid-cols-[1.4fr_1fr_1.2fr]">
-        <figure><IsoGears /><figcaption class="font-px text-px2 text-dim">GEARS</figcaption></figure>
-        <figure><IsoModule name="DELAY" /><figcaption class="font-px text-px2 text-dim">A MODULE</figcaption></figure>
+      <p class={lede}>Line drawings, white or in an encoder's colour: the unit, and the screen's own waveforms. All SVG, so
+        they stay sharp and small.</p>
+      <div class="grid grid-cols-1 items-end gap-8 min-[761px]:grid-cols-2">
+        <figure>
+          <svg class="mb-2 h-auto w-full" viewBox="-1 -1 284 103" role="img" aria-label="The OP-1" set:html={op1} />
+          <figcaption class="font-px text-px2 text-dim">THE UNIT</figcaption>
+        </figure>
         <figure>
           <svg class="h-auto w-full" viewBox="-4 0 308 44" role="img" aria-label="A square wave">
             <path d={square} fill="none" stroke="var(--green)" stroke-width="2" />

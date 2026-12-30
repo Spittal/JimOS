@@ -4,12 +4,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { connect, disconnect, unit, useUnit } from "@/device/connection";
 import type { Installed, Status } from "@/device/jimos";
-import { UNIT, UNIT_D, UNIT_W } from "@/art/unit";
+import op1 from "@/generated/unit.svg?raw";
 import { KINDS } from "@/registry/kinds";
 import DiskBrowser from "@/device/DiskBrowser.vue";
 import { busy } from "@/device/busy";
-
-defineProps<{ view: string; plug: string }>();
 
 interface Listed { id: string; name: string; version: string; screen: string | null; description: string }
 
@@ -127,7 +125,7 @@ const sec = "border-t-2 border-line pt-8 pb-4";
           connects on its own whenever it's plugged in.</p>
       </template>
     </div>
-    <svg :viewBox="view" class="w-full" role="img" aria-label="A USB cable plugged into the unit's side" v-html="plug" />
+    <slot name="plug" />
   </div>
 
   <!-- Connected. -->
@@ -140,15 +138,12 @@ const sec = "border-t-2 border-line pt-8 pb-4";
     </div>
 
     <div class="mb-10 grid items-center gap-8 min-[861px]:grid-cols-[1.4fr_1fr]">
-      <svg :viewBox="`-1 -1 ${UNIT_W + 2} ${UNIT_D + 3}`" class="w-full" role="img" aria-label="Your OP-1, its screen as it is now">
-        <g fill="none" :stroke="UNIT.line" :stroke-width="UNIT.thin" stroke-linejoin="round">
-          <g v-html="UNIT.frame" />
-          <g v-for="k in UNIT.keys" :key="k.midi"><rect v-bind="k.rect" /><g v-html="k.inside" /></g>
-        </g>
-        <g :transform="UNIT.display">
+      <svg viewBox="-1 -1 284 103" class="w-full" role="img" aria-label="Your OP-1, its screen as it is now">
+        <g v-html="op1" />
+        <svg x="69.9" y="6.25" width="52.6" height="26.3" viewBox="0 0 320 160">
           <image v-if="screen" :href="screen" width="320" height="160" style="image-rendering: pixelated" />
-          <text v-else x="160" y="84" text-anchor="middle" font-family="JimOS 5x7" font-size="8" fill="#848284">LOOKING…</text>
-        </g>
+          <text v-else x="160" y="84" text-anchor="middle" font-family="'JimOS 5x7'" font-size="8" fill="#848284">LOOKING…</text>
+        </svg>
       </svg>
       <div class="grid grid-cols-2 gap-3">
         <div class="border-t-4 border-orange bg-[color-mix(in_srgb,var(--color-orange)_8%,black)] px-3.5 pt-3 pb-3.5">

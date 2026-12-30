@@ -1,4 +1,4 @@
-/* The stage (issue #107): the unit, as the website draws it (web/src/art/unit.ts), around its screen, its keys lit
+/* The stage (issue #107): the unit, as the website draws it (web/scripts/unit.ts), around its screen, its keys lit
  * while held and its encoders' marks turning; or the screen alone at 4x. What `jimos watch` shows in its window and
  * what its recordings are made of, for the simulator and the unit alike: a source's stream (stream.h) goes in, RGB
  * frames come out. A host tool's: it allocates, and draws in floating point. */

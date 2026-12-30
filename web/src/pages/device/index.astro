@@ -4,10 +4,13 @@
 import Base from "@/ui/Base.astro";
 import DevicePage from "@/device/DevicePage.vue";
 import Install from "@/home/install/Install.astro";
-import { VIEW, plugIn } from "@/home/install/steps";
+import Op1 from "@/home/install/Op1.astro";
 ---
-<Base title="Your OP-1" description="Your OP-1 running JimOS, from the browser: its modules and its disk.">
+<Base title="Your OP-1" description="Manage your JimOS modules.">
   <div class="mx-auto max-w-[1120px] px-gutter pt-10 pb-16">
-    <DevicePage client:load view={VIEW} plug={plugIn()}><Install /></DevicePage>
+    <DevicePage client:load>
+      <Op1 slot="plug" name="plug-in" label="A USB cable plugged into the unit's side" />
+      <Install />
+    </DevicePage>
   </div>
 </Base>

@@ -1,21 +1,18 @@
-// The unit, drawn for the front page (the owner, 2026-12-14): a white line drawing seen from above, in millimetres,
+// The unit, drawn for the website (the owner, 2026-12-14): a white line drawing seen from above, in millimetres,
 // no labels. A grid of 17 columns by 6 rows of 15.3 mm cells and a strip at the right: the speaker (2 x 2) and the
 // volume at the left, the screen (4 x 2), the four encoders on their plates (2 x 2 each), two keys at the right; a row
 // of 17 keys; three keys and the black keys, a button each; the transport and the 14 white keys, two rows tall (F3 to E5,
 // docs/hardware/keys.md); no grilles or lights. Each key carries its legend as the unit's keys print theirs (a number
 // above, a coloured mark below), drawn in JimOS's own marks and font (core/ui/src/ui.c's key marks, core/gfx's 5x7,
-// pixel by pixel: the owner, 2026-12-20), so a key looks as the screen's help shows it. Unit.vue draws it: its screen
-// shows the module most recently shown on the page, its keys press as the instrument plays; the encoders turn a little
-// (SMIL).
+// pixel by pixel: the owner, 2026-12-20), so a key looks as the screen's help shows it.
 //
 // The drawing is data first (`SHAPES`): outlines, rings and the encoders' marks, and every control by its name in
-// jim/input.h. The SVG here is printed from it, and so is the stage's table (web/scripts/gen-unit.mjs writes
-// platform/host/stage/unit_shapes.c), so `jimos watch` and its recordings show this same unit (issue #107).
-import { f } from "./jim.ts";
-import keyMarks from "../generated/key-marks.json" with { type: "json" };
-import palette from "../generated/palette.json" with { type: "json" };
+// jim/input.h. The website's src/generated/unit.svg is printed from it (gen.mjs), and so is the stage's table
+// (gen-unit.mjs writes platform/host/stage/unit_shapes.c), so `jimos watch` and its recordings show this same unit (issue #107).
+import keyMarks from "../src/generated/key-marks.json" with { type: "json" };
+import palette from "../src/generated/palette.json" with { type: "json" };
 
-export const UNIT_W = 282, UNIT_D = 100;
+const UNIT_W = 282, UNIT_D = 100;
 const X0 = 4.4, Y0 = 4.1, P = 15.3, GAP = 0.55, R = 1.7;
 const LINE = "#ffffff", THIN = 0.32;
 
@@ -181,56 +178,26 @@ function shapes() {
 
 export const SHAPES = shapes();
 
-/** A shape as SVG. An encoder's mark turns a little and back, `swing` degrees, by SMIL. */
-const svg = (s: Shape, swing = 0): string => {
+const f = (n: number) => Number(n.toFixed(2));
+
+/** A shape as SVG. */
+const svg = (s: Shape): string => {
   if (s.kind === "ring") return `<circle cx="${f(s.cx)}" cy="${f(s.cy)}" r="${f(s.r)}"/>`;
-  if (s.kind === "dot") {
-    return `<rect x="${f(s.x)}" y="${f(s.y)}" width="${f(s.w)}" height="${f(s.h)}" fill="${s.colour}" stroke="none"/>`;
-  }
+  if (s.kind === "dot") return `<rect x="${f(s.x)}" y="${f(s.y)}" width="${f(s.w)}" height="${f(s.h)}" fill="${s.colour}"/>`;
   if (s.kind === "rect") {
     return `<rect x="${f(s.x)}" y="${f(s.y)}" width="${f(s.w)}" height="${f(s.h)}" rx="${f(s.rx)}"` +
       (s.width === undefined ? "/>" : ` stroke-width="${f(s.width)}"/>`);
   }
-  return `<g transform="translate(${f(s.cx)} ${f(s.cy)})"><g><path d="M${f(-s.half)} 0H${f(s.half)}" ` +
-    `stroke-width="${f(s.width)}" stroke-linecap="round"/>` +
-    `<animateTransform attributeName="transform" type="rotate" dur="9s" repeatCount="indefinite" ` +
-    `values="${s.angle};${s.angle + swing};${s.angle}" ` +
-    `keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1"/></g></g>`;
+  return `<path transform="translate(${f(s.cx)} ${f(s.cy)}) rotate(${s.angle})" d="M${f(-s.half)} 0H${f(s.half)}" ` +
+    `stroke-width="${f(s.width)}" stroke-linecap="round"/>`;
 };
 
-/** A key the keyboard plays: its outline (lit while held) and what's inside it. */
-export interface Key { midi: number; rect: { x: number; y: number; width: number; height: number; rx: number }; inside: string }
-
-/** The unit in parts: `frame`, everything that never changes (an SVG string, the encoders turning by SMIL);
- * `keys`, the keyboard; `display`, where the screen's picture goes (320 x 160 units, at x, y, scaled by k). */
-function build() {
-  const swings = [35, -25, 50, -40];
-  let marks = 0;
-  const frame = SHAPES.frame.map((s) => svg(s, s.kind === "mark" ? swings[marks++] : 0)).join("") +
-    `<g shape-rendering="crispEdges">${SHAPES.controls.flatMap((c) => c.legend).map((s) => svg(s)).join("")}</g>`;
-  const keys: Key[] = SHAPES.controls.filter((c) => c.midi !== undefined).map((c) => {
-    const q = c.lit as Rect;
-    return { midi: c.midi!, rect: { x: f(q.x), y: f(q.y), width: f(q.w), height: f(q.h), rx: f(q.rx) },
-      inside: c.inside.map((s) => svg(s)).join("") };
-  });
-  const d = SHAPES.display;
-  return { frame, keys, display: `translate(${f(d.x)} ${f(d.y)}) scale(${f(d.w / 320)})` };
-}
-
-export const UNIT = { ...build(), line: LINE, thin: THIN };
-
-/** A key's centre, by its column and row on the grid (the COM key is (16, 1), T1 (4, 2)). */
-export const keyCentre = (c: number, r: number): [number, number] => [X0 + (c + 0.5) * P, Y0 + (r + 0.5) * P];
-/** A key's rectangle as SVG attributes, by its column and row. */
-export const keyRect = (c: number, r: number) => {
-  const q = cell(c, r);
-  return `x="${f(q.x)}" y="${f(q.y)}" width="${f(q.w)}" height="${f(q.h)}" rx="${f(R)}"`;
-};
-
-/** The whole unit as one SVG string, still: its screen showing `screen` (drawn in the display's 320 x 160). */
-export function unitStill(screen = "") {
-  const keys = UNIT.keys.map((k) => `<rect x="${k.rect.x}" y="${k.rect.y}" width="${k.rect.width}" height="${k.rect.height}" ` +
-    `rx="${k.rect.rx}"/>${k.inside}`).join("");
-  return `<g fill="none" stroke="${LINE}" stroke-width="${THIN}" stroke-linejoin="round">${UNIT.frame}${keys}</g>` +
-    `<g transform="${UNIT.display}">${screen}</g>`;
+/** The whole unit, still, its screen black (320 x 160 goes at SHAPES.display). It carries its own place and size, so inside
+ * another <svg> it is drawn in the same millimetres. */
+export function unitSvg() {
+  const lines = [...SHAPES.frame, ...SHAPES.controls.filter((c) => c.midi !== undefined).flatMap((c) => [c.lit, ...c.inside])];
+  const box = `-1 -1 ${UNIT_W + 2} ${UNIT_D + 3}`, [x, y, w, h] = box.split(" ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" x="${x}" y="${y}" width="${w}" height="${h}">\n` +
+    `<g fill="none" stroke="${LINE}" stroke-width="${THIN}" stroke-linejoin="round">\n${lines.map(svg).join("\n")}\n</g>\n` +
+    `<g shape-rendering="crispEdges">\n${SHAPES.controls.flatMap((c) => c.legend).map(svg).join("\n")}\n</g>\n</svg>\n`;
 }

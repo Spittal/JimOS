@@ -1,0 +1,59 @@
+---
+// The top of the front page: the OP-1, and three modules from the registry under it, anyone's, picked at random. Every
+// few seconds the next slot changes to another, and the OP-1's screen shows the one that came on last. The page is
+// static, so the list is read in the browser: a module published today is in it.
+import op1 from "@/generated/unit.svg?raw";
+---
+<div id="hero">
+  <svg class="mx-auto my-10 block h-auto w-[min(1000px,100%)]" viewBox="-1 -1 284 103" role="img" aria-label="An OP-1, its screen showing a module">
+    <Fragment set:html={op1} />
+    <image x="69.9" y="6.25" width="52.6" height="26.3" />
+  </svg>
+  <div class="grid grid-cols-3 gap-3 sm:gap-[clamp(16px,3vw,48px)]">
+    {[0, 1, 2].map(() => (
+      <a class="relative block aspect-[2/1] min-w-0 [&>img]:absolute [&>img]:inset-0 [&>img]:size-full sm:[&>img]:pixelated"></a>
+    ))}
+  </div>
+</div>
+
+<script>
+  interface Listed { id: string; name: string; kind: string; screen: string | null }
+
+  const hero = document.getElementById("hero")!;
+  const unit = hero.querySelector("image")!, slots = [...hero.querySelectorAll("a")];
+
+  /** Puts a module in a slot and on the OP-1, once its screen has loaded. */
+  async function show(slot: HTMLAnchorElement, m: Listed) {
+    const img = new Image();
+    img.src = m.screen!;
+    img.alt = `${m.name}, ${m.kind.replace("-", " ")}`;
+    await img.decode();
+    const old = [...slot.children];
+    slot.appendChild(img);
+    void img.animate({ opacity: [0, 1] }, 500).finished.then(() => old.forEach((o) => o.remove()));
+    slot.href = `/modules/${m.id}/`;
+    unit.setAttribute("href", m.screen!);
+  }
+
+  const { modules } = await fetch("/api/v1/modules").then((r) => r.json()).catch(() => ({ modules: [] })) as { modules: Listed[] };
+  const deck = modules.filter((m) => m.screen);
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+
+  // Dealt in order, round and round, so none is in two slots at once.
+  let turn = 0;
+  const deal = () => {
+    const m = deck[turn % deck.length], slot = slots[turn % slots.length];
+    turn++;
+    return show(slot, m).catch(() => {}); // a screen that won't load: the slot keeps what it has
+  };
+  for (const _ of slots.slice(0, deck.length)) await deal();
+  if (deck.length > slots.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setInterval(() => {
+      // Not while someone is about to follow a link, or isn't looking.
+      if (!document.hidden && !hero.querySelector("a:hover, a:focus-visible")) void deal();
+    }, 3000);
+  }
+</script>

@@ -1,4 +1,4 @@
-/* The unit's drawing, as the stage draws it (issue #107): the website's (web/src/art/unit.ts), in millimetres, its
+/* The unit's drawing, as the stage draws it (issue #107): the website's (web/scripts/unit.ts), in millimetres, its
  * table generated into unit_shapes.c by web/scripts/gen-unit.mjs. A host tool's: floating point is fine here. */
 #ifndef JIM_STAGE_UNIT_SHAPES_H
 #define JIM_STAGE_UNIT_SHAPES_H
