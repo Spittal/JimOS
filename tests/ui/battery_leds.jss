@@ -34,6 +34,18 @@ wait 1100ms
 expect leds 5
 wait 350ms
 expect leds 5
+battery 100 charging                        # still topping up: full all the same
+wait 1100ms
+expect leds 5
+wait 350ms
+expect leds 5
+wait 350ms
+expect leds 5
+battery 99 charging
+wait 1100ms
+expect leds 5
+wait 1050ms
+expect leds 2                               # filling again
 battery 80
 wait 1100ms
 expect leds 5

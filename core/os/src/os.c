@@ -229,6 +229,14 @@ static int plugged_in(void)
     return jim_signal_get(JIM_SIGNAL_CHARGING) == 1 || (jim_signal_get(JIM_SIGNAL_POWER) & 2) != 0;
 }
 
+/* What the bolt, the LEDs and a page call charging. At 100 % with the cable known to be in it is full: the charger goes
+ * on topping up, by its timer, for up to hours after that (E483; the owner, 2026-12-29). */
+static int charging_shown(void)
+{
+    const int charging = jim_hal_battery_charging();
+    return charging == 1 && jim_hal_battery_percent() >= 100 && jim_hal_usb_power() > 0 ? 0 : charging;
+}
+
 static int bar_power(void)
 {
     return jim_signal_get(JIM_SIGNAL_CHARGING) == 1 ? JIM_UI_POWER_CHARGING : plugged_in() ? JIM_UI_POWER_PLUGGED : 0;
@@ -2307,7 +2315,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     jim_signal_effect(JIM_SIGNAL_JACKS, output_jack_effect);
     jim_signal_effect(JIM_SIGNAL_SPEAKER, speaker_effect);
     jim_signal_set(JIM_SIGNAL_BATTERY, jim_hal_battery_percent());
-    jim_signal_set(JIM_SIGNAL_CHARGING, jim_hal_battery_charging());
+    jim_signal_set(JIM_SIGNAL_CHARGING, charging_shown());
     os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
     jim_signal_set(JIM_SIGNAL_LOAD_SHOWN, shown_load(os.load));
     os.signals_seen = jim_signals_revision();
@@ -3873,7 +3881,7 @@ void jim_os_tick(uint32_t now_ms)
         os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
         jim_signal_set(JIM_SIGNAL_LOAD_SHOWN, shown_load(os.load));
         jim_signal_set(JIM_SIGNAL_BATTERY, jim_hal_battery_percent()); /* E70: the header follows the battery */
-        jim_signal_set(JIM_SIGNAL_CHARGING, jim_hal_battery_charging());
+        jim_signal_set(JIM_SIGNAL_CHARGING, charging_shown());
     }
     jim_os_pass_mark("os");
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
